@@ -3,6 +3,7 @@ use super::request::{Request, check};
 use super::schedule::{Rule, read_time, read_zone, wall_clock};
 use super::store::{Session, Store};
 use super::task::{Closed, Every, State, Task};
+use crate::journal::holds;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Map, Value, json};
@@ -41,6 +42,26 @@ impl Tasks {
         })
     }
 
+    /// The tasks that hold the text, with everything that was noted on them.
+    pub fn find(&mut self, text: &str) -> Result<Vec<i64>> {
+        self.store.read(|session| {
+            let mut found = Vec::new();
+            for task in session.tasks(true)? {
+                let (log, _) = session.log(task.id, usize::MAX)?;
+                let whole = json!([encoded(&task)?, log]);
+                if holds(&whole, text) {
+                    found.push(task.id);
+                }
+            }
+            Ok(found)
+        })
+    }
+
+    /// Removes a task and its history for good.
+    pub fn erase(&mut self, task: i64) -> Result<bool> {
+        self.store.write(|session| session.erase(task))
+    }
+
     /// Answers one request. The clock is read only once nobody else can write:
     /// a hold that was counted from before the waiting could be over already.
     pub fn handle(
@@ -73,6 +94,10 @@ impl Tasks {
             _ => self.store.write(answer),
         }
     }
+}
+
+fn encoded(task: &Task) -> Result<Value> {
+    serde_json::to_value(task).map_err(|_| TaskError::Storage("unwritable record".into()))
 }
 
 /// One request being answered.

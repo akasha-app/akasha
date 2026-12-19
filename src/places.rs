@@ -54,13 +54,48 @@ impl Places {
         self.own().join("records.sqlite3")
     }
 
-    /// What Reflex last said about itself.
+    /// Which sources Senses reads. Whoever changes it has any file read.
+    pub fn sources(&self) -> PathBuf {
+        self.own().join("sources.json")
+    }
+
+    pub fn inbox(&self) -> PathBuf {
+        self.own().join("inbox.sqlite3")
+    }
+
+    pub fn journal(&self) -> PathBuf {
+        self.own().join("journal.sqlite3")
+    }
+
+    /// Who may open the Web page.
+    pub fn web(&self) -> PathBuf {
+        self.own().join("web.sqlite3")
+    }
+
+    /// The records of other secretaries that this one may read.
+    pub fn others(&self) -> PathBuf {
+        self.root.join("records.json")
+    }
+
+    pub fn tasks(&self) -> PathBuf {
+        self.root.join("task")
+    }
+
+    /// What the resident program last said about itself.
     pub fn report(&self) -> PathBuf {
-        self.own().join("reflex.json")
+        self.own().join("serve.json")
     }
 
     pub fn lock(&self) -> PathBuf {
-        self.own().join("reflex.lock")
+        self.own().join("serve.lock")
+    }
+
+    /// Where Gate keeps its keys and its entrances.
+    pub fn gate() -> Option<PathBuf> {
+        match std::env::var_os("AKASHA_GATE_DIR") {
+            Some(dir) => Some(dir.into()),
+            None => Some(std::env::home_dir()?.join(".local/share/akasha-gate")),
+        }
     }
 
     pub fn runs(&self) -> PathBuf {
@@ -71,15 +106,24 @@ impl Places {
         self.runs().join(id.to_string())
     }
 
-    /// Everything unattended runs work in, to be excluded in Senses.
+    /// Everything unattended runs work in, which is never news.
     pub fn work(&self) -> PathBuf {
         self.own().join("work")
+    }
+
+    /// The one program that writes here all the time.
+    pub fn everything(&self) -> PathBuf {
+        self.own()
+    }
+
+    pub fn agents(&self) -> PathBuf {
+        self.own().join("agent")
     }
 
     /// The agent's own state: its login and sessions, apart from the
     /// person's, whose agent would otherwise load what a confined one left.
     pub fn agent(&self, kind: AgentKind) -> PathBuf {
-        self.own().join("agent").join(kind.name())
+        self.agents().join(kind.name())
     }
 }
 
