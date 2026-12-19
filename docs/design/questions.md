@@ -30,10 +30,11 @@ part must tell these apart, and it cannot be the model, which a text from
 outside can persuade. The supported agents each have permission controls
 of their own, and these differ.
 
-**Recommendation.** Do not rely on the agents. Permission requests can be
-made alike for all of them, as [proposed](starting-and-finishing.md#starting-any-agent),
-but a sandbox cannot: Pi has none. Confine the whole
-agent from outside, and let every action that leaves the machine go
+**Recommendation.** Do not rely on the agents. Permission requests take one
+form for all of them, as [proposed](starting-and-finishing.md#starting-any-agent),
+but Codex does not ask before every command. Their sandboxes differ too,
+and Pi has none. Confine the whole agent from outside, which
+[works on macOS and Linux](confinement.md), and let every action that leaves the machine go
 through one Akasha command that applies the limits and records what was
 done. The cost is that this command has to connect to every service the
 secretary may use.
@@ -95,8 +96,17 @@ Gate keeps credentials in a vault that only Gate opens.
 - Losing the master key loses only logins. The person connects the
   accounts again.
 
-**Open.** Check on each supported system that the confinement really
-denies the keychain to the agent, before any real account is connected.
+The confinement [denied the agent](confinement.md#what-the-confinement-denies)
+the vault, the keychain and Gate's process on macOS and Linux, with invented
+secrets. Two things follow for the master key:
+
+- On macOS, give it a keychain file of its own and never pass it through
+  the environment, which every unconfined program of the person can read.
+- On Linux, the environment is hidden from the agent only by a separate
+  process namespace.
+
+**Open.** Settle what is [still open](confinement.md#still-open) before any
+real account is connected.
 
 ## What may grow, and how?
 

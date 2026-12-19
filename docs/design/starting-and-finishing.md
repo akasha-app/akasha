@@ -145,14 +145,15 @@ says enough to continue without it.
 **Proposal.** Use [acp-adapter](https://github.com/adroit-app/acp-adapter),
 a Rust library that gives Claude Code, Codex, Pi and others one interface,
 the Agent Client Protocol. It runs the person's own installation of the
-agent, signed in as they signed it in. Its specification, read on
-2026-12-19 and not yet tried with Akasha, promises what Reflex needs:
+agent, signed in as they signed it in. It promises what Reflex needs, and
+most of it was [tried on 2026-12-19](confinement.md#what-acp-adapter-delivers):
 
 - A session can be continued by its identity, for each of the three.
 - Standing instructions reach the agent through its own channel for them.
   That is where the skills of a secretary are introduced.
 - Permission requests arrive in one form. Pi asks for none itself, and the
-  adapter adds them for commands and file changes.
+  adapter adds them for commands and file changes. Codex asks only when its
+  model sees a need.
 - For Claude Code and Codex it reads how much of the usage limits is
   spent, so Reflex can hold back before the person runs out.
 
@@ -175,15 +176,25 @@ waits for the person.
 A permission request depends on the agent asking. It is a convenience and
 an early stop. The confinement and Gate are what hold when it does not.
 
-**Open.** The adapter lets a caller name the program it starts as the
-agent, which should allow a wrapper that confines it. Try this for each
-agent, with sign-in and session files still reachable.
+The adapter lets a caller name the program it starts as the agent. A
+wrapper named there confined all three agents on macOS and Linux, and their
+sessions continued. [Confining the agent](confinement.md) holds the
+findings and what the wrapper must do.
+
+A run that dies on macOS can leave its agent running. Each run therefore
+records the agent's process, and Reflex ends what a dead run left behind
+before it starts the task again.
+
+Signed-in agents ran and renewed their login under the confinement on
+macOS. A login also brings the services connected to the person's account,
+which the run has to [switch off](confinement.md#what-comes-with-the-account).
 
 ## What this does not solve
 
 - **Limits.** Permission requests do not replace them. See [how far the secretary may act alone](questions.md#how-far-may-the-secretary-act-alone).
-  Until that is settled, unattended runs should be confined by a sandbox
-  and kept away from anything that reaches other people.
+  Until that is settled, unattended runs should be
+  [confined](confinement.md) and kept away from anything that reaches other
+  people.
 - **Growth.** A regular review is a repeating task with a skill of its
   own. It seems to need no component.
 
