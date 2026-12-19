@@ -1,6 +1,15 @@
 {
   description = "Turn an AI agent into a secretary of your own";
 
+  # CI pushes main's builds here. Nix asks before trusting a flake's
+  # substituter, so this offers the cache rather than imposing it.
+  nixConfig = {
+    extra-substituters = [ "https://akasha.cachix.org" ];
+    extra-trusted-public-keys = [
+      "akasha.cachix.org-1:IKORLaQ63lPW8cm8b8OR1DcbnZqH4OwXSzaAZLXQp3c="
+    ];
+  };
+
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.xz";
     rust-overlay = {
