@@ -113,9 +113,10 @@ Compared with the [conventions](../spec/conventions.md) on 2026-12-19:
 
 | Convention | Senses | Cortex | Archive |
 | --- | --- | --- | --- |
-| Error shape | `{"error":"code"}` | `{"error":"code"}` | `{"error":{"code":…,"message":…}}` |
-| Where errors go | stderr | stdout; `fragment` uses stderr | stdout |
-| Result of `install skills` | JSON on stdout | JSON on stdout | Text on stderr |
+| Error shape | `{"error":"code"}` | As agreed on `main`; v0.1.0 has `{"error":"code"}` | `{"error":{"code":…,"message":…}}` |
+| Where errors go | stderr | stdout; `fragment` uses stderr in v0.1.0 | stdout |
+| Shared error codes | Not compared; being ported | As agreed on `main`; v0.1.0 has older names | As agreed where it has them |
+| Result of `install skills` | JSON on stdout | JSON on stdout | JSON on stdout |
 | Private data directory | Created private | Created private; refuses a shared one | Created private |
 
 The conventions follow Archive in the error shape, because its message helps

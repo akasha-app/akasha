@@ -50,6 +50,20 @@ message is for a person reading a log and may change. Neither contains the
 person's text. A command that takes a stream of requests gives each failure
 in its place among the answers.
 
+What can go wrong in any component has the same code in all of them:
+
+| Code | Meaning |
+| --- | --- |
+| `malformed_request` | The command, an option or a value is missing or wrong |
+| `invalid_configuration` | The data root or another setting cannot be used |
+| `stale_version` | What the change is based on is no longer current |
+| `key_reused` | The key was used for different content |
+| `skill_conflict` | An installed skill was edited |
+| `storage_error` | The component's own data cannot be read or written |
+| `io_error` | Another file or stream cannot be read or written |
+
+A component names its other failures itself.
+
 An answer that leaves something out says so: more results exist, a text
 was cut, a source could not be read, changes expired.
 
