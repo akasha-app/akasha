@@ -40,6 +40,21 @@ a correction there has no stale copy elsewhere.
 When the memory and the document disagree, the document wins. The
 secretary reads the document before quoting it.
 
+## Where a memory came from
+
+The origin recorded with a memory starts with the component that can
+resolve it. The rest is what that component needs to find the material
+again:
+
+| Origin | Resolved by |
+| --- | --- |
+| `senses:<source>:<entity>` | Senses, which knows the source by that name |
+| `archive:<reference>` | Archive, by the document's reference |
+
+A reader who finds `senses:studio:px17.md` knows which component to ask.
+Cortex stores the origin as it was given and does not interpret it. The
+secretary is responsible for its form.
+
 ## Acting
 
 The secretary acts on what it found without waiting to be asked, as far as

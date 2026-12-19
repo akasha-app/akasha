@@ -118,23 +118,12 @@ Compared with the [conventions](../spec/conventions.md) on 2026-12-19:
 | Result of `install skills` | JSON on stdout | JSON on stdout | Text on stderr |
 | Private data directory | Created private | Created private; refuses a shared one | Created private |
 
-**Recommendation.** Settle on one error shape. Archive's carries a message that helps a person reading
-a log, while the other two are simpler to compare. Use stdout for errors
-everywhere, since a caller that streams requests needs each failure in
-its place among the answers.
-
-## How should a memory name its origin?
-
-Cortex stores an opaque source. The Senses skill writes
-`<source>:<entity>`, where the person chooses the source name. The
-Archive skill says to keep the document's reference without saying in
-which form. A reader who finds `studio:px17.md` cannot tell which
-component to ask.
-
-**Recommendation.** Start every origin with the component that can
-resolve it, such as `senses:studio:px17.md` and `archive:<reference>`.
-Decide this before real memories accumulate, because replacing a
-memory's source also retires its links.
+The conventions follow Archive in the error shape, because its message helps
+a person reading a log. They put errors on stdout, since a caller that
+streams requests needs each failure in its place among the answers. What
+remains is to change the components. Changing an origin is a matter of
+skills alone: the one of Senses still writes `<source>:<entity>`, and the
+one of Archive does not say which form to use.
 
 ## May an archived document be split into Cortex?
 

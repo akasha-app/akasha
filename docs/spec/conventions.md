@@ -28,10 +28,17 @@ Akasha, for a trial or a test.
 
 ## Answers for programs
 
-Answers are JSON on stdout. Exit zero means success. A failure exits
-nonzero and gives an error with a code that callers can compare and that
-keeps its meaning between versions. Errors never contain the person's
-text.
+Answers are JSON on stdout, errors and the result of installing skills
+included. Exit zero means success. A failure exits nonzero and answers
+
+```json
+{"error": {"code": "stale_version", "message": "The entry changed after it was read."}}
+```
+
+Callers compare the code, which keeps its meaning between versions. The
+message is for a person reading a log and may change. Neither contains the
+person's text. A command that takes a stream of requests gives each failure
+in its place among the answers.
 
 An answer that leaves something out says so: more results exist, a text
 was cut, a source could not be read, changes expired.
