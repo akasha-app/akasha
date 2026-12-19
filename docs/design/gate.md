@@ -9,9 +9,9 @@ imitation of Slack, not against Slack itself. What concerns Gate alone is
 specified in its own repository, which wins where the two differ. This page
 keeps the reasons and what other components have to know.
 
-**In short.** Write the core of Gate anew and take the parts that hold
-secrets and talk to services from Famulen's gateway as they are needed. Give every role, and every run of the secretary, a socket of its
-own. Classify each action by facts that Gate establishes itself, ask the
+**In short.** Write the core of Gate anew and take over proven code for
+holding secrets and talking to services as it is needed. Give every role, and
+every run of the secretary, a socket of its own. Classify each action by facts that Gate establishes itself, ask the
 person about the exact action, and let Gate carry out what was approved.
 Begin with one Slack workspace and direct messages.
 
@@ -385,47 +385,21 @@ agent dies afterwards, starting it again is the concern of Reflex. An answer
 uses the identity of the message as part of its request key, so a repeated
 run does not post it twice.
 
-## What Famulen already has
+## What is written anew
 
-Read at `3c8abbb` of 2026-12-01, code and documents. The gateway is a
-library and a small command in Rust, MIT, by the same author, about 12,700
-lines without tests. It runs inside the Famulen service.
+The centre of Gate is how it tells callers apart, judges an action by its
+target and content, performs what was approved and keeps what arrives.
+Fitting this into a product built on other assumptions would leave a way past
+its checks. So the centre is written anew, after this page.
 
-| Subject | What its code does | For Gate |
-| --- | --- | --- |
-| Vault | One age file per secret, replaced atomically, never shown; the master key comes from an environment variable | Fits; add the keychain |
-| Services | Definitions in TOML for HTTP services, OAuth logins, Model Context Protocol, commands; several are bundled | Valuable from the second service on |
-| Slack | Holds the socket, notices a dead one, opens it again, tells workspaces apart | Fits, except for the order of confirming |
-| Callers | Trusts the name in the call. `owner` is never asked, and any caller can set a flag that skips the question | Does not fit |
-| Limits | `auto`, `allow`, `confirm` or `forbid` per tool and account, without regard to target or content. Posting to Slack is allowed by default | Does not fit |
-| Classification | From the server's own hints, else from the first words of the tool's name. “Final” and “reaching” are one mark. The rest is left to a model | Does not fit |
-| Consent | Keeps the request and shows it. Approval leaves a pass for one identical call, which the caller has to make again and which does not expire. “Always” allows the tool for every target | The stored request fits; the rest does not |
-| Records | Who, what, decision, outcome and a hash, written after the call. Content of writes is left out, yet held requests stay in the database, in plain text apart from fields marked secret | Does not show the person what was sent |
-| Arrivals | Confirms to Slack first, then hands the event to a function in memory. Nothing is kept, so a stop in between loses it. Duplicates and gaps are left to the caller | Does not fit |
-| Repetition | No request keys. A call over the Model Context Protocol is sent again after a broken connection, even if the first may have arrived | Does not fit |
+Holding secrets and keeping a connection open are tedious and do not depend
+on that centre. Such code is taken over when it is proven and its licence
+allows it, at the cost of carrying fixes over by hand. Login flows and the
+protocol client wait until a service needs them.
 
-The Slack conversation itself, with buttons, threads and file handling, is
-not in the gateway. It belongs to the Famulen service and is interwoven
-with it.
-
-### Depend, take over or write anew?
-
-| | Gain | Cost |
-| --- | --- | --- |
-| Depend on the library | Logins and services at once; fixes arrive by updating | What does not fit is its centre: callers, limits, consent, delivery. Each would have to change in a running system that relies on it, or be worked around outside, where a way past Gate's checks stays open. It is unpublished, so Akasha would pin a revision of another product |
-| Copy it whole and change it | Everything at hand | Some 12,700 lines to own from the first day, among them browser notifications, model keys and changes to definitions that Gate does not need, with a new centre to fit into them |
-| Write everything anew | Only what is needed | Login flows, token renewal and the protocol client are tedious and already proven there |
-| **New centre, parts taken over** | The centre follows this page; proven parts come when their service does | Fixes have to be carried over by hand in both directions |
-
-**Decided on 2026-12-19.** The last. Taken over for the first version are
-the vault (about 300 lines) and the loop that holds the Slack socket (about 100). The
-definitions with their HTTP calls and logins (about 2,600) and the protocol
-client (about 2,000) wait until a service needs them. The copied files keep
-their license notice. Famulen is not changed.
-
-Whether Gate describes services in data, as Famulen does, can wait for the
-second service. Classes that depend on content may prove too much for a
-definition file. Slack is written in code.
+Whether Gate describes services in data can wait for the second service.
+Classes that depend on content may prove too much for a definition file.
+Slack is written in code.
 
 ## The first version
 
@@ -447,7 +421,7 @@ It leaves out mentions in channels, the person's own Slack account, private
 actions and their undoing, files, editing in the question, standing consent
 by button, further services and more than one workspace.
 
-**Not shared with Famulen.** Slack may send an event to any of the
+**An app of its own.** Slack may send an event to any of the
 connections an app has open. Two programs on the same app would each see a
 part of the conversation, so Akasha needs an app of its own.
 
@@ -507,8 +481,8 @@ test workspace serves.
 
 By the person on 2026-12-19:
 
-- **Centre.** Gate has a centre of its own, with parts taken from Famulen,
-  as [above](#depend-take-over-or-write-anew).
+- **Centre.** Gate has a centre of its own and takes over proven parts, as
+  [above](#what-is-written-anew).
 - **The person's entrance.** The confinement protects it in the first
   version, together with a notice of every change to accounts and rules. A
   separate system user can follow.

@@ -81,10 +81,7 @@ person's words; and the secretary, which reads and asks to act. The
 confinement of the agent opens only the last one. Otherwise the secretary
 could present itself as the person and approve its own request.
 
-Famulen, an earlier assistant of the same author, has a gateway library in
-Rust. Its vault and its connections to services can be taken over. Its
-callers, limits, consent and delivery do not fit. [Gate](gate.md) compares
-the two and proposes the design.
+[Gate](gate.md) describes the design.
 
 ## Talking
 
