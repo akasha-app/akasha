@@ -15,7 +15,7 @@ cd "$(dirname "$0")" || exit 1
 n=$(cat attempts 2>/dev/null || echo 0)
 task() { echo "{\"task\":{\"id\":1,\"ref\":\"1@$n\",\"state\":\"$1\",\"hold\":$2}}"; }
 case $1 in
-install) mkdir -p "$3/akasha-task"; printf -- '---\ndescription: x\n---\n' >"$3/akasha-task/SKILL.md" ;;
+install) [ -e hang ] && exec sleep 60; mkdir -p "$3/akasha-task"; printf -- '---\ndescription: x\n---\n' >"$3/akasha-task/SKILL.md" ;;
 due)
   if [ -e due ]; then
     echo "{\"due\":[{\"id\":\"1.$n\",\"task\":1,\"ref\":\"1@$n\",\"since\":\"2026-01-01T00:00:00Z\",\"attempts\":$n,\"title\":\"SECRET\"}],\"next\":null}"
@@ -61,7 +61,7 @@ impl Lab {
         std::fs::create_dir_all(lab.path("data/akasha")).unwrap();
         let config = format!(
             r#"{{"version":1,"agent":{{"kind":"pi","program":"/usr/bin/false"}},
-                "runs":{{"retry":"0s","attempts":2,"per_day":{per_day}}}}}"#
+                "runs":{{"retry":"0s","attempts":2,"limit":"1s","per_day":{per_day}}}}}"#
         );
         std::fs::write(lab.path("data/akasha/config.json"), config).unwrap();
         lab
@@ -136,13 +136,30 @@ fn a_task_that_does_not_move_is_left_to_the_person() {
 
 #[test]
 fn changes_that_nobody_handles_do_not_start_runs_for_ever() {
-    let lab = Lab::new(&["changed"], 10).start();
-    let status = lab.until(|status| status["waiting"][0]["why"] == "given_up");
+    let mut lab = Lab::new(&["changed"], 10).start();
+    let given_up = |status: &Value| status["waiting"][0]["why"] == "given_up";
+    let status = lab.until(given_up);
     assert_eq!(
         status["waiting"][0]["sources"],
         serde_json::json!(["notes"])
     );
     assert_eq!(status["today"]["runs"], 2);
+
+    // The person may have mended something, so a restart tries once more,
+    // and not as often as at first.
+    let mut first = lab.reflex.take().unwrap();
+    first.kill().unwrap();
+    first.wait().unwrap();
+    let lab = lab.start();
+    let status = lab.until(|status| given_up(status) && status["today"]["runs"] != 2);
+    assert_eq!(status["today"]["runs"], 3);
+}
+
+#[test]
+fn a_component_that_does_not_answer_does_not_hold_a_run_up() {
+    let lab = Lab::new(&["due", "hang"], 10).start();
+    lab.until(|_| lab.asked().last().is_some_and(|last| last == "ask"));
+    assert_eq!(lab.status()["latest"][0]["outcome"], "failed");
 }
 
 #[test]

@@ -76,6 +76,55 @@ pub fn end(roots: &[Process]) {
     }
 }
 
+/// The processes, besides this one, that were started with exactly this
+/// `NAME=value` in their environment.
+#[cfg(target_os = "macos")]
+pub fn with_variable(variable: &str) -> Vec<Process> {
+    let me = std::process::id() as i32;
+    pids()
+        .into_iter()
+        .filter(|pid| *pid != me)
+        .filter_map(Process::of)
+        .filter(|process| {
+            arguments_and_environment(process.pid).is_some_and(|all| {
+                all.split(|byte| *byte == 0)
+                    .any(|s| s == variable.as_bytes())
+            })
+        })
+        .collect()
+}
+
+/// Nothing: a run has a process namespace there, which ends as a whole with
+/// the wrapper.
+#[cfg(target_os = "linux")]
+pub fn with_variable(_: &str) -> Vec<Process> {
+    Vec::new()
+}
+
+/// What the system tells about a process of this user, its strings divided
+/// by zero bytes.
+#[cfg(target_os = "macos")]
+pub fn arguments_and_environment(pid: i32) -> Option<Vec<u8>> {
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut got = vec![0u8; 1 << 20];
+    let mut size = got.len();
+    // SAFETY: the call writes at most `size` bytes into the buffer.
+    let failed = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            3,
+            got.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (failed == 0).then(|| {
+        got.truncate(size);
+        got
+    })
+}
+
 #[cfg(target_os = "macos")]
 fn pids() -> Vec<i32> {
     // SAFETY: with no buffer the call only counts, and then it writes at most
@@ -179,6 +228,26 @@ mod tests {
         child.kill().unwrap();
         until(|| !process.runs());
         child.wait().unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_process_whose_parent_ended_is_found_by_its_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let variable = format!("AKASHA_RUN={}", dir.path().display());
+        let (name, value) = variable.split_once('=').unwrap();
+        let mut parent = Command::new("/bin/sh")
+            .args(["-c", "(/bin/sh -c 'sleep 60; :' &)"])
+            .env(name, value)
+            .spawn()
+            .unwrap();
+        let root = Process::of(parent.id() as i32).unwrap();
+        parent.wait().unwrap();
+        assert!(descendants(&[root]).is_empty());
+        until(|| !with_variable(&variable).is_empty());
+        assert!(with_variable(&format!("{variable}x")).is_empty());
+        end(&with_variable(&variable));
+        until(|| with_variable(&variable).is_empty());
     }
 
     #[test]

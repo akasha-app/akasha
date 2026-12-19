@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::{Child, Command};
@@ -110,12 +110,24 @@ impl Components {
     }
 
     async fn ask<T: DeserializeOwned>(&self, name: &str, args: &[&str]) -> Result<T> {
-        let failed = |code: &str| Error::Component {
-            command: format!("{name} {}", args[0]),
-            code: code.into(),
-        };
+        let out = self.output(name, args, PATIENCE).await?;
+        serde_json::from_slice(&out).map_err(|_| failed(name, args, "unexpected answer"))
+    }
+
+    /// Has the component write its skills below `dir`.
+    pub async fn install_skills(&self, name: &str, dir: &Path, patience: Duration) -> Result<()> {
+        let dir = dir
+            .to_str()
+            .ok_or_else(|| Error::configuration("paths must be UTF-8"))?;
+        let args = ["install", "skills", dir];
+        self.output(name, &args, patience.min(PATIENCE)).await?;
+        Ok(())
+    }
+
+    async fn output(&self, name: &str, args: &[&str], patience: Duration) -> Result<Vec<u8>> {
+        let failed = |code: &str| failed(name, args, code);
         let answer = self.command(name).args(args).stdin(Stdio::null()).output();
-        let out = match tokio::time::timeout(PATIENCE, answer).await {
+        let out = match tokio::time::timeout(patience, answer).await {
             Err(_) => return Err(failed("no answer in time")),
             Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Err(failed("not installed"));
@@ -125,7 +137,7 @@ impl Components {
         if !out.status.success() {
             return Err(failed(&code(&out.stdout)));
         }
-        serde_json::from_slice(&out.stdout).map_err(|_| failed("unexpected answer"))
+        Ok(out.stdout)
     }
 
     pub async fn due(&self) -> Result<AllDue> {
@@ -212,6 +224,13 @@ impl Components {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
+    }
+}
+
+fn failed(name: &str, args: &[&str], code: &str) -> Error {
+    Error::Component {
+        command: format!("{name} {}", args[0]),
+        code: code.into(),
     }
 }
 

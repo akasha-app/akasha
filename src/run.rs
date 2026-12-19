@@ -2,6 +2,7 @@
 //! one job and answers its permission requests. It outlives a restart of
 //! Reflex, and its crash ends one run only.
 
+use crate::components::Components;
 use crate::config::{AgentKind, Config};
 use crate::confine::{self, COMPONENTS, Policy, prepare};
 use crate::error::{Error, Result};
@@ -10,15 +11,16 @@ use crate::places::{Places, make_private};
 use crate::process::{self, Process};
 use crate::program;
 use crate::proxy::{Hosts, Proxy};
-use crate::records::{Ended, Job, Outcome, Records};
+use crate::records::{CHANGES, Ended, Job, Outcome, Records};
 use crate::skills;
 use acp_adapter::acp::schema::ProtocolVersion;
+use acp_adapter::acp::v1::ConnectionTo;
 use acp_adapter::acp::v1::schema::{
     CancelNotification, InitializeRequest, LoadSessionRequest, Meta, NewSessionRequest,
     PromptRequest, RequestPermissionRequest, RequestPermissionResponse, SessionId,
     SessionNotification, StopReason,
 };
-use acp_adapter::acp::{self, Client, ConnectTo, ErrorCode};
+use acp_adapter::acp::{self, Agent, Client, ConnectTo, ErrorCode};
 use acp_adapter::{claude, codex, pi};
 use jiff::Timestamp;
 use serde_json::json;
@@ -32,6 +34,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::time::Instant;
 
 /// Whose position in Senses the unattended runs share.
 pub const CONSUMER: &str = "akasha";
@@ -145,6 +148,9 @@ fn processes(places: &Places, id: i64) -> PathBuf {
 pub fn clean_up(places: &Places, id: i64) {
     process::end(&confine::recorded(&processes(places, id)));
     if let Ok(outer) = std::fs::read_link(places.run(id).join("tmp")) {
+        if let Ok(tmp) = outer.join(OPENED).canonicalize() {
+            process::end(&confine::strays(&tmp));
+        }
         let _ = std::fs::remove_dir_all(outer);
     }
 }
@@ -161,11 +167,13 @@ fn work(places: &Places, records: &Records, job: &Job, dir: &Path) -> Result<End
     let tmp = outer.join(OPENED);
     let home = tmp.join("home");
     write_home(&home)?;
-    let skills = install_skills(&tmp.join("skills"))?;
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
+    let components = Components::new(places);
+    let skills = tmp.join("skills");
+    let skills = runtime.block_on(install_skills(&components, &skills, config.runs.limit))?;
     let proxy = Proxy::new(hosts);
     let door = runtime.block_on(confine::open(&proxy, &outer))?;
     let record = dir.join("processes");
@@ -291,41 +299,15 @@ impl Talk<'_> {
                 acp::on_receive_notification!(),
             )
             .connect_with(agent, async move |cx| {
-                cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
-                    .block_task()
-                    .await?;
-                let mut session = None;
-                if let Some(earlier) = self
-                    .records
-                    .session(&self.subject, self.kind)
-                    .ok()
-                    .flatten()
-                {
-                    let request = LoadSessionRequest::new(earlier.clone(), self.work.clone())
-                        .meta(self.meta());
-                    match cx.send_request(request).block_task().await {
-                        Ok(_) => session = Some(SessionId::new(earlier)),
-                        Err(error) if error.code == ErrorCode::AUTH_REQUIRED => return Err(error),
-                        // A lost session loses no work: Task says enough to
-                        // go on without it.
-                        Err(_) => {}
-                    }
-                }
-                let session = match session {
-                    Some(session) => session,
-                    None => {
-                        let request = NewSessionRequest::new(self.work.clone()).meta(self.meta());
-                        cx.send_request(request).block_task().await?.session_id
-                    }
+                let limit = Instant::now() + self.limit;
+                let opened = tokio::time::timeout_at(limit, self.open(&cx)).await;
+                let Ok(session) = opened else {
+                    return Ok(Outcome::TimedOut);
                 };
-                if self.subject != CHANGES {
-                    let _ = self
-                        .records
-                        .keep_session(&self.subject, self.kind, &session.0);
-                }
+                let session = session?;
                 let prompt = PromptRequest::new(session.clone(), vec![self.prompt.into()]);
                 let mut turn = std::pin::pin!(cx.send_request(prompt).block_task());
-                match tokio::time::timeout(self.limit, &mut turn).await {
+                match tokio::time::timeout_at(limit, &mut turn).await {
                     Ok(answer) => Ok(match answer?.stop_reason {
                         StopReason::EndTurn => Outcome::Finished,
                         _ => Outcome::Stopped,
@@ -338,6 +320,45 @@ impl Talk<'_> {
                 }
             })
             .await
+    }
+
+    /// Continues the session of the subject, or opens a new one.
+    async fn open(&self, cx: &ConnectionTo<Agent>) -> acp::Result<SessionId> {
+        cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+            .block_task()
+            .await?;
+        let mut session = None;
+        if let Some(earlier) = self
+            .records
+            .session(&self.subject, self.kind)
+            .ok()
+            .flatten()
+        {
+            let request =
+                LoadSessionRequest::new(earlier.clone(), self.work.clone()).meta(self.meta());
+            match cx.send_request(request).block_task().await {
+                Ok(_) => session = Some(SessionId::new(earlier)),
+                Err(error) if error.code == ErrorCode::AUTH_REQUIRED => return Err(error),
+                // A lost session loses no work: Task says enough to
+                // go on without it.
+                Err(_) => {}
+            }
+        }
+        let session = match session {
+            Some(session) => session,
+            None => {
+                let request = NewSessionRequest::new(self.work.clone()).meta(self.meta());
+                cx.send_request(request).block_task().await?.session_id
+            }
+        };
+        // Changes have no session to continue: each small event would
+        // pay for rereading all before it.
+        if self.subject != CHANGES {
+            let _ = self
+                .records
+                .keep_session(&self.subject, self.kind, &session.0);
+        }
+        Ok(session)
     }
 
     /// Standing instructions reach the agent through its own channel for
@@ -359,10 +380,6 @@ fn asked_for(request: &RequestPermissionRequest) -> String {
         .unwrap_or("something without a name");
     command.unwrap_or(title).into()
 }
-
-/// Changes have no session to continue: each small event would pay for
-/// rereading all before it.
-const CHANGES: &str = "changes";
 
 /// What the agent is started with. It names what waits and quotes nothing:
 /// in the place where an agent expects its person to speak, a stranger's
@@ -399,23 +416,15 @@ fn instructions(skills: &[(String, PathBuf)]) -> String {
 
 /// Has each component that is installed write its skills, and returns what
 /// each skill is for and where it is.
-fn install_skills(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
+async fn install_skills(
+    components: &Components,
+    dir: &Path,
+    patience: Duration,
+) -> Result<Vec<(String, PathBuf)>> {
     make_private(dir)?;
     for name in COMPONENTS {
-        let Ok(found) = program::find(Path::new(name)) else {
-            continue;
-        };
-        let installed = Command::new(found.path)
-            .args(["install", "skills"])
-            .arg(dir)
-            .stdin(Stdio::null())
-            .output()
-            .is_ok_and(|out| out.status.success());
-        if !installed {
-            return Err(Error::Component {
-                command: format!("{name} install skills"),
-                code: "no skill".into(),
-            });
+        if program::find(Path::new(name)).is_ok() {
+            components.install_skills(name, dir, patience).await?;
         }
     }
     let mut skills = Vec::new();

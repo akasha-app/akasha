@@ -68,11 +68,8 @@ pub fn status(places: &Places) -> Result<Status> {
     let midnight = ZonedDateTime::now()
         .start_of_day()
         .map_or(Timestamp::MIN, |day| day.timestamp());
-    let (ended, running): (Vec<Run>, Vec<Run>) = records
-        .latest(LATEST)?
-        .into_iter()
-        .partition(|run| run.ended.is_some());
-    let running = running
+    let running = records
+        .open_ended()?
         .into_iter()
         .filter(|run| run.process.is_none_or(|p| p.runs()));
     Ok(Status {
@@ -83,7 +80,11 @@ pub fn status(places: &Places) -> Result<Status> {
             limit: config.runs.per_day,
         },
         running: running.map(Shown::from).collect(),
-        latest: ended.into_iter().map(Shown::from).collect(),
+        latest: records
+            .latest(LATEST)?
+            .into_iter()
+            .map(Shown::from)
+            .collect(),
         problems: report
             .as_ref()
             .map(|r| r.problems.clone())

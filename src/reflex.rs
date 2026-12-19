@@ -82,6 +82,7 @@ pub fn reflex(places: &Places) -> Result<()> {
     }
     let config = Config::read(&places.config())?;
     let records = Records::open(places)?;
+    let (changes_ended, unmoved) = records.last_changes()?.unzip();
     let process = Process::current().ok_or(Error::Io(std::io::ErrorKind::NotFound))?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -99,8 +100,8 @@ pub fn reflex(places: &Places) -> Result<()> {
             events,
             signals: Vec::new(),
             changes: None,
-            unmoved: 0,
-            changes_ended: None,
+            unmoved: unmoved.unwrap_or_default(),
+            changes_ended,
             due: Vec::new(),
             look: now,
             exited: HashSet::new(),
@@ -331,7 +332,11 @@ impl Reflex {
                 running.push(run.job);
                 continue;
             }
-            self.records.settle(run.id)?;
+            let unmoved = match run.job {
+                Job::Changes { .. } => self.unmoved,
+                Job::Task { .. } => 0,
+            };
+            self.records.settle(run.id, unmoved)?;
             self.exited.remove(&run.id);
             self.forget_folders(run.id, &ended);
             self.look = Timestamp::now();

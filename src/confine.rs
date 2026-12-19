@@ -17,7 +17,7 @@ use seatbelt as system;
 use crate::config::{AgentKind, Config};
 use crate::error::{Error, Result};
 use crate::places::{Places, make_private};
-use crate::process::Process;
+use crate::process::{self, Process};
 use crate::program;
 use crate::proxy::Proxy;
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,9 @@ pub const COMPONENTS: [&str; 5] = [
 
 /// What the components keep below the shared root.
 const DATA: [&str; 5] = ["senses", "task", "cortex", "archive", "archive-index"];
+
+/// Marks every process of a run with the run's temporary folder.
+const RUN: &str = "AKASHA_RUN";
 
 /// How the agent reaches the proxy: by a port where it shares this machine's
 /// network, by a socket file where it has a network of its own.
@@ -174,6 +177,7 @@ impl Policy {
         confined
             .current_dir(&self.work)
             .env("TMPDIR", &self.tmp)
+            .env(RUN, &self.tmp)
             // Claude Code puts the output of its commands elsewhere otherwise.
             .env("CLAUDE_CODE_TMPDIR", &self.tmp)
             // zsh puts here-documents elsewhere otherwise.
@@ -234,6 +238,15 @@ pub fn recorded(path: &Path) -> Vec<Process> {
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect()
+}
+
+/// What still runs of the run with the temporary folder `tmp`, although the
+/// process that started it ended before it was noted.
+///
+/// A process that hides its environment is not found. It stays confined, and
+/// without the proxy it reaches no network.
+pub fn strays(tmp: &Path) -> Vec<Process> {
+    process::with_variable(&format!("{RUN}={}", tmp.display()))
 }
 
 /// Opens the proxy the way this system's confinement reaches it.

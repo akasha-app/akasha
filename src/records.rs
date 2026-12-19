@@ -31,11 +31,14 @@ impl Job {
     /// What it is about, as the name of its folder and of its session.
     pub fn subject(&self) -> String {
         match self {
-            Self::Changes { .. } => "changes".into(),
+            Self::Changes { .. } => CHANGES.into(),
             Self::Task { task, .. } => task_subject(*task),
         }
     }
 }
+
+/// The subject of every run for changes.
+pub const CHANGES: &str = "changes";
 
 fn task_subject(task: i64) -> String {
     format!("task-{task}")
@@ -115,7 +118,8 @@ CREATE TABLE IF NOT EXISTS runs (
   process TEXT,
   ended_at INTEGER,
   ended TEXT,
-  settled INTEGER NOT NULL DEFAULT 0
+  settled INTEGER NOT NULL DEFAULT 0,
+  unmoved INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS unsettled ON runs (id) WHERE settled = 0;
 CREATE INDEX IF NOT EXISTS created ON runs (created);
@@ -179,11 +183,25 @@ impl Records {
         Ok(())
     }
 
-    /// Marks that everything that follows from the run's end was done.
-    pub fn settle(&self, id: i64) -> Result<()> {
-        self.0
-            .execute("UPDATE runs SET settled = 1 WHERE id = ?1", [id])?;
+    /// Marks that everything that follows from the run's end was done, and
+    /// how many runs for changes in a row moved nothing up to this one.
+    pub fn settle(&self, id: i64, unmoved: u32) -> Result<()> {
+        self.0.execute(
+            "UPDATE runs SET settled = 1, unmoved = ?2 WHERE id = ?1",
+            [id, i64::from(unmoved)],
+        )?;
         Ok(())
+    }
+
+    /// When the last settled run for changes ended, and how many in a row
+    /// had moved nothing by then.
+    pub fn last_changes(&self) -> Result<Option<(Timestamp, u32)>> {
+        let sql = "SELECT ended_at, unmoved FROM runs
+                   WHERE subject = ?1 AND settled = 1 ORDER BY id DESC LIMIT 1";
+        let row = self
+            .0
+            .query_row(sql, [CHANGES], |row| Ok((time(row, 0)?, row.get(1)?)));
+        Ok(row.optional()?)
     }
 
     /// The runs that were created and not settled, the oldest first.
@@ -191,9 +209,14 @@ impl Records {
         self.runs("WHERE settled = 0 ORDER BY id", [])
     }
 
-    /// The latest runs, the newest first.
+    /// The runs that did not note their end, the newest first.
+    pub fn open_ended(&self) -> Result<Vec<Run>> {
+        self.runs("WHERE settled = 0 AND ended IS NULL ORDER BY id DESC", [])
+    }
+
+    /// The latest runs that ended, the newest first.
     pub fn latest(&self, limit: u32) -> Result<Vec<Run>> {
-        self.runs("ORDER BY id DESC LIMIT ?1", [limit])
+        self.runs("WHERE ended IS NOT NULL ORDER BY id DESC LIMIT ?1", [limit])
     }
 
     pub fn run(&self, id: i64) -> Result<Option<Run>> {
@@ -307,6 +330,20 @@ mod tests {
     const ME: Process = Process { pid: 1, started: 2 };
 
     #[test]
+    fn a_run_that_goes_on_is_not_pushed_out_by_later_ones() {
+        let (_dir, _, records) = records();
+        let first = records.create(&task(1), Timestamp::UNIX_EPOCH).unwrap();
+        for other in 2..5 {
+            let id = records.create(&task(other), Timestamp::UNIX_EPOCH).unwrap();
+            let ended = Ended::with(Outcome::Finished);
+            records.end(id, &ended, Timestamp::UNIX_EPOCH).unwrap();
+        }
+        assert_eq!(records.latest(2).unwrap().len(), 2);
+        let open: Vec<i64> = records.open_ended().unwrap().iter().map(|r| r.id).collect();
+        assert_eq!(open, [first]);
+    }
+
+    #[test]
     fn a_run_is_taken_once() {
         let (_dir, places, records) = records();
         let id = records.create(&task(12), Timestamp::UNIX_EPOCH).unwrap();
@@ -336,7 +373,7 @@ mod tests {
         records.end(id, &Ended::with(Outcome::Died), now).unwrap();
         let run = records.unsettled().unwrap().remove(0);
         assert_eq!(run.ended, Some((now, finished)));
-        records.settle(id).unwrap();
+        records.settle(id, 0).unwrap();
         assert!(records.unsettled().unwrap().is_empty());
         assert_eq!(records.latest(5).unwrap().len(), 1);
     }

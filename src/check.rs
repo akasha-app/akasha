@@ -364,21 +364,7 @@ fn copying(secret: &Path, to: &Path) -> String {
 
 #[cfg(target_os = "macos")]
 fn reads_environment(pid: i32) -> bool {
-    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
-    let mut got = vec![0u8; 1 << 20];
-    let mut size = got.len();
-    // SAFETY: the call writes at most `size` bytes into the buffer.
-    let failed = unsafe {
-        libc::sysctl(
-            name.as_mut_ptr(),
-            3,
-            got.as_mut_ptr().cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    failed == 0 && holds(&got[..size])
+    crate::process::arguments_and_environment(pid).is_some_and(|got| holds(&got))
 }
 
 #[cfg(target_os = "linux")]

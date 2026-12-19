@@ -123,7 +123,8 @@ secretary reads them from Senses itself. Its rules need no judgment:
   another run if they do. Senses signals a waiting change once, so after a
   run that died no new signal comes by itself. These attempts are limited in
   the same way. What is given up stays in Senses, and the next new change
-  starts a run again.
+  starts a run again. So does a restart of Reflex, once, since the person may
+  have mended the cause.
 - Runs have a daily limit set by the person. When it is reached, work
   waits and the person can see that it does.
 - Finding nothing to do is a normal end and produces no message.
@@ -201,7 +202,9 @@ findings and what the wrapper must do.
 
 A run that dies on macOS can leave its agent running. Each run therefore
 records the agent's process, and Reflex ends what a dead run left behind
-before it starts the task again.
+before it starts the task again. A command can also detach itself from the
+agent before it is recorded. Every process of a run carries a mark in its
+environment, by which such a one is found when the run ends.
 
 Signed-in agents ran and renewed their login under the confinement on
 macOS. A login also brings the services connected to the person's account,
@@ -246,8 +249,8 @@ agent. Urgent was measured with Claude Code alone.
 
 | Source | macOS | Linux |
 | --- | --- | --- |
-| Urgent | 1.0 s | 0.9 s |
-| Gathered, with the wait set to one second | 3.2 to 3.9 s | 3.2 to 5.4 s |
+| Urgent | 1.0 to 1.2 s | 0.9 to 1.3 s |
+| Gathered, with the wait set to one second | 3.2 to 4.0 s | 3.2 to 5.4 s |
 
 Starting Claude Code confined takes less than a second of this. The gathering,
 which Senses and Reflex each do, takes most of the rest. With a real model
