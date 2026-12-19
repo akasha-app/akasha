@@ -46,7 +46,10 @@ Some care is needed:
 - A due report can be old when it is read. The secretary checks the task
   before acting, as it does with any live source.
 - A task stays due in Task until someone handles it, even if the report
-  expired in Senses.
+  expired in Senses or was acknowledged by a run that then did nothing.
+  Reflex therefore also asks Task what is due, when it starts and at a long
+  interval. This is a safety net and not a second way in: the signal from
+  Senses remains the fast one.
 - A time missed while the machine was off is reported once, not once per
   missed occurrence.
 
@@ -102,6 +105,9 @@ secretary reads them from Senses itself. Its rules need no judgment:
 - Urgent changes have a run of their own, so a long task does not delay an
   answer. Long work found there becomes a task instead of holding up the
   next message.
+- Reflex holds a task itself before it starts a run for it, and tells the
+  run the hold. A run that dies before its first command then counts as an
+  attempt, and cannot be started again without end.
 - A held task is not taken by a second run.
 - The same task is tried a limited number of times. If nothing moved,
   Reflex stops and marks it as needing the person.

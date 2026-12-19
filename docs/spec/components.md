@@ -64,9 +64,10 @@ what became due. Appointments stay in the person's calendar.
 
 ## Reflex
 
-Reflex starts the agent when Senses signals that something waits. It
-limits how often that happens, gives up on work that does not move and
-says so.
+Reflex starts the agent when Senses signals that something waits, and
+when Task still lists due work that nobody holds. It holds a task before it
+starts a run for it, so that every attempt counts. It limits how often runs
+happen, gives up on work that does not move and says so.
 
 It does not read the material, judge it or use a model. A person who
 starts the agent by hand can do without it.

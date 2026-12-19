@@ -29,6 +29,17 @@ What it records keeps:
 - the difference between a change of circumstances, where the earlier
   state still matters, and a correction of something that was wrong.
 
+## From a due task to work
+
+Senses reports that a task became due; [Task](components.md#task) says what
+it is now. The secretary reads the task, holds it unless the run was
+started with a hold, and only then acknowledges the change. Once a change is
+acknowledged Senses does not repeat it, so a task that was neither held nor
+moved would wait unseen.
+
+A run ends its hold by finishing the task, asking the person or releasing
+it with the next step and a time to look again.
+
 ## From finished writing to a memory
 
 The secretary saves the text in [Archive](components.md#archive) first,
