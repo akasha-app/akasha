@@ -1,0 +1,281 @@
+use super::error::{Result, TaskError};
+use super::schedule::{Rule, read_zone};
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// A task as it is stored. Times are whole seconds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Task {
+    #[serde(skip)]
+    pub id: i64,
+    pub version: i64,
+    pub title: String,
+    pub why: Option<String>,
+    pub next: Option<String>,
+    pub waits_for: Option<String>,
+    pub question: Option<String>,
+    pub answer: Option<String>,
+    /// When to look again.
+    pub at: Option<Timestamp>,
+    /// What makes coming up at `at` different from every other time.
+    pub at_mark: i64,
+    /// Whether `at` is the moment a question was answered.
+    pub answered: bool,
+    pub every: Option<Every>,
+    /// Stays after it ran out, until somebody handles the task.
+    pub hold: Option<Hold>,
+    /// The last mark given out, for a time or a hold.
+    pub marks: i64,
+    pub attempts: i64,
+    /// Releases to a later time since the task last moved otherwise.
+    #[serde(default)]
+    pub postponed: i64,
+    pub closed: Option<Closed>,
+    pub created: Timestamp,
+    pub updated: Timestamp,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Every {
+    pub rule: String,
+    pub zone: String,
+    pub first: Timestamp,
+    /// The first time as it reads on the wall, which differs from `first` when
+    /// summer time skipped it.
+    pub start: DateTime,
+    /// The occurrence the task is now about, even if it was postponed.
+    pub planned: Timestamp,
+    /// The step each occurrence starts with.
+    pub next: Option<String>,
+}
+
+impl Every {
+    pub fn to_value(&self) -> Value {
+        json!({
+            "rule": self.rule,
+            "zone": self.zone,
+            "first": self.first,
+            "next": self.next,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Hold {
+    pub mark: i64,
+    pub by: Option<String>,
+    pub until: Timestamp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Closed {
+    Done,
+    Dropped,
+}
+
+/// Where a task stands at some moment, in the order a list shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum State {
+    Due,
+    Asking,
+    Held,
+    Later,
+    Parked,
+    Done,
+    Dropped,
+}
+
+impl State {
+    pub const ALL: [Self; 7] = [
+        Self::Due,
+        Self::Asking,
+        Self::Held,
+        Self::Later,
+        Self::Parked,
+        Self::Done,
+        Self::Dropped,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Due => "due",
+            Self::Asking => "asking",
+            Self::Held => "held",
+            Self::Later => "later",
+            Self::Parked => "parked",
+            Self::Done => "done",
+            Self::Dropped => "dropped",
+        }
+    }
+
+    pub fn is_open(self) -> bool {
+        !matches!(self, Self::Done | Self::Dropped)
+    }
+}
+
+/// Why and since when a task is due.
+pub(crate) struct Due {
+    pub id: String,
+    pub reason: &'static str,
+    pub since: Timestamp,
+}
+
+impl Task {
+    pub fn new(id: i64, title: String, now: Timestamp) -> Self {
+        Self {
+            id,
+            version: 1,
+            title,
+            why: None,
+            next: None,
+            waits_for: None,
+            question: None,
+            answer: None,
+            at: None,
+            at_mark: 0,
+            answered: false,
+            every: None,
+            hold: None,
+            marks: 0,
+            attempts: 0,
+            postponed: 0,
+            closed: None,
+            created: now,
+            updated: now,
+        }
+    }
+
+    pub fn reference(&self) -> String {
+        format!("{}@{}", self.id, self.version)
+    }
+
+    fn marked(&self, mark: i64) -> String {
+        format!("{}.{mark}", self.id)
+    }
+
+    pub fn hold_id(&self) -> Option<String> {
+        self.hold.as_ref().map(|hold| self.marked(hold.mark))
+    }
+
+    pub fn held(&self, now: Timestamp) -> bool {
+        self.hold.as_ref().is_some_and(|hold| hold.until > now)
+    }
+
+    fn mark(&mut self) -> i64 {
+        self.marks += 1;
+        self.marks
+    }
+
+    /// Sets when to look again. Any time set is a new occasion, even the same.
+    pub fn look_at(&mut self, at: Option<Timestamp>) {
+        self.at = at;
+        self.at_mark = self.mark();
+        self.answered = false;
+    }
+
+    /// Makes the time already set a new occasion.
+    pub fn look_at_again(&mut self) {
+        self.at_mark = self.mark();
+    }
+
+    /// Starts counting anew, because the work moved.
+    pub fn moved(&mut self) {
+        self.attempts = 0;
+        self.postponed = 0;
+    }
+
+    pub fn take(&mut self, by: Option<String>, until: Timestamp) {
+        let mark = self.mark();
+        self.hold = Some(Hold { mark, by, until });
+    }
+
+    /// What would make the task come up, with the moment it does.
+    pub fn occasion(&self) -> Option<Due> {
+        if self.closed.is_some() {
+            return None;
+        }
+        if let Some(hold) = &self.hold {
+            return Some(Due {
+                id: self.marked(hold.mark),
+                reason: "hold_expired",
+                since: hold.until,
+            });
+        }
+        self.at.map(|at| Due {
+            id: self.marked(self.at_mark),
+            reason: if self.answered { "answered" } else { "time" },
+            since: at,
+        })
+    }
+
+    pub fn due(&self, now: Timestamp) -> Option<Due> {
+        self.occasion().filter(|occasion| occasion.since <= now)
+    }
+
+    pub fn state(&self, now: Timestamp) -> State {
+        match self.closed {
+            Some(Closed::Done) => return State::Done,
+            Some(Closed::Dropped) => return State::Dropped,
+            None => {}
+        }
+        if self.held(now) {
+            State::Held
+        } else if self.due(now).is_some() {
+            State::Due
+        } else if self.question.is_some() && self.answer.is_none() {
+            State::Asking
+        } else if self.at.is_some() {
+            State::Later
+        } else {
+            State::Parked
+        }
+    }
+
+    /// Turns to the next occurrence, if the task repeats.
+    pub fn repeat(&mut self, now: Timestamp) -> Result<bool> {
+        let Some(every) = &mut self.every else {
+            return Ok(false);
+        };
+        let corrupt = |_| TaskError::Storage("unreadable repetition".into());
+        let rule = Rule::parse(&every.rule).map_err(corrupt)?;
+        let zone = read_zone(&every.zone).map_err(corrupt)?;
+        every.planned = rule.next(every.start, every.planned.max(now), &zone)?;
+        let planned = every.planned;
+        self.next = every.next.clone();
+        self.look_at(Some(planned));
+        Ok(true)
+    }
+
+    pub fn to_value(&self, now: Timestamp) -> Value {
+        json!({
+            "id": self.id,
+            "ref": self.reference(),
+            "state": self.state(now).as_str(),
+            "title": self.title,
+            "why": self.why,
+            "next": self.next,
+            "waits_for": self.waits_for,
+            "question": self.question,
+            "answer": self.answer,
+            "at": self.at,
+            "every": self.every.as_ref().map(Every::to_value),
+            "hold": self.hold.as_ref().map(|hold| json!({
+                "id": self.marked(hold.mark),
+                "by": hold.by,
+                "until": hold.until,
+            })),
+            "due": self.due(now).map(|due| json!({
+                "id": due.id,
+                "reason": due.reason,
+                "since": due.since,
+            })),
+            "attempts": self.attempts,
+            "postponed": self.postponed,
+            "created": self.created,
+            "updated": self.updated,
+        })
+    }
+}

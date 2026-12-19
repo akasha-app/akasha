@@ -1,7 +1,7 @@
 use akasha::config::Config;
 use akasha::error::{Error, Result};
 use akasha::places::Places;
-use akasha::{check, confine, reflex, run, skills, status};
+use akasha::{check, confine, reflex, run, skills, status, tasks};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::Write;
@@ -15,9 +15,10 @@ usage: akasha <command>
 
   reflex                   stay up and start the agent when something waits
   status [--text]          what runs, what waits and why nothing happens
+  task <operation>         read and change the list of open work; see akasha task --help
   agent [<argument>...]    start the agent by hand with the state the unattended
                            runs use, to sign it in; this start is not confined
-  install skills <dir>     install the skill of a secretary below the directory
+  install skills <dir>     install the skills of a secretary below the directory
   check                    try the ways out of the agent's confinement on this
                            machine; do so after each update of the system or agent";
 
@@ -32,6 +33,9 @@ fn main() -> ExitCode {
     let Some(args) = args else {
         return fail(&Error::Malformed("arguments must be UTF-8".into()));
     };
+    if args.first().is_some_and(|arg| arg == "task") {
+        return task(args[1..].to_vec());
+    }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let answer = match args.as_slice() {
         ["--help" | "-h" | "help"] => return print(HELP),
@@ -55,6 +59,26 @@ fn main() -> ExitCode {
         }
         Ok(answer) => print(&answer.to_string()),
         Err(error) => fail(&error),
+    }
+}
+
+fn task(args: Vec<String>) -> ExitCode {
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--help" | "-h" | "help")
+    ) {
+        return print(tasks::HELP);
+    }
+    match tasks::command(args) {
+        (Ok(answer), _) => print(&answer),
+        (Err(error), true) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+        (Err(error), false) => {
+            let _ = print(&error.to_response().to_string());
+            ExitCode::FAILURE
+        }
     }
 }
 

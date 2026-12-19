@@ -1,0 +1,184 @@
+use super::error::{Result, TaskError};
+use super::root::make_private;
+use super::task::Task;
+use jiff::{SignedDuration, Timestamp};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde_json::Value;
+use std::path::Path;
+use std::time::Duration;
+
+const FORMAT: i64 = 1;
+const RECEIPTS_KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
+
+pub(crate) struct Store {
+    db: Connection,
+}
+
+/// What one transaction can read and write.
+pub(crate) struct Session<'a> {
+    tx: Transaction<'a>,
+}
+
+impl Store {
+    pub fn open(dir: &Path) -> Result<Self> {
+        make_private(dir)?;
+        let mut db = Connection::open(dir.join("task.sqlite3"))?;
+        // Every command is short, so waiting for others beats failing.
+        db.busy_timeout(Duration::from_secs(20))?;
+        if format(&db)? != FORMAT {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            // Another command may have created the tables in the meantime.
+            match format(&tx)? {
+                FORMAT => {}
+                0 => tx.execute_batch(
+                    "CREATE TABLE tasks (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT, open INTEGER NOT NULL,
+                         body TEXT NOT NULL);
+                     CREATE INDEX open_tasks ON tasks (open);
+                     CREATE TABLE log (
+                         n INTEGER PRIMARY KEY, task INTEGER NOT NULL, entry TEXT NOT NULL);
+                     CREATE INDEX log_of_task ON log (task, n);
+                     CREATE TABLE receipts (
+                         key TEXT PRIMARY KEY, request TEXT NOT NULL, answer TEXT NOT NULL,
+                         created INTEGER NOT NULL);
+                     PRAGMA user_version = 1;",
+                )?,
+                _ => return Err(TaskError::UnsupportedData),
+            }
+            tx.commit()?;
+        }
+        Ok(Self { db })
+    }
+
+    pub fn read<T>(&mut self, work: impl FnOnce(&Session) -> Result<T>) -> Result<T> {
+        work(&Session {
+            tx: self.db.transaction()?,
+        })
+    }
+
+    /// Runs `work` alone and keeps what it wrote only if it succeeds.
+    pub fn write<T>(&mut self, work: impl FnOnce(&Session) -> Result<T>) -> Result<T> {
+        let session = Session {
+            tx: self
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)?,
+        };
+        let result = work(&session)?;
+        session.tx.commit()?;
+        Ok(result)
+    }
+}
+
+fn format(db: &Connection) -> Result<i64> {
+    Ok(db.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+}
+
+fn decode<T: serde::de::DeserializeOwned>(text: &str) -> Result<T> {
+    serde_json::from_str(text).map_err(|_| TaskError::Storage("unreadable record".into()))
+}
+
+fn encode(value: &impl serde::Serialize) -> Result<String> {
+    serde_json::to_string(value).map_err(|_| TaskError::Storage("unwritable record".into()))
+}
+
+fn task(id: i64, body: &str) -> Result<Task> {
+    let mut task: Task = decode(body)?;
+    task.id = id;
+    Ok(task)
+}
+
+impl Session<'_> {
+    /// Reserves the number of a new task.
+    pub fn create(&self) -> Result<i64> {
+        self.tx
+            .execute("INSERT INTO tasks (open, body) VALUES (1, '')", [])?;
+        Ok(self.tx.last_insert_rowid())
+    }
+
+    pub fn find(&self, id: i64) -> Result<Task> {
+        let body: Option<String> = self
+            .tx
+            .query_row("SELECT body FROM tasks WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        task(id, &body.ok_or(TaskError::UnknownTask)?)
+    }
+
+    pub fn tasks(&self, closed_too: bool) -> Result<Vec<Task>> {
+        let mut statement = self
+            .tx
+            .prepare("SELECT id, body FROM tasks WHERE open = 1 OR ?1 ORDER BY id")?;
+        let rows = statement.query_map([closed_too], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut tasks = Vec::new();
+        for row in rows {
+            let (id, body): (i64, String) = row?;
+            tasks.push(task(id, &body)?);
+        }
+        Ok(tasks)
+    }
+
+    pub fn save(&self, task: &Task, entry: &Value) -> Result<()> {
+        self.tx.execute(
+            "UPDATE tasks SET open = ?2, body = ?3 WHERE id = ?1",
+            params![task.id, task.closed.is_none(), encode(task)?],
+        )?;
+        self.tx.execute(
+            "INSERT INTO log (task, entry) VALUES (?1, ?2)",
+            params![task.id, encode(entry)?],
+        )?;
+        Ok(())
+    }
+
+    /// The latest entries, oldest first, and whether there are older ones.
+    pub fn log(&self, id: i64, limit: usize) -> Result<(Vec<Value>, bool)> {
+        let mut statement = self
+            .tx
+            .prepare("SELECT entry FROM log WHERE task = ?1 ORDER BY n DESC LIMIT ?2")?;
+        let ask_for = i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1);
+        let rows = statement.query_map([id, ask_for], |row| row.get::<_, String>(0))?;
+        let mut entries = Vec::new();
+        for row in rows {
+            entries.push(decode(&row?)?);
+        }
+        let more = entries.len() > limit;
+        entries.truncate(limit);
+        entries.reverse();
+        Ok((entries, more))
+    }
+
+    /// The answer an earlier request got under this key.
+    pub fn receipt(&self, key: &str, request: &str, now: Timestamp) -> Result<Option<Value>> {
+        self.tx.execute(
+            "DELETE FROM receipts WHERE created < ?1",
+            [now.as_second() - RECEIPTS_KEPT.as_secs()],
+        )?;
+        let found: Option<(String, String)> = self
+            .tx
+            .query_row(
+                "SELECT request, answer FROM receipts WHERE key = ?1",
+                [key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        match found {
+            None => Ok(None),
+            Some((earlier, answer)) if earlier == request => Ok(Some(decode(&answer)?)),
+            Some(_) => Err(TaskError::KeyReused),
+        }
+    }
+
+    pub fn keep_receipt(
+        &self,
+        key: &str,
+        request: &str,
+        answer: &Value,
+        now: Timestamp,
+    ) -> Result<()> {
+        self.tx.execute(
+            "INSERT INTO receipts (key, request, answer, created) VALUES (?1, ?2, ?3, ?4)",
+            params![key, request, encode(answer)?, now.as_second()],
+        )?;
+        Ok(())
+    }
+}
