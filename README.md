@@ -7,17 +7,16 @@ and grows with you.
 This repository holds the `akasha` command and the description of Akasha as a
 whole. The tools with a use of their own live in their own repositories.
 
-**Being rebuilt, not released yet.** The documents describe the target. The
-command still follows the [earlier shape](docs/design/overview.md#what-is-built):
-it was tried with invented notes and a stand-in for the model, never with a
-real account, and the secretary reaches nobody but you.
+**Experimental.** The command was tried with invented notes and with
+stand-ins for the models and for Slack, never with a real account. See
+[what is built](docs/design/overview.md#what-is-built).
 
 | Component | Answers | State |
 | --- | --- | --- |
-| Akasha | What came in, what is still open, and is it worth waking the secretary? | Being rebuilt here |
+| Akasha | What came in, what is still open, and is it worth waking the secretary? | Here |
 | [Cortex](https://github.com/akasha-app/akasha-cortex), the memory | What do I know that matters here? | Experimental |
 | [Archive](https://github.com/akasha-app/akasha-archive) | Where is the text we finished? | Experimental |
-| [Gate](https://github.com/akasha-app/akasha-gate) | May this go out, and what came of it? | First version, not connected |
+| [Gate](https://github.com/akasha-app/akasha-gate) | May this go out, and what came of it? | Experimental |
 
 The secretary decides what the answers mean and acts within the limits you
 set. Those rest on [confining the agent](docs/design/confinement.md) and on
@@ -51,13 +50,9 @@ what Akasha aims for. Nobody has asked the secretary anything.
 
 ## Set it up
 
-These steps are for the command as it is now, with `akasha-senses` and
-`akasha-task` beside it.
-
-You need macOS, or Linux with [bubblewrap](https://github.com/containers/bubblewrap);
-one of Claude Code, Codex and Pi; and `akasha-senses` and `akasha-task`.
-Senses must be v0.2.0 or later, the first with `watch`. Cortex and Archive are
-used when they are installed.
+You need macOS, or Linux with [bubblewrap](https://github.com/containers/bubblewrap),
+and one of Claude Code, Codex and Pi. Cortex, Archive and Gate are used when
+their commands are installed.
 
 1. Install the command from a copy of this repository, with Nix or with a
    current stable Rust:
@@ -67,36 +62,44 @@ used when they are installed.
    cargo install --locked --path .
    ```
 
-2. Name the agent in `~/.local/share/akasha/akasha/config.json`:
+2. Name the models in `~/.local/share/akasha/akasha/config.json`. The small one
+   decides what is worth waking the secretary for, and may serve `gate` too:
 
    ```json
-   { "version": 1, "agent": { "kind": "claude" } }
+   {
+     "version": 1,
+     "models": {
+       "secretary": { "kind": "claude" },
+       "triage": { "kind": "claude", "model": "haiku" },
+       "gate": { "kind": "claude", "model": "haiku" }
+     }
+   }
    ```
 
 3. Sign the agent in for its unattended work. It has a login and sessions
    of its own there, apart from those you use yourself:
 
    ```sh
-   akasha agent            # then sign in as usual; Codex: akasha agent login
+   akasha agent            # then sign in as usual; Codex: akasha agent -- login
    ```
 
-   This start is not confined. Claude Code on macOS keeps its login in the
-   keychain, which stays closed to unattended runs. Give it a token instead:
-   set `CLAUDE_CODE_OAUTH_TOKEN` where you start Reflex, and add
-   `"env": ["CLAUDE_CODE_OAUTH_TOKEN"]` to `agent`.
+   This start is not confined. Roles with the same kind of agent share the
+   login; for another kind name the role, as in `akasha agent triage`.
 
-4. Tell Senses what to read, in `~/.local/share/akasha/senses/sources.json`.
-   Include the tasks, and exclude the folder the runs work in if one of your
-   sources covers it:
+   Claude Code on macOS keeps its login in the keychain, which stays closed
+   to unattended runs. Give it a token instead: set `CLAUDE_CODE_OAUTH_TOKEN`
+   where you start Akasha, and add `"env": ["CLAUDE_CODE_OAUTH_TOKEN"]` to
+   each role.
+
+4. Tell it what to read, in `~/.local/share/akasha/akasha/sources.json`. See
+   [sources](docs/spec/akasha.md#sources) for session logs and exclusions:
 
    ```json
    {
      "version": 1,
      "sources": [
-       { "id": "studio", "kind": "markdown", "root": "/home/me/studio-notes" },
-       { "id": "tasks", "kind": "task" }
-     ],
-     "exclude": { "paths": ["/home/me/.local/share/akasha/akasha/work"] }
+       { "id": "studio", "kind": "markdown", "root": "/home/me/studio-notes" }
+     ]
    }
    ```
 
@@ -107,35 +110,50 @@ used when they are installed.
    akasha check
    ```
 
-6. Start Reflex and leave it running:
+6. Start it and leave it running:
 
    ```sh
-   akasha reflex
+   akasha serve
    ```
 
-`akasha status --text` says what runs, what waits and why nothing happens.
-When a run needs you, it asks in its task: `akasha-task list --text` shows
-the question, and your answer lets the work go on.
+7. Open <http://localhost:4173> with the code from `akasha web login`. For
+   the phone, publish the page in your own network with
+   `tailscale serve --bg 4173` and name that address as `web.link` below.
+   Then register a passkey on the Settings page.
+
+8. Connect Slack through
+   [Gate](https://github.com/akasha-app/akasha-gate#readme) when you want to
+   talk with the secretary there.
+
+The page shows what waits for you, what runs and why nothing happens. So do
+`akasha status --text` and `akasha log` in a terminal.
 
 If you also want an agent you start yourself to work this way, install the
-skill with `akasha install skills "$HOME/.claude/skills"`, or
+skills with `akasha install skills "$HOME/.claude/skills"`, or
 `"$HOME/.agents/skills"` for Codex.
 
 ### Settings
 
-Only `version` and `agent.kind` are required. Reflex reads the file again
-before each step, and an unknown name in it is an error.
+Only `version` and `models.secretary.kind` are required. Akasha reads the file
+again before each step, and an unknown name in it is an error. `web.port`
+counts from the next start.
 
 ```json
 {
   "version": 1,
-  "agent": {
-    "kind": "claude",
-    "program": "/home/me/bin/claude",
-    "model": "sonnet",
-    "hosts": ["registry.example.com"],
-    "env": ["CLAUDE_CODE_OAUTH_TOKEN"]
+  "models": {
+    "secretary": {
+      "kind": "claude",
+      "program": "/home/me/bin/claude",
+      "model": "opus",
+      "hosts": ["registry.example.com"],
+      "env": ["CLAUDE_CODE_OAUTH_TOKEN"],
+      "per_day": 40
+    },
+    "triage": { "kind": "codex", "per_day": 300 },
+    "gate": { "kind": "claude", "model": "haiku", "per_day": 300 }
   },
+  "triage": { "gather": "60s", "later": "08:00" },
   "folders": {
     "read": ["/home/me/studio-notes"],
     "write": ["/home/me/studio-schedule"]
@@ -144,34 +162,28 @@ before each step, and an unknown name in it is an error.
     "commands": ["git status", "git diff"],
     "kinds": ["fetch"]
   },
-  "runs": {
-    "per_day": 40,
-    "attempts": 3,
-    "parallel": 2,
-    "gather": "2m",
-    "retry": "5m",
-    "look": "1h",
-    "limit": "1h"
-  }
+  "runs": { "attempts": 3, "parallel": 2, "retry": "5m", "limit": "1h" },
+  "web": { "port": 4173, "link": "https://desk.example.ts.net" }
 }
 ```
 
 | Name | Meaning |
 | --- | --- |
-| `agent.hosts` | Hosts the agent may reach besides those of its provider. Pi has none of its own, so name its provider's |
-| `agent.env` | Variables it gets from where Reflex was started |
-| `folders` | Your folders it may read, or read and write. Everything else of yours is closed |
+| `models` | Who serves each role. Without `triage` everything that no rule settles waits for the daily reading; without `gate` every action that no rule settles waits for you |
+| `models.*.hosts` | Hosts the agent may reach besides those of its provider. Pi has none of its own, so name its provider's |
+| `models.*.env` | Variables it gets from where Akasha was started |
+| `models.*.per_day` | How often it may be started on one day |
+| `triage.gather` | How long items are gathered before the model is asked |
+| `triage.later` | When the items that could wait are read |
+| `folders` | Your folders the secretary may read, or read and write. Everything else of yours is closed |
 | `allow` | Commands by their first words, and kinds of tools, that it may use besides the components and programs that only print. `*` allows all |
-| `runs.per_day` | How many runs may start on one day |
 | `runs.attempts` | How often something is tried without moving before you are asked |
 | `runs.parallel` | How many tasks are worked on at the same time |
-| `runs.gather` | How long changes that are not urgent are gathered |
 | `runs.retry` | The wait before the next attempt, longer after each |
-| `runs.look` | How often Task is asked what is due, besides the signals |
 | `runs.limit` | How long one run may take |
+| `web.link` | The address the page is published under, which a passkey belongs to |
 
-The values shown under `runs` are the defaults. A source in Senses with
-`"urgent": true` is not gathered.
+The numbers and times shown are the defaults.
 
 ## Read more
 
@@ -182,6 +194,8 @@ The values shown under `runs` are the defaults. A source in Senses with
   and what it leaves to others.
 - [Working together](docs/spec/working-together.md): how the secretary carries
   material from one component to the next.
+- [The akasha command](docs/spec/akasha.md) and [tasks](docs/spec/tasks.md):
+  what you, the secretary and other programs can rely on.
 - [Conventions](docs/spec/conventions.md): what callers can expect of
   every component.
 - [Decisions](docs/adr/README.md) and

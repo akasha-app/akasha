@@ -76,25 +76,18 @@ open no folder that others share.
 ## Where components differ from the conventions
 
 Compared with the [conventions](../spec/conventions.md) on 2026-12-20, with
-the changes to Cortex and Archive that were about to be released:
-
-| Component | Missing |
-| --- | --- |
-| Cortex | [Reading another record](../spec/conventions.md#reading-another-record). It erases |
-| Archive | Reading another record. It erases through its trash |
-| Gate | Removing the text of a request before its time is over, and what [the design](gate.md#what-has-to-change) lists |
-| Akasha | Opening other records, `records.json`, erasing, and the parts that are [not built](overview.md#what-is-built) |
+the changes to Cortex, Archive and Gate that were about to be released: no
+difference is known.
 
 ## Can the secretary be kept from erasing?
 
 Cortex and Archive erase when they are asked to, and the confined secretary
-may call both. Their skills tell it to ask first. A permission request can be
-refused for `akasha-cortex erase` and `akasha-archive purge`, but
+may call both. Their skills tell it to ask first. The run refuses
+permission for `akasha-cortex erase` and `akasha-archive purge`, but
 [Codex does not always ask](confinement.md#what-acp-adapter-delivers), and
 whoever can write the folder can delete its files in any case.
 
-**Recommendation.** Refuse the two commands by default, and rely on the
-backup of the person for the rest.
+**Open.** Whether the backup of the person is enough for the rest.
 
 ## May an archived document be split into Cortex?
 

@@ -1,0 +1,183 @@
+# The akasha command
+
+Status: Proposed
+
+What the person, the secretary and other programs can rely on when they use
+`akasha`. [Tasks](tasks.md) have a page of their own. How the command is built
+and why is in the [design](../design/overview.md).
+
+Except where a page says otherwise, a command prints one JSON object. A
+failure exits nonzero and prints
+`{"error": {"code": "...", "message": "..."}}`. Neither the code nor the
+message holds text of a person.
+
+| Command | For |
+| --- | --- |
+| `akasha serve` | Stays up and does everything that happens by itself |
+| `akasha status` | What runs, what waits and why nothing happens |
+| `akasha task` | [Open work](tasks.md) |
+| `akasha inbox` | What arrived |
+| `akasha log` | What one run thought, did and was refused |
+| `akasha web login` | A code that opens the Web page once |
+| `akasha erase` | Removing a text for good |
+| `akasha agent` | Signing the agent of a role in |
+| `akasha check` | Trying the ways out of the confinement |
+| `akasha install skills` | The skills of a secretary |
+
+`status`, `task` and `inbox` take `--text` for a person. `log` always prints
+text.
+
+## Sources
+
+`akasha/sources.json` below the shared root names what Akasha reads on this
+computer. Without the file it reads nothing. What [Gate](components.md#gate)
+receives needs no entry here.
+
+```json
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "studio",
+      "kind": "markdown",
+      "root": "/home/me/studio-notes",
+      "urgent": true
+    },
+    {
+      "id": "codex",
+      "kind": "codex",
+      "root": "/home/me/.codex/sessions",
+      "entries": ["message", "tool_call"]
+    }
+  ],
+  "exclude": {
+    "paths": ["/home/me/studio-notes/private"],
+    "text": ["CLIENT-PRIVATE"],
+    "tools": ["Read"]
+  },
+  "max_text_bytes": 65536
+}
+```
+
+| Kind | Reads |
+| --- | --- |
+| `markdown` | `.md` files below `root` |
+| `claude`, `codex` | The session logs of Claude Code and Codex below `root` |
+
+An unknown key or a wrong value is an error, and what was configured before
+stays in force until it is mended. An `id` is of lowercase letters, digits and
+`-`, and `gate` is taken. `entries` selects `message`, which is the default,
+`tool_call` and `tool_result`. Reasoning and the instructions of a host are
+never read.
+
+- The first time a source is read, what is there already is noted and not
+  reported, unless the source has `"backfill": true`.
+- An item of an `urgent` source wakes the secretary without asking a model.
+- A longer text than `max_text_bytes` is cut and marked `truncated`.
+- What Akasha and its runs write in Akasha's own folder is never reported.
+
+### Exclusions
+
+They apply before anything is stored, and again to what is stored when they
+change.
+
+- `paths` leaves out notes below a path, and what a session said while it was
+  in a folder below it.
+- `text` leaves out an entry of a session, or a whole note, that contains the
+  text.
+- `tools` leaves out the calls of a tool and their results.
+
+They cover this computer alone. What Gate hands over is limited by Gate's own
+rules.
+
+## Items
+
+Everything that arrived is an item of the Inbox. In a run, `akasha inbox`
+returns the items the run was started for. Outside, it returns the latest.
+
+```json
+{
+  "items": [
+    {
+      "n": 7,
+      "id": "c2f61d0e8b3a4c95",
+      "source": "studio",
+      "kind": "markdown",
+      "entity": "px17.md",
+      "change": "updated",
+      "observed_at": "2026-12-18T09:00:00Z",
+      "diff": "@@ -1,3 +1,3 @@\n # PX-17\n \n-Pickup on Friday.\n+Pickup on Thursday.\n",
+      "state": "running",
+      "why": "It concerns a promise",
+      "decided": "model",
+      "run": 31,
+      "tried": 1,
+      "updated": "2026-12-18T09:01:10Z"
+    }
+  ]
+}
+```
+
+`id` is never reused and stays the same when the item is given to another run,
+so it serves as a key for what is made from it. `entity` is the path below the
+root of the source.
+
+| Field | Holds |
+| --- | --- |
+| `change` | `created`, `updated`, `deleted`, `appended` or `arrived` |
+| `text`, `diff` | A new note, or the lines that differ |
+| `entries` | New entries of a session, each with `role`, `type`, `text`, `time` and `tool`. The role `user` is no proof that a person wrote it |
+| `arrival` | What [Gate](https://github.com/akasha-app/akasha-gate) said about something from outside, in its form |
+| `conversation` | The conversation it belongs to, as Gate names it |
+| `person` | Whether these are the person's own words to the secretary |
+| `during` | The run that may have caused it |
+| `state` | `unread`, `now`, `later`, `running`, `skipped`, `done` or `given_up` |
+| `why`, `decided` | The reason of the verdict, and whether a `rule`, the `model` or the `person` gave it |
+| `task` | The open task it belongs to |
+| `said` | What the person said about the verdict |
+
+An item is done when a run that had it ended well. Otherwise it waits for
+another run. After several it is given up, and a task asks the person about
+it. What was dealt with is removed after 30 days.
+
+## Erase
+
+`akasha erase` reads one JSON object from stdin. `{"find": "..."}` names what
+holds a text without repeating it, and `{"ids": ["..."]}` removes it for good.
+
+```json
+{ "items": [{ "id": "inbox:7" }, { "id": "task:12" }, { "id": "run:31" }],
+  "still_in": ["studio: px17.md"] }
+```
+
+| ID | What goes |
+| --- | --- |
+| `inbox:7` | The content of an item. Its bare entry stays, so that it does not come in again |
+| `task:12` | A task with its history |
+| `run:31` | What was recorded of a run |
+| `file:...` | A file the agent keeps or worked on, such as a session |
+
+`still_in` names the sources that still say it. Change them first, or the
+text comes back. The answer to `ids` is `{"erased": [...], "unknown": [...]}`.
+Nothing of a run can be erased while one is under way, which fails with
+`busy`. The secretary cannot call it.
+
+Cortex, Archive and Gate erase what they hold themselves.
+
+## Errors
+
+| Code | Meaning |
+| --- | --- |
+| `malformed_request` | The command or the request is not of the expected form |
+| `invalid_configuration` | A file of settings cannot be used |
+| `already_running` | Another `akasha serve` runs with the same root |
+| `signed_out` | The agent needs a login |
+| `agent_failed` | The agent ended with an error |
+| `not_confined` | The confinement could not be applied, so nothing was started |
+| `confinement_leaks` | `akasha check` found a way out |
+| `component_failed` | Another command failed |
+| `foreign_record` | The record of another secretary cannot be opened |
+| `unknown_id` | There is nothing under this name |
+| `busy` | A run is under way |
+| `skill_conflict` | An installed skill was edited |
+| `storage_error`, `io_error` | A database or a file could not be used |

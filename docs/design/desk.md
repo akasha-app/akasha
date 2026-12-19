@@ -8,7 +8,7 @@ look when they wonder what it is doing.
 | Kind | Comes from | The person can |
 | --- | --- | --- |
 | An action that needs consent | Gate | Send it, change it and send it, or drop it |
-| A question about work | Tasks | Answer, choose one of the offered answers, or put it off |
+| A question about work | Tasks | Answer, or drop the task. A question nobody answers stays |
 
 The Desk keeps nothing. It shows what Gate and Tasks hold and hands the
 answer back to them, so the two can never disagree with it.
@@ -18,7 +18,8 @@ answer back to them, so the two can never disagree with it.
   it will be sent, the words of the person it rests on, and why the Gate
   model did not let it pass. The secretary's own reason stands apart from
   that, marked as its words.
-- “Do not ask about this target again” writes a rule into Gate.
+- “Do not ask about this target again” writes a rule into Gate, with a number
+  of times a day as every rule that allows has.
 - A changed text is the person's own and is sent without another question.
   The difference goes to the secretary, because it is the best lesson there
   is.

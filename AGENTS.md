@@ -58,8 +58,8 @@ default is the person's own data.
 | --- | --- |
 | `docs/` | concept, specs, ADRs and design |
 | `src/` | the library and the `akasha` command |
-| `tests/` | Reflex with stand-ins for the components and the run, and the confinement |
-| `skills/` | the skill of a secretary, which each run is also told |
+| `tests/` | `akasha serve` with an agent that fails, the Tasks, Senses, and the confinement |
+| `skills/` | the skill of a secretary, which each run is also told, and that of `akasha task` |
 | `scripts/` | the version stamp the release runs and `just ci` checks |
 | `.github/` | CI workflows |
 
@@ -86,8 +86,12 @@ within 72 characters. The body explains why.
 | `spec` | `docs/spec/` |
 | `adr` | `docs/adr/` |
 | `confine` | what the agent may touch, the proxy and `akasha check` |
-| `run` | one run: the agent's session, permission requests and records |
-| `reflex` | when a run starts, the talk with Senses and Task, and the status |
+| `run` | one run: the agent's session, permission requests, records and Journal |
+| `senses` | the sources, the Inbox and what Gate hands over |
+| `triage` | what the small models judge, for the Inbox and for Gate |
+| `tasks` | open work |
+| `serve` | when a run starts, the resident program and the status |
+| `web` | the page, its login and erasing |
 | `skills` | `skills/` and their installation |
 | `build` | `Cargo.toml`, `flake.nix`, `justfile`, toolchain, `scripts/` |
 | `ci` | `.github/workflows/` |
