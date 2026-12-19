@@ -1,5 +1,6 @@
 use super::{Door, Policy};
 use crate::error::{Error, Result};
+use crate::process::Process;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
@@ -15,6 +16,12 @@ const PORT: u16 = 8788;
 /// What the system's programs need, where it exists.
 const SYSTEM: &[&str] = &["/usr", "/etc", "/opt", "/nix", "/run/current-system"];
 const LINKS: &[&str] = &["/bin", "/lib", "/lib64", "/sbin"];
+
+/// Nothing: a run has a process namespace, which ends as a whole with the
+/// wrapper.
+pub fn strays(_tmp: &Path) -> Vec<Process> {
+    Vec::new()
+}
 
 pub fn port(_policy: &Policy) -> u16 {
     PORT
@@ -103,6 +110,9 @@ fn arguments(
         bind("--ro-bind", path);
     }
     bind("--ro-bind", door);
+    if let Some(gate) = &policy.gate {
+        bind("--ro-bind", gate);
+    }
     for (target, path) in links {
         args.extend(["--symlink".into(), target.into(), path.into()]);
     }
@@ -200,6 +210,7 @@ mod tests {
             write: vec!["/home/me/state".into()],
             protect: vec!["/home/me/state/settings.json".into()],
             tmp: "/tmp/akasha-x".into(),
+            gate: None,
             door: Door::Socket("/run/door".into()),
             record: "/r".into(),
         }

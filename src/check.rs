@@ -43,7 +43,7 @@ type Tried = BTreeMap<String, bool>;
 /// would have worked, without the confinement.
 pub fn check(places: &Places, config: &Config) -> Result<Value> {
     let work = places.work().join("check");
-    prepare(places, config.agent.kind, &work)?;
+    prepare(places, config.models.secretary.kind, &work)?;
     make_private(&places.runs())?;
     // Beside the limits, where nothing is opened to the agent.
     let lab = tempfile::Builder::new()
@@ -67,6 +67,7 @@ pub fn check(places: &Places, config: &Config) -> Result<Value> {
         config,
         &work,
         &opened,
+        None,
         door,
         lab.path().join("processes"),
     )?;

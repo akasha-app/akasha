@@ -1,0 +1,932 @@
+//! The resident program. Senses and Gate put into the Inbox what arrived,
+//! Triage judges it, and what waits becomes a run. This loop only carries
+//! out what the rules of each part say and quotes no text.
+//!
+//! What it knows is in the Inbox, the Tasks and the records. Ended at any
+//! moment and started again, it goes on from there.
+
+use crate::components::Components;
+use crate::config::{Config, Role, Runs};
+use crate::confine::temporary;
+use crate::error::{Error, Result};
+use crate::gate::Gate;
+use crate::inbox::{Inbox, Item, Settled, State, Verdict};
+use crate::journal::Journal;
+use crate::places::Places;
+use crate::process::Process;
+use crate::records::{Ended, Job, Outcome, Records, Run};
+use crate::senses::{self, Engine, Watch};
+use crate::tasks::{Moment, TaskError, Tasks};
+use crate::wake::{Due, Situation, Waiting};
+use crate::{ask, judge, run, triage};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::{File, TryLockError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::mpsc;
+
+/// The longest sleep. Nobody tells when the list of tasks was edited, and
+/// looking at it costs less than a millisecond.
+const LONGEST: Duration = Duration::from_secs(5);
+/// How often a run is looked at that an earlier start of this program began.
+const GLANCE: Duration = Duration::from_secs(1);
+/// How long a run may take to write its first record.
+const BEGIN: SignedDuration = SignedDuration::from_secs(30);
+/// How much longer than a run may take its task is held, for the end.
+const MARGIN: Duration = Duration::from_secs(300);
+/// How long the folders of runs that went wrong are kept.
+const KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
+/// How long nothing starts after the agent was found signed out.
+const SIGNED_OUT: Duration = Duration::from_secs(3600);
+/// How long after the person could not be told that something waits it is
+/// tried again.
+const AGAIN: Duration = Duration::from_secs(5);
+/// How long one request to Gate waits for something new.
+const WAIT: Duration = Duration::from_secs(60);
+
+/// What this program says about itself, for whoever asks why nothing
+/// happens.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    pub process: Process,
+    pub since: Timestamp,
+    /// What does not work, with the code of its error.
+    pub problems: BTreeMap<String, String>,
+    pub waiting: Vec<Waiting>,
+}
+
+/// What wakes the loop.
+pub enum Event {
+    /// Something that is kept elsewhere changed.
+    Changed,
+    /// Whether a part works, by the code of its error.
+    Works(&'static str, Option<String>),
+    Triaged(Vec<(i64, Verdict)>),
+    /// How many actions wait for the person.
+    Consent(usize),
+    /// The person was told how much waits, or could not be.
+    Told(Option<usize>),
+    /// The process of a run ended.
+    Ended(i64),
+}
+
+pub type Events = mpsc::Sender<Event>;
+
+struct Serve {
+    places: Places,
+    records: Records,
+    inbox: Inbox,
+    tasks: Tasks,
+    config: Config,
+    events: Events,
+    triaging: bool,
+    due: Vec<Due>,
+    exited: HashSet<i64>,
+    /// How many actions wait for the person, and what they were told last.
+    consent: usize,
+    told: Option<usize>,
+    telling: bool,
+    cleaned: Option<Timestamp>,
+    report: Report,
+    written: Option<Report>,
+}
+
+/// Runs until it is asked to end. The runs it started go on.
+pub fn serve(places: &Places) -> Result<()> {
+    let lock = File::create(places.lock())?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(Error::AlreadyRunning),
+        Err(TryLockError::Error(error)) => return Err(error.into()),
+    }
+    let config = Config::read(&places.config())?;
+    let process = Process::current().ok_or(Error::Io(std::io::ErrorKind::NotFound))?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let (events, received) = mpsc::channel(64);
+    let serve = Serve {
+        places: places.clone(),
+        records: Records::open(places)?,
+        inbox: Inbox::open(&places.inbox())?,
+        tasks: Tasks::open(&places.tasks())?,
+        config,
+        events: events.clone(),
+        triaging: false,
+        due: Vec::new(),
+        exited: HashSet::new(),
+        consent: 0,
+        told: None,
+        telling: false,
+        cleaned: None,
+        report: Report {
+            process,
+            since: Timestamp::now(),
+            problems: BTreeMap::new(),
+            waiting: Vec::new(),
+        },
+        written: None,
+    };
+    // Each has connections of its own and ends with this process.
+    for part in [watch_sources, take_arrivals, judge_actions] {
+        let (places, events) = (places.clone(), events.clone());
+        std::thread::spawn(move || part(&places, &events));
+    }
+    drop(events);
+    runtime.block_on(serve.stay(received))
+}
+
+impl Serve {
+    async fn stay(mut self, mut events: mpsc::Receiver<Event>) -> Result<()> {
+        let mut asked = signal(SignalKind::terminate())?;
+        let mut interrupted = signal(SignalKind::interrupt())?;
+        loop {
+            let wake = self.step()?;
+            let now = Timestamp::now();
+            let sleep = Duration::try_from(wake.duration_since(now)).unwrap_or_default();
+            tokio::select! {
+                event = events.recv() => {
+                    let mut event = event;
+                    while let Some(next) = event {
+                        self.take(next)?;
+                        event = events.try_recv().ok();
+                    }
+                }
+                () = tokio::time::sleep(sleep.min(LONGEST)) => {}
+                _ = asked.recv() => return Ok(()),
+                _ = interrupted.recv() => return Ok(()),
+            }
+        }
+    }
+
+    fn take(&mut self, event: Event) -> Result<()> {
+        match event {
+            Event::Changed => {}
+            Event::Works(part, code) => match code {
+                Some(code) => {
+                    self.report.problems.insert(part.into(), code);
+                }
+                None => {
+                    self.report.problems.remove(part);
+                }
+            },
+            Event::Triaged(verdicts) => {
+                self.triaging = false;
+                for (n, verdict) in verdicts {
+                    self.decide(n, verdict)?;
+                }
+            }
+            Event::Consent(count) => self.consent = count,
+            Event::Told(count) => {
+                self.telling = false;
+                self.told = count.or(self.told);
+            }
+            Event::Ended(id) => {
+                self.exited.insert(id);
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes a failure, or that it works again. Either way there is a later
+    /// time to try.
+    fn note<T>(&mut self, what: &str, result: Result<T>) -> Option<T> {
+        match result {
+            Ok(value) => {
+                self.report.problems.remove(what);
+                Some(value)
+            }
+            Err(error) => {
+                let before = self.report.problems.insert(what.into(), code(&error));
+                if before != Some(code(&error)) {
+                    eprintln!("akasha: {error}");
+                }
+                None
+            }
+        }
+    }
+
+    /// Does everything that can be done now and returns when to look again.
+    fn step(&mut self) -> Result<Timestamp> {
+        // Limits count from the moment they are written. A file that is
+        // wrong does not lift those in force.
+        let config = Config::read(&self.places.config());
+        if let Some(config) = self.note("config", config) {
+            self.config = config;
+        }
+        let limits = self.config.runs.clone();
+        let mut wake = Timestamp::MAX;
+
+        self.clean()?;
+        let running = self.settle()?;
+        if let Some(at) = self.triage()? {
+            wake = wake.min(at);
+        }
+        let due = self.ask_tasks("due", json!({}));
+        if let Some(mut answer) = self.note("tasks", due) {
+            self.due = serde_json::from_value(answer["due"].take())?;
+            if let Some(next) = answer["next"].as_str().and_then(|at| at.parse().ok()) {
+                wake = wake.min(next);
+            }
+        }
+
+        let now = Timestamp::now();
+        let plan = self.situation(&running)?.plan(&limits, now);
+        let mut started = false;
+        for due in &plan.ask {
+            let question = self.tried_enough(due)?;
+            let asked = self.put_question(&due.reference, None, &question);
+            self.note("tasks", asked);
+        }
+        if !plan.give_up.is_empty() {
+            let given_up = self.give_up(&plan.give_up, None);
+            self.note("tasks", given_up);
+            wake = now;
+        }
+        for conversation in plan.conversations {
+            let items = conversation.items;
+            started |= self.start(&Job::Conversation {
+                conversation: conversation.name,
+                items,
+                person: conversation.person,
+            })?;
+        }
+        if !plan.items.is_empty() {
+            let sources = self.sources(&plan.items)?;
+            started |= self.start(&Job::Items {
+                items: plan.items,
+                sources,
+            })?;
+        }
+        for due in &plan.tasks {
+            started |= self.start_task(due, &limits)?;
+        }
+        self.tell_waiting();
+
+        for waiting in &plan.waiting {
+            wake = waiting.until.map_or(wake, |until| wake.min(until));
+        }
+        self.report.waiting = plan.waiting;
+        if self.written.as_ref() != Some(&self.report) {
+            write(&self.places, &self.report)?;
+            self.written = Some(self.report.clone());
+        }
+        if !running.is_empty() || started {
+            wake = wake.min(after(now, GLANCE));
+        }
+        Ok(wake)
+    }
+
+    /// Gives the items that arrived their verdict, by rule at once and by
+    /// the model when a few were gathered. Returns when that will be.
+    fn triage(&mut self) -> Result<Option<Timestamp>> {
+        let mut open = Vec::new();
+        for item in self.inbox.in_state(&[State::Unread])? {
+            match triage::rule(&item) {
+                Some(verdict) => self.decide(item.n, verdict)?,
+                None => open.push(item),
+            }
+        }
+        let Some(oldest) = open.iter().map(|item| item.updated).min() else {
+            return Ok(None);
+        };
+        if self.config.models.triage.is_none() {
+            for item in &open {
+                self.decide(item.n, triage::later("No model is set for Triage"))?;
+            }
+            return Ok(None);
+        }
+        let ready = after(oldest, self.config.triage.gather);
+        if self.triaging {
+            return Ok(None);
+        }
+        if open.len() < triage::BATCH && ready > Timestamp::now() {
+            return Ok(Some(ready));
+        }
+        open.truncate(triage::BATCH);
+        let clues = triage::Clues {
+            memories: HashMap::new(),
+            tasks: self.open_tasks()?,
+            comments: self.inbox.commented(10)?,
+        };
+        self.triaging = true;
+        let (places, config) = (self.places.clone(), self.config.clone());
+        let events = self.events.clone();
+        std::thread::spawn(move || ask_triage(&places, &config, &open, clues, &events));
+        Ok(None)
+    }
+
+    /// Writes a verdict down and has the task it names come up.
+    fn decide(&mut self, n: i64, verdict: Verdict) -> Result<()> {
+        if !self.inbox.decide(n, &verdict, Timestamp::now())? {
+            return Ok(());
+        }
+        if verdict.state == State::Now
+            && let Some(task) = verdict.task
+        {
+            let due = self.make_due(task);
+            self.note("tasks", due);
+        }
+        if verdict.state == State::Now
+            && let Some(conversation) = self.inbox.item(n)?.and_then(|item| item.conversation)
+        {
+            // The person sees that it was heard before the agent has begun.
+            std::thread::spawn(move || Gate::there().map(|gate| gate.heard(&conversation)));
+        }
+        Ok(())
+    }
+
+    fn open_tasks(&mut self) -> Result<Vec<(i64, String)>> {
+        let answer = self.ask_tasks("list", json!({}))?;
+        let tasks = answer["tasks"].as_array().into_iter().flatten();
+        let titled = |task: &Value| Some((task["id"].as_i64()?, task["title"].as_str()?.into()));
+        Ok(tasks.filter_map(titled).collect())
+    }
+
+    fn ask_tasks(&mut self, op: &str, request: Value) -> Result<Value> {
+        let Value::Object(request) = request else {
+            return Err(Error::Malformed("a request is an object".into()));
+        };
+        Ok(self.tasks.handle(op, request, Moment::current)?)
+    }
+
+    /// As `ask_tasks`, unless somebody else changed the task meanwhile, who
+    /// knows more.
+    fn change_task(&mut self, op: &str, request: Value) -> Result<Option<Value>> {
+        let Value::Object(request) = request else {
+            return Err(Error::Malformed("a request is an object".into()));
+        };
+        match self.tasks.handle(op, request, Moment::current) {
+            Ok(mut answer) => Ok(Some(answer["task"].take())),
+            Err(
+                TaskError::Held
+                | TaskError::Stale
+                | TaskError::HoldLost
+                | TaskError::Closed
+                | TaskError::UnknownTask,
+            ) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn make_due(&mut self, task: i64) -> Result<()> {
+        let shown = self.change_task("show", json!({ "task": task.to_string() }))?;
+        let Some(task) = shown.filter(|task| task["state"] != "due") else {
+            return Ok(());
+        };
+        let request = json!({
+            "task": task["ref"], "at": "now", "by": "akasha", "note": "Something arrived about it",
+        });
+        self.change_task("edit", request).map(drop)
+    }
+
+    fn put_question(&mut self, reference: &str, hold: Option<&str>, question: &str) -> Result<()> {
+        let mut request = json!({ "task": reference, "question": question, "by": "akasha" });
+        if let Some(hold) = hold {
+            request["hold"] = hold.into();
+        }
+        self.change_task("ask", request).map(drop)
+    }
+
+    /// Leaves the items to a task that asks the person about them.
+    fn give_up(&mut self, items: &[i64], why: Option<&str>) -> Result<()> {
+        let mut left = Vec::new();
+        for &n in items {
+            let Some(item) = self.inbox.item(n)? else {
+                continue;
+            };
+            if let Some(conversation) = item.conversation.clone().filter(|_| item.person) {
+                let key = format!("stuck-{n}");
+                std::thread::spawn(move || {
+                    Gate::there().map(|gate| gate.notify("stuck", &conversation, &key))
+                });
+            }
+            // One that is left to a task already needs no second one.
+            match item.task.filter(|&task| self.is_open(task)) {
+                Some(task) => self.inbox.give_up(&[n], task, Timestamp::now())?,
+                None => left.push(item),
+            }
+        }
+        let Some(first) = left.first() else {
+            return Ok(());
+        };
+        let numbers: Vec<i64> = left.iter().map(|item| item.n).collect();
+        let sources: BTreeSet<&str> = left
+            .iter()
+            .map(|item| item.change.source.as_str())
+            .collect();
+        let sources: Vec<&str> = sources.into_iter().collect();
+        let added = self.ask_tasks(
+            "add",
+            json!({
+                "title": format!("Could not handle what arrived from {}", sources.join(", ")),
+                "why": "It arrived, and every run that was to handle it failed. A run for this task finds it with `akasha inbox`.",
+                "next": "Handle it as the person says",
+                "by": "akasha",
+                "key": format!("give-up-{}", first.n),
+            }),
+        )?;
+        let task = &added["task"];
+        let question = format!(
+            "{} Should it try again, leave it, or go about it in another way?",
+            why.unwrap_or("Akasha tried several times to handle this and stopped trying.")
+        );
+        self.put_question(task["ref"].as_str().unwrap_or(""), None, &question)?;
+        let id = task["id"].as_i64().unwrap_or_default();
+        self.inbox.give_up(&numbers, id, Timestamp::now())
+    }
+
+    fn is_open(&mut self, task: i64) -> bool {
+        let shown = self.ask_tasks("show", json!({ "task": task.to_string() }));
+        shown
+            .is_ok_and(|shown| !matches!(shown["task"]["state"].as_str(), Some("done" | "dropped")))
+    }
+
+    fn situation(&self, running: &[Job]) -> Result<Situation> {
+        let today = ZonedDateTime::now();
+        let midnight = today.start_of_day().unwrap_or_else(|_| today.clone());
+        let tomorrow = midnight
+            .tomorrow()
+            .map_or(Timestamp::MAX, |day| day.timestamp());
+        let mut situation = Situation {
+            items: self.inbox.waiting()?,
+            due: self.due.clone(),
+            tasks_ended: HashMap::new(),
+            reading_items: false,
+            talking: HashSet::new(),
+            working_on: HashSet::new(),
+            today: self.records.created_since(midnight.timestamp())?,
+            per_day: self.config.models.secretary.per_day(Role::Secretary),
+            tomorrow,
+            later: self.config.triage.later,
+            zone: TimeZone::system(),
+            signed_out: self.signed_out()?,
+        };
+        for job in running {
+            match job {
+                Job::Items { .. } => situation.reading_items = true,
+                Job::Conversation { conversation, .. } => {
+                    situation.talking.insert(conversation.clone());
+                }
+                Job::Task { task, .. } => {
+                    situation.working_on.insert(*task);
+                }
+            }
+        }
+        for due in &self.due {
+            if let Some(last) = self.records.last_of_task(due.task)?
+                && let Some((ended, _)) = last.ended
+            {
+                situation.tasks_ended.insert(due.task, ended);
+            }
+        }
+        Ok(situation)
+    }
+
+    /// Until when nothing starts because the last run found the agent signed
+    /// out. A login since then, or a new start of this program, ends that.
+    fn signed_out(&self) -> Result<Option<Timestamp>> {
+        let last = self.records.last_ended()?.and_then(|run| run.ended);
+        let Some((at, ended)) = last else {
+            return Ok(None);
+        };
+        if ended.outcome != Outcome::SignedOut || at < self.report.since {
+            return Ok(None);
+        }
+        let state = self.places.agent(self.config.models.secretary.kind);
+        let signed_in = [".credentials.json", "auth.json"].iter().any(|name| {
+            let changed = std::fs::metadata(state.join(name)).and_then(|meta| meta.modified());
+            let since = changed
+                .ok()
+                .and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok());
+            since.is_some_and(|since| i128::from(since.as_secs()) > i128::from(at.as_second()))
+        });
+        Ok((!signed_in).then(|| after(at, SIGNED_OUT)))
+    }
+
+    /// Follows up the runs that ended, and returns what the others are for.
+    fn settle(&mut self) -> Result<Vec<Job>> {
+        let mut running = Vec::new();
+        for run in self.records.unsettled()? {
+            let Some((_, ended)) = self.ended(&run)? else {
+                running.push(run.job);
+                continue;
+            };
+            let followed = self.follow(&run, &ended);
+            if self.note("follow_up", followed).is_none() {
+                running.push(run.job);
+                continue;
+            }
+            self.records.settle(run.id)?;
+            self.exited.remove(&run.id);
+            if ended.outcome == Outcome::Finished && ended.refused == 0 {
+                let _ = std::fs::remove_dir_all(self.places.run(run.id));
+            }
+            match ended.outcome {
+                Outcome::SignedOut => {
+                    let code = Error::SignedOut.code();
+                    self.report.problems.insert("agent".into(), code.into());
+                }
+                Outcome::Finished => {
+                    self.report.problems.remove("agent");
+                }
+                _ => {}
+            }
+        }
+        Ok(running)
+    }
+
+    /// How the run ended. When its process is gone, that is noted here and
+    /// what it left is cleared away.
+    fn ended(&self, run: &Run) -> Result<Option<(Timestamp, Ended)>> {
+        if run.ended.is_some() {
+            return Ok(run.ended.clone());
+        }
+        let alive = match run.process {
+            _ if self.exited.contains(&run.id) => false,
+            Some(process) => process.runs(),
+            None => Timestamp::now().duration_since(run.created) < BEGIN,
+        };
+        if alive {
+            return Ok(None);
+        }
+        run::clean_up(&self.places, run.id);
+        let died = Ended::with(Outcome::Died);
+        self.records.end(run.id, &died, Timestamp::now())?;
+        // It may have written its own end before it went.
+        Ok(self.records.run(run.id)?.and_then(|run| run.ended))
+    }
+
+    fn follow(&mut self, run: &Run, ended: &Ended) -> Result<()> {
+        let now = Timestamp::now();
+        let refused = ended.refused > 0 && ended.outcome != Outcome::Finished;
+        if let Job::Task { task, hold, .. } = &run.job {
+            self.follow_task(*task, hold, run.id, ended)?;
+        }
+        let items = run.job.items();
+        // Trying again would end at the same refusal.
+        if refused && !items.is_empty() && !matches!(run.job, Job::Task { .. }) {
+            return self.give_up(items, Some(&refusal(run.id)));
+        }
+        let how = match ended.outcome {
+            Outcome::Finished => Settled::Done,
+            Outcome::SignedOut => Settled::Untried,
+            _ => Settled::Again,
+        };
+        self.inbox.settle(run.id, how, now)
+    }
+
+    /// A run ends its own hold. This is for one that did not.
+    fn follow_task(&mut self, task: i64, hold: &str, id: i64, ended: &Ended) -> Result<()> {
+        let show = json!({ "task": task.to_string() });
+        let Some(task) = self.change_task("show", show)? else {
+            return Ok(());
+        };
+        if task["state"] != "held" || task["hold"]["id"] != *hold {
+            return Ok(());
+        }
+        let reference = task["ref"].as_str().unwrap_or_default();
+        if ended.refused > 0 {
+            return self.put_question(reference, Some(hold), &refusal(id));
+        }
+        let note = format!("Run {id} ended without finishing: {}", reason(ended));
+        let request = json!({ "task": reference, "hold": hold, "by": "akasha", "note": note });
+        self.change_task("release", request).map(drop)
+    }
+
+    /// Holds the task and starts a run for it. Held before it starts, a run
+    /// that dies before its first command counts as an attempt too.
+    fn start_task(&mut self, due: &Due, limits: &Runs) -> Result<bool> {
+        let span = limits.limit.saturating_add(MARGIN);
+        let request = json!({
+            "task": due.reference,
+            "until": format!("+{}m", span.as_secs().div_ceil(60)),
+            "by": "akasha",
+            "key": format!("akasha-hold-{}", due.id),
+        });
+        let held = self.change_task("hold", request);
+        let Some(Some(task)) = self.note("tasks", held) else {
+            return Ok(false);
+        };
+        let Some(hold) = task["hold"]["id"].as_str().map(String::from) else {
+            return Ok(false);
+        };
+        let task = due.task;
+        let items = self.inbox.of_task(task)?;
+        self.start(&Job::Task { task, hold, items })
+    }
+
+    fn sources(&self, items: &[i64]) -> Result<Vec<String>> {
+        let mut sources = BTreeSet::new();
+        for &n in items {
+            sources.extend(self.inbox.item(n)?.map(|item| item.change.source));
+        }
+        Ok(sources.into_iter().collect())
+    }
+
+    fn start(&mut self, job: &Job) -> Result<bool> {
+        let now = Timestamp::now();
+        let id = self.records.create(job, now)?;
+        self.inbox.take(job.items(), id, now)?;
+        let child = temporary().and_then(|outer| {
+            let command = run::command(&self.places, &self.config, id, &outer.keep())?;
+            Ok(tokio::process::Command::from(command).spawn()?)
+        });
+        let error = child.as_ref().err().map(code);
+        match self.note("run", child) {
+            Some(mut child) => {
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let _ = child.wait().await;
+                    let _ = events.send(Event::Ended(id)).await;
+                });
+            }
+            None => {
+                let failed = Ended {
+                    error,
+                    ..Ended::with(Outcome::Failed)
+                };
+                self.records.end(id, &failed, Timestamp::now())?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn tried_enough(&self, due: &Due) -> Result<String> {
+        let last = self.records.last_of_task(due.task)?;
+        let last = match last.and_then(|run| run.ended) {
+            Some((_, ended)) => format!(" The last one ended with: {}.", reason(&ended)),
+            None => String::new(),
+        };
+        Ok(format!(
+            "{} attempts moved nothing here, so Akasha stopped trying.{last} Should it try again, go about it in another way, or drop it?",
+            due.attempts
+        ))
+    }
+
+    /// Keeps the one message in the chat up to date that says how much waits.
+    fn tell_waiting(&mut self) {
+        let asking = self.ask_tasks("list", json!({ "state": "asking" }));
+        let asking = asking.map(|answer| answer["tasks"].as_array().map_or(0, Vec::len));
+        let Some(asking) = self.note("tasks", asking) else {
+            return;
+        };
+        let count = asking + self.consent;
+        if self.telling || self.told == Some(count) {
+            return;
+        }
+        self.telling = true;
+        let link = self.config.web.origin();
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let told = Gate::there().is_some_and(|gate| gate.tell_waiting(count, &link).is_ok());
+            if !told {
+                std::thread::sleep(AGAIN);
+            }
+            let _ = events.blocking_send(Event::Told(told.then_some(count)));
+        });
+    }
+
+    /// Once an hour, removes what is older than it is kept.
+    fn clean(&mut self) -> Result<()> {
+        let now = Timestamp::now();
+        if self
+            .cleaned
+            .is_some_and(|at| now.duration_since(at) < SignedDuration::from_hours(1))
+        {
+            return Ok(());
+        }
+        self.cleaned = Some(now);
+        self.inbox.forget_old(now)?;
+        Journal::open(&self.places)?.forget_old(now)?;
+        let old = |entry: &std::fs::DirEntry| {
+            let modified = entry.metadata().and_then(|meta| meta.modified());
+            modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEEP))
+        };
+        let entries = std::fs::read_dir(self.places.runs()).into_iter().flatten();
+        for entry in entries.flatten().filter(old) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+        Ok(())
+    }
+}
+
+fn refusal(id: i64) -> String {
+    format!(
+        "Run {id} was refused what no rule of yours allows, and ended without finishing. `akasha log {id}` and the page show what it was. Allow it in Akasha's config.json, or say how to go on."
+    )
+}
+
+fn reason(ended: &Ended) -> String {
+    let outcome = ended.outcome.name();
+    match &ended.error {
+        Some(error) => format!("{outcome} ({error})"),
+        None => outcome.into(),
+    }
+}
+
+/// What went wrong, in one word where the part that failed has one.
+fn code(error: &Error) -> String {
+    match error {
+        Error::Component { code, .. } => code.clone(),
+        error => error.code().into(),
+    }
+}
+
+fn after(from: Timestamp, span: Duration) -> Timestamp {
+    SignedDuration::try_from(span)
+        .ok()
+        .and_then(|span| from.checked_add(span).ok())
+        .unwrap_or(Timestamp::MAX)
+}
+
+/// Replaces the report as a whole, so that no reader sees half of one.
+fn write(places: &Places, report: &Report) -> Result<()> {
+    let new = places.report().with_extension("new");
+    std::fs::write(&new, serde_json::to_vec(report).expect("plain data"))?;
+    Ok(std::fs::rename(new, places.report())?)
+}
+
+/// Asks the Triage model about the items. Whatever goes wrong, each of them
+/// gets a verdict.
+fn ask_triage(
+    places: &Places,
+    config: &Config,
+    items: &[Item],
+    mut clues: triage::Clues,
+    events: &Events,
+) {
+    let components = Components::new(places);
+    for item in items {
+        let memories = components.recall(&triage::cue(item));
+        clues.memories.insert(item.n, memories);
+    }
+    let question = triage::question(items, &clues);
+    let answer = ask::ask(places, config, Role::Triage, &question);
+    let failed = answer.as_ref().err().map(code);
+    let verdicts = match answer {
+        Ok(answer) => triage::verdicts(&answer, items, &clues.tasks),
+        Err(error) => {
+            let why = format!("Nothing judged it: {error}");
+            let all = items.iter();
+            all.map(|item| (item.n, triage::later(&why))).collect()
+        }
+    };
+    let _ = events.blocking_send(Event::Works("triage", failed));
+    let _ = events.blocking_send(Event::Triaged(verdicts));
+}
+
+/// The sources as the person set them. What the runs work in is never news.
+fn sources(places: &Places) -> Result<senses::Config> {
+    let text = match std::fs::read(places.sources()) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            br#"{"version":1,"sources":[]}"#.to_vec()
+        }
+        text => text?,
+    };
+    let mut config = senses::Config::parse(&text)?;
+    let own = places.everything().to_string_lossy().into_owned();
+    config.exclude.paths.get_or_insert_default().push(own);
+    Ok(config)
+}
+
+fn engine(places: &Places) -> Result<Engine> {
+    let inbox = Inbox::open(&places.inbox())?;
+    let records = Records::open(places)?;
+    let settings = places.config();
+    let during = move |path: &std::path::Path, since: i64| {
+        let since = Timestamp::from_second(since).ok()?;
+        let run = records.during(since).ok()??;
+        let config = Config::read(&settings).ok()?;
+        let writes = config.folders.write.iter();
+        let opened = writes.filter_map(|folder| folder.canonicalize().ok());
+        opened
+            .into_iter()
+            .any(|folder| path.starts_with(folder))
+            .then_some(run)
+    };
+    Ok(Engine {
+        inbox,
+        config: sources(places)?,
+        now: Box::new(|| Timestamp::now().as_second()),
+        during: Box::new(during),
+    })
+}
+
+/// Does `work` again and again, and tells when it fails and works again.
+pub(crate) fn keep_at(part: &'static str, events: &Events, mut work: impl FnMut() -> Result<()>) {
+    const SHORTEST: Duration = Duration::from_secs(2);
+    const LONGEST: Duration = Duration::from_secs(120);
+    let mut pause = SHORTEST;
+    loop {
+        let started = Instant::now();
+        let Err(error) = work() else { return };
+        let told = events.blocking_send(Event::Works(part, Some(code(&error))));
+        if told.is_err() {
+            return;
+        }
+        if started.elapsed() > LONGEST {
+            pause = SHORTEST;
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(LONGEST);
+    }
+}
+
+fn watch_sources(places: &Places, events: &Events) {
+    keep_at("senses", events, || {
+        let mut watch = Watch {
+            engine: engine(places)?,
+            own: places.everything(),
+            load: &|| sources(places),
+            new: &|| events.blocking_send(Event::Changed).is_ok(),
+        };
+        let _ = events.blocking_send(Event::Works("senses", None));
+        watch.run()
+    });
+}
+
+/// Moves what Gate received into the Inbox. Confirmed only then, nothing is
+/// lost in between.
+fn take_arrivals(places: &Places, events: &Events) {
+    keep_at("gate", events, || {
+        let mut engine = engine(places)?;
+        loop {
+            let Some(gate) = Gate::there() else {
+                std::thread::sleep(WAIT);
+                continue;
+            };
+            let arrivals = gate.arrivals(WAIT)?;
+            let _ = events.blocking_send(Event::Works("gate", None));
+            if arrivals.is_empty() {
+                continue;
+            }
+            engine.config = sources(places)?;
+            let mut stored = Vec::new();
+            for arrival in &arrivals {
+                let Some(id) = arrival["id"].as_str() else {
+                    continue;
+                };
+                engine.receive(arrival)?;
+                stored.push(id);
+            }
+            gate.confirm(&stored)?;
+            let _ = events.blocking_send(Event::Changed);
+        }
+    });
+}
+
+/// Gives Gate the verdict of its model, each in a thread of its own.
+fn judge_actions(places: &Places, events: &Events) {
+    let busy: Arc<Mutex<HashSet<String>>> = Arc::default();
+    keep_at("gate_model", events, || {
+        let mut seen = None;
+        loop {
+            let Some(gate) = Gate::there() else {
+                std::thread::sleep(WAIT);
+                continue;
+            };
+            let pending = match gate.pending(seen, WAIT) {
+                Ok(pending) => pending,
+                // That Gate is away is told by what takes its arrivals.
+                Err(_) => {
+                    std::thread::sleep(Duration::from_secs(5));
+                    seen = None;
+                    continue;
+                }
+            };
+            seen = Some(pending.revision);
+            let _ = events.blocking_send(Event::Consent(pending.waiting.len()));
+            for request in pending.judge {
+                let Some(reference) = request["ref"].as_str().map(String::from) else {
+                    continue;
+                };
+                // Read first: a request that is noted as busy needs the thread
+                // that takes the note away again.
+                let config = Config::read(&places.config())?;
+                if !busy.lock().unwrap().insert(reference.clone()) {
+                    continue;
+                }
+                let (places, gate, busy) = (places.clone(), gate.clone(), busy.clone());
+                std::thread::spawn(move || {
+                    let policy = gate.policy();
+                    let judgment = match policy {
+                        Ok(policy) => judge::judge(&places, &config, &request, &policy),
+                        // Without the policy something it forbids could pass.
+                        Err(error) => judge::Judgment {
+                            passes: false,
+                            why: format!("The policy could not be read: {error}"),
+                        },
+                    };
+                    let _ = gate.judge(&reference, judgment.passes, &judgment.why);
+                    busy.lock().unwrap().remove(&reference);
+                });
+            }
+        }
+    });
+}

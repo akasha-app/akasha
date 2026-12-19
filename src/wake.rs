@@ -1,0 +1,618 @@
+//! The rules by which something that waits becomes a run. Nothing here
+//! judges, starts or asks anything, and the time is an argument.
+
+use crate::config::Runs;
+use crate::inbox::{State, Waiting as Item};
+use jiff::civil::Time;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// The most items one run reads. The rest waits for the next one.
+const BATCH: usize = 50;
+
+/// One task that is due.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Due {
+    /// The occasion. It is another one each time the task comes up.
+    pub id: String,
+    pub task: i64,
+    /// The task with its version.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub since: Timestamp,
+    /// Holds since the task last moved.
+    pub attempts: u32,
+}
+
+/// Everything the rules look at.
+#[derive(Clone, Debug)]
+pub struct Situation {
+    /// Items with a verdict, the oldest first.
+    pub items: Vec<Item>,
+    /// What is due, the longest due first.
+    pub due: Vec<Due>,
+    /// When the last run for each task ended.
+    pub tasks_ended: HashMap<i64, Timestamp>,
+    pub reading_items: bool,
+    /// The conversations and the tasks that have a run.
+    pub talking: HashSet<String>,
+    pub working_on: HashSet<i64>,
+    /// How many runs started on this day, and when the next day begins.
+    pub today: u32,
+    pub per_day: u32,
+    pub tomorrow: Timestamp,
+    /// When the items that could wait are read.
+    pub later: Time,
+    pub zone: TimeZone,
+    /// Nothing can start before that time, since the agent is signed out.
+    pub signed_out: Option<Timestamp>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// It can wait for the time of the day the person set.
+    Later,
+    /// Another run is busy with the same.
+    Running,
+    /// As many tasks as allowed are being worked on.
+    ParallelLimit,
+    DailyLimit,
+    /// The last run moved nothing.
+    RetryLater,
+    SignedOut,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Waiting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+    /// How many items, unless it is a task.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub items: usize,
+    pub why: Option<Why>,
+    /// When this reason ends by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Timestamp>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Conversation {
+    pub name: String,
+    pub items: Vec<i64>,
+    /// Whether the person themselves wrote in it.
+    pub person: bool,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Plan {
+    /// Start one run that reads these items, if there are any.
+    pub items: Vec<i64>,
+    /// Start a run for each of these.
+    pub conversations: Vec<Conversation>,
+    pub tasks: Vec<Due>,
+    /// Ask the person about each of these instead.
+    pub ask: Vec<Due>,
+    /// Tell the person that these were tried in vain.
+    pub give_up: Vec<i64>,
+    pub waiting: Vec<Waiting>,
+}
+
+impl Plan {
+    /// When the rules have to be looked at again if nothing happens.
+    pub fn next(&self) -> Option<Timestamp> {
+        self.waiting
+            .iter()
+            .filter_map(|waiting| waiting.until)
+            .min()
+    }
+}
+
+type Held = (Why, Option<Timestamp>);
+
+impl Situation {
+    pub fn plan(&self, limits: &Runs, now: Timestamp) -> Plan {
+        let mut plan = Plan::default();
+        let mut left = self.per_day.saturating_sub(self.today);
+
+        let mut waiting: Vec<&Item> = Vec::new();
+        for item in &self.items {
+            if item.state == State::Running || item.task.is_some_and(|task| self.has_a_run(task)) {
+                continue;
+            }
+            match item.tried >= limits.attempts {
+                true => plan.give_up.push(item.n),
+                false => waiting.push(item),
+            }
+        }
+
+        // Conversations go first: somebody waits for an answer.
+        let mut rest = Vec::new();
+        for (name, items) in conversations(waiting, &mut rest) {
+            let person = items.iter().any(|item| item.person);
+            let reason = if self.talking.contains(name) {
+                Some((Why::Running, None))
+            } else {
+                self.held(&items, limits, now)
+                    .or_else(|| (left == 0 && !person).then_some(self.daily_limit()))
+            };
+            match reason {
+                None => {
+                    left = left.saturating_sub(1);
+                    plan.conversations.push(Conversation {
+                        name: name.to_owned(),
+                        items: items.iter().map(|item| item.n).collect(),
+                        person,
+                    });
+                }
+                Some((why, until)) => plan.waiting.push(Waiting {
+                    conversation: Some(name.to_owned()),
+                    items: items.len(),
+                    why: Some(why),
+                    until,
+                    ..Waiting::default()
+                }),
+            }
+        }
+
+        self.plan_items(&rest, limits, now, &mut left, &mut plan);
+
+        let mut free = limits.parallel.saturating_sub(self.working_on.len());
+        for due in &self.due {
+            // The list can be older than the hold of the run.
+            if self.working_on.contains(&due.task) {
+                continue;
+            }
+            if due.attempts >= limits.attempts {
+                plan.ask.push(due.clone());
+                continue;
+            }
+            let again = self.tasks_ended.get(&due.task).and_then(|&ended| {
+                // What came up after the run is new and not a failure of it.
+                let at = later(ended, limits.retry, due.attempts.max(1));
+                (due.since <= ended && at > now).then_some(at)
+            });
+            let reason = if let Some(at) = again {
+                Some((Why::RetryLater, Some(at)))
+            } else if let Some(held) = self.signed_out(now) {
+                Some(held)
+            } else if free == 0 {
+                Some((Why::ParallelLimit, None))
+            } else if left == 0 {
+                Some(self.daily_limit())
+            } else {
+                None
+            };
+            match reason {
+                None => {
+                    plan.tasks.push(due.clone());
+                    free -= 1;
+                    left -= 1;
+                }
+                Some((why, until)) => plan.waiting.push(Waiting {
+                    task: Some(due.task),
+                    why: Some(why),
+                    until,
+                    ..Waiting::default()
+                }),
+            }
+        }
+        plan
+    }
+
+    /// Whether the task takes its items along itself.
+    fn has_a_run(&self, task: i64) -> bool {
+        self.working_on.contains(&task) || self.due.iter().any(|due| due.task == task)
+    }
+
+    fn plan_items(
+        &self,
+        items: &[&Item],
+        limits: &Runs,
+        now: Timestamp,
+        left: &mut u32,
+        plan: &mut Plan,
+    ) {
+        let mut ready = Vec::new();
+        let mut urgent = false;
+        let mut retry: Option<Timestamp> = None;
+        let mut oldest: Option<Timestamp> = None;
+        for item in items {
+            let again = later(item.since, limits.retry, item.tried);
+            if item.tried > 0 && again > now {
+                retry = Some(retry.map_or(again, |at| at.min(again)));
+                continue;
+            }
+            match item.state {
+                State::Now => urgent = true,
+                _ => oldest = Some(oldest.map_or(item.since, |at| at.min(item.since))),
+            }
+            ready.push(item.n);
+        }
+        let pausing = items.len() - ready.len();
+        if pausing > 0 {
+            plan.waiting.push(Waiting {
+                items: pausing,
+                why: Some(Why::RetryLater),
+                until: retry,
+                ..Waiting::default()
+            });
+        }
+        if ready.is_empty() {
+            return;
+        }
+        let at = oldest.map(|oldest| self.next_reading(oldest));
+        let reason = if self.reading_items {
+            Some((Why::Running, None))
+        } else if !urgent && at.is_some_and(|at| at > now) {
+            Some((Why::Later, at))
+        } else if let Some(held) = self.signed_out(now) {
+            Some(held)
+        } else if *left == 0 {
+            Some(self.daily_limit())
+        } else {
+            None
+        };
+        match reason {
+            None => {
+                *left -= 1;
+                ready.truncate(BATCH);
+                plan.items = ready;
+            }
+            Some((why, until)) => plan.waiting.push(Waiting {
+                items: ready.len(),
+                why: Some(why),
+                until,
+                ..Waiting::default()
+            }),
+        }
+    }
+
+    /// What keeps a conversation waiting. Something new in it is worth
+    /// another try at once.
+    fn held(&self, items: &[&Item], limits: &Runs, now: Timestamp) -> Option<Held> {
+        if let Some(held) = self.signed_out(now) {
+            return Some(held);
+        }
+        let again = items
+            .iter()
+            .map(|item| later(item.since, limits.retry, item.tried));
+        let new = items.iter().any(|item| item.tried == 0);
+        let at = again.max().filter(|_| !new)?;
+        (at > now).then_some((Why::RetryLater, Some(at)))
+    }
+
+    fn signed_out(&self, now: Timestamp) -> Option<Held> {
+        let until = self.signed_out.filter(|&until| until > now)?;
+        Some((Why::SignedOut, Some(until)))
+    }
+
+    fn daily_limit(&self) -> Held {
+        (Why::DailyLimit, Some(self.tomorrow))
+    }
+
+    /// The first time after `since` at which items that can wait are read.
+    fn next_reading(&self, since: Timestamp) -> Timestamp {
+        let day = since.to_zoned_datetime(self.zone.clone()).date();
+        let at = |date: jiff::civil::Date| {
+            date.to_datetime(self.later)
+                .to_zoned_datetime(self.zone.clone())
+                .map_or(Timestamp::MAX, |at| at.timestamp())
+        };
+        match at(day) {
+            today if today > since => today,
+            _ => day.tomorrow().map_or(Timestamp::MAX, at),
+        }
+    }
+}
+
+/// The conversations with something that cannot wait, the oldest first. What
+/// else waits in one of them comes along, and the remaining items are put
+/// into `rest`.
+fn conversations<'a>(
+    items: Vec<&'a Item>,
+    rest: &mut Vec<&'a Item>,
+) -> Vec<(&'a str, Vec<&'a Item>)> {
+    let mut by_name: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
+    for item in items {
+        match &item.conversation {
+            Some(name) => by_name.entry(name).or_default().push(item),
+            None => rest.push(item),
+        }
+    }
+    let mut found = Vec::new();
+    for (name, items) in by_name {
+        match items.iter().any(|item| item.state == State::Now) {
+            true => found.push((name, items)),
+            false => rest.extend(items),
+        }
+    }
+    rest.sort_by_key(|item| item.n);
+    found.sort_by_key(|(_, items)| items[0].n);
+    found
+}
+
+fn later(from: Timestamp, span: std::time::Duration, times: u32) -> Timestamp {
+    SignedDuration::try_from(span.saturating_mul(times))
+        .ok()
+        .and_then(|span| from.checked_add(span).ok())
+        .unwrap_or(Timestamp::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(time: &str) -> Timestamp {
+        format!("2026-12-21T{time}Z").parse().unwrap()
+    }
+
+    /// Items are tried three times with pauses of five minutes.
+    fn limits() -> Runs {
+        Runs::default()
+    }
+
+    fn situation(items: Vec<Item>) -> Situation {
+        Situation {
+            items,
+            due: Vec::new(),
+            tasks_ended: HashMap::new(),
+            reading_items: false,
+            talking: HashSet::new(),
+            working_on: HashSet::new(),
+            today: 0,
+            per_day: 10,
+            tomorrow: "2026-12-22T00:00:00Z".parse().unwrap(),
+            later: Time::constant(8, 0, 0, 0),
+            zone: TimeZone::UTC,
+            signed_out: None,
+        }
+    }
+
+    fn item(n: i64, state: State, since: &str) -> Item {
+        Item {
+            n,
+            source: "notes".into(),
+            conversation: None,
+            person: false,
+            state,
+            task: None,
+            tried: 0,
+            since: at(since),
+        }
+    }
+
+    fn message(n: i64, state: State, name: &str, person: bool) -> Item {
+        Item {
+            conversation: Some(name.into()),
+            person,
+            ..item(n, state, "09:00:00")
+        }
+    }
+
+    fn due(task: i64, attempts: u32, since: &str) -> Due {
+        Due {
+            id: format!("{task}.1"),
+            task,
+            reference: format!("{task}@1"),
+            since: at(since),
+            attempts,
+        }
+    }
+
+    fn why(plan: &Plan) -> Vec<(Why, Option<Timestamp>)> {
+        let reasons = plan.waiting.iter();
+        reasons.map(|w| (w.why.unwrap(), w.until)).collect()
+    }
+
+    #[test]
+    fn nothing_that_waits_starts_nothing() {
+        let plan = situation(Vec::new()).plan(&limits(), at("09:00:00"));
+        assert_eq!(plan, Plan::default());
+        assert_eq!(plan.next(), None);
+    }
+
+    #[test]
+    fn what_can_wait_is_read_at_the_next_set_time() {
+        let items = vec![
+            item(1, State::Later, "07:00:00"),
+            item(2, State::Later, "08:30:00"),
+        ];
+        let situation = situation(items);
+        let plan = situation.plan(&limits(), at("07:59:00"));
+        assert_eq!(why(&plan), [(Why::Later, Some(at("08:00:00")))]);
+        assert_eq!(situation.plan(&limits(), at("08:40:00")).items, [1, 2]);
+    }
+
+    #[test]
+    fn what_arrived_after_the_set_time_waits_until_the_next_day() {
+        let situation = situation(vec![item(1, State::Later, "08:30:00")]);
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        let tomorrow: Timestamp = "2026-12-22T08:00:00Z".parse().unwrap();
+        assert_eq!(why(&plan), [(Why::Later, Some(tomorrow))]);
+    }
+
+    #[test]
+    fn something_that_cannot_wait_takes_the_rest_along() {
+        let items = vec![
+            item(1, State::Later, "08:30:00"),
+            item(2, State::Now, "09:00:00"),
+        ];
+        let plan = situation(items).plan(&limits(), at("09:00:00"));
+        assert_eq!(plan.items, [1, 2]);
+        assert!(plan.waiting.is_empty());
+    }
+
+    #[test]
+    fn items_are_read_by_one_run_at_a_time() {
+        let mut situation = situation(vec![item(1, State::Now, "09:00:00")]);
+        situation.reading_items = true;
+        assert_eq!(
+            why(&situation.plan(&limits(), at("09:00:00"))),
+            [(Why::Running, None)]
+        );
+    }
+
+    #[test]
+    fn each_conversation_has_its_own_run() {
+        let items = vec![
+            message(1, State::Now, "a", true),
+            message(2, State::Later, "b", false),
+            message(3, State::Later, "a", false),
+            message(4, State::Now, "c", false),
+            message(5, State::Now, "d", false),
+        ];
+        let mut situation = situation(items);
+        situation.reading_items = true;
+        situation.talking.insert("d".into());
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        let a = Conversation {
+            name: "a".into(),
+            items: vec![1, 3],
+            person: true,
+        };
+        let c = Conversation {
+            name: "c".into(),
+            items: vec![4],
+            person: false,
+        };
+        assert_eq!(plan.conversations, [a, c]);
+        let waiting: Vec<_> = plan
+            .waiting
+            .iter()
+            .map(|w| w.conversation.as_deref())
+            .collect();
+        assert_eq!(waiting, [Some("d"), None], "b waits with the other items");
+    }
+
+    #[test]
+    fn the_persons_words_do_not_count_against_the_day() {
+        let mut situation = situation(vec![
+            message(1, State::Now, "a", true),
+            message(2, State::Now, "b", false),
+            item(3, State::Now, "09:00:00"),
+        ]);
+        situation.today = 10;
+        situation.due = vec![due(7, 0, "09:00:00")];
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(plan.conversations.len(), 1);
+        assert_eq!(plan.conversations[0].name, "a");
+        assert!(plan.items.is_empty() && plan.tasks.is_empty());
+        assert_eq!(why(&plan), [(Why::DailyLimit, Some(situation.tomorrow)); 3]);
+    }
+
+    #[test]
+    fn a_pause_grows_with_each_try_and_ends_with_the_person() {
+        let tried = |tried| Item {
+            tried,
+            ..item(1, State::Now, "09:00:00")
+        };
+        let plan = |tries| situation(vec![tried(tries)]).plan(&limits(), at("09:01:00"));
+        assert_eq!(plan(0).items, [1]);
+        assert_eq!(why(&plan(1)), [(Why::RetryLater, Some(at("09:05:00")))]);
+        assert_eq!(why(&plan(2)), [(Why::RetryLater, Some(at("09:10:00")))]);
+        assert_eq!(plan(3).give_up, [1]);
+        assert!(plan(3).waiting.is_empty());
+    }
+
+    #[test]
+    fn a_failed_item_does_not_hold_up_a_new_one() {
+        let failed = Item {
+            tried: 1,
+            ..item(1, State::Now, "09:00:00")
+        };
+        let plan = situation(vec![failed, item(2, State::Now, "09:01:00")])
+            .plan(&limits(), at("09:01:00"));
+        assert_eq!(plan.items, [2]);
+        assert_eq!(why(&plan), [(Why::RetryLater, Some(at("09:05:00")))]);
+    }
+
+    #[test]
+    fn a_new_message_ends_the_pause_of_its_conversation() {
+        let failed = Item {
+            tried: 1,
+            ..message(1, State::Now, "a", true)
+        };
+        let now = at("09:01:00");
+        assert!(
+            situation(vec![failed.clone()])
+                .plan(&limits(), now)
+                .conversations
+                .is_empty()
+        );
+        let both = vec![failed, message(2, State::Now, "a", true)];
+        assert_eq!(
+            situation(both).plan(&limits(), now).conversations[0].items,
+            [1, 2]
+        );
+    }
+
+    #[test]
+    fn an_item_goes_with_its_task_as_long_as_that_gets_a_run() {
+        let linked = Item {
+            task: Some(7),
+            ..item(1, State::Now, "09:00:00")
+        };
+        let mut situation = situation(vec![linked]);
+        situation.due = vec![due(7, 0, "09:00:00")];
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert!(plan.items.is_empty());
+        assert_eq!(plan.tasks.len(), 1);
+        situation.due.clear();
+        assert_eq!(situation.plan(&limits(), at("09:00:00")).items, [1]);
+    }
+
+    #[test]
+    fn tasks_run_beside_each_other_up_to_a_number() {
+        let mut situation = situation(Vec::new());
+        situation.due = (1..=4).map(|task| due(task, 0, "08:00:00")).collect();
+        situation.working_on.insert(1);
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        let started: Vec<i64> = plan.tasks.iter().map(|due| due.task).collect();
+        assert_eq!(started, [2]);
+        assert_eq!(why(&plan), [(Why::ParallelLimit, None); 2]);
+    }
+
+    #[test]
+    fn a_task_that_does_not_move_is_paused_and_then_asked_about() {
+        let mut situation = situation(Vec::new());
+        situation.due = vec![due(1, 2, "08:00:00")];
+        situation.tasks_ended.insert(1, at("09:00:00"));
+        let plan = situation.plan(&limits(), at("09:01:00"));
+        assert_eq!(why(&plan), [(Why::RetryLater, Some(at("09:10:00")))]);
+        situation.due = vec![due(1, 1, "09:00:30")];
+        assert_eq!(
+            situation.plan(&limits(), at("09:01:00")).tasks.len(),
+            1,
+            "it came up anew"
+        );
+        situation.due = vec![due(1, 3, "08:00:00")];
+        assert_eq!(situation.plan(&limits(), at("09:01:00")).ask.len(), 1);
+    }
+
+    #[test]
+    fn nothing_starts_while_the_agent_is_signed_out() {
+        let items = vec![
+            message(1, State::Now, "a", true),
+            item(2, State::Now, "09:00:00"),
+        ];
+        let mut situation = situation(items);
+        situation.due = vec![due(1, 0, "08:00:00")];
+        situation.signed_out = Some(at("09:30:00"));
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(why(&plan), [(Why::SignedOut, Some(at("09:30:00"))); 3]);
+        let plan = situation.plan(&limits(), at("09:30:00"));
+        assert_eq!(
+            (plan.conversations.len(), plan.items.len(), plan.tasks.len()),
+            (1, 1, 1)
+        );
+    }
+}

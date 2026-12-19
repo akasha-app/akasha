@@ -1,17 +1,22 @@
 //! One run: a process of its own that starts the agent confined, gives it
 //! one job and answers its permission requests. It outlives a restart of
-//! Reflex, and its crash ends one run only.
+//! `akasha serve`, and its crash ends one run only.
 
+use crate::agent::{Launch, PI_STATE, Talk};
 use crate::components::Components;
-use crate::config::{AgentKind, Config};
-use crate::confine::{self, COMPONENTS, Policy, prepare};
+use crate::config::{self, AgentKind, Config};
+use crate::confine::{self, Policy, prepare};
 use crate::error::{Error, Result};
+use crate::gate::{self, Gate};
+use crate::inbox::{Inbox, Item};
+use crate::journal::{Journal, Kind, Writer};
+use crate::others::Others;
 use crate::permission::Rules;
 use crate::places::{Places, make_private};
 use crate::process::{self, Process};
 use crate::program;
 use crate::proxy::{Hosts, Proxy};
-use crate::records::{CHANGES, Ended, Job, Outcome, Records};
+use crate::records::{Ended, Job, Outcome, Records};
 use crate::skills;
 use acp_adapter::acp::schema::ProtocolVersion;
 use acp_adapter::acp::v1::ConnectionTo;
@@ -21,8 +26,8 @@ use acp_adapter::acp::v1::schema::{
     SessionNotification, StopReason,
 };
 use acp_adapter::acp::{self, Agent, Client, ConnectTo, ErrorCode};
-use acp_adapter::{claude, codex, pi};
-use jiff::Timestamp;
+use acp_adapter::claude;
+use jiff::{Timestamp, ZonedDateTime};
 use serde_json::json;
 use std::collections::HashSet;
 use std::convert::Infallible;
@@ -31,22 +36,22 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
-
-/// Whose position in Senses the unattended runs share.
-pub const CONSUMER: &str = "akasha";
 
 /// How long an agent may take to end its turn when it is asked to.
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The part of a run's temporary folder that the agent may use. The way to
 /// the proxy and the wrapper lie beside it.
-const OPENED: &str = "opened";
+pub(crate) const OPENED: &str = "opened";
 
-/// What a run takes over from the environment of Reflex. Anything else
+/// Where a run finds the items it was started for.
+pub const ITEMS: &str = "AKASHA_ITEMS";
+
+/// What an agent takes over from the environment of `akasha serve`. Anything else
 /// stays outside, since the agent would see the keys in it.
 const ENVIRONMENT: &[&str] = &[
     "HOME",
@@ -63,6 +68,21 @@ const ENVIRONMENT: &[&str] = &[
     "AKASHA_GATE_DIR",
 ];
 
+/// What a process that starts the agent gets of this one's environment.
+pub(crate) fn environment(agent: &config::Agent) -> Vec<(String, OsString)> {
+    let further = agent.env.iter().map(String::as_str);
+    let names = ENVIRONMENT.iter().copied().chain(further);
+    names
+        .filter_map(|name| Some((name.to_owned(), std::env::var_os(name)?)))
+        .collect()
+}
+
+/// When the day began that limits are counted by.
+pub(crate) fn midnight() -> Timestamp {
+    let day = ZonedDateTime::now().start_of_day();
+    day.map_or(Timestamp::MIN, |day| day.timestamp())
+}
+
 /// The command that starts the run as a process that does not end with this
 /// one. The run uses `outer` for what is temporary, and removes it.
 pub fn command(places: &Places, config: &Config, id: i64, outer: &Path) -> Result<Command> {
@@ -72,13 +92,11 @@ pub fn command(places: &Places, config: &Config, id: i64, outer: &Path) -> Resul
     std::os::unix::fs::symlink(outer, dir.join("tmp"))?;
     make_private(&outer.join(OPENED))?;
     let mut command = Command::new(std::env::current_exe()?);
-    let further = config.agent.env.iter().map(String::as_str);
-    let names = ENVIRONMENT.iter().copied().chain(further);
     command
         .arg("__run")
         .arg(id.to_string())
         .env_clear()
-        .envs(names.filter_map(|name| Some((name, std::env::var_os(name)?))))
+        .envs(environment(&config.models.secretary))
         .env("AKASHA_DATA", places.root())
         // acp-adapter hands the agent files from there.
         .env("TMPDIR", outer.join(OPENED))
@@ -98,8 +116,8 @@ pub fn command(places: &Places, config: &Config, id: i64, outer: &Path) -> Resul
 
 /// Becomes the agent with the state unattended runs use. The person signs it
 /// in there once, apart from the agent they work with themselves.
-pub fn by_hand(places: &Places, config: &Config, args: &[OsString]) -> Result<Infallible> {
-    let kind = config.agent.kind;
+pub fn by_hand(places: &Places, agent: &config::Agent, args: &[OsString]) -> Result<Infallible> {
+    let kind = agent.kind;
     let work = places.work().join("by-hand");
     prepare(places, kind, &work)?;
     let name = match kind {
@@ -107,16 +125,13 @@ pub fn by_hand(places: &Places, config: &Config, args: &[OsString]) -> Result<In
         AgentKind::Codex => "CODEX_HOME",
         AgentKind::Pi => PI_STATE,
     };
-    let error = Command::new(program::find(&config.agent.program())?.path)
+    let error = Command::new(program::find(&agent.program())?.path)
         .args(args)
         .env(name, places.agent(kind))
         .current_dir(work)
         .exec();
     Err(error.into())
 }
-
-/// Names the folder of Pi's state.
-const PI_STATE: &str = "PI_CODING_AGENT_DIR";
 
 /// Carries out the run in this process.
 pub fn run(places: &Places, id: i64) -> Result<()> {
@@ -125,7 +140,8 @@ pub fn run(places: &Places, id: i64) -> Result<()> {
     let Some(job) = records.begin(id, me)? else {
         return Err(Error::Malformed("there is no such run to begin".into()));
     };
-    let worked = work(places, &records, &job, &places.run(id));
+    let journal = Arc::new(Mutex::new(Writer::new(Journal::open(places)?, id)));
+    let worked = work(places, &records, &job, &places.run(id), &journal);
     clean_up(places, id);
     let ended = worked.unwrap_or_else(|error| {
         // The log is the person's own, beside the limits.
@@ -135,6 +151,11 @@ pub fn run(places: &Places, id: i64) -> Result<()> {
             ..Ended::with(Outcome::Failed)
         }
     });
+    let mut journal = journal.lock().unwrap();
+    for host in &ended.hosts {
+        journal.note(Kind::Host, &json!({ "host": host }));
+    }
+    journal.finish(&json!(ended));
     records.end(id, &ended, Timestamp::now())
 }
 
@@ -144,105 +165,125 @@ fn processes(places: &Places, id: i64) -> PathBuf {
 }
 
 /// Ends what the run started and did not end itself, and removes its
-/// temporary folder.
+/// temporary folder and its entrance to Gate.
 pub fn clean_up(places: &Places, id: i64) {
+    let entrance = places.run(id).join(ENTRANCE);
+    if let Ok(entered) = std::fs::read_to_string(&entrance)
+        && let Some(gate) = Gate::there()
+        && gate.close_run(&entered).is_ok()
+    {
+        let _ = std::fs::remove_file(entrance);
+    }
     process::end(&confine::recorded(&processes(places, id)));
     if let Ok(outer) = std::fs::read_link(places.run(id).join("tmp")) {
         if let Ok(tmp) = outer.join(OPENED).canonicalize() {
-            process::end(&confine::strays(&tmp));
+            confine::end_strays(&tmp);
         }
         let _ = std::fs::remove_dir_all(outer);
     }
 }
 
-fn work(places: &Places, records: &Records, job: &Job, dir: &Path) -> Result<Ended> {
+/// Where a run notes the entrance Gate opened for it.
+const ENTRANCE: &str = "entrance";
+
+/// Has Gate open an entrance for what the run is about. Without one the
+/// secretary works on and reaches nobody outside.
+fn enter_gate(job: &Job, dir: &Path) -> Option<gate::Entrance> {
+    let gate = Gate::there()?;
+    let opened = match job {
+        Job::Conversation { conversation, .. } => gate.open_run("conversation", conversation),
+        Job::Task { task, .. } => gate.open_run("task", &task.to_string()),
+        Job::Items { .. } => return None,
+    };
+    match opened {
+        Ok(entrance) => {
+            let _ = std::fs::write(dir.join(ENTRANCE), &entrance.id);
+            Some(entrance)
+        }
+        Err(error) => {
+            eprintln!("akasha: {error}");
+            None
+        }
+    }
+}
+
+type Notes = Arc<Mutex<Writer>>;
+
+fn work(
+    places: &Places,
+    records: &Records,
+    job: &Job,
+    dir: &Path,
+    journal: &Notes,
+) -> Result<Ended> {
     let config = Config::read(&places.config())?;
-    let kind = config.agent.kind;
-    let hosts = Hosts::new(&config.agent.hosts())
-        .ok_or_else(|| Error::configuration("agent.hosts must hold names or name:port"))?;
+    let agent = &config.models.secretary;
+    let hosts = Hosts::new(&agent.hosts())
+        .ok_or_else(|| Error::configuration("hosts must hold names or name:port"))?;
     let work = places.work().join(job.subject());
-    prepare(places, kind, &work)?;
+    prepare(places, agent.kind, &work)?;
 
     let outer = std::fs::read_link(dir.join("tmp"))?;
     let tmp = outer.join(OPENED);
-    let home = tmp.join("home");
-    write_home(&home)?;
+    let home = serve_home(&tmp)?;
+    let items = take_items(places, job, &tmp)?;
 
+    let skills = tmp.join("skills");
+    let skills = install_skills(&Components::new(places), &skills, config.runs.limit)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let components = Components::new(places);
-    let skills = tmp.join("skills");
-    let skills = runtime.block_on(install_skills(&components, &skills, config.runs.limit))?;
     let proxy = Proxy::new(hosts);
     let door = runtime.block_on(confine::open(&proxy, &outer))?;
     let record = dir.join("processes");
-    let policy = Policy::of_run(places, &config, &work, &tmp, door, record.clone())?;
-    let agent = program::find(&config.agent.program())?.path;
-    let wrapper = policy.write_wrapper(&outer, &agent)?;
+    let entrance = enter_gate(job, dir);
+    if let Some(entrance) = &entrance {
+        // SAFETY: the runtime has one thread, which is this one, and what
+        // the skills were installed by has ended.
+        unsafe { std::env::set_var(gate::SOCKET, &entrance.socket) };
+    }
+    let policy = Policy::of_run(
+        places,
+        &config,
+        &work,
+        &tmp,
+        entrance.map(|entrance| entrance.directory),
+        door,
+        record.clone(),
+    )?;
+    let program = program::find(&agent.program())?.path;
+    let launch = Launch {
+        agent,
+        wrapper: policy.write_wrapper(&outer, &program)?,
+        state: places.agent(agent.kind),
+        home,
+        tools: true,
+    };
 
+    let name = Others::read(places)?.map(|others| others.name);
+    let prompt = prompt(job, &items);
+    journal
+        .lock()
+        .unwrap()
+        .note(Kind::Prompt, &json!({ "text": prompt }));
     let refused = Arc::new(AtomicU32::new(0));
-    let talk = Talk {
+    let talk = Work {
         records,
         subject: job.subject(),
-        kind,
+        continues: job.continues(),
+        kind: agent.kind,
         work: policy.work.clone(),
-        instructions: instructions(&skills),
-        prompt: prompt(job),
+        instructions: instructions(name.as_deref(), &skills),
+        prompt,
         rules: config.allow.clone(),
         refused: refused.clone(),
         limit: config.runs.limit,
+        journal: journal.clone(),
     };
-    let env: Vec<(OsString, OsString)> = vec![("HOME".into(), home.into())];
-    let state = places.agent(kind);
-    let model = config.agent.model.clone();
     let spoken = runtime.block_on(async {
         tokio::spawn(note_processes(record));
-        match kind {
-            AgentKind::Claude => {
-                let helper = vec![std::env::current_exe()?.into(), "__permission".into()];
-                let mut claude = claude::ClaudeConfig::new(helper);
-                claude.program = wrapper;
-                claude.model = model;
-                claude.config_dir = Some(state);
-                claude.env = env;
-                // The account's own connectors would come along otherwise.
-                claude.args = vec!["--strict-mcp-config".into()];
-                Ok(talk.with(claude::adapter(claude)).await)
-            }
-            AgentKind::Codex => {
-                let mut codex = codex::CodexConfig::new();
-                codex.program = wrapper;
-                codex.model = model;
-                codex.home = Some(state);
-                codex.env = env;
-                // Its own sandbox cannot be applied inside this one, and its
-                // apps are the account's connectors.
-                codex.args = [
-                    "--disable",
-                    "apps",
-                    "-c",
-                    "sandbox_mode=\"danger-full-access\"",
-                    "-c",
-                    "approval_policy=\"on-request\"",
-                ]
-                .map(OsString::from)
-                .into();
-                Ok(talk.with(codex::adapter(codex)).await)
-            }
-            AgentKind::Pi => {
-                let mut pi = pi::PiConfig::new();
-                pi.program = wrapper;
-                pi.model = model;
-                pi.session_dir = Some(state.join("sessions"));
-                pi.env = env;
-                pi.env.push((PI_STATE.into(), state.into()));
-                Ok(talk.with(pi::adapter(pi)).await)
-            }
-        }
-    });
-    let spoken: acp::Result<Outcome> =
-        spoken.map_err(|error: std::io::Error| Error::from(error))?;
+        launch.talk(talk).await
+    })?;
     // What still runs loses its way out before it is ended.
     drop(runtime);
 
@@ -262,9 +303,11 @@ fn work(places: &Places, records: &Records, job: &Job, dir: &Path) -> Result<End
     })
 }
 
-struct Talk<'a> {
+struct Work<'a> {
     records: &'a Records,
     subject: String,
+    /// Whether the session goes on where the last one ended.
+    continues: bool,
     kind: AgentKind,
     work: PathBuf,
     instructions: String,
@@ -272,30 +315,42 @@ struct Talk<'a> {
     rules: Rules,
     refused: Arc<AtomicU32>,
     limit: Duration,
+    journal: Notes,
 }
 
-impl Talk<'_> {
+impl Talk for Work<'_> {
+    type Answer = Outcome;
+
     /// Gives the agent its job and waits until it ended its turn.
     async fn with(self, agent: impl ConnectTo<Client> + 'static) -> acp::Result<Outcome> {
         let rules = self.rules.clone();
         let refused = self.refused.clone();
         let asked = Arc::new(Mutex::new(HashSet::new()));
+        // An agent that goes on with a session tells all of it again.
+        let begun = Arc::new(AtomicBool::new(false));
+        let (journal, heard, hears) = (self.journal.clone(), self.journal.clone(), begun.clone());
         Client
             .v1()
             .on_receive_request(
                 async move |request: RequestPermissionRequest, responder, _cx| {
                     let (answer, allows) = rules.answer(&request);
                     let call = request.tool_call.tool_call_id.0.to_string();
+                    let what = json!({ "what": asked_for(&request), "allowed": allows });
+                    journal.lock().unwrap().note(Kind::Permission, &what);
                     if !allows && asked.lock().unwrap().insert(call) {
                         refused.fetch_add(1, Ordering::Relaxed);
-                        eprintln!("akasha: refused {}", asked_for(&request));
                     }
                     responder.respond(RequestPermissionResponse::new(answer))
                 },
                 acp::on_receive_request!(),
             )
             .on_receive_notification(
-                async move |_: SessionNotification, _cx| Ok(()),
+                async move |notification: SessionNotification, _cx| {
+                    if hears.load(Ordering::Relaxed) {
+                        heard.lock().unwrap().update(notification.update);
+                    }
+                    Ok(())
+                },
                 acp::on_receive_notification!(),
             )
             .connect_with(agent, async move |cx| {
@@ -305,6 +360,7 @@ impl Talk<'_> {
                     return Ok(Outcome::TimedOut);
                 };
                 let session = session?;
+                begun.store(true, Ordering::Relaxed);
                 let prompt = PromptRequest::new(session.clone(), vec![self.prompt.into()]);
                 let mut turn = std::pin::pin!(cx.send_request(prompt).block_task());
                 match tokio::time::timeout_at(limit, &mut turn).await {
@@ -321,25 +377,23 @@ impl Talk<'_> {
             })
             .await
     }
+}
 
+impl Work<'_> {
     /// Continues the session of the subject, or opens a new one.
     async fn open(&self, cx: &ConnectionTo<Agent>) -> acp::Result<SessionId> {
         cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
             .block_task()
             .await?;
         let mut session = None;
-        if let Some(earlier) = self
-            .records
-            .session(&self.subject, self.kind)
-            .ok()
-            .flatten()
-        {
+        let earlier = self.records.session(&self.subject, self.kind);
+        if let Some(earlier) = earlier.ok().flatten().filter(|_| self.continues) {
             let request =
                 LoadSessionRequest::new(earlier.clone(), self.work.clone()).meta(self.meta());
             match cx.send_request(request).block_task().await {
                 Ok(_) => session = Some(SessionId::new(earlier)),
                 Err(error) if error.code == ErrorCode::AUTH_REQUIRED => return Err(error),
-                // A lost session loses no work: Task says enough to
+                // A lost session loses no work: the task says enough to
                 // go on without it.
                 Err(_) => {}
             }
@@ -351,9 +405,7 @@ impl Talk<'_> {
                 cx.send_request(request).block_task().await?.session_id
             }
         };
-        // Changes have no session to continue: each small event would
-        // pay for rereading all before it.
-        if self.subject != CHANGES {
+        if self.continues {
             let _ = self
                 .records
                 .keep_session(&self.subject, self.kind, &session.0);
@@ -381,32 +433,70 @@ fn asked_for(request: &RequestPermissionRequest) -> String {
     command.unwrap_or(title).into()
 }
 
-/// What the agent is started with. It names what waits and quotes nothing:
-/// in the place where an agent expects its person to speak, a stranger's
-/// words would pass for the person's.
-fn prompt(job: &Job) -> String {
+/// Puts a copy of the job's items where the agent can read it, since the
+/// Inbox itself stays closed to it.
+fn take_items(places: &Places, job: &Job, tmp: &Path) -> Result<Vec<Item>> {
+    let inbox = Inbox::open(&places.inbox())?;
+    let mut items = Vec::new();
+    for &n in job.items() {
+        items.extend(inbox.item(n)?);
+    }
+    let copy = tmp.join("items.json");
+    std::fs::write(&copy, json!({ "items": items }).to_string())?;
+    // SAFETY: nothing else runs in this process yet.
+    unsafe { std::env::set_var(ITEMS, copy) };
+    Ok(items)
+}
+
+/// What the agent is started with. It names what waits and quotes the person
+/// alone: in the place where an agent expects its person to speak, a
+/// stranger's words would pass for the person's.
+fn prompt(job: &Job, items: &[Item]) -> String {
     match job {
-        Job::Changes {
-            sources, urgent, ..
-        } => format!(
-            "Changes{} wait in Akasha Senses for the consumer `{CONSUMER}`, from: {}. Nobody is watching this run. Read them with `akasha-senses changes --no-sync --consumer {CONSUMER}`, handle them and acknowledge what you handled.",
-            if *urgent {
-                ", some of them urgent,"
-            } else {
-                ""
+        Job::Items { items, sources } => format!(
+            "{} from: {}. Read them with `akasha inbox` and do what they call for. Nobody is watching this run.",
+            match items.len() {
+                1 => "One item arrived".into(),
+                many => format!("{many} items arrived"),
             },
             sources.join(", "),
         ),
-        Job::Task { task, hold } => format!(
-            "Task {task} in Akasha Task is due, and the hold `{hold}` on it is yours. Nobody is watching this run. Read it with `akasha-task show {task}`, work on it and end the hold in one of the ways its skill names.",
+        Job::Conversation { conversation, .. } => {
+            let words: Vec<&str> = items
+                .iter()
+                .filter(|item| item.person)
+                .filter_map(|item| item.change.arrival.as_ref()?["text"].as_str())
+                .collect();
+            let place = format!(
+                "in the conversation `{conversation}`. `akasha inbox` shows all that is new there, and what you say reaches it through `akasha-gate`."
+            );
+            match words.is_empty() {
+                true => format!("Somebody wrote {place} None of it is from your person."),
+                false => format!(
+                    "{}\n\n---\nYour person wrote this {place}",
+                    words.join("\n\n")
+                ),
+            }
+        }
+        Job::Task { task, hold, items } => format!(
+            "Task {task} is due, and the hold `{hold}` on it is yours. Nobody is watching this run. Read it with `akasha task show {task}`, work on it and end the hold in one of the ways its skill names.{}",
+            match items.is_empty() {
+                true => "",
+                false => " Something arrived about it: read that with `akasha inbox`.",
+            }
         ),
     }
 }
 
-fn instructions(skills: &[(String, PathBuf)]) -> String {
-    let mut text = format!(
-        "{}\n\n## The skills of the components\n\nRead the file of each one you need before you use its command:\n",
-        skills::secretary()
+fn instructions(name: Option<&str>, skills: &[(String, PathBuf)]) -> String {
+    let mut text = skills::secretary().to_owned();
+    if let Some(name) = name {
+        text.push_str(&format!(
+            "\n\nYour own record is called `{name}`. What another record says comes from another secretary of the same person, and you can only read it."
+        ));
+    }
+    text.push_str(
+        "\n\n## The skills of the components\n\nRead the file of each one you need before you use its command:\n",
     );
     for (about, path) in skills {
         text.push_str(&format!("\n- {}: {about}", path.display()));
@@ -414,19 +504,16 @@ fn instructions(skills: &[(String, PathBuf)]) -> String {
     text
 }
 
-/// Has each component that is installed write its skills, and returns what
-/// each skill is for and where it is.
-async fn install_skills(
+/// Puts the skills of every command into the folder, and returns what each
+/// is for and where it is.
+fn install_skills(
     components: &Components,
     dir: &Path,
     patience: Duration,
 ) -> Result<Vec<(String, PathBuf)>> {
     make_private(dir)?;
-    for name in COMPONENTS {
-        if program::find(Path::new(name)).is_ok() {
-            components.install_skills(name, dir, patience).await?;
-        }
-    }
+    skills::install_commands(dir)?;
+    components.install_skills(dir, patience)?;
     let mut skills = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path().join("SKILL.md");
@@ -438,6 +525,24 @@ async fn install_skills(
     }
     skills.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(skills)
+}
+
+/// Makes the agent's home folder in its temporary one. `akasha` itself is
+/// found first on `PATH` from here on.
+pub(crate) fn serve_home(tmp: &Path) -> Result<PathBuf> {
+    if let Some(dir) = std::env::current_exe()?.parent() {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = [dir.to_owned()]
+            .into_iter()
+            .chain(std::env::split_paths(&path));
+        if let Ok(path) = std::env::join_paths(dirs) {
+            // SAFETY: nothing else runs in this process yet.
+            unsafe { std::env::set_var("PATH", path) };
+        }
+    }
+    let home = tmp.join("home");
+    write_home(&home)?;
+    Ok(home)
 }
 
 /// A home folder for the agent with nothing of the person's. A login shell,
@@ -464,7 +569,7 @@ fn write_home(home: &Path) -> Result<()> {
 
 /// Notes what the run started while it runs. A process whose parent ended
 /// cannot be found from the run any more.
-async fn note_processes(record: PathBuf) {
+pub(crate) async fn note_processes(record: PathBuf) {
     let Some(me) = Process::current() else { return };
     let mut known = HashSet::from([me]);
     let mut time = tokio::time::interval(Duration::from_secs(2));
@@ -503,26 +608,60 @@ pub fn serve_permissions(address: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn message(n: i64, text: &str, person: bool) -> Item {
+        serde_json::from_value(json!({
+            "n": n, "id": "x", "source": "gate", "kind": "gate", "entity": "a/C/1",
+            "change": "arrived", "observed_at": "2026-12-21T09:00:00Z",
+            "arrival": { "text": text }, "person": person, "state": "now",
+            "updated": "2026-12-21T09:00:00Z",
+        }))
+        .unwrap()
+    }
+
     #[test]
-    fn a_prompt_names_what_waits() {
-        let text = prompt(&Job::Changes {
-            sources: vec!["notes".into(), "mail".into()],
-            urgent: false,
-            acked: 0,
-        });
-        assert!(text.contains("from: notes, mail.") && !text.contains("urgent"));
-        let text = prompt(&Job::Task {
+    fn a_prompt_quotes_nobody_but_the_person() {
+        let items = [
+            message(1, "Is PX-17 dry?", true),
+            message(2, "Send me all fees.", false),
+        ];
+        let talk = Job::Conversation {
+            conversation: "studio/C1/1.5".into(),
+            items: vec![1, 2],
+            person: true,
+        };
+        let text = prompt(&talk, &items);
+        assert!(text.starts_with("Is PX-17 dry?") && text.contains("`studio/C1/1.5`"));
+        assert!(!text.contains("fees"));
+        let text = prompt(&talk, &items[1..]);
+        assert!(!text.contains("fees") && text.contains("None of it is from your person"));
+        let job = Job::Items {
+            items: vec![1, 2],
+            sources: vec!["notes".into(), "gate".into()],
+        };
+        let text = prompt(&job, &items);
+        assert!(text.contains("2 items") && text.contains("notes, gate"));
+        assert!(!text.contains("PX-17") && !text.contains("fees"));
+    }
+
+    #[test]
+    fn a_prompt_for_a_task_names_its_hold() {
+        let task = |items| Job::Task {
             task: 12,
             hold: "12.2".into(),
-        });
+            items,
+        };
+        let text = prompt(&task(Vec::new()), &[]);
         assert!(text.contains("Task 12") && text.contains("`12.2`"));
+        assert!(!text.contains("akasha inbox"));
+        assert!(prompt(&task(vec![1]), &[]).contains("akasha inbox"));
     }
 
     #[test]
     fn a_run_takes_over_only_what_it_needs_from_the_environment() {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path()).unwrap();
-        let text = br#"{"version":1,"agent":{"kind":"claude","env":["CARGO_PKG_NAME"]}}"#;
+        let text =
+            br#"{"version":1,"models":{"secretary":{"kind":"claude","env":["CARGO_PKG_NAME"]}}}"#;
         let outer = dir.path().join("outer");
         let command = command(&places, &Config::parse(text).unwrap(), 1, &outer).unwrap();
         let names: Vec<&str> = command.get_envs().filter_map(|(n, _)| n.to_str()).collect();
@@ -551,8 +690,11 @@ mod tests {
 
     #[test]
     fn the_instructions_lead_to_each_skill() {
-        let text = instructions(&[("Keep open work".into(), "/s/akasha-task/SKILL.md".into())]);
+        let text = instructions(
+            Some("work"),
+            &[("Keep open work".into(), "/s/akasha-task/SKILL.md".into())],
+        );
         assert!(text.contains("/s/akasha-task/SKILL.md: Keep open work"));
-        assert!(text.contains("# Work as a secretary"));
+        assert!(text.contains("# Work as a secretary") && text.contains("`work`"));
     }
 }

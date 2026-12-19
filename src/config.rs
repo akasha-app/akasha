@@ -1,5 +1,6 @@
 use crate::error::{Error, Result};
 use crate::permission::Rules;
+use jiff::civil::Time;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,13 +11,66 @@ use std::time::Duration;
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub version: u32,
-    pub agent: Agent,
+    pub models: Models,
+    #[serde(default)]
+    pub triage: Triage,
     #[serde(default)]
     pub folders: Folders,
     #[serde(default)]
     pub allow: Rules,
     #[serde(default)]
     pub runs: Runs,
+    #[serde(default)]
+    pub web: Web,
+}
+
+/// Who serves each role. Without a model for Triage everything waits until
+/// later, and without one for Gate every question goes to the person.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Models {
+    pub secretary: Agent,
+    #[serde(default)]
+    pub triage: Option<Agent>,
+    #[serde(default)]
+    pub gate: Option<Agent>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Works with tools.
+    Secretary,
+    /// Only answers whether an item is worth waking the secretary.
+    Triage,
+    /// Only answers whether an action may go out.
+    Gate,
+}
+
+impl Role {
+    pub const ALL: [Self; 3] = [Self::Secretary, Self::Triage, Self::Gate];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Secretary => "secretary",
+            Self::Triage => "triage",
+            Self::Gate => "gate",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|role| role.name() == name)
+    }
+}
+
+impl Models {
+    pub fn of(&self, role: Role) -> Option<&Agent> {
+        match role {
+            Role::Secretary => Some(&self.secretary),
+            Role::Triage => self.triage.as_ref(),
+            Role::Gate => self.gate.as_ref(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -59,10 +113,13 @@ pub struct Agent {
     /// Further hosts the agent may reach, as `name` or `name:port`.
     #[serde(default)]
     pub hosts: Vec<String>,
-    /// Names of variables the agent gets from the environment of Reflex,
-    /// such as the one with its token.
+    /// Names of variables the agent gets from the environment of `akasha
+    /// serve`, such as the one with its token.
     #[serde(default)]
     pub env: Vec<String>,
+    /// How often the role may be started on one day.
+    #[serde(default)]
+    pub per_day: Option<u32>,
 }
 
 impl Agent {
@@ -77,6 +134,13 @@ impl Agent {
         hosts.extend(self.hosts.iter().cloned());
         hosts
     }
+
+    pub fn per_day(&self, role: Role) -> u32 {
+        self.per_day.unwrap_or(match role {
+            Role::Secretary => 40,
+            Role::Triage | Role::Gate => 300,
+        })
+    }
 }
 
 /// Folders of the person's that the agent may use besides its own.
@@ -89,25 +153,66 @@ pub struct Folders {
     pub write: Vec<PathBuf>,
 }
 
+/// When what arrived is looked at.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Triage {
+    /// How long items are gathered for one question.
+    #[serde(with = "span")]
+    pub gather: Duration,
+    /// The time of the day at which the secretary reads what could wait.
+    #[serde(with = "clock")]
+    pub later: Time,
+}
+
+impl Default for Triage {
+    fn default() -> Self {
+        Self {
+            gather: Duration::from_secs(60),
+            later: Time::constant(8, 0, 0, 0),
+        }
+    }
+}
+
+/// The page on this computer.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Web {
+    pub port: u16,
+    /// The address the person opens it under, when it is published.
+    pub link: Option<String>,
+}
+
+impl Default for Web {
+    fn default() -> Self {
+        Self {
+            port: 4173,
+            link: None,
+        }
+    }
+}
+
+impl Web {
+    /// The address without a path, which is the origin a browser names.
+    pub fn origin(&self) -> String {
+        match &self.link {
+            Some(link) => link.trim_end_matches('/').to_owned(),
+            None => format!("http://localhost:{}", self.port),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Runs {
-    /// How many runs may start on one day.
-    pub per_day: u32,
-    /// How often a task is tried without moving before the person is asked.
+    /// How often something is tried without moving before the person is asked.
     pub attempts: u32,
     /// How many tasks are worked on at the same time.
     pub parallel: usize,
-    /// How long changes that are not urgent are gathered.
-    #[serde(with = "span")]
-    pub gather: Duration,
     /// How long to wait before something that did not move is tried again,
     /// times the attempts so far.
     #[serde(with = "span")]
     pub retry: Duration,
-    /// How often Task is asked what is due, besides the signals.
-    #[serde(with = "span")]
-    pub look: Duration,
     /// How long one run may take.
     #[serde(with = "span")]
     pub limit: Duration,
@@ -116,12 +221,9 @@ pub struct Runs {
 impl Default for Runs {
     fn default() -> Self {
         Self {
-            per_day: 40,
             attempts: 3,
             parallel: 2,
-            gather: Duration::from_secs(120),
             retry: Duration::from_secs(300),
-            look: Duration::from_secs(3600),
             limit: Duration::from_secs(3600),
         }
     }
@@ -131,7 +233,7 @@ impl Config {
     pub fn read(path: &Path) -> Result<Self> {
         let text = std::fs::read(path).map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => Error::configuration(format!(
-                "there is no {}; the smallest one is {{\"version\":1,\"agent\":{{\"kind\":\"claude\"}}}}",
+                "there is no {}; the smallest one is {{\"version\":1,\"models\":{{\"secretary\":{{\"kind\":\"claude\"}}}}}}",
                 path.display()
             )),
             kind => Error::Io(kind),
@@ -160,16 +262,32 @@ impl Config {
         if self.runs.attempts == 0 || self.runs.parallel == 0 {
             return wrong("runs.attempts and runs.parallel must be at least 1");
         }
-        if self.runs.look < Duration::from_secs(1) || self.runs.limit < Duration::from_secs(1) {
-            return wrong("runs.look and runs.limit must be at least 1s");
+        if self.runs.limit < Duration::from_secs(1) {
+            return wrong("runs.limit must be at least 1s");
         }
-        let folders = self.folders.read.iter().chain(&self.folders.write);
-        if folders.chain(&self.agent.program).any(|p| {
+        let mut folders = self.folders.read.iter().chain(&self.folders.write);
+        if !folders.all(|folder| folder.is_absolute()) {
+            return wrong("folders must be absolute paths");
+        }
+        let agents = Role::ALL
+            .into_iter()
+            .filter_map(|role| self.models.of(role));
+        for program in agents.filter_map(|agent| agent.program.as_ref()) {
             // A bare name is looked up on PATH.
-            !p.is_absolute()
-                && (p.components().count() != 1 || Some(p) != self.agent.program.as_ref())
-        }) {
-            return wrong("folders and the agent's program must be absolute paths");
+            if !program.is_absolute() && program.components().count() != 1 {
+                return wrong("the program of an agent must be a name or an absolute path");
+            }
+        }
+        if let Some(link) = &self.web.link {
+            let rest = link.strip_prefix("https://");
+            let host = rest.map(|rest| rest.trim_end_matches('/'));
+            let plain = |host: &str| {
+                let allowed = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b':');
+                !host.is_empty() && host.bytes().all(allowed)
+            };
+            if !host.is_some_and(plain) {
+                return wrong("web.link must be an address such as https://host.example");
+            }
         }
         Ok(())
     }
@@ -201,6 +319,26 @@ mod span {
     }
 }
 
+/// A time of the day as people write it: `08:00`.
+mod clock {
+    use jiff::civil::Time;
+    use serde::{Deserialize, Deserializer, de::Error};
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Time, D::Error> {
+        let text = String::deserialize(from)?;
+        parse(&text).ok_or_else(|| D::Error::custom("not a time such as 08:00"))
+    }
+
+    fn parse(text: &str) -> Option<Time> {
+        let (hour, minute) = text.split_once(':')?;
+        let digits = |part: &str| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit());
+        if !digits(hour) || !digits(minute) {
+            return None;
+        }
+        Time::new(hour.parse().ok()?, minute.parse().ok()?, 0, 0).ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,50 +347,94 @@ mod tests {
         Config::parse(text.as_bytes())
     }
 
+    /// A configuration with these settings besides the smallest ones.
+    fn with(rest: &str) -> Result<Config> {
+        parse(&format!(
+            r#"{{"version":1,"models":{{"secretary":{{"kind":"claude"}}}}{rest}}}"#
+        ))
+    }
+
     #[test]
-    fn the_smallest_configuration_names_the_agent_alone() {
-        let config = parse(r#"{"version":1,"agent":{"kind":"claude"}}"#).unwrap();
-        assert_eq!(config.agent.program(), Path::new("claude"));
+    fn the_smallest_configuration_names_the_secretary_alone() {
+        let config = with("").unwrap();
+        let secretary = &config.models.secretary;
+        assert_eq!(secretary.program(), Path::new("claude"));
         assert_eq!(
-            config.agent.hosts(),
+            secretary.hosts(),
             ["api.anthropic.com", "platform.claude.com"]
         );
+        assert_eq!(secretary.per_day(Role::Secretary), 40);
+        assert!(config.models.of(Role::Triage).is_none());
         assert!(config.folders.write.is_empty());
+        assert_eq!(config.web.origin(), "http://localhost:4173");
+    }
+
+    #[test]
+    fn each_role_has_its_own_agent_and_limit() {
+        let text = r#"{"version":1,"models":{"secretary":{"kind":"claude"},
+            "triage":{"kind":"codex","model":"small","per_day":7},"gate":{"kind":"pi"}}}"#;
+        let models = parse(text).unwrap().models;
+        let triage = models.of(Role::Triage).unwrap();
+        assert_eq!(
+            (triage.kind, triage.per_day(Role::Triage)),
+            (AgentKind::Codex, 7)
+        );
+        assert_eq!(models.of(Role::Gate).unwrap().kind, AgentKind::Pi);
     }
 
     #[test]
     fn spans_are_written_with_a_unit() {
-        let text = r#"{"version":1,"agent":{"kind":"pi"},"runs":{"gather":"90s","look":"2h"}}"#;
-        let runs = parse(text).unwrap().runs;
-        assert_eq!(runs.gather, Duration::from_secs(90));
-        assert_eq!(runs.look, Duration::from_secs(7200));
-        assert_eq!(runs.attempts, 3, "what is not named keeps its default");
+        let config = with(r#","triage":{"gather":"90s"},"runs":{"limit":"2h"}"#).unwrap();
+        assert_eq!(config.triage.gather, Duration::from_secs(90));
+        assert_eq!(config.runs.limit, Duration::from_secs(7200));
+        assert_eq!(
+            config.runs.attempts, 3,
+            "what is not named keeps its default"
+        );
         for wrong in ["\"90\"", "\"m\"", "\"-1m\"", "90", "\"1d\"", "\"\""] {
-            let text =
-                format!(r#"{{"version":1,"agent":{{"kind":"pi"}},"runs":{{"gather":{wrong}}}}}"#);
-            assert!(parse(&text).is_err(), "{wrong}");
+            let text = format!(r#","triage":{{"gather":{wrong}}}"#);
+            assert!(with(&text).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_time_for_what_can_wait_is_a_clock_time() {
+        let config = with(r#","triage":{"later":"18:30"}"#).unwrap();
+        assert_eq!(config.triage.later, Time::constant(18, 30, 0, 0));
+        for wrong in ["8:00", "24:00", "08:60", "08", "\u{e9}:00"] {
+            let text = format!(r#","triage":{{"later":"{wrong}"}}"#);
+            assert!(with(&text).is_err(), "{wrong}");
         }
     }
 
     #[test]
     fn a_misspelled_limit_is_refused_without_quoting_it() {
-        let text = r#"{"version":1,"agent":{"kind":"claude"},"runs":{"per_dya":"SECRET"}}"#;
-        let message = parse(text).unwrap_err().to_string();
+        let message = with(r#","runs":{"attempst":"SECRET"}"#)
+            .unwrap_err()
+            .to_string();
         assert!(message.contains("line 1"), "{message}");
-        assert!(!message.contains("SECRET") && !message.contains("per_dya"));
+        assert!(!message.contains("SECRET") && !message.contains("attempst"));
     }
 
     #[test]
-    fn relative_folders_are_refused() {
-        for text in [
-            r#"{"version":1,"agent":{"kind":"claude"},"folders":{"write":["notes"]}}"#,
-            r#"{"version":1,"agent":{"kind":"claude"},"folders":{"read":["~/notes"]}}"#,
-            r#"{"version":1,"agent":{"kind":"claude","program":"bin/claude"}}"#,
-            r#"{"version":2,"agent":{"kind":"claude"}}"#,
-            r#"{"version":1,"agent":{"kind":"claude"},"runs":{"attempts":0}}"#,
+    fn what_cannot_hold_is_refused() {
+        for wrong in [
+            r#","folders":{"write":["notes"]}"#,
+            r#","folders":{"read":["~/notes"]}"#,
+            r#","runs":{"attempts":0}"#,
+            r#","runs":{"limit":"0s"}"#,
+            r#","web":{"link":"http://host.example"}"#,
+            r#","web":{"link":"https://host.example/path"}"#,
         ] {
-            assert!(parse(text).is_err(), "{text}");
+            assert!(with(wrong).is_err(), "{wrong}");
         }
-        assert!(parse(r#"{"version":1,"agent":{"kind":"claude","program":"claude"}}"#).is_ok());
+        let program = |program: &str| {
+            parse(&format!(
+                r#"{{"version":1,"models":{{"secretary":{{"kind":"pi","program":"{program}"}}}}}}"#
+            ))
+        };
+        assert!(program("bin/pi").is_err());
+        assert!(program("pi").is_ok() && program("/bin/pi").is_ok());
+        assert!(with(r#","web":{"link":"https://host.example/"}"#).is_ok());
     }
 }

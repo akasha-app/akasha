@@ -1,7 +1,8 @@
 use super::{Door, Policy};
 use crate::error::{Error, Result};
+use crate::process::{self, Process};
 use std::collections::BTreeSet;
-use std::ffi::OsString;
+use std::ffi::{CString, OsString};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -88,6 +89,16 @@ pub fn command(policy: &Policy, command: &[OsString]) -> Result<Command> {
     Ok(confined)
 }
 
+/// The name of a service that does not exist and that only the processes of
+/// one run may look up. They are found by it.
+fn mark(tmp: &Path) -> String {
+    format!("akasha.run:{}", tmp.display())
+}
+
+pub fn strays(tmp: &Path) -> Vec<Process> {
+    CString::new(mark(tmp)).map_or_else(|_| Vec::new(), |mark| process::confined_to(&mark))
+}
+
 pub fn port(policy: &Policy) -> u16 {
     match policy.door {
         Door::Port(port) => port,
@@ -106,10 +117,9 @@ fn profile(policy: &Policy) -> Result<String> {
         }
     };
 
-    let services: Vec<String> = SERVICES
-        .iter()
-        .map(|name| format!("(global-name \"{name}\")"))
-        .collect();
+    let mark = mark(&policy.tmp);
+    let services = SERVICES.iter().copied().chain([mark.as_str()]);
+    let services = filters("global-name", services)?;
     rule("allow mach-lookup", &services);
 
     let writable: Vec<&PathBuf> = policy.write.iter().chain([&policy.tmp]).collect();
@@ -117,7 +127,8 @@ fn profile(policy: &Policy) -> Result<String> {
     for path in SYSTEM.iter().map(Path::new) {
         open.push(filter("subpath", path)?);
     }
-    for path in policy.read.iter().chain(writable.iter().copied()) {
+    let readable = || policy.read.iter().chain(&policy.gate);
+    for path in readable().chain(writable.iter().copied()) {
         open.push(filter("subpath", path)?);
     }
     rule("allow file-read* file-map-executable process-exec", &open);
@@ -126,9 +137,7 @@ fn profile(policy: &Policy) -> Result<String> {
     rule("allow file-write* file-link", &writes);
 
     // Programs look at each folder on the way to a file.
-    let above: BTreeSet<&Path> = policy
-        .read
-        .iter()
+    let above: BTreeSet<&Path> = readable()
         .chain(writable.iter().copied())
         .flat_map(|path| path.ancestors().skip(1))
         .collect();
@@ -146,12 +155,13 @@ fn profile(policy: &Policy) -> Result<String> {
         &filters("subpath", &policy.protect)?,
     );
 
-    let sockets = [filter("subpath", &policy.tmp)?];
-    let proxy = format!("(remote ip \"localhost:{port}\")");
-    rule("allow network-outbound", &[proxy, sockets[0].clone()]);
+    let own = filter("subpath", &policy.tmp)?;
+    let mut outbound = vec![format!("(remote ip \"localhost:{port}\")"), own.clone()];
+    outbound.extend(filters("subpath", &policy.gate)?);
+    rule("allow network-outbound", &outbound);
     rule(
         "allow network-bind network-inbound",
-        &[format!("(local unix-socket {})", sockets[0])],
+        &[format!("(local unix-socket {own})")],
     );
     rule("allow system-socket", &["(socket-domain AF_UNIX)".into()]);
     Ok(text)
@@ -187,6 +197,7 @@ mod tests {
             write: vec!["/Users/me/state".into()],
             protect: vec!["/Users/me/state/a/settings.json".into()],
             tmp: "/private/tmp/akasha-x".into(),
+            gate: Some("/Users/me/gate/entrances/runs/r1".into()),
             door: Door::Port(4242),
             record: "/r".into(),
         }
@@ -210,6 +221,23 @@ mod tests {
         assert!(fixed.contains(r#"(literal "/Users/me/state")"#));
         assert!(fixed.contains(r#"(literal "/Users/me/state/a")"#));
         assert!(!fixed.contains(r#"(literal "/Users/me")"#));
+    }
+
+    #[test]
+    fn the_entrance_to_gate_can_be_reached_and_not_replaced() {
+        let profile = profile(&policy()).unwrap();
+        let entrance = r#"(subpath "/Users/me/gate/entrances/runs/r1")"#;
+        let rule = |name: &str| {
+            profile
+                .split(name)
+                .nth(1)
+                .unwrap()
+                .split("\n(")
+                .next()
+                .unwrap()
+        };
+        assert!(rule("(allow network-outbound").contains(entrance));
+        assert!(!rule("(allow file-write* file-link").contains(entrance));
     }
 
     #[test]

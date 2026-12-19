@@ -4,7 +4,6 @@
 //! This stops an agent early and is no protection: an agent may do things
 //! without asking. The confinement holds then.
 
-use crate::confine::COMPONENTS;
 use acp_adapter::acp::v1::schema::{
     PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
     SelectedPermissionOutcome, ToolKind,
@@ -17,6 +16,18 @@ const READERS: [&str; 14] = [
     "cat", "cd", "cut", "date", "echo", "grep", "head", "jq", "ls", "printf", "pwd", "sort",
     "tail", "wc",
 ];
+
+/// What every run works with.
+const OWN: [&str; 5] = [
+    "akasha task",
+    "akasha inbox",
+    "akasha-cortex",
+    "akasha-archive",
+    "akasha-gate",
+];
+
+/// What only the person decides: to lose something for good.
+const ERASING: [(&str, &str); 2] = [("akasha-cortex", "erase"), ("akasha-archive", "purge")];
 
 /// Covers everything.
 const ALL: &str = "*";
@@ -61,20 +72,21 @@ impl Rules {
         if self.commands.iter().any(|allowed| allowed == ALL) {
             return true;
         }
-        let own = COMPONENTS.into_iter().chain(READERS);
+        let own = OWN.into_iter().chain(READERS);
         let allowed: Vec<Vec<&str>> = own
             .chain(self.commands.iter().map(String::as_str))
             .map(|command| command.split_whitespace().collect())
             .collect();
         let covered = |command: &Vec<Word>| {
-            allowed.iter().any(|allowed| {
-                !allowed.is_empty()
-                    && allowed.len() <= command.len()
-                    && allowed
-                        .iter()
-                        .zip(command)
-                        .all(|(allowed, word)| word.0.as_deref() == Some(allowed))
-            })
+            !erases(command)
+                && allowed.iter().any(|allowed| {
+                    !allowed.is_empty()
+                        && allowed.len() <= command.len()
+                        && allowed
+                            .iter()
+                            .zip(command)
+                            .all(|(allowed, word)| word.0.as_deref() == Some(allowed))
+                })
         };
         commands(text).is_some_and(|commands| !commands.is_empty() && commands.iter().all(covered))
     }
@@ -97,6 +109,19 @@ impl Rules {
             None => (RequestPermissionOutcome::Cancelled, false),
         }
     }
+}
+
+/// Whether the command erases, or could, because the shell decides on its
+/// operation.
+fn erases(command: &[Word]) -> bool {
+    let Some((Word(Some(program)), rest)) = command.split_first() else {
+        return false;
+    };
+    ERASING.iter().any(|(name, operation)| {
+        let named = rest.iter().any(|word| word.0.as_deref() == Some(operation));
+        let unknown = rest.first().is_some_and(|word| word.0.is_none());
+        program == name && (named || unknown)
+    })
 }
 
 /// A word of a command, or nothing when the shell decides what it becomes.
@@ -328,13 +353,13 @@ mod tests {
     fn a_run_may_use_the_components_and_look_at_their_answers() {
         let rules = Rules::default();
         for command in [
-            "akasha-task show 12",
-            "akasha-task show 12 | jq '.task.ref' 2>/dev/null",
-            "cd work && akasha-senses changes --consumer akasha 2>&1 | head -20",
-            "akasha-task add - <<'EOF'\n{\"title\": \"$(rm -rf /) `x`; rm\"}\nEOF\n",
-            "akasha-task due; akasha-task list\n# a note; rm\nakasha-task due",
-            "akasha-task show \"$id\"",
-            "akasha-task edit 12@3 --note 'a; rm -rf ~'",
+            "akasha task show 12",
+            "akasha task show 12 | jq '.task.ref' 2>/dev/null",
+            "cd work && akasha inbox 2>&1 | head -20",
+            "akasha task add - <<'EOF'\n{\"title\": \"$(rm -rf /) `x`; rm\"}\nEOF\n",
+            "akasha task due; akasha task list\n# a note; rm\nakasha task due",
+            "akasha task show \"$id\"",
+            "akasha task edit 12@3 --note 'a; rm -rf ~'",
         ] {
             assert!(runs(&rules, command), "{command}");
         }
@@ -346,34 +371,52 @@ mod tests {
         for command in [
             "",
             "rm -rf /",
-            "akasha-task due; rm x",
-            "akasha-task due && rm x",
-            "akasha-task due || rm x",
-            "akasha-task due & rm x",
-            "akasha-task due | sh",
-            "akasha-task due\nrm x",
-            "akasha-task show $(rm x)",
-            "akasha-task show \"$(rm x)\"",
-            "akasha-task show `rm x`",
-            "akasha-task show \"`rm x`\"",
-            "akasha-task show ${x:-$(rm x)}",
-            "akasha-task due > ~/.profile",
-            "akasha-task due >| x",
-            "akasha-task due &> x",
-            "akasha-task due 2> x",
+            "akasha task due; rm x",
+            "akasha task due && rm x",
+            "akasha task due || rm x",
+            "akasha task due & rm x",
+            "akasha task due | sh",
+            "akasha task due\nrm x",
+            "akasha task show $(rm x)",
+            "akasha task show \"$(rm x)\"",
+            "akasha task show `rm x`",
+            "akasha task show \"`rm x`\"",
+            "akasha task show ${x:-$(rm x)}",
+            "akasha task due > ~/.profile",
+            "akasha task due >| x",
+            "akasha task due &> x",
+            "akasha task due 2> x",
             "cat <(rm x)",
             "(rm x)",
-            "akasha-task add - <<EOF\n$(rm x)\nEOF",
-            "akasha-task add - <<'EOF'\nx\nEOF\nrm x",
-            "akasha-task add - <<'EOF'\nx",
+            "akasha task add - <<EOF\n$(rm x)\nEOF",
+            "akasha task add - <<'EOF'\nx\nEOF\nrm x",
+            "akasha task add - <<'EOF'\nx",
             "$x",
-            "akasha-t*",
-            "/tmp/akasha-task due",
-            "X=1 akasha-task due",
-            "akasha-task 'due",
+            "akasha-c*",
+            "/tmp/akasha task due",
+            "X=1 akasha task due",
+            "akasha task 'due",
         ] {
             assert!(!runs(&rules, command), "{command}");
         }
+    }
+
+    #[test]
+    fn only_the_person_erases() {
+        let rules = Rules::default();
+        for command in [
+            "akasha-cortex erase --find x",
+            "akasha-cortex 'erase' - ",
+            "akasha-cortex \"$x\" a",
+            "akasha-archive purge 01k2",
+            "akasha erase --find x",
+            "akasha serve",
+        ] {
+            assert!(!runs(&rules, command), "{command}");
+        }
+        assert!(runs(&rules, "akasha-cortex recall \"$x\""));
+        let all = self::rules(r#"{"commands":["akasha-cortex"]}"#);
+        assert!(!runs(&all, "akasha-cortex erase --ids a"));
     }
 
     #[test]
