@@ -12,6 +12,7 @@ sections below say what each component leaves to others.
 | Work that is open, and when to look at it again | Task |
 | What the secretary learned and how it connects | Cortex |
 | Writing someone chose to keep | Archive |
+| Accounts, their keys and what was done with them | Gate |
 | What it means and what to do about it | The secretary |
 | What is allowed | The person |
 
@@ -23,7 +24,10 @@ keeps a change until its reader says it is finished with it, or until a
 retention period ends, and it says when changes expired unread.
 
 It applies the person's exclusions before storing or returning anything.
-It does not judge relevance, call a model or write to Cortex or Archive.
+These bind Senses alone. What the secretary must not read through
+[Gate](#gate) either is forbidden there.
+Senses does not judge relevance, call a model or write to Cortex or
+Archive.
 It is not a history: once a change is handled, the source is the place to
 look.
 
@@ -67,6 +71,21 @@ says so.
 It does not read the material, judge it or use a model. A person who
 starts the agent by hand can do without it.
 
+## Gate
+
+Gate is the only way to outside services. It holds the accounts and their
+keys, applies the limits the person set, asks the person when an action
+needs consent, performs the action itself and records it. No other
+component and no agent ever receives a key. What arrives from a service it
+keeps until Senses has taken it, and what the person says to the secretary
+until Reflex has.
+
+It does not judge whether an action is wise or an arrival matters, and it
+does not use a model. Local sources do not need it.
+
+Its limits hold only for an agent that is confined so that it can reach
+neither Gate's data nor the entrances meant for others.
+
 ## The secretary
 
 The secretary is an existing agent, such as Claude Code, Codex or Pi,
@@ -80,8 +99,8 @@ and the work at hand together, so it alone:
 The agent underneath can be exchanged. What makes the secretary the same
 one afterwards is what the components hold, not the session or the model.
 
-Enforcing its limits, reaching the person and letting it grow are part of
-Akasha too, but not designed yet; see the [open questions](../design/questions.md).
+Confining the agent and letting it grow are part of Akasha too, but not
+settled yet; see the [open questions](../design/questions.md).
 
 ## Where something belongs
 

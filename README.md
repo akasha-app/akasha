@@ -15,6 +15,7 @@ repositories, and each can be used alone.
 | Archive | Where is the text we finished? | [Experimental](https://github.com/akasha-app/akasha-archive) |
 | Task | What is still open, and when do I look again? | Proposed |
 | Reflex | None; it starts the agent when something waits | Proposed |
+| Gate | May I do this outside, and what came of it? | Proposed |
 
 The secretary asks these questions, decides what the answers mean and acts
 within the limits its person set. How it starts and stays with its

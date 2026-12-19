@@ -3,6 +3,7 @@
 Status: Proposed
 
 What a caller can expect of every component, whatever it does.
+[Gate](components.md#gate) differs where this page says so.
 
 ## A local command
 
@@ -11,6 +12,10 @@ and exits. No component needs another, a service in the background or a
 model account. A command that stays up to watch is an addition, never a
 requirement for the others. A component that can use a local model still
 works without it and says when the model was not available.
+
+Gate is the exception. It has to stay up to hold connections and keys, and
+whatever uses an outside service needs it running. Everything local works
+without it.
 
 ## One data root
 
@@ -25,6 +30,11 @@ component does not make it readable to others.
 
 Pointing the variable at an empty directory gives a complete and separate
 Akasha, for a trial or a test.
+
+Gate keeps its data outside this root, in a directory with a setting of its
+own, because the agent can write to the root and must not reach the keys,
+the limits or the record of what was done. A trial that includes Gate sets
+both.
 
 ## Answers for programs
 
