@@ -1,0 +1,729 @@
+//! What arrived, and what became of each item. Senses writes the items in
+//! the same database as the state it compared them with, so that neither is
+//! ever without the other.
+
+use crate::error::Result;
+use crate::journal::holds;
+use crate::places::make_private;
+use crate::senses::{Change, RawText};
+use jiff::Timestamp;
+use rusqlite::{
+    Connection, ErrorCode, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
+};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const SCHEMA: &str = "
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY,scope TEXT NOT NULL,last_run INTEGER NOT NULL DEFAULT 0,last_error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS streams(source TEXT NOT NULL,entity TEXT NOT NULL,offset INTEGER NOT NULL,head TEXT NOT NULL,state TEXT NOT NULL,PRIMARY KEY(source,entity));
+CREATE TABLE IF NOT EXISTS snapshots(source TEXT NOT NULL,entity TEXT NOT NULL,hash TEXT NOT NULL,body TEXT,PRIMARY KEY(source,entity));
+CREATE TABLE IF NOT EXISTS items(
+  n INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT UNIQUE NOT NULL,
+  source TEXT NOT NULL,
+  observed INTEGER NOT NULL,
+  root TEXT NOT NULL,
+  real TEXT NOT NULL,
+  rules TEXT NOT NULL,
+  body TEXT NOT NULL,
+  conversation TEXT,
+  person INTEGER NOT NULL DEFAULT 0,
+  urgent INTEGER NOT NULL DEFAULT 0,
+  during INTEGER,
+  state TEXT NOT NULL DEFAULT 'unread',
+  why TEXT,
+  decided TEXT,
+  task INTEGER,
+  run INTEGER,
+  tried INTEGER NOT NULL DEFAULT 0,
+  updated INTEGER NOT NULL,
+  said TEXT);
+CREATE INDEX IF NOT EXISTS items_state ON items(state);
+CREATE INDEX IF NOT EXISTS items_run ON items(run);
+CREATE INDEX IF NOT EXISTS items_updated ON items(updated);
+";
+
+/// Reading a large source for the first time occupies the database for long.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// How long an item is kept after it was dealt with.
+const KEEP: i64 = 30 * 24 * 3600;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// Triage has not seen it.
+    Unread,
+    Now,
+    Later,
+    Running,
+    Skipped,
+    Done,
+    GivenUp,
+}
+
+impl State {
+    pub const ALL: [Self; 7] = [
+        Self::Unread,
+        Self::Now,
+        Self::Later,
+        Self::Running,
+        Self::Skipped,
+        Self::Done,
+        Self::GivenUp,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Unread => "unread",
+            Self::Now => "now",
+            Self::Later => "later",
+            Self::Running => "running",
+            Self::Skipped => "skipped",
+            Self::Done => "done",
+            Self::GivenUp => "given_up",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|state| state.name() == name)
+    }
+}
+
+/// What made a verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decided {
+    Rule,
+    Model,
+    Person,
+}
+
+/// What became of the items of a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settled {
+    Done,
+    /// They wait again.
+    Again,
+    /// As `Again`, but the run could not even look at them.
+    Untried,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Verdict {
+    pub state: State,
+    pub why: String,
+    pub by: Decided,
+    /// The open task it belongs to.
+    pub task: Option<i64>,
+}
+
+impl Verdict {
+    pub fn rule(state: State, why: &str) -> Self {
+        Self {
+            state,
+            why: why.into(),
+            by: Decided::Rule,
+            task: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Item {
+    pub n: i64,
+    #[serde(flatten)]
+    pub change: Change,
+    /// The conversation it belongs to, as Gate names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+    /// Whether these are the person's own words to the secretary.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub person: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub urgent: bool,
+    /// The run that may have caused it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub during: Option<i64>,
+    pub state: State,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided: Option<Decided>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<i64>,
+    #[serde(default)]
+    pub tried: u32,
+    pub updated: Timestamp,
+    /// What the person said about the verdict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+}
+
+/// What is stored of an item that is new.
+pub struct New<'a> {
+    pub change: &'a Change,
+    pub observed: i64,
+    /// Where the source led when it was read, as written and resolved.
+    pub root: &'a str,
+    pub real: RawText,
+    /// The exclusions it was checked against.
+    pub rules: &'a str,
+    pub conversation: Option<&'a str>,
+    pub person: bool,
+    pub urgent: bool,
+    pub during: Option<i64>,
+}
+
+/// What Wake looks at. It carries no text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Waiting {
+    pub n: i64,
+    pub source: String,
+    pub conversation: Option<String>,
+    pub person: bool,
+    pub state: State,
+    pub task: Option<i64>,
+    pub tried: u32,
+    /// When it got the state it has.
+    pub since: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SourceState {
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<Timestamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+pub struct Inbox {
+    connection: Connection,
+}
+
+const COLUMNS: &str =
+    "n,body,conversation,person,urgent,during,state,why,decided,task,run,tried,updated,said";
+
+impl Inbox {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            make_private(dir)?;
+        }
+        let connection = Connection::open(path)?;
+        connection.busy_timeout(PATIENCE)?;
+        // What is removed must not stay readable in the file.
+        connection.pragma_update(None, "secure_delete", true)?;
+        create_schema(&connection, SCHEMA)?;
+        Ok(Self { connection })
+    }
+
+    /// Runs `work` as one write; an error leaves everything unchanged.
+    pub fn transaction<T>(&self, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        let transaction =
+            Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+        let result = work()?;
+        transaction.commit()?;
+        Ok(result)
+    }
+
+    pub(crate) fn execute(&self, sql: &str, params: impl Params) -> Result<usize> {
+        Ok(self.connection.prepare_cached(sql)?.execute(params)?)
+    }
+
+    pub(crate) fn rows<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        read: impl FnMut(&Row) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut statement = self.connection.prepare_cached(sql)?;
+        let rows = statement.query_map(params, read)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn meta(&self, key: &str) -> Result<Option<String>> {
+        let row = self
+            .connection
+            .query_row("SELECT value FROM meta WHERE key=?", [key], |row| {
+                row.get(0)
+            });
+        Ok(row.optional()?)
+    }
+
+    pub(crate) fn keep_meta(&self, key: &str, value: &str) -> Result<()> {
+        self.execute(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+            [key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Stores an item. Nothing happens when it is there already, and the
+    /// answer says so.
+    pub fn store(&self, new: &New) -> Result<bool> {
+        let stored = self.execute(
+            "INSERT OR IGNORE INTO items(id,source,observed,root,real,rules,body,conversation,person,urgent,during,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                new.change.id,
+                new.change.source,
+                new.observed,
+                new.root,
+                new.real,
+                new.rules,
+                json(new.change),
+                new.conversation,
+                new.person,
+                new.urgent,
+                new.during,
+                new.observed,
+            ],
+        )?;
+        Ok(stored > 0)
+    }
+
+    /// The items in one of these states, the oldest first.
+    pub fn in_state(&self, states: &[State]) -> Result<Vec<Item>> {
+        self.items(
+            &format!("WHERE state IN ({}) ORDER BY n", names(states)),
+            [],
+        )
+    }
+
+    /// The latest items, the newest first, or those before `before`.
+    pub fn latest(
+        &self,
+        state: Option<State>,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<Item>> {
+        self.items(
+            "WHERE (?1 IS NULL OR state=?1) AND (?2 IS NULL OR n<?2) ORDER BY n DESC LIMIT ?3",
+            params![state.map(State::name), before, limit],
+        )
+    }
+
+    pub fn item(&self, n: i64) -> Result<Option<Item>> {
+        Ok(self.items("WHERE n=?", [n])?.pop())
+    }
+
+    pub fn of_run(&self, run: i64) -> Result<Vec<Item>> {
+        self.items("WHERE run=? ORDER BY n", [run])
+    }
+
+    /// Items whose verdict the person commented on, the latest first.
+    pub fn commented(&self, limit: u32) -> Result<Vec<Item>> {
+        self.items("WHERE said IS NOT NULL ORDER BY n DESC LIMIT ?", [limit])
+    }
+
+    fn items(&self, which: &str, params: impl Params) -> Result<Vec<Item>> {
+        self.rows(
+            &format!("SELECT {COLUMNS} FROM items {which}"),
+            params,
+            item,
+        )
+    }
+
+    /// Everything that waits for a run or has one.
+    pub fn waiting(&self) -> Result<Vec<Waiting>> {
+        let states = names(&[State::Now, State::Later, State::Running]);
+        self.rows(
+            &format!("SELECT n,source,conversation,person,state,task,tried,updated FROM items WHERE state IN ({states}) ORDER BY n"),
+            [],
+            |row| {
+                Ok(Waiting {
+                    n: row.get(0)?,
+                    source: row.get(1)?,
+                    conversation: row.get(2)?,
+                    person: row.get(3)?,
+                    state: state(row, 4)?,
+                    task: row.get(5)?,
+                    tried: row.get(6)?,
+                    since: time(row, 7)?,
+                })
+            },
+        )
+    }
+
+    /// How many items are in each state.
+    pub fn counts(&self) -> Result<Vec<(State, u32)>> {
+        self.rows(
+            "SELECT state,count(*) FROM items GROUP BY state",
+            [],
+            |row| Ok((state(row, 0)?, row.get(1)?)),
+        )
+    }
+
+    /// Notes what Triage decided. An item that something else happened to in
+    /// the meantime is left alone.
+    pub fn decide(&self, n: i64, verdict: &Verdict, now: Timestamp) -> Result<bool> {
+        let changed = self.execute(
+            "UPDATE items SET state=?,why=?,decided=?,task=?,updated=? WHERE n=? AND state='unread'",
+            params![
+                verdict.state.name(),
+                verdict.why,
+                json(&verdict.by),
+                verdict.task,
+                now.as_second(),
+                n,
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Hands an item to the secretary because the person said so.
+    pub fn look_now(&self, n: i64, now: Timestamp) -> Result<bool> {
+        let changed = self.execute(
+            "UPDATE items SET state='now',why='The person asked to look at it',decided=?,tried=0,updated=? WHERE n=? AND state NOT IN ('now','running')",
+            params![json(&Decided::Person), now.as_second(), n],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn comment(&self, n: i64, said: &str) -> Result<bool> {
+        Ok(self.execute("UPDATE items SET said=? WHERE n=?", params![said, n])? > 0)
+    }
+
+    /// What waits for the task or was given up and left to it.
+    pub fn of_task(&self, task: i64) -> Result<Vec<i64>> {
+        let states = names(&[State::Now, State::Later, State::GivenUp]);
+        self.rows(
+            &format!("SELECT n FROM items WHERE task=? AND state IN ({states}) ORDER BY n"),
+            [task],
+            |row| row.get(0),
+        )
+    }
+
+    /// Gives the items to a run.
+    pub fn take(&self, items: &[i64], run: i64, now: Timestamp) -> Result<()> {
+        let states = names(&[State::Now, State::Later, State::GivenUp]);
+        let sql = format!(
+            "UPDATE items SET state='running',run=?,tried=tried+1,updated=? WHERE n=? AND state IN ({states})"
+        );
+        self.transaction(|| {
+            for n in items {
+                self.execute(&sql, params![run, now.as_second(), n])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Ends what a run had.
+    pub fn settle(&self, run: i64, how: Settled, now: Timestamp) -> Result<()> {
+        let (state, tries) = match how {
+            Settled::Done => (State::Done, 0),
+            Settled::Again => (State::Now, 0),
+            Settled::Untried => (State::Now, 1),
+        };
+        self.execute(
+            "UPDATE items SET state=?,tried=tried-?,updated=? WHERE run=? AND state='running'",
+            params![state.name(), tries, now.as_second(), run],
+        )?;
+        Ok(())
+    }
+
+    /// Leaves the items to a task that asks the person about them.
+    pub fn give_up(&self, items: &[i64], task: i64, now: Timestamp) -> Result<()> {
+        self.transaction(|| {
+            for n in items {
+                self.execute(
+                    "UPDATE items SET state='given_up',task=?,updated=? WHERE n=?",
+                    params![task, now.as_second(), n],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The items that hold the text, and how it is stored with the sources.
+    pub fn find(&self, text: &str) -> Result<Vec<i64>> {
+        let mut found = Vec::new();
+        for (n, body, why, said) in
+            self.rows("SELECT n,body,why,said FROM items ORDER BY n", [], |row| {
+                let body: serde_json::Value = parsed(row, 1)?;
+                let why: Option<String> = row.get(2)?;
+                let said: Option<String> = row.get(3)?;
+                Ok((row.get::<_, i64>(0)?, body, why, said))
+            })?
+        {
+            let notes = [why, said];
+            if holds(&body, text) || notes.iter().flatten().any(|note| note.contains(text)) {
+                found.push(n);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The notes that held the text when they were last read.
+    pub fn sources_with(&self, text: &str) -> Result<Vec<String>> {
+        self.rows(
+            "SELECT source||': '||entity FROM snapshots WHERE instr(body,?)>0 ORDER BY 1",
+            [text],
+            |row| row.get(0),
+        )
+    }
+
+    /// Removes what an item says for good. The bare item stays, so that the
+    /// same one does not come in again as new.
+    pub fn erase(&self, n: i64) -> Result<bool> {
+        self.transaction(|| {
+            let Some(item) = self.item(n)? else {
+                return Ok(false);
+            };
+            let bare = Change {
+                location: String::new(),
+                entries: Vec::new(),
+                text: None,
+                diff: String::new(),
+                arrival: item.change.arrival.as_ref().map(|arrival| {
+                    let kept = ["id", "kind", "account", "channel", "ts"];
+                    let kept = kept
+                        .iter()
+                        .filter_map(|name| Some((*name, arrival.get(*name)?)));
+                    kept.map(|(name, value)| (name.to_owned(), value.clone()))
+                        .collect::<serde_json::Map<_, _>>()
+                        .into()
+                }),
+                ..item.change
+            };
+            let state = match item.state {
+                State::Running | State::Done | State::GivenUp => item.state,
+                _ => State::Skipped,
+            };
+            self.execute(
+                "UPDATE items SET body=?,why=NULL,said=NULL,state=? WHERE n=?",
+                params![json(&bare), state.name(), n],
+            )?;
+            Ok(true)
+        })
+    }
+
+    /// Removes what was dealt with long ago.
+    pub fn forget_old(&self, now: Timestamp) -> Result<()> {
+        let closed = names(&[State::Skipped, State::Done, State::GivenUp]);
+        self.execute(
+            &format!("DELETE FROM items WHERE updated<? AND state IN ({closed})"),
+            [now.as_second() - KEEP],
+        )?;
+        Ok(())
+    }
+
+    pub fn sources(&self) -> Result<Vec<SourceState>> {
+        self.rows(
+            "SELECT id,last_run,last_error FROM sources ORDER BY id",
+            [],
+            |row| {
+                let (last, error): (i64, String) = (row.get(1)?, row.get(2)?);
+                Ok(SourceState {
+                    source: row.get(0)?,
+                    last_run: (last != 0).then(|| time(row, 1)).transpose()?,
+                    error: Some(error).filter(|error| !error.is_empty()),
+                })
+            },
+        )
+    }
+
+    /// Makes sure that what was removed is not left in the log of writes.
+    pub fn flush(&self) -> Result<()> {
+        let truncate = "PRAGMA wal_checkpoint(TRUNCATE)";
+        self.connection.query_row(truncate, [], |_| Ok(()))?;
+        Ok(())
+    }
+}
+
+/// SQLite does not wait by itself while another process that opens a new
+/// database at the same moment turns on write-ahead logging.
+pub(crate) fn create_schema(connection: &Connection, schema: &str) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        match connection.execute_batch(schema) {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && started.elapsed() < PATIENCE =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return Ok(result?),
+        }
+    }
+}
+
+fn names(states: &[State]) -> String {
+    let quoted: Vec<String> = states.iter().map(|s| format!("'{}'", s.name())).collect();
+    quoted.join(",")
+}
+
+fn item(row: &Row) -> rusqlite::Result<Item> {
+    Ok(Item {
+        n: row.get(0)?,
+        change: parsed(row, 1)?,
+        conversation: row.get(2)?,
+        person: row.get(3)?,
+        urgent: row.get(4)?,
+        during: row.get(5)?,
+        state: state(row, 6)?,
+        why: row.get(7)?,
+        decided: match row.get::<_, Option<String>>(8)? {
+            Some(_) => Some(parsed(row, 8)?),
+            None => None,
+        },
+        task: row.get(9)?,
+        run: row.get(10)?,
+        tried: row.get(11)?,
+        updated: time(row, 12)?,
+        said: row.get(13)?,
+    })
+}
+
+fn json(value: &impl Serialize) -> String {
+    serde_json::to_string(value).expect("plain data")
+}
+
+fn parsed<T: for<'de> Deserialize<'de>>(row: &Row, column: usize) -> rusqlite::Result<T> {
+    let text: String = row.get(column)?;
+    serde_json::from_str(&text).map_err(|error| unreadable(column, error))
+}
+
+fn state(row: &Row, column: usize) -> rusqlite::Result<State> {
+    let name: String = row.get(column)?;
+    State::parse(&name).ok_or_else(|| unreadable(column, "an unknown state"))
+}
+
+fn time(row: &Row, column: usize) -> rusqlite::Result<Timestamp> {
+    Timestamp::from_second(row.get(column)?).map_err(|error| unreadable(column, error))
+}
+
+fn unreadable(
+    column: usize,
+    error: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, error.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::senses::{ChangeKind, Kind};
+
+    fn inbox() -> (tempfile::TempDir, Inbox) {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = Inbox::open(&dir.path().join("inbox.sqlite3")).unwrap();
+        (dir, inbox)
+    }
+
+    fn at(second: i64) -> Timestamp {
+        Timestamp::from_second(second).unwrap()
+    }
+
+    fn store(inbox: &Inbox, id: &str, text: &str) -> i64 {
+        let change = Change {
+            id: id.into(),
+            source: "notes".into(),
+            kind: Kind::Markdown,
+            entity: format!("{id}.md"),
+            change: ChangeKind::Updated,
+            observed_at: "2026-12-21T09:00:00Z".into(),
+            location: String::new(),
+            entries: Vec::new(),
+            text: None,
+            diff: text.into(),
+            arrival: None,
+            truncated: false,
+        };
+        let new = New {
+            change: &change,
+            observed: 1,
+            root: "/notes",
+            real: RawText(b"/notes".to_vec()),
+            rules: "",
+            conversation: None,
+            person: false,
+            urgent: false,
+            during: None,
+        };
+        inbox.store(&new).unwrap();
+        inbox.latest(None, None, 1).unwrap()[0].n
+    }
+
+    fn state(inbox: &Inbox, n: i64) -> (State, u32) {
+        let item = inbox.item(n).unwrap().unwrap();
+        (item.state, item.tried)
+    }
+
+    #[test]
+    fn a_run_that_ended_well_finishes_its_items_and_another_returns_them() {
+        let (_dir, inbox) = inbox();
+        let n = store(&inbox, "a", "x");
+        let now = Verdict::rule(State::Now, "x");
+        assert!(inbox.decide(n, &now, at(2)).unwrap());
+        for (run, how, after) in [
+            (1, Settled::Untried, (State::Now, 0)),
+            (2, Settled::Again, (State::Now, 1)),
+            (3, Settled::Done, (State::Done, 2)),
+        ] {
+            inbox.take(&[n], run, at(3)).unwrap();
+            assert_eq!(state(&inbox, n).0, State::Running);
+            inbox.settle(run - 1, Settled::Done, at(4)).unwrap();
+            assert_eq!(state(&inbox, n).0, State::Running, "it has another run");
+            inbox.settle(run, how, at(4)).unwrap();
+            assert_eq!(state(&inbox, n), after);
+        }
+        inbox.take(&[n], 4, at(5)).unwrap();
+        assert_eq!(state(&inbox, n).0, State::Done, "done is not taken again");
+    }
+
+    #[test]
+    fn a_verdict_does_not_undo_what_the_person_decided_meanwhile() {
+        let (_dir, inbox) = inbox();
+        let n = store(&inbox, "a", "x");
+        assert!(inbox.look_now(n, at(2)).unwrap());
+        let skip = Verdict::rule(State::Skipped, "x");
+        assert!(!inbox.decide(n, &skip, at(3)).unwrap());
+        assert_eq!(state(&inbox, n).0, State::Now);
+    }
+
+    #[test]
+    fn what_was_given_up_goes_with_the_task_that_asks_about_it() {
+        let (_dir, inbox) = inbox();
+        let n = store(&inbox, "a", "x");
+        inbox.give_up(&[n], 12, at(2)).unwrap();
+        assert_eq!(inbox.of_task(12).unwrap(), [n]);
+        assert!(inbox.waiting().unwrap().is_empty());
+        inbox.take(&[n], 1, at(3)).unwrap();
+        assert!(inbox.of_task(12).unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_what_was_dealt_with_long_ago_is_forgotten() {
+        let (_dir, inbox) = inbox();
+        let (old, open) = (store(&inbox, "a", "x"), store(&inbox, "b", "x"));
+        let skip = Verdict::rule(State::Skipped, "x");
+        inbox.decide(old, &skip, at(10)).unwrap();
+        inbox.forget_old(at(10 + KEEP)).unwrap();
+        assert!(inbox.item(old).unwrap().is_some());
+        inbox.forget_old(at(11 + KEEP)).unwrap();
+        assert!(inbox.item(old).unwrap().is_none());
+        assert!(inbox.item(open).unwrap().is_some());
+    }
+
+    #[test]
+    fn an_erased_text_is_not_left_in_the_files() {
+        let (dir, inbox) = inbox();
+        let n = store(&inbox, "a", "fee \"9999\"");
+        assert_eq!(inbox.find("fee \"9999\"").unwrap(), [n]);
+        assert!(inbox.erase(n).unwrap());
+        assert!(!inbox.erase(n + 1).unwrap());
+        inbox.flush().unwrap();
+        assert!(inbox.find("9999").unwrap().is_empty());
+        assert_eq!(state(&inbox, n).0, State::Skipped);
+        for file in std::fs::read_dir(dir.path()).unwrap() {
+            let held = std::fs::read(file.unwrap().path()).unwrap();
+            assert!(!held.windows(4).any(|window| window == b"9999"));
+        }
+    }
+}

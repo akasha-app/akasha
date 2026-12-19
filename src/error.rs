@@ -1,3 +1,4 @@
+use crate::tasks::TaskError;
 use serde_json::{Value, json};
 
 /// Why something failed. The messages never quote a person's text, a source
@@ -12,14 +13,22 @@ pub enum Error {
     SkillConflict,
     #[error("the agent cannot be confined: {0}")]
     NotConfined(String),
-    #[error("Reflex is already running")]
+    #[error("akasha serve is already running")]
     AlreadyRunning,
     #[error("the confinement let something through")]
     Leaks,
     #[error("the agent failed: {0}")]
     Agent(String),
+    #[error("the agent is signed out")]
+    SignedOut,
     #[error("{command} failed ({code})")]
     Component { command: String, code: String },
+    #[error("the record of another secretary cannot be opened: {0}")]
+    ForeignRecord(String),
+    #[error("a run is under way; ask again when it has ended")]
+    Busy,
+    #[error("there is no such {0}")]
+    Unknown(&'static str),
     #[error("the records failed ({0})")]
     Storage(String),
     #[error("a file or program could not be used ({0})")]
@@ -36,7 +45,11 @@ impl Error {
             Self::AlreadyRunning => "already_running",
             Self::Leaks => "confinement_leaks",
             Self::Agent(_) => "agent_failed",
+            Self::SignedOut => "signed_out",
             Self::Component { .. } => "component_failed",
+            Self::ForeignRecord(_) => "foreign_record",
+            Self::Busy => "busy",
+            Self::Unknown(_) => "unknown_id",
             Self::Storage(_) => "storage_error",
             Self::Io(_) => "io_error",
         }
@@ -64,6 +77,21 @@ impl From<rusqlite::Error> for Error {
 impl From<std::io::Error> for Error {
     fn from(error: std::io::Error) -> Self {
         Self::Io(error.kind())
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(_: serde_json::Error) -> Self {
+        Self::Storage("unreadable record".into())
+    }
+}
+
+impl From<TaskError> for Error {
+    fn from(error: TaskError) -> Self {
+        Self::Component {
+            command: "akasha task".into(),
+            code: error.code().into(),
+        }
     }
 }
 

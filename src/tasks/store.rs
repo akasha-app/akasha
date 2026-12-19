@@ -23,6 +23,8 @@ impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
         make_private(dir)?;
         let mut db = Connection::open(dir.join("task.sqlite3"))?;
+        // What is erased must not stay readable in the file.
+        db.pragma_update(None, "secure_delete", true)?;
         // Every command is short, so waiting for others beats failing.
         db.busy_timeout(Duration::from_secs(20))?;
         if format(&db)? != FORMAT {
@@ -116,6 +118,16 @@ impl Session<'_> {
             tasks.push(task(id, &body)?);
         }
         Ok(tasks)
+    }
+
+    /// Removes everything of a task. Its number is not given out again.
+    pub fn erase(&self, id: i64) -> Result<bool> {
+        self.tx.execute(
+            "DELETE FROM receipts WHERE json_extract(answer, '$.task.id') = ?1",
+            [id],
+        )?;
+        self.tx.execute("DELETE FROM log WHERE task = ?1", [id])?;
+        Ok(self.tx.execute("DELETE FROM tasks WHERE id = ?1", [id])? > 0)
     }
 
     pub fn save(&self, task: &Task, entry: &Value) -> Result<()> {
