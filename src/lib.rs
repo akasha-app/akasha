@@ -19,4 +19,5 @@ pub mod proxy;
 pub mod records;
 pub mod reflex;
 pub mod run;
+pub mod skills;
 pub mod status;

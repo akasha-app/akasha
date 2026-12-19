@@ -1,7 +1,7 @@
 use akasha::config::Config;
 use akasha::error::{Error, Result};
 use akasha::places::Places;
-use akasha::{check, confine, reflex, run, status};
+use akasha::{check, confine, reflex, run, skills, status};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::Write;
@@ -15,6 +15,9 @@ usage: akasha <command>
 
   reflex                   stay up and start the agent when something waits
   status [--text]          what runs, what waits and why nothing happens
+  agent [<argument>...]    start the agent by hand with the state the unattended
+                           runs use, to sign it in; this start is not confined
+  install skills <dir>     install the skill of a secretary below the directory
   check                    try the ways out of the agent's confinement on this
                            machine; do so after each update of the system or agent";
 
@@ -65,6 +68,7 @@ fn answer(args: &[&str]) -> Result<Value> {
             let status = status::status(&Places::from_env()?)?;
             Ok(serde_json::to_value(status).expect("plain data"))
         }
+        ["install", "skills", dir] => skills::install(Path::new(dir)),
         ["check"] => {
             let places = Places::from_env()?;
             check::check(&places, &Config::read(&places.config())?)
@@ -73,8 +77,8 @@ fn answer(args: &[&str]) -> Result<Value> {
     }
 }
 
-/// What this program starts itself as. The agent's arguments pass through
-/// here and need not be UTF-8.
+/// What becomes the agent or is started by this program itself. The agent's
+/// arguments pass through here and need not be UTF-8.
 fn internal() -> Option<ExitCode> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let (name, rest) = args.split_first()?;
@@ -101,6 +105,14 @@ fn internal() -> Option<ExitCode> {
             Ok(()) => return Some(ExitCode::SUCCESS),
             Err(error) => error,
         },
+        ("agent", args) => {
+            let started = Places::from_env()
+                .and_then(|places| run::by_hand(&places, &Config::read(&places.config())?, args));
+            match started {
+                Ok(never) => match never {},
+                Err(error) => error,
+            }
+        }
         ("__probe", [plan]) => match check::probe(Path::new(plan)) {
             Ok(tried) => return Some(print(&tried.to_string())),
             Err(error) => error,

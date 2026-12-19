@@ -11,6 +11,7 @@ use crate::process::{self, Process};
 use crate::program;
 use crate::proxy::{Hosts, Proxy};
 use crate::records::{Ended, Job, Outcome, Records};
+use crate::skills;
 use acp_adapter::acp::schema::ProtocolVersion;
 use acp_adapter::acp::v1::schema::{
     CancelNotification, InitializeRequest, LoadSessionRequest, Meta, NewSessionRequest,
@@ -22,6 +23,7 @@ use acp_adapter::{claude, codex, pi};
 use jiff::Timestamp;
 use serde_json::json;
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::ffi::OsString;
 use std::io::Write;
 use std::os::unix::process::CommandExt;
@@ -90,6 +92,28 @@ pub fn command(places: &Places, config: &Config, id: i64, outer: &Path) -> Resul
     }
     Ok(command)
 }
+
+/// Becomes the agent with the state unattended runs use. The person signs it
+/// in there once, apart from the agent they work with themselves.
+pub fn by_hand(places: &Places, config: &Config, args: &[OsString]) -> Result<Infallible> {
+    let kind = config.agent.kind;
+    let work = places.work().join("by-hand");
+    prepare(places, kind, &work)?;
+    let name = match kind {
+        AgentKind::Claude => "CLAUDE_CONFIG_DIR",
+        AgentKind::Codex => "CODEX_HOME",
+        AgentKind::Pi => PI_STATE,
+    };
+    let error = Command::new(program::find(&config.agent.program())?.path)
+        .args(args)
+        .env(name, places.agent(kind))
+        .current_dir(work)
+        .exec();
+    Err(error.into())
+}
+
+/// Names the folder of Pi's state.
+const PI_STATE: &str = "PI_CODING_AGENT_DIR";
 
 /// Carries out the run in this process.
 pub fn run(places: &Places, id: i64) -> Result<()> {
@@ -204,7 +228,7 @@ fn work(places: &Places, records: &Records, job: &Job, dir: &Path) -> Result<End
                 pi.model = model;
                 pi.session_dir = Some(state.join("sessions"));
                 pi.env = env;
-                pi.env.push(("PI_CODING_AGENT_DIR".into(), state.into()));
+                pi.env.push((PI_STATE.into(), state.into()));
                 Ok(talk.with(pi::adapter(pi)).await)
             }
         }
@@ -363,8 +387,9 @@ fn prompt(job: &Job) -> String {
 }
 
 fn instructions(skills: &[(String, PathBuf)]) -> String {
-    let mut text = String::from(
-        "These skills are installed for you. Read the file of each one you need before you use its command:\n",
+    let mut text = format!(
+        "{}\n\n## The skills of the components\n\nRead the file of each one you need before you use its command:\n",
+        skills::secretary()
     );
     for (about, path) in skills {
         text.push_str(&format!("\n- {}: {about}", path.display()));
@@ -519,5 +544,6 @@ mod tests {
     fn the_instructions_lead_to_each_skill() {
         let text = instructions(&[("Keep open work".into(), "/s/akasha-task/SKILL.md".into())]);
         assert!(text.contains("/s/akasha-task/SKILL.md: Keep open work"));
+        assert!(text.contains("# Work as a secretary"));
     }
 }
