@@ -25,9 +25,9 @@ sequenceDiagram
 information, and an agent must not obey information. What the person says
 to the secretary is an instruction. Gate knows the difference, because it
 holds the connection and can check the workspace and the account that
-wrote. It hands over only direct messages to the secretary and mentions of
-it, written by that account. Reflex may give these words to the agent as a
-prompt.
+wrote. It hands over only direct messages to the secretary, written by that
+account. Reflex may give these words to the agent as a prompt. Mentions in
+channels [may follow later](gate.md#decided).
 
 Everything else in Slack goes to Senses as before, even a message that
 claims to speak for the person. So does what the person writes to others.
@@ -54,8 +54,9 @@ result and cannot give the answer. The question shows what will be done as
 Gate received it, not as the secretary describes it.
 
 The secretary also speaks first, to report finished work or to ask
-something. Writing to the person in this conversation needs no consent.
-Writing to anybody else does.
+something. Writing to the person in this direct conversation needs no
+consent. Writing where anybody else can read it does. [Gate](gate.md#consent)
+describes how the question is tied to the action.
 
 ## Larger work
 

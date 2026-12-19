@@ -78,15 +78,16 @@ it is posted. Something has to hold a connection on which the source can
 speak first.
 
 **Proposal.** Senses does this in a second way of running, a command that
-stays up and watches. It already owns the sources, their credentials and
-the exclusions. Chat arrives over an open connection, local files through
-notices from the file system, and due tasks by waiting for the next time.
+stays up and watches. It already owns the sources and the exclusions. Chat
+arrives through [Gate](gate.md#what-arrives), which holds the open
+connection and the credentials, local files through notices from the file
+system, and due tasks by waiting for the next time.
 A source that can only be asked is asked at an interval suited to it, so
 its changes arrive later.
 
 Each change is stored before it is signalled. An open connection misses
 what happens while it is down, so Senses compares the source with its last
-state whenever it connects again. The signal only makes the secretary
+state whenever Gate reports such a gap. The signal only makes the secretary
 faster. What was stored decides what it sees.
 
 Not every message deserves a run. The person marks what is urgent by plain

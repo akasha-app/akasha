@@ -77,14 +77,14 @@ Gate, not even one for reading.
 
 Gate has a separate entrance for each role: the person, who connects
 accounts and approves; Senses, which only reads; Reflex, which takes the
-person's words; and the secretary, which asks to act. The confinement of
-the agent opens only the last one. Otherwise the secretary could present
-itself as the person and approve its own request.
+person's words; and the secretary, which reads and asks to act. The
+confinement of the agent opens only the last one. Otherwise the secretary
+could present itself as the person and approve its own request.
 
 Famulen, an earlier assistant of the same author, has a gateway library in
-Rust whose documents describe accounts, a vault, limits per tool, records
-of calls and arrivals from Slack. It is the first candidate for Gate. It
-trusts the name a caller gives, so the separate entrances would be new.
+Rust. Its vault and its connections to services can be taken over. Its
+callers, limits, consent and delivery do not fit. [Gate](gate.md) compares
+the two and proposes the design.
 
 ## Talking
 

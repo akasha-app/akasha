@@ -38,6 +38,9 @@ through one Akasha command that applies the limits and records what was
 done. The cost is that this command has to connect to every service the
 secretary may use.
 
+[Gate](gate.md#limits) proposes how actions are classified, how limits are
+written and how consent is asked for.
+
 ## Who holds the accounts?
 
 Senses needs credentials to read a service, and acting on that service
@@ -70,6 +73,8 @@ with it.
 This changes a decision of Senses, which now expects to keep the
 credentials of remote services itself. No remote source is implemented
 yet, so the change is cheap before the first one and costly after it.
+
+[Gate](gate.md) proposes the design in detail.
 
 ### How are the keys kept?
 
