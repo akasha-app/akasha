@@ -4,7 +4,7 @@ use akasha::inbox::Inbox;
 use akasha::journal::{Journal, shown};
 use akasha::places::Places;
 use akasha::records::Records;
-use akasha::{ask, check, confine, erase, run, serve, skills, status, tasks};
+use akasha::{ask, check, confine, erase, run, serve, skills, status, tasks, web};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::Write;
@@ -24,6 +24,7 @@ usage: akasha <command>
   inbox [--text]           in a run, the items it was started for; otherwise the
                            latest that arrived
   log [<run>] [--follow]   what a run thought, did and was refused
+  web login                a code that opens the page once
   erase                    remove for good what must not be kept, with
                            {\"find\":\"…\"} or {\"ids\":[\"…\"]} on stdin
   agent [<role>] [-- <argument>...]
@@ -189,6 +190,7 @@ fn answer(args: &[&str]) -> Result<Value> {
             Ok(json!({}))
         }
         ["inbox"] => inbox(&Places::from_env()?),
+        ["web", "login"] => web::login(&Places::from_env()?),
         ["erase"] => {
             let request = serde_json::from_reader(std::io::stdin().lock());
             let request: Value =

@@ -1,0 +1,547 @@
+//! The page where the person sees what their secretary does and answers what
+//! it asks. It keeps nothing but who may open it.
+
+mod doors;
+mod html;
+mod pages;
+mod passkey;
+mod request;
+
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::gate::Gate;
+use crate::inbox::Inbox;
+use crate::places::Places;
+use crate::serve::{Event, Events};
+use crate::tasks::{Moment, Tasks};
+use crate::{erase, serve};
+use axum::body::{Body, to_bytes};
+use axum::http::{self, HeaderMap, StatusCode, header};
+use doors::{Doors, Passkey, digest, hex, proof, random, unhex};
+use jiff::Timestamp;
+use passkey::{Act, Answer, Expected};
+use request::Form;
+use serde_json::{Value, json};
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// The longest form that is read.
+const LONGEST: usize = 4 << 20;
+
+/// How long the browser may take to ask the person for their passkey.
+const PATIENCE: Duration = Duration::from_secs(300);
+
+/// How many questions for a passkey are open at once.
+const ASKED: usize = 64;
+
+const COOKIE: &str = "akasha";
+
+/// Prints a code that opens the page once.
+pub fn login(places: &Places) -> Result<Value> {
+    let config = Config::read(&places.config())?;
+    let code = Doors::open(places)?.new_code(Timestamp::now())?;
+    Ok(json!({
+        "code": code,
+        "url": format!("{}/login", config.web.origin()),
+        "minutes": doors::CODE / 60,
+    }))
+}
+
+/// Serves the page for as long as it can be.
+pub fn listen(places: &Places, events: &Events) {
+    serve::keep_at("web", events, || {
+        let config = Config::read(&places.config())?;
+        let page = Arc::new(Page {
+            places: places.clone(),
+            events: events.clone(),
+            challenges: Mutex::default(),
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            let address = (Ipv4Addr::LOCALHOST, config.web.port);
+            let listener = tokio::net::TcpListener::bind(address).await?;
+            let _ = events.send(Event::Works("web", None)).await;
+            let app = axum::Router::new().fallback(move |request| answer(page.clone(), request));
+            Ok(axum::serve(listener, app).await?)
+        })
+    });
+}
+
+async fn answer(page: Arc<Page>, request: http::Request<Body>) -> http::Response<Body> {
+    let (parts, body) = request.into_parts();
+    let answered = match to_bytes(body, LONGEST).await {
+        // It asks databases and Gate, and waits for them.
+        Ok(body) => tokio::task::spawn_blocking(move || page.answer(&parts, &body)).await,
+        Err(_) => Ok(Reply::words(StatusCode::PAYLOAD_TOO_LARGE, "Too long")),
+    };
+    let reply = answered.unwrap_or_else(|_| {
+        Reply::words(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong")
+    });
+    reply.into_response()
+}
+
+/// What a page answers with.
+struct Reply {
+    status: StatusCode,
+    kind: &'static str,
+    body: String,
+    to: Option<String>,
+    cookie: Option<String>,
+}
+
+impl Reply {
+    fn new(status: StatusCode, kind: &'static str, body: impl Into<String>) -> Self {
+        Self {
+            status,
+            kind,
+            body: body.into(),
+            to: None,
+            cookie: None,
+        }
+    }
+
+    fn words(status: StatusCode, words: &str) -> Self {
+        Self::new(status, "text/plain; charset=utf-8", words)
+    }
+
+    fn page(page: html::Html) -> Self {
+        Self::new(
+            StatusCode::OK,
+            "text/html; charset=utf-8",
+            page.into_string(),
+        )
+    }
+
+    fn json(value: &Value) -> Self {
+        Self::new(StatusCode::OK, "application/json", value.to_string())
+    }
+
+    fn go(to: &str) -> Self {
+        Self {
+            to: Some(to.into()),
+            ..Self::words(StatusCode::SEE_OTHER, "")
+        }
+    }
+
+    fn into_response(self) -> http::Response<Body> {
+        let policy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+        let mut response = http::Response::builder()
+            .status(self.status)
+            .header(header::CONTENT_TYPE, self.kind)
+            .header(header::CONTENT_SECURITY_POLICY, policy)
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .header(header::REFERRER_POLICY, "same-origin")
+            .header(header::CACHE_CONTROL, "no-store");
+        if let Some(to) = self.to {
+            response = response.header(header::LOCATION, to);
+        }
+        if let Some(cookie) = self.cookie {
+            response = response.header(header::SET_COOKIE, cookie);
+        }
+        let response = response.body(Body::from(self.body));
+        response.unwrap_or_else(|_| http::Response::new(Body::empty()))
+    }
+}
+
+/// The address the browser opened the page under.
+#[derive(Clone, Debug, PartialEq)]
+struct Address {
+    origin: String,
+    host: String,
+}
+
+impl Address {
+    /// Nothing for an address that is not the page's: a foreign name that
+    /// leads here would share what the browser keeps for that name.
+    fn of(headers: &HeaderMap, config: &Config) -> Option<Self> {
+        let asked = headers
+            .get(header::HOST)?
+            .to_str()
+            .ok()?
+            .to_ascii_lowercase();
+        let published = config.web.origin();
+        let name = |host: &str| match host.rsplit_once(':') {
+            Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name.to_owned(),
+            _ => host.to_owned(),
+        };
+        let (_, host) = published.split_once("://")?;
+        if asked == host {
+            return Some(Self {
+                host: name(host),
+                origin: published,
+            });
+        }
+        let here = ["localhost", "127.0.0.1"].map(|name| format!("{name}:{}", config.web.port));
+        here.contains(&asked).then(|| Self {
+            host: name(&asked),
+            origin: format!("http://{asked}"),
+        })
+    }
+
+    fn cookie(&self, token: &str, seconds: i64) -> String {
+        // Safari keeps none that is marked so from http, even locally.
+        let secure = match self.origin.starts_with("https:") {
+            true => "; Secure",
+            false => "",
+        };
+        // Lax, since the person comes here from a link in the chat.
+        format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}")
+    }
+}
+
+struct Page {
+    places: Places,
+    events: Events,
+    /// What the passkeys were asked to sign, each for one answer.
+    challenges: Mutex<Vec<(String, Instant)>>,
+}
+
+/// One question of somebody who was let in.
+struct Visit<'a> {
+    page: &'a Page,
+    config: Config,
+    address: Address,
+    token: String,
+    query: Form,
+    form: Form,
+}
+
+impl Page {
+    fn answer(&self, parts: &http::request::Parts, body: &[u8]) -> Reply {
+        match self.route(parts, body) {
+            Ok(reply) => reply,
+            Err(error) => {
+                let status = match error {
+                    Error::Unknown(_) => StatusCode::NOT_FOUND,
+                    Error::Malformed(_) => StatusCode::BAD_REQUEST,
+                    _ => StatusCode::INTERNAL_SERVER_ERROR,
+                };
+                let page = pages::failed(&error.to_string()).into_string();
+                Reply::new(status, "text/html; charset=utf-8", page)
+            }
+        }
+    }
+
+    fn route(&self, parts: &http::request::Parts, body: &[u8]) -> Result<Reply> {
+        let config = Config::read(&self.places.config())?;
+        let Some(address) = Address::of(&parts.headers, &config) else {
+            let words = "This page does not know the address it was opened under. Set it as `link` below `web` in config.json, such as https://desk.example.ts.net, and restart `akasha serve`.";
+            return Ok(Reply::words(StatusCode::MISDIRECTED_REQUEST, words));
+        };
+        let path = parts.uri.path();
+        let post = parts.method == http::Method::POST;
+        if !post && parts.method != http::Method::GET {
+            return Ok(Reply::words(StatusCode::METHOD_NOT_ALLOWED, "Not here"));
+        }
+        // Another site in the same browser can send a form here, but not
+        // say that it came from here.
+        let from = parts.headers.get(header::ORIGIN);
+        if post && from.is_none_or(|from| from.as_bytes() != address.origin.as_bytes()) {
+            return Ok(Reply::words(StatusCode::FORBIDDEN, "Not from this page"));
+        }
+        let form = Form::read(body);
+        let token = cookie(&parts.headers);
+        let doors = Doors::open(&self.places)?;
+        let now = Timestamp::now();
+        let token = match token {
+            Some(token) if doors.lasts(&token, now)? => Some(token),
+            _ => None,
+        };
+        match (post, path) {
+            (false, "/style.css") => {
+                let style = include_str!("web/style.css");
+                return Ok(Reply::new(StatusCode::OK, "text/css; charset=utf-8", style));
+            }
+            (false, "/page.js") => {
+                let script = include_str!("web/page.js");
+                return Ok(Reply::new(
+                    StatusCode::OK,
+                    "text/javascript; charset=utf-8",
+                    script,
+                ));
+            }
+            (false, "/login") if token.is_none() => {
+                let keys = doors.passkeys()?;
+                let known = keys.iter().any(|key| key.host == address.host);
+                return Ok(Reply::page(pages::login(
+                    known,
+                    parts.uri.query() == Some("wrong"),
+                )));
+            }
+            (false, "/login") => return Ok(Reply::go("/")),
+            (true, "/login") => {
+                let code = form.get("code").unwrap_or("");
+                return Ok(match doors.enter(code, now)? {
+                    Some(token) => self.let_in(&address, &token, "/"),
+                    None => Reply::go("/login?wrong"),
+                });
+            }
+            (true, "/passkey/challenge") => {
+                return Ok(Reply::json(&json!({ "challenge": self.challenge() })));
+            }
+            (true, "/passkey/login") => {
+                let token = self.recognize(&doors, &address, &form, now)?;
+                return Ok(match token {
+                    Some(token) => self.let_in(&address, &token, "/"),
+                    None => Reply::words(StatusCode::FORBIDDEN, "The passkey was not accepted"),
+                });
+            }
+            _ => {}
+        }
+        let Some(token) = token else {
+            return Ok(Reply::go("/login"));
+        };
+        if post && form.get("proof") != Some(proof(&token).as_str()) {
+            return Ok(Reply::words(StatusCode::FORBIDDEN, "Not from this page"));
+        }
+        let visit = Visit {
+            page: self,
+            config,
+            address,
+            token,
+            query: Form::read(parts.uri.query().unwrap_or("").as_bytes()),
+            form,
+        };
+        let reply = match post {
+            true => visit.act(path, &doors, now)?,
+            false => visit.show(path, &doors)?,
+        };
+        if post {
+            let _ = self.events.blocking_send(Event::Changed);
+        }
+        Ok(reply)
+    }
+
+    fn let_in(&self, address: &Address, token: &str, to: &str) -> Reply {
+        Reply {
+            cookie: Some(address.cookie(token, doors::SESSION)),
+            ..Reply::go(to)
+        }
+    }
+
+    fn challenge(&self) -> String {
+        let challenge = hex(&random::<32>());
+        let mut open = self.challenges.lock().unwrap();
+        open.retain(|(_, at)| at.elapsed() < PATIENCE);
+        if open.len() >= ASKED {
+            open.remove(0);
+        }
+        open.push((challenge.clone(), Instant::now()));
+        challenge
+    }
+
+    /// The answer of a passkey with its counter, if this page asked for it.
+    fn heard(&self, address: &Address, form: &Form, act: Act) -> Option<(Answer, u32)> {
+        let challenge = form.get("challenge")?;
+        {
+            let mut open = self.challenges.lock().unwrap();
+            open.retain(|(_, at)| at.elapsed() < PATIENCE);
+            let at = open.iter().position(|(asked, _)| asked == challenge)?;
+            open.remove(at);
+        }
+        let answer = Answer {
+            client_data: unhex(form.get("client_data")?)?,
+            authenticator_data: unhex(form.get("authenticator_data")?)?,
+        };
+        let counter = answer.check(&Expected {
+            act,
+            challenge: &unhex(challenge)?,
+            origin: &address.origin,
+            host: &address.host,
+        })?;
+        Some((answer, counter))
+    }
+
+    fn recognize(
+        &self,
+        doors: &Doors,
+        address: &Address,
+        form: &Form,
+        now: Timestamp,
+    ) -> Result<Option<String>> {
+        let Some((answer, counter)) = self.heard(address, form, Act::Get) else {
+            return Ok(None);
+        };
+        let id = form.get("id").unwrap_or("");
+        let signature = form.get("signature").and_then(unhex).unwrap_or_default();
+        let known = doors.passkeys()?.into_iter().find(|key| key.id == id);
+        let Some(key) = known.filter(|key| key.host == address.host) else {
+            return Ok(None);
+        };
+        if !answer.signed(&key.key, &signature) || !passkey::advances(key.counter, counter) {
+            return Ok(None);
+        }
+        doors.keep_passkey(&Passkey { counter, ..key })?;
+        doors.begin(now).map(Some)
+    }
+}
+
+fn cookie(headers: &HeaderMap) -> Option<String> {
+    let cookies = headers.get_all(header::COOKIE).iter();
+    let mut pairs = cookies
+        .filter_map(|line| line.to_str().ok())
+        .flat_map(|line| line.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='));
+    pairs
+        .find(|(name, _)| *name == COOKIE)
+        .map(|(_, token)| token.to_owned())
+}
+
+impl Visit<'_> {
+    fn proof(&self) -> String {
+        proof(&self.token)
+    }
+
+    fn gate(&self) -> Result<Gate> {
+        Gate::there().ok_or(Error::Unknown("Gate"))
+    }
+
+    fn inbox(&self) -> Result<Inbox> {
+        Inbox::open(&self.page.places.inbox())
+    }
+
+    fn task(&self, op: &str, request: Value) -> Result<Value> {
+        let Value::Object(request) = request else {
+            return Err(Error::Malformed("a request is an object".into()));
+        };
+        let mut tasks = Tasks::open(&self.page.places.tasks())?;
+        Ok(tasks.handle(op, request, Moment::current)?)
+    }
+
+    /// Carries out what a form asks for.
+    fn act(&self, path: &str, doors: &Doors, now: Timestamp) -> Result<Reply> {
+        let wrong = || Error::Malformed("the form is not complete".into());
+        let field = |name: &str| self.form.get(name).ok_or_else(wrong);
+        let number = || field("item")?.parse::<i64>().map_err(|_| wrong());
+        match path {
+            "/actions" => {
+                self.settle_actions(field("do")? == "send")?;
+                Ok(Reply::go("/"))
+            }
+            "/tasks" => {
+                let (task, by) = (field("task")?, "person");
+                match field("do")? {
+                    "answer" => {
+                        let answer = field("answer")?;
+                        self.task(
+                            "answer",
+                            json!({ "task": task, "answer": answer, "by": by }),
+                        )?;
+                    }
+                    "now" => {
+                        self.task("edit", json!({ "task": task, "at": "now", "by": by }))?;
+                    }
+                    "drop" => {
+                        self.task("drop", json!({ "task": task, "by": by }))?;
+                    }
+                    _ => return Err(wrong()),
+                }
+                let back = field("back").unwrap_or("/tasks");
+                Ok(Reply::go(if back == "/" { "/" } else { "/tasks" }))
+            }
+            "/inbox" => {
+                let (inbox, n) = (self.inbox()?, number()?);
+                let done = match field("do")? {
+                    "now" => inbox.look_now(n, now)?,
+                    "needless" => inbox.comment(n, "This was not worth it.")?,
+                    "missed" => {
+                        inbox.comment(n, "The secretary should have been woken for this.")?
+                    }
+                    _ => return Err(wrong()),
+                };
+                match done {
+                    true => Ok(Reply::go(&format!("/inbox/{n}"))),
+                    false => Err(Error::Unknown("item, or it is already being looked at")),
+                }
+            }
+            "/erase" => {
+                let request = match field("do")? {
+                    "find" => json!({ "find": field("text")? }),
+                    _ => json!({ "ids": self.form.all("id") }),
+                };
+                let answer = erase::erase(&self.page.places, &request)?;
+                Ok(Reply::page(pages::erase(self, Some(&answer))))
+            }
+            "/passkey/register" => {
+                let heard = self.page.heard(&self.address, &self.form, Act::Create);
+                let key = unhex(field("key")?).filter(|key| passkey::is_key(key));
+                let (Some((_, counter)), Some(key)) = (heard, key) else {
+                    return Ok(Reply::words(
+                        StatusCode::FORBIDDEN,
+                        "The passkey was not accepted",
+                    ));
+                };
+                doors.keep_passkey(&Passkey {
+                    id: field("id")?.to_owned(),
+                    host: self.address.host.clone(),
+                    key,
+                    counter,
+                    created: now,
+                })?;
+                Ok(Reply::go("/settings"))
+            }
+            "/passkey/remove" => {
+                doors.remove_passkey(field("id")?)?;
+                Ok(Reply::go("/settings"))
+            }
+            "/leave" => {
+                match field("do")? {
+                    "all" => doors.leave_all()?,
+                    _ => doors.leave(&self.token)?,
+                }
+                Ok(Reply {
+                    cookie: Some(self.address.cookie("", 0)),
+                    ..Reply::go("/login")
+                })
+            }
+            _ => Err(Error::Unknown("page")),
+        }
+    }
+
+    /// Sends or drops the actions that are named. One that changed since the
+    /// person read it is refused by Gate, which knows its version.
+    fn settle_actions(&self, send: bool) -> Result<()> {
+        let gate = self.gate()?;
+        let pending = gate.pending(None, Duration::ZERO)?.waiting;
+        for reference in self.form.all("ref") {
+            let request = pending.iter().find(|request| request["ref"] == *reference);
+            if !send {
+                gate.ask(&json!({ "op": "refuse", "request": reference }))?;
+                continue;
+            }
+            let request = request.ok_or(Error::Unknown("action, or it changed meanwhile"))?;
+            let mut approve = json!({ "op": "approve", "request": reference });
+            // Browsers send every end of a line as two characters.
+            let text = self.form.get("text").map(|text| text.replace("\r\n", "\n"));
+            let shows = request["shows"]
+                .as_str()
+                .map(|shows| shows.replace("\r\n", "\n"));
+            if let Some(text) = text.filter(|text| Some(text) != shows.as_ref()) {
+                approve["text"] = text.into();
+            }
+            gate.ask(&approve)?;
+            if self.form.get("again").is_some() {
+                gate.ask(&json!({
+                    "op": "allow",
+                    "account": request["account"],
+                    "action": request["action"],
+                    "to": [request["target"]["name"]],
+                    "per_day": pages::PER_DAY,
+                }))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Names a version of what is shown, so that a page that polls redraws
+/// nothing while nothing changed.
+fn version(body: &str) -> String {
+    digest(body)
+}
+
+#[cfg(test)]
+mod tests;

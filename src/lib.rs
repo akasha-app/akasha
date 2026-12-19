@@ -32,3 +32,4 @@ pub mod status;
 pub mod tasks;
 pub mod triage;
 pub mod wake;
+pub mod web;

@@ -1,0 +1,104 @@
+"use strict";
+
+const hex = (buffer) =>
+  Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, "0")).join("");
+const bytes = (text) => Uint8Array.from(text.match(/../g) ?? [], (two) => parseInt(two, 16));
+
+// Pages that change by themselves are read again, unless the person is in
+// the middle of something on them.
+const main = document.querySelector("main");
+let touched = false;
+main.addEventListener("input", (event) => {
+  touched = true;
+  // A text that was changed is not sent together with others.
+  const action = event.target.closest("form.action");
+  const mark = action?.querySelector("input[name=ref][type=checkbox]");
+  if (event.target.name === "text" && mark) {
+    mark.checked = false;
+    mark.disabled = true;
+  }
+});
+
+const refresh = async () => {
+  if (document.hidden || touched || main.contains(document.activeElement)) return;
+  if (String(getSelection()) !== "") return;
+  const answer = await fetch(location.href, { redirect: "manual" });
+  if (answer.type === "opaqueredirect") return location.reload();
+  if (!answer.ok) return;
+  const fresh = new DOMParser()
+    .parseFromString(await answer.text(), "text/html")
+    .querySelector("main");
+  if (!fresh || touched || fresh.dataset.version === main.dataset.version) return;
+  const room = document.documentElement;
+  const atEnd = room.scrollHeight - room.scrollTop - room.clientHeight < 40;
+  const open = new Set(Array.from(main.querySelectorAll("details[open]"), (d) => d.id));
+  main.replaceChildren(...fresh.childNodes);
+  main.dataset.version = fresh.dataset.version;
+  for (const id of open) document.getElementById(id)?.setAttribute("open", "");
+  if (main.dataset.follow !== undefined && atEnd) room.scrollTop = room.scrollHeight;
+};
+if (main.dataset.live !== undefined) {
+  const again = () => setTimeout(() => refresh().catch(() => {}).finally(again), 3000);
+  again();
+}
+
+const send = async (path, fields) => {
+  const answer = await fetch(path, {
+    method: "POST",
+    body: new URLSearchParams(fields),
+    redirect: path === "/passkey/challenge" ? "follow" : "manual",
+  });
+  if (answer.type === "opaqueredirect") return null;
+  if (!answer.ok) throw new Error(await answer.text());
+  return answer.json();
+};
+
+const say = (words) => {
+  document.querySelector("#passkey-says").textContent = words;
+};
+
+document.querySelector("#passkey-login")?.addEventListener("click", async () => {
+  try {
+    const { challenge } = await send("/passkey/challenge", {});
+    const passkey = await navigator.credentials.get({
+      publicKey: { challenge: bytes(challenge), userVerification: "required" },
+    });
+    await send("/passkey/login", {
+      challenge,
+      id: hex(passkey.rawId),
+      client_data: hex(passkey.response.clientDataJSON),
+      authenticator_data: hex(passkey.response.authenticatorData),
+      signature: hex(passkey.response.signature),
+    });
+    location.href = "/";
+  } catch (error) {
+    say(error.message);
+  }
+});
+
+document.querySelector("#passkey-register")?.addEventListener("click", async (event) => {
+  try {
+    const { challenge } = await send("/passkey/challenge", {});
+    const user = crypto.getRandomValues(new Uint8Array(16));
+    const passkey = await navigator.credentials.create({
+      publicKey: {
+        challenge: bytes(challenge),
+        rp: { name: "Akasha" },
+        user: { id: user, name: "akasha", displayName: "Akasha" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      },
+    });
+    await send("/passkey/register", {
+      proof: event.target.dataset.proof,
+      challenge,
+      id: hex(passkey.rawId),
+      key: hex(passkey.response.getPublicKey()),
+      client_data: hex(passkey.response.clientDataJSON),
+      authenticator_data: hex(passkey.response.getAuthenticatorData()),
+    });
+    location.reload();
+  } catch (error) {
+    say(error.message);
+  }
+});
