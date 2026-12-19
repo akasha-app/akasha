@@ -1,0 +1,10 @@
+//! What turns an AI agent into a secretary of one person's own: Reflex, which
+//! starts the agent when something waits, the runs it starts, and the
+//! confinement around the agent.
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+compile_error!("the agent can be confined on macOS and Linux only");
+
+pub mod config;
+pub mod error;
+pub mod places;

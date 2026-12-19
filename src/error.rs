@@ -1,0 +1,70 @@
+use serde_json::{Value, json};
+
+/// Why something failed. The messages never quote a person's text, a source
+/// or an agent: they end up in logs the person did not choose to fill.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("malformed request: {0}")]
+    Malformed(String),
+    #[error("invalid configuration: {0}")]
+    Configuration(String),
+    #[error("the installed skill was edited and is left as it is")]
+    SkillConflict,
+    #[error("the agent cannot be confined: {0}")]
+    NotConfined(String),
+    #[error("Reflex is already running")]
+    AlreadyRunning,
+    #[error("the confinement let something through")]
+    Leaks,
+    #[error("the agent failed: {0}")]
+    Agent(String),
+    #[error("{command} failed ({code})")]
+    Component { command: String, code: String },
+    #[error("the records failed ({0})")]
+    Storage(String),
+    #[error("a file or program could not be used ({0})")]
+    Io(std::io::ErrorKind),
+}
+
+impl Error {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Malformed(_) => "malformed_request",
+            Self::Configuration(_) => "invalid_configuration",
+            Self::SkillConflict => "skill_conflict",
+            Self::NotConfined(_) => "not_confined",
+            Self::AlreadyRunning => "already_running",
+            Self::Leaks => "confinement_leaks",
+            Self::Agent(_) => "agent_failed",
+            Self::Component { .. } => "component_failed",
+            Self::Storage(_) => "storage_error",
+            Self::Io(_) => "io_error",
+        }
+    }
+
+    pub fn to_response(&self) -> Value {
+        json!({ "error": { "code": self.code(), "message": self.to_string() } })
+    }
+
+    pub(crate) fn configuration(message: impl Into<String>) -> Self {
+        Self::Configuration(message.into())
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        // SQLite's own messages can contain paths and values.
+        Self::Storage(match error.sqlite_error_code() {
+            Some(code) => format!("{code:?}"),
+            None => "unexpected result".into(),
+        })
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error.kind())
+    }
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;

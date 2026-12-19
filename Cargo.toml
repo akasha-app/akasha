@@ -1,0 +1,28 @@
+[package]
+name = "akasha"
+# A placeholder: the tag is the only record of the version, and the release
+# stamps it here before building.
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/akasha-app/akasha"
+publish = false
+
+[[bin]]
+name = "akasha"
+path = "src/main.rs"
+
+[dependencies]
+# It pins the ACP SDK exactly and re-exports it, so the SDK is not named here.
+acp-adapter = "0.21.0"
+jiff = { version = "1.1.1", features = ["serde"] }
+libc = "0.2.191"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
+
+[profile.dev]
+debug = 1
