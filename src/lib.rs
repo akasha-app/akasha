@@ -21,3 +21,4 @@ pub mod reflex;
 pub mod run;
 pub mod skills;
 pub mod status;
+pub mod tasks;

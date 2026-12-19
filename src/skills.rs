@@ -1,40 +1,67 @@
 use crate::error::{Error, Result};
 use serde_json::{Value, json};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-const NAME: &str = "akasha";
-const SKILL: &str = include_str!("../skills/akasha/SKILL.md");
+/// What a run is told at its start, and then the skill of each command.
+const SKILLS: [(&str, &str); 2] = [
+    ("akasha", include_str!("../skills/akasha/SKILL.md")),
+    (
+        "akasha-task",
+        include_str!("../skills/akasha-task/SKILL.md"),
+    ),
+];
 
-/// The skill without its header, for a run that is told it at its start.
+/// The first skill without its header, for a run that is told it at its
+/// start.
 pub fn secretary() -> &'static str {
-    let header = SKILL
+    let (_, skill) = SKILLS[0];
+    let header = skill
         .strip_prefix("---\n")
         .and_then(|text| text.split_once("\n---\n"));
-    header.map_or(SKILL, |(_, text)| text).trim()
+    header.map_or(skill, |(_, text)| text).trim()
 }
 
-/// Installs the skill below `dir`. One that was edited is left alone.
+/// Installs the skills below `dir`. One that was edited is left alone.
 pub fn install(dir: &Path) -> Result<Value> {
-    let path = dir.join(NAME).join("SKILL.md");
-    match std::fs::read(&path) {
-        Ok(there) if there == SKILL.as_bytes() => {
-            return Ok(json!({ "installed": [], "unchanged": [NAME] }));
+    let (mut installed, mut unchanged) = (Vec::new(), Vec::new());
+    let mut conflict = false;
+    for (name, text) in SKILLS {
+        match write(&dir.join(name), text) {
+            Ok(true) => installed.push(name),
+            Ok(false) => unchanged.push(name),
+            Err(Error::SkillConflict) => conflict = true,
+            Err(error) => return Err(error),
         }
+    }
+    match conflict {
+        true => Err(Error::SkillConflict),
+        false => Ok(json!({ "installed": installed, "unchanged": unchanged })),
+    }
+}
+
+/// Whether the skill was written. It was there already otherwise.
+fn write(folder: &Path, text: &str) -> Result<bool> {
+    let path = folder.join("SKILL.md");
+    match std::fs::read(&path) {
+        Ok(there) if there == text.as_bytes() => return Ok(false),
         Ok(_) => return Err(Error::SkillConflict),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    std::fs::create_dir_all(dir.join(NAME))?;
+    std::fs::create_dir_all(folder)?;
     // Complete or not there at all: half a skill would look edited later.
-    let mut file = tempfile::NamedTempFile::new_in(dir.join(NAME))?;
-    file.write_all(SKILL.as_bytes())?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(text.as_bytes())?;
+    let readable = std::fs::Permissions::from_mode(0o644);
+    file.as_file().set_permissions(readable)?;
     file.persist_noclobber(&path)
         .map_err(|error| match error.error.kind() {
             std::io::ErrorKind::AlreadyExists => Error::SkillConflict,
             kind => Error::Io(kind),
         })?;
-    Ok(json!({ "installed": [NAME], "unchanged": [] }))
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -45,8 +72,9 @@ mod tests {
     fn the_skill_is_installed_once_and_an_edited_one_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let skills = dir.path().join("skills");
-        assert_eq!(install(&skills).unwrap()["installed"][0], NAME);
-        assert_eq!(install(&skills).unwrap()["unchanged"][0], NAME);
+        let all = json!(["akasha", "akasha-task"]);
+        assert_eq!(install(&skills).unwrap()["installed"], all);
+        assert_eq!(install(&skills).unwrap()["unchanged"], all);
         let path = skills.join("akasha/SKILL.md");
         std::fs::write(&path, "mine").unwrap();
         assert!(matches!(install(&skills), Err(Error::SkillConflict)));
