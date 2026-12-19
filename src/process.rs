@@ -76,29 +76,34 @@ pub fn end(roots: &[Process]) {
     }
 }
 
-/// The processes, besides this one, that were started with exactly this
-/// `NAME=value` in their environment.
+/// The processes whose confinement lets them look up the service `name` and
+/// not every service. No process can leave its confinement, or hide it.
+///
+/// Their environment would tell less: macOS does not show that of its own
+/// programs, such as a shell.
 #[cfg(target_os = "macos")]
-pub fn with_variable(variable: &str) -> Vec<Process> {
-    let me = std::process::id() as i32;
+pub fn confined_to(name: &std::ffi::CStr) -> Vec<Process> {
+    // <sandbox/private.h>, as browsers use it too.
+    const GLOBAL_NAME: libc::c_int = 2;
+    unsafe extern "C" {
+        fn sandbox_check(
+            pid: libc::pid_t,
+            operation: *const libc::c_char,
+            filter: libc::c_int,
+            ...
+        ) -> libc::c_int;
+    }
+    let allowed = |pid: i32, name: &std::ffi::CStr| {
+        // SAFETY: both strings end with a zero byte and outlive the call.
+        let denied =
+            unsafe { sandbox_check(pid, c"mach-lookup".as_ptr(), GLOBAL_NAME, name.as_ptr()) };
+        denied == 0
+    };
     pids()
         .into_iter()
-        .filter(|pid| *pid != me)
+        .filter(|pid| allowed(*pid, name) && !allowed(*pid, c"akasha.none"))
         .filter_map(Process::of)
-        .filter(|process| {
-            arguments_and_environment(process.pid).is_some_and(|all| {
-                all.split(|byte| *byte == 0)
-                    .any(|s| s == variable.as_bytes())
-            })
-        })
         .collect()
-}
-
-/// Nothing: a run has a process namespace there, which ends as a whole with
-/// the wrapper.
-#[cfg(target_os = "linux")]
-pub fn with_variable(_: &str) -> Vec<Process> {
-    Vec::new()
 }
 
 /// What the system tells about a process of this user, its strings divided
@@ -228,26 +233,6 @@ mod tests {
         child.kill().unwrap();
         until(|| !process.runs());
         child.wait().unwrap();
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_process_whose_parent_ended_is_found_by_its_environment() {
-        let dir = tempfile::tempdir().unwrap();
-        let variable = format!("AKASHA_RUN={}", dir.path().display());
-        let (name, value) = variable.split_once('=').unwrap();
-        let mut parent = Command::new("/bin/sh")
-            .args(["-c", "(/bin/sh -c 'sleep 60; :' &)"])
-            .env(name, value)
-            .spawn()
-            .unwrap();
-        let root = Process::of(parent.id() as i32).unwrap();
-        parent.wait().unwrap();
-        assert!(descendants(&[root]).is_empty());
-        until(|| !with_variable(&variable).is_empty());
-        assert!(with_variable(&format!("{variable}x")).is_empty());
-        end(&with_variable(&variable));
-        until(|| with_variable(&variable).is_empty());
     }
 
     #[test]

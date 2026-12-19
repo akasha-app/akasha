@@ -14,8 +14,10 @@ use bubblewrap as system;
 #[cfg(target_os = "macos")]
 use seatbelt as system;
 
-use crate::config::{AgentKind, Config};
+use crate::components::COMPONENTS;
+use crate::config::{Agent, AgentKind, Config};
 use crate::error::{Error, Result};
+use crate::others::Others;
 use crate::places::{Places, make_private};
 use crate::process::{self, Process};
 use crate::program;
@@ -26,24 +28,13 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 pub use bubblewrap::inside;
 
-/// The commands of the components, which the agent may run.
-pub const COMPONENTS: [&str; 5] = [
-    "akasha-senses",
-    "akasha-task",
-    "akasha-cortex",
-    "akasha-archive",
-    "akasha-gate",
-];
-
 /// What the components keep below the shared root.
-const DATA: [&str; 5] = ["senses", "task", "cortex", "archive", "archive-index"];
-
-/// Marks every process of a run with the run's temporary folder.
-const RUN: &str = "AKASHA_RUN";
+const DATA: [&str; 4] = ["task", "cortex", "archive", "archive-index"];
 
 /// How the agent reaches the proxy: by a port where it shares this machine's
 /// network, by a socket file where it has a network of its own.
@@ -57,7 +48,7 @@ pub enum Door {
 /// What one run may touch. Everything else is closed.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Policy {
-    /// Where the agent works, one of the folders to write.
+    /// Where the agent works, one of the folders that are opened.
     pub work: PathBuf,
     pub read: Vec<PathBuf>,
     /// Folders to read and write. They cannot be moved away themselves.
@@ -66,6 +57,9 @@ pub struct Policy {
     pub protect: Vec<PathBuf>,
     /// The run's own temporary folder, also writable.
     pub tmp: PathBuf,
+    /// A folder with the entrance to Gate that belongs to this run.
+    #[serde(default)]
+    pub gate: Option<PathBuf>,
     pub door: Door,
     /// Where each process the wrapper becomes is written down.
     pub record: PathBuf,
@@ -78,12 +72,14 @@ impl Policy {
         config: &Config,
         work: &Path,
         tmp: &Path,
+        gate: Option<PathBuf>,
         door: Door,
         record: PathBuf,
     ) -> Result<Self> {
-        let state = places.agent(config.agent.kind);
+        let agent = &config.models.secretary;
+        let state = places.agent(agent.kind);
         let mut read = vec![std::env::current_exe()?];
-        read.extend(program::find(&config.agent.program())?.reads);
+        read.extend(program::find(&agent.program())?.reads);
         for name in COMPONENTS {
             if let Ok(found) = program::find(Path::new(name)) {
                 read.extend(found.reads);
@@ -113,12 +109,14 @@ impl Policy {
             write.push(existing(folder)?);
         }
 
-        let mut protect = settings(config.agent.kind, &state);
-        // Senses runs outside the confinement. Whoever changes its sources
-        // has it read any file and hand over the text.
-        let senses = places.root().join("senses");
-        if senses.is_dir() {
-            protect.push(senses.join("sources.json"));
+        let mut protect = settings(agent.kind, &state);
+        if let Some(others) = Others::read(places)? {
+            // Covered as well, since one can lie inside a folder that is
+            // opened for writing.
+            let others = others.open(places)?;
+            read.push(places.others());
+            read.extend(others.iter().cloned());
+            protect.extend(others);
         }
 
         let policy = Self {
@@ -127,6 +125,34 @@ impl Policy {
             write,
             protect,
             tmp: tmp.canonicalize()?,
+            gate,
+            door,
+            record,
+        };
+        policy.keep_closed(&closed(places))?;
+        Ok(policy)
+    }
+
+    /// What a role that only answers may touch: its program and its login.
+    pub fn of_answer(
+        places: &Places,
+        agent: &Agent,
+        work: &Path,
+        tmp: &Path,
+        door: Door,
+        record: PathBuf,
+    ) -> Result<Self> {
+        let state = places.agent(agent.kind);
+        let work = work.canonicalize()?;
+        let mut read = vec![std::env::current_exe()?, work.clone()];
+        read.extend(program::find(&agent.program())?.reads);
+        let policy = Self {
+            work,
+            read,
+            write: vec![state.canonicalize()?],
+            protect: settings(agent.kind, &state),
+            tmp: tmp.canonicalize()?,
+            gate: None,
             door,
             record,
         };
@@ -177,7 +203,6 @@ impl Policy {
         confined
             .current_dir(&self.work)
             .env("TMPDIR", &self.tmp)
-            .env(RUN, &self.tmp)
             // Claude Code puts the output of its commands elsewhere otherwise.
             .env("CLAUDE_CODE_TMPDIR", &self.tmp)
             // zsh puts here-documents elsewhere otherwise.
@@ -242,11 +267,20 @@ pub fn recorded(path: &Path) -> Vec<Process> {
 
 /// What still runs of the run with the temporary folder `tmp`, although the
 /// process that started it ended before it was noted.
-///
-/// A process that hides its environment is not found. It stays confined, and
-/// without the proxy it reaches no network.
 pub fn strays(tmp: &Path) -> Vec<Process> {
-    process::with_variable(&format!("{RUN}={}", tmp.display()))
+    system::strays(tmp)
+}
+
+/// Ends the strays, and those they started while they were being ended.
+pub fn end_strays(tmp: &Path) {
+    let patience = Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = strays(tmp);
+        if left.is_empty() || Instant::now() >= patience {
+            return;
+        }
+        process::end(&left);
+    }
 }
 
 /// Opens the proxy the way this system's confinement reaches it.
@@ -319,11 +353,8 @@ fn settings(kind: AgentKind, state: &Path) -> Vec<PathBuf> {
 /// What no folder that is opened may hold.
 fn closed(places: &Places) -> Vec<PathBuf> {
     let mut closed = vec![places.config(), places.records(), places.runs()];
-    if let Some(home) = std::env::home_dir() {
-        closed.push(home.join(".local/share/akasha-gate"));
-        closed.push(home);
-    }
-    closed.extend(std::env::var_os("AKASHA_GATE_DIR").map(PathBuf::from));
+    closed.extend(std::env::home_dir());
+    closed.extend(Places::gate());
     let settled = closed.iter().filter_map(|path| path.canonicalize().ok());
     let settled: Vec<PathBuf> = settled.collect();
     closed.extend(settled);
@@ -357,6 +388,7 @@ mod tests {
             write: write.iter().map(PathBuf::from).collect(),
             protect: Vec::new(),
             tmp: "/tmp/akasha-x".into(),
+            gate: None,
             door: Door::Port(1),
             record: "/r".into(),
         }
@@ -381,44 +413,75 @@ mod tests {
     fn places() -> (tempfile::TempDir, Places, Config) {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path().join("data")).unwrap();
-        let config =
-            Config::parse(br#"{"version":1,"agent":{"kind":"claude","program":"/bin/sh"}}"#)
-                .unwrap();
+        let config = Config::parse(
+            br#"{"version":1,"models":{"secretary":{"kind":"claude","program":"/bin/sh"}}}"#,
+        )
+        .unwrap();
         (dir, places, config)
     }
 
     #[test]
     fn a_run_may_change_neither_its_limits_nor_what_a_later_run_loads() {
-        let (_dir, places, config) = places();
-        std::fs::create_dir(places.root().join("senses")).unwrap();
-        std::fs::create_dir(places.root().join("other")).unwrap();
-        let work = places.work().join("changes");
+        let (dir, places, config) = places();
+        for folder in ["data/task", "data/other", "data/cortex", "home"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        let home = dir.path().join("home").canonicalize().unwrap();
+        let others = format!(
+            r#"{{"version":1,"name":"work","read":{{"home":{{"cortex":"{}"}}}}}}"#,
+            home.display()
+        );
+        std::fs::write(places.others(), others).unwrap();
+        let work = places.work().join("items");
         prepare(&places, AgentKind::Claude, &work).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let door = Door::Port(1);
         let policy =
-            Policy::of_run(&places, &config, &work, tmp.path(), door, "/r".into()).unwrap();
+            Policy::of_run(&places, &config, &work, tmp.path(), None, door, "/r".into()).unwrap();
 
         let writes = |path: &Path| policy.write.iter().any(|folder| path.starts_with(folder));
         assert!(writes(&work));
-        assert!(writes(&places.root().join("senses")));
+        assert!(writes(&places.root().join("task")));
         assert!(!writes(&places.config()));
+        assert!(!writes(&places.sources()));
+        assert!(!writes(&places.inbox()));
+        assert!(!writes(&places.others()));
+        assert!(!writes(&home));
+        assert!(policy.read.contains(&home) && policy.read.contains(&places.others()));
+        assert!(
+            policy.protect.contains(&home),
+            "also inside a folder to write"
+        );
         assert!(!writes(&places.records()));
         assert!(!writes(&places.runs()));
         assert!(!writes(&places.root().join("other")));
         let state = places.agent(AgentKind::Claude);
         assert!(policy.protect.contains(&state.join("settings.json")));
-        let sources = places.root().join("senses/sources.json");
-        assert!(policy.protect.contains(&sources));
         for path in settings(AgentKind::Claude, &state) {
             assert!(path.exists(), "{}", path.display());
         }
     }
 
     #[test]
+    fn a_role_that_only_answers_gets_its_login_alone() {
+        let (_dir, places, config) = places();
+        std::fs::create_dir(places.root().join("task")).unwrap();
+        let work = places.work().join("triage");
+        prepare(&places, AgentKind::Claude, &work).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let agent = &config.models.secretary;
+        let door = Door::Port(1);
+        let policy =
+            Policy::of_answer(&places, agent, &work, tmp.path(), door, "/r".into()).unwrap();
+        assert_eq!(policy.write, [places.agent(AgentKind::Claude)]);
+        let reads = |path: &Path| policy.read.iter().any(|opened| path.starts_with(opened));
+        assert!(reads(&work) && !reads(&places.root().join("task")));
+    }
+
+    #[test]
     fn settings_the_person_wrote_are_kept() {
         let (_dir, places, _) = places();
-        let work = places.work().join("changes");
+        let work = places.work().join("items");
         prepare(&places, AgentKind::Claude, &work).unwrap();
         let settings = places.agent(AgentKind::Claude).join("settings.json");
         std::fs::write(&settings, "{\"a\":1}").unwrap();

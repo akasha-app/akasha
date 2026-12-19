@@ -1,26 +1,44 @@
-use akasha::config::Config;
+use akasha::config::{Config, Role};
 use akasha::error::{Error, Result};
+use akasha::inbox::Inbox;
+use akasha::journal::{Journal, shown};
 use akasha::places::Places;
-use akasha::{check, confine, reflex, run, skills, status, tasks};
+use akasha::records::Records;
+use akasha::{ask, check, confine, erase, run, serve, skills, status, tasks};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 const HELP: &str = "\
 Turn an AI agent into a secretary of your own.
 
 usage: akasha <command>
 
-  reflex                   stay up and start the agent when something waits
+  serve                    stay up: notice what arrives, judge it, start the
+                           secretary, and show the page
   status [--text]          what runs, what waits and why nothing happens
   task <operation>         read and change the list of open work; see akasha task --help
-  agent [<argument>...]    start the agent by hand with the state the unattended
-                           runs use, to sign it in; this start is not confined
+  inbox [--text]           in a run, the items it was started for; otherwise the
+                           latest that arrived
+  log [<run>] [--follow]   what a run thought, did and was refused
+  erase                    remove for good what must not be kept, with
+                           {\"find\":\"…\"} or {\"ids\":[\"…\"]} on stdin
+  agent [<role>] [-- <argument>...]
+                           start the agent of a role by hand with the state the
+                           unattended runs use, to sign it in; this start is
+                           not confined
   install skills <dir>     install the skills of a secretary below the directory
   check                    try the ways out of the agent's confinement on this
                            machine; do so after each update of the system or agent";
+
+/// How often a run that is followed is looked at.
+const PACE: Duration = Duration::from_millis(300);
+
+/// How many items are shown outside a run.
+const LATEST: u32 = 50;
 
 fn main() -> ExitCode {
     if let Some(code) = internal() {
@@ -41,13 +59,18 @@ fn main() -> ExitCode {
         ["--help" | "-h" | "help"] => return print(HELP),
         ["--version" | "-V"] => return print(concat!("akasha ", env!("CARGO_PKG_VERSION"))),
         ["status", "--text"] => {
-            match Places::from_env().and_then(|places| status::status(&places)) {
-                Ok(status) => return print(&status.text()),
-                Err(error) => {
-                    eprintln!("akasha: {error}");
-                    return ExitCode::FAILURE;
-                }
-            }
+            let status = Places::from_env().and_then(|places| status::status(&places));
+            return tell(status.map(|status| status.text()));
+        }
+        ["inbox", "--text"] => {
+            let items = Places::from_env().and_then(|places| inbox(&places));
+            return tell(items.map(|items| listed(&items)));
+        }
+        ["log", rest @ ..] => {
+            return match Places::from_env().and_then(|places| log(&places, rest)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => tell(Err(error)),
+            };
         }
         _ => answer(&args),
     };
@@ -59,6 +82,83 @@ fn main() -> ExitCode {
         }
         Ok(answer) => print(&answer.to_string()),
         Err(error) => fail(&error),
+    }
+}
+
+/// Prints for a person, who reads errors as words.
+fn tell(text: Result<String>) -> ExitCode {
+    match text {
+        Ok(text) => print(&text),
+        Err(error) => {
+            eprintln!("akasha: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The Inbox is closed to a run, which finds a copy of its items instead.
+fn inbox(places: &Places) -> Result<Value> {
+    match std::env::var_os(run::ITEMS) {
+        Some(copy) => Ok(serde_json::from_slice(&std::fs::read(copy)?)?),
+        None => {
+            let items = Inbox::open(&places.inbox())?.latest(None, None, LATEST)?;
+            Ok(json!({ "items": items }))
+        }
+    }
+}
+
+fn listed(items: &Value) -> String {
+    let word = |item: &Value, name: &str| item[name].as_str().unwrap_or("").to_owned();
+    let items = items["items"].as_array().into_iter().flatten();
+    let lines = items.map(|item| {
+        let named = ["state", "source", "entity", "why"].map(|name| word(item, name));
+        // A name in the list must not control the terminal.
+        let line = format!("{}  {}", item["n"], named.join("  "));
+        line.chars().filter(|c| !c.is_control()).collect::<String>()
+    });
+    let lines: Vec<String> = lines.collect();
+    match lines.is_empty() {
+        true => "Nothing arrived.".into(),
+        false => lines.join("\n"),
+    }
+}
+
+fn log(places: &Places, args: &[&str]) -> Result<()> {
+    let wrong = || Error::Malformed("see akasha --help".into());
+    let (mut run, mut follow) = (None, false);
+    for &arg in args {
+        match (arg, arg.parse::<i64>()) {
+            ("--follow", _) => follow = true,
+            (_, Ok(id)) if run.is_none() => run = Some(id),
+            _ => return Err(wrong()),
+        }
+    }
+    let records = Records::open(places)?;
+    let run = match run {
+        Some(id) => records.run(id)?,
+        None => records.newest()?,
+    };
+    let id = run.ok_or(Error::Unknown("run"))?.id;
+    let journal = Journal::open(places)?;
+    let mut printed = std::collections::HashSet::new();
+    loop {
+        // Asked first: what the run wrote before its end is then printed.
+        let over = !follow || records.run(id)?.is_none_or(|run| run.ended.is_some());
+        let entries = journal.of_run(id, 1)?;
+        let last = entries.last().map(|entry| entry.n);
+        for entry in entries {
+            // A text that still grows is printed once it is whole.
+            if (over || Some(entry.n) != last) && printed.insert(entry.n) {
+                let words = shown(&entry);
+                if print(&words) != ExitCode::SUCCESS {
+                    return Ok(());
+                }
+            }
+        }
+        if over {
+            return Ok(());
+        }
+        std::thread::sleep(PACE);
     }
 }
 
@@ -84,9 +184,16 @@ fn task(args: Vec<String>) -> ExitCode {
 
 fn answer(args: &[&str]) -> Result<Value> {
     match args {
-        ["reflex"] => {
-            reflex::reflex(&Places::from_env()?)?;
+        ["serve"] => {
+            serve::serve(&Places::from_env()?)?;
             Ok(json!({}))
+        }
+        ["inbox"] => inbox(&Places::from_env()?),
+        ["erase"] => {
+            let request = serde_json::from_reader(std::io::stdin().lock());
+            let request: Value =
+                request.map_err(|_| Error::Malformed("stdin must hold one JSON object".into()))?;
+            erase::erase(&Places::from_env()?, &request)
         }
         ["status"] => {
             let status = status::status(&Places::from_env()?)?;
@@ -129,14 +236,16 @@ fn internal() -> Option<ExitCode> {
             Ok(()) => return Some(ExitCode::SUCCESS),
             Err(error) => error,
         },
-        ("agent", args) => {
-            let started = Places::from_env()
-                .and_then(|places| run::by_hand(&places, &Config::read(&places.config())?, args));
-            match started {
-                Ok(never) => match never {},
-                Err(error) => error,
-            }
+        ("__ask", [role, outer]) => {
+            return Some(match ask::answer_here(role.to_str()?, Path::new(outer)) {
+                true => ExitCode::SUCCESS,
+                false => ExitCode::FAILURE,
+            });
         }
+        ("agent", args) => match by_hand(args) {
+            Ok(never) => match never {},
+            Err(error) => error,
+        },
         ("__probe", [plan]) => match check::probe(Path::new(plan)) {
             Ok(tried) => return Some(print(&tried.to_string())),
             Err(error) => error,
@@ -150,6 +259,27 @@ fn internal() -> Option<ExitCode> {
     // stdout belongs to the agent's protocol here.
     eprintln!("akasha: {error}");
     Some(ExitCode::FAILURE)
+}
+
+/// Starts the agent of a role. `--` keeps the agent's own arguments apart
+/// from the role.
+fn by_hand(args: &[OsString]) -> Result<std::convert::Infallible> {
+    let (role, args) = match args {
+        [first, rest @ ..] if first != "--" => {
+            let role = first.to_str().and_then(Role::parse);
+            (role.ok_or(Error::Unknown("role"))?, rest)
+        }
+        args => (Role::Secretary, args),
+    };
+    let args = match args {
+        [first, rest @ ..] if first == "--" => rest,
+        [] => &[],
+        _ => return Err(Error::Malformed("see akasha --help".into())),
+    };
+    let places = Places::from_env()?;
+    let config = Config::read(&places.config())?;
+    let agent = config.models.of(role);
+    run::by_hand(&places, agent.ok_or(Error::Unknown("role"))?, args)
 }
 
 fn print(text: &str) -> ExitCode {

@@ -23,6 +23,15 @@ pub fn secretary() -> &'static str {
     header.map_or(skill, |(_, text)| text).trim()
 }
 
+/// Installs the skills of the commands alone, for a run that is told the
+/// other one at its start.
+pub(crate) fn install_commands(dir: &Path) -> Result<()> {
+    for (name, text) in &SKILLS[1..] {
+        write(&dir.join(name), text)?;
+    }
+    Ok(())
+}
+
 /// Installs the skills below `dir`. One that was edited is left alone.
 pub fn install(dir: &Path) -> Result<Value> {
     let (mut installed, mut unchanged) = (Vec::new(), Vec::new());

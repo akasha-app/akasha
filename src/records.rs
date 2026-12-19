@@ -1,13 +1,14 @@
 //! What was started, what came of it and which session belongs to what.
-//! Reflex and each run write here, so a restart of either forgets nothing.
+//! The resident program and each run write here, so a restart of either forgets nothing.
 
-use crate::config::AgentKind;
+use crate::config::{AgentKind, Role};
 use crate::error::Result;
 use crate::places::Places;
 use crate::process::Process;
 use jiff::Timestamp;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -16,29 +17,60 @@ const PATIENCE: Duration = Duration::from_secs(5);
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "for", rename_all = "lowercase")]
 pub enum Job {
-    /// Changes from these sources, of which some are urgent.
-    Changes {
+    /// Items of the Inbox from these sources.
+    Items {
+        items: Vec<i64>,
         sources: Vec<String>,
-        urgent: bool,
-        /// Up to where they were acknowledged before.
-        acked: i64,
     },
-    /// A task, with the hold the run works under.
-    Task { task: i64, hold: String },
+    /// What is new in a conversation, as Gate names it.
+    Conversation {
+        conversation: String,
+        items: Vec<i64>,
+        /// Whether the person themselves wrote in it.
+        person: bool,
+    },
+    /// A task, with the hold the run works under and the items about it.
+    Task {
+        task: i64,
+        hold: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        items: Vec<i64>,
+    },
 }
 
 impl Job {
     /// What it is about, as the name of its folder and of its session.
     pub fn subject(&self) -> String {
         match self {
-            Self::Changes { .. } => CHANGES.into(),
+            Self::Items { .. } => ITEMS.into(),
+            // Its name holds characters that a folder cannot have.
+            Self::Conversation { conversation, .. } => {
+                let digest = Sha256::digest(conversation.as_bytes());
+                let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+                format!("talk-{hex}")
+            }
             Self::Task { task, .. } => task_subject(*task),
         }
     }
+
+    pub fn items(&self) -> &[i64] {
+        match self {
+            Self::Items { items, .. }
+            | Self::Conversation { items, .. }
+            | Self::Task { items, .. } => items,
+        }
+    }
+
+    /// Whether the next run about the same goes on with the session. Items
+    /// have none to continue: each small one would pay for rereading all
+    /// before it.
+    pub fn continues(&self) -> bool {
+        !matches!(self, Self::Items { .. })
+    }
 }
 
-/// The subject of every run for changes.
-pub const CHANGES: &str = "changes";
+/// The subject of every run for items.
+const ITEMS: &str = "items";
 
 fn task_subject(task: i64) -> String {
     format!("task-{task}")
@@ -47,7 +79,7 @@ fn task_subject(task: i64) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
-    /// The agent ended its turn. What it achieved, Task and Senses tell.
+    /// The agent ended its turn. What it achieved, the Tasks tell.
     Finished,
     /// The agent ended for another reason, such as a full context.
     Stopped,
@@ -118,8 +150,7 @@ CREATE TABLE IF NOT EXISTS runs (
   process TEXT,
   ended_at INTEGER,
   ended TEXT,
-  settled INTEGER NOT NULL DEFAULT 0,
-  unmoved INTEGER NOT NULL DEFAULT 0
+  settled INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS unsettled ON runs (id) WHERE settled = 0;
 CREATE INDEX IF NOT EXISTS created ON runs (created);
@@ -130,6 +161,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   session TEXT NOT NULL,
   PRIMARY KEY (subject, agent)
 );
+CREATE TABLE IF NOT EXISTS calls (role TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS calls_at ON calls (at);
 ";
 
 const COLUMNS: &str = "id, job, created, process, ended_at, ended";
@@ -183,25 +216,11 @@ impl Records {
         Ok(())
     }
 
-    /// Marks that everything that follows from the run's end was done, and
-    /// how many runs for changes in a row moved nothing up to this one.
-    pub fn settle(&self, id: i64, unmoved: u32) -> Result<()> {
-        self.0.execute(
-            "UPDATE runs SET settled = 1, unmoved = ?2 WHERE id = ?1",
-            [id, i64::from(unmoved)],
-        )?;
+    /// Marks that everything that follows from the run's end was done.
+    pub fn settle(&self, id: i64) -> Result<()> {
+        self.0
+            .execute("UPDATE runs SET settled = 1 WHERE id = ?1", [id])?;
         Ok(())
-    }
-
-    /// When the last settled run for changes ended, and how many in a row
-    /// had moved nothing by then.
-    pub fn last_changes(&self) -> Result<Option<(Timestamp, u32)>> {
-        let sql = "SELECT ended_at, unmoved FROM runs
-                   WHERE subject = ?1 AND settled = 1 ORDER BY id DESC LIMIT 1";
-        let row = self
-            .0
-            .query_row(sql, [CHANGES], |row| Ok((time(row, 0)?, row.get(1)?)));
-        Ok(row.optional()?)
     }
 
     /// The runs that were created and not settled, the oldest first.
@@ -223,16 +242,66 @@ impl Records {
         Ok(self.runs("WHERE id = ?1", [id])?.pop())
     }
 
+    /// The run that was created last.
+    pub fn newest(&self) -> Result<Option<Run>> {
+        Ok(self.runs("ORDER BY id DESC LIMIT 1", [])?.pop())
+    }
+
+    /// The runs before `before`, the newest first.
+    pub fn before(&self, before: Option<i64>, limit: u32) -> Result<Vec<Run>> {
+        let which = "WHERE ?1 IS NULL OR id < ?1 ORDER BY id DESC LIMIT ?2";
+        self.runs(which, params![before, limit])
+    }
+
     pub fn last_of_task(&self, task: i64) -> Result<Option<Run>> {
         let which = "WHERE subject = ?1 ORDER BY id DESC LIMIT 1";
         Ok(self.runs(which, [task_subject(task)])?.pop())
     }
 
+    /// How many runs started since then, without those that found the agent
+    /// signed out and did nothing.
     pub fn created_since(&self, time: Timestamp) -> Result<u32> {
-        let sql = "SELECT count(*) FROM runs WHERE created >= ?1";
+        let sql = "SELECT count(*) FROM runs WHERE created >= ?1
+                   AND (ended IS NULL OR json_extract(ended, '$.outcome') <> 'signed_out')";
         Ok(self
             .0
             .query_row(sql, [time.as_millisecond()], |row| row.get(0))?)
+    }
+
+    /// The run that ended last.
+    pub fn last_ended(&self) -> Result<Option<Run>> {
+        let which = "WHERE ended IS NOT NULL ORDER BY ended_at DESC, id DESC LIMIT 1";
+        Ok(self.runs(which, [])?.pop())
+    }
+
+    /// The latest run that was under way at some moment since then.
+    pub fn during(&self, since: Timestamp) -> Result<Option<i64>> {
+        let sql = "SELECT max(id) FROM runs WHERE ended_at IS NULL OR ended_at >= ?1";
+        Ok(self
+            .0
+            .query_row(sql, [since.as_millisecond()], |row| row.get(0))?)
+    }
+
+    /// Counts one call of a role that only answers, unless it had as many as
+    /// it may since then.
+    pub fn call(&self, role: Role, limit: u32, since: Timestamp, now: Timestamp) -> Result<bool> {
+        let sql = "INSERT INTO calls (role, at) SELECT ?1, ?2
+                   WHERE (SELECT count(*) FROM calls WHERE role = ?1 AND at >= ?3) < ?4";
+        let params = params![
+            role.name(),
+            now.as_millisecond(),
+            since.as_millisecond(),
+            limit
+        ];
+        self.0
+            .execute("DELETE FROM calls WHERE at < ?1", [since.as_millisecond()])?;
+        Ok(self.0.execute(sql, params)? > 0)
+    }
+
+    pub fn calls_since(&self, role: Role, time: Timestamp) -> Result<u32> {
+        let sql = "SELECT count(*) FROM calls WHERE role = ?1 AND at >= ?2";
+        let params = params![role.name(), time.as_millisecond()];
+        Ok(self.0.query_row(sql, params, |row| row.get(0))?)
     }
 
     fn runs(&self, which: &str, params: impl rusqlite::Params) -> Result<Vec<Run>> {
@@ -255,6 +324,14 @@ impl Records {
             "INSERT OR REPLACE INTO sessions (subject, agent, session) VALUES (?1, ?2, ?3)",
             [subject, agent.name(), session],
         )?;
+        Ok(())
+    }
+
+    /// Forgets the session whose transcript had this name. Agents put
+    /// further words around the session's own.
+    pub fn forget_session(&self, name: &str) -> Result<()> {
+        self.0
+            .execute("DELETE FROM sessions WHERE instr(?1, session) > 0", [name])?;
         Ok(())
     }
 }
@@ -311,7 +388,8 @@ mod tests {
 
     fn task(task: i64) -> Job {
         let hold = format!("{task}.1");
-        Job::Task { task, hold }
+        let items = Vec::new();
+        Job::Task { task, hold, items }
     }
 
     #[test]
@@ -373,7 +451,7 @@ mod tests {
         records.end(id, &Ended::with(Outcome::Died), now).unwrap();
         let run = records.unsettled().unwrap().remove(0);
         assert_eq!(run.ended, Some((now, finished)));
-        records.settle(id, 0).unwrap();
+        records.settle(id).unwrap();
         assert!(records.unsettled().unwrap().is_empty());
         assert_eq!(records.latest(5).unwrap().len(), 1);
     }
@@ -387,6 +465,52 @@ mod tests {
         }
         let from = Timestamp::from_millisecond(2).unwrap();
         assert_eq!(records.created_since(from).unwrap(), 2);
+        let signed_out = Ended::with(Outcome::SignedOut);
+        records.end(3, &signed_out, from).unwrap();
+        assert_eq!(records.created_since(from).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_role_is_called_only_as_often_as_it_may() {
+        let (_dir, _, records) = records();
+        let at = |ms| Timestamp::from_millisecond(ms).unwrap();
+        let call = |role, since, now| records.call(role, 2, at(since), at(now)).unwrap();
+        assert!(call(Role::Triage, 10, 11));
+        assert!(call(Role::Triage, 10, 12));
+        assert!(!call(Role::Triage, 10, 13));
+        assert!(call(Role::Gate, 10, 13), "each role has its own count");
+        assert_eq!(records.calls_since(Role::Triage, at(10)).unwrap(), 2);
+        assert!(call(Role::Triage, 20, 21), "the next day");
+    }
+
+    #[test]
+    fn a_change_is_traced_to_a_run_that_was_under_way() {
+        let (_dir, _, records) = records();
+        let at = |ms| Timestamp::from_millisecond(ms).unwrap();
+        let first = records.create(&task(1), at(1)).unwrap();
+        records
+            .end(first, &Ended::with(Outcome::Finished), at(5))
+            .unwrap();
+        assert_eq!(records.during(at(5)).unwrap(), Some(first));
+        assert_eq!(records.during(at(6)).unwrap(), None);
+        let second = records.create(&task(2), at(9)).unwrap();
+        assert_eq!(records.during(at(6)).unwrap(), Some(second));
+    }
+
+    #[test]
+    fn the_folder_of_a_conversation_has_a_plain_name() {
+        let talk = |name: &str| Job::Conversation {
+            conversation: name.into(),
+            items: vec![1],
+            person: true,
+        };
+        let subject = talk("studio/C1/1.5").subject();
+        assert!(
+            subject
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        );
+        assert_ne!(subject, talk("studio/C1/1.6").subject());
     }
 
     #[test]

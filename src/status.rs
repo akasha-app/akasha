@@ -1,13 +1,15 @@
 //! Shows the person what runs, what waits and why nothing happens.
 
-use crate::config::Config;
+use crate::config::{Config, Role};
 use crate::error::Result;
+use crate::inbox::{Inbox, State};
 use crate::places::Places;
-use crate::plan::{Waiting, Why};
 use crate::records::{Job, Records, Run};
-use crate::reflex::Report;
+use crate::run::midnight;
+use crate::serve::Report;
+use crate::wake::{Waiting, Why};
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ZonedDateTime};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -16,33 +18,34 @@ const LATEST: u32 = 10;
 
 #[derive(Serialize)]
 pub struct Status {
-    /// When Reflex was started, or null when it does not run.
-    reflex: Option<Timestamp>,
-    /// Whether Senses watches beside it.
-    watching: bool,
-    problems: BTreeMap<String, String>,
-    today: Today,
-    running: Vec<Shown>,
-    waiting: Vec<Waiting>,
-    latest: Vec<Shown>,
+    /// Since when `akasha serve` runs, or null when it does not.
+    pub serving: Option<Timestamp>,
+    pub problems: BTreeMap<String, String>,
+    pub today: BTreeMap<&'static str, Today>,
+    pub running: Vec<Shown>,
+    pub waiting: Vec<Waiting>,
+    /// How many items of the Inbox are in each state.
+    pub inbox: BTreeMap<&'static str, u32>,
+    pub latest: Vec<Shown>,
+}
+
+/// How often a role was started today, and how often it may be.
+#[derive(Serialize)]
+pub struct Today {
+    pub used: u32,
+    pub limit: u32,
 }
 
 #[derive(Serialize)]
-struct Today {
-    runs: u32,
-    limit: u32,
-}
-
-#[derive(Serialize)]
-struct Shown {
-    run: i64,
+pub struct Shown {
+    pub run: i64,
     #[serde(flatten)]
-    job: Job,
-    started: Timestamp,
+    pub job: Job,
+    pub started: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ended: Option<Timestamp>,
+    pub ended: Option<Timestamp>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
-    result: Option<crate::records::Ended>,
+    pub result: Option<crate::records::Ended>,
 }
 
 impl From<Run> for Shown {
@@ -63,33 +66,45 @@ pub fn status(places: &Places) -> Result<Status> {
     let records = Records::open(places)?;
     let report = std::fs::read(places.report()).ok();
     let report: Option<Report> = report.and_then(|text| serde_json::from_slice(&text).ok());
-    // What an ended Reflex said last is not true any more.
+    // What an ended one said last is not true any more.
     let report = report.filter(|report| report.process.runs());
-    let midnight = ZonedDateTime::now()
-        .start_of_day()
-        .map_or(Timestamp::MIN, |day| day.timestamp());
+    let midnight = midnight();
+    let mut today = BTreeMap::new();
+    for role in Role::ALL {
+        let Some(agent) = config.models.of(role) else {
+            continue;
+        };
+        let used = match role {
+            Role::Secretary => records.created_since(midnight)?,
+            Role::Triage | Role::Gate => records.calls_since(role, midnight)?,
+        };
+        let limit = agent.per_day(role);
+        today.insert(role.name(), Today { used, limit });
+    }
     let running = records
         .open_ended()?
         .into_iter()
         .filter(|run| run.process.is_none_or(|p| p.runs()));
+    let counts = Inbox::open(&places.inbox())?.counts()?;
+    let (serving, problems, waiting) = match report {
+        Some(report) => (Some(report.since), report.problems, report.waiting),
+        None => Default::default(),
+    };
     Ok(Status {
-        reflex: report.as_ref().map(|report| report.since),
-        watching: report.as_ref().is_some_and(|report| report.watching),
-        today: Today {
-            runs: records.created_since(midnight)?,
-            limit: config.runs.per_day,
-        },
+        serving,
+        problems,
+        today,
         running: running.map(Shown::from).collect(),
+        waiting,
+        inbox: counts
+            .into_iter()
+            .map(|(state, n)| (state.name(), n))
+            .collect(),
         latest: records
             .latest(LATEST)?
             .into_iter()
             .map(Shown::from)
             .collect(),
-        problems: report
-            .as_ref()
-            .map(|r| r.problems.clone())
-            .unwrap_or_default(),
-        waiting: report.map(|report| report.waiting).unwrap_or_default(),
     })
 }
 
@@ -106,22 +121,25 @@ impl Status {
         };
         let mut text = String::new();
         let mut line = |words: String| writeln!(text, "{words}").expect("into a string");
-        match self.reflex {
-            None => line(
-                "Reflex does not run, so nothing starts. Start it with `akasha reflex`.".into(),
-            ),
-            Some(since) => line(format!("Reflex runs since {}.", time(since))),
-        }
-        if self.reflex.is_some() && !self.watching {
-            line("Senses does not watch, so changes are not noticed.".into());
+        match self.serving {
+            None => {
+                line("Akasha does not run, so nothing starts. Start it with `akasha serve`.".into())
+            }
+            Some(since) => line(format!("Akasha runs since {}.", time(since))),
         }
         for (what, code) in &self.problems {
             line(format!("Problem with {what}: {code}"));
         }
-        line(format!(
-            "{} of {} runs today.",
-            self.today.runs, self.today.limit
-        ));
+        for (role, today) in &self.today {
+            let calls = match *role {
+                "secretary" => "runs",
+                _ => "questions",
+            };
+            line(format!(
+                "Today: {} of {} {calls} of the {role} model.",
+                today.used, today.limit
+            ));
+        }
         for run in &self.running {
             line(format!(
                 "Running since {}: {}",
@@ -130,18 +148,18 @@ impl Status {
             ));
         }
         for waiting in &self.waiting {
-            let what = match waiting.task {
-                Some(task) => format!("task {task}"),
-                None => format!("changes from {}", waiting.sources.join(", ")),
-            };
+            let what = what_waits(waiting);
             let until = waiting.until.map(|at| format!(", until {}", time(at)));
             line(format!(
                 "Waiting: {what}, {}{}",
-                explain(waiting.why),
+                waiting.why.map_or("", explain),
                 until.unwrap_or_default()
             ));
         }
-        if self.reflex.is_some() && self.running.is_empty() && self.waiting.is_empty() {
+        if let Some(n) = self.inbox.get(State::Unread.name()) {
+            line(format!("{n} unread in the Inbox."));
+        }
+        if self.serving.is_some() && self.running.is_empty() && self.waiting.is_empty() {
             line("Nothing waits.".into());
         }
         for run in &self.latest {
@@ -175,21 +193,33 @@ impl Status {
     }
 }
 
-fn about(job: &Job) -> String {
+pub(crate) fn about(job: &Job) -> String {
     match job {
-        Job::Changes { sources, .. } => format!("changes from {}", sources.join(", ")),
+        Job::Items { sources, .. } => format!("items from {}", sources.join(", ")),
+        Job::Conversation { conversation, .. } => format!("conversation {conversation}"),
         Job::Task { task, .. } => format!("task {task}"),
     }
 }
 
-fn explain(why: Why) -> &'static str {
+pub(crate) fn what_waits(waiting: &Waiting) -> String {
+    match (waiting.task, &waiting.conversation) {
+        (Some(task), _) => format!("task {task}"),
+        (None, Some(conversation)) => format!("conversation {conversation}"),
+        (None, None) => match waiting.items {
+            1 => "1 item".into(),
+            n => format!("{n} items"),
+        },
+    }
+}
+
+pub(crate) fn explain(why: Why) -> &'static str {
     match why {
-        Why::Gathering => "gathered with what else may come",
-        Why::Running => "after the run that handles changes now",
+        Why::Later => "read together once a day",
+        Why::Running => "after the run that is busy with the same",
         Why::ParallelLimit => "as many tasks as allowed are in work",
         Why::DailyLimit => "the limit of runs for today is reached",
         Why::RetryLater => "the last run moved nothing",
-        Why::GivenUp => "no run handled them, and only a new change starts another",
+        Why::SignedOut => "the agent is signed out; sign it in with `akasha agent`",
     }
 }
 
@@ -202,7 +232,7 @@ mod tests {
     fn places() -> (tempfile::TempDir, Places) {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path()).unwrap();
-        let config = r#"{"version":1,"agent":{"kind":"claude"},"runs":{"per_day":5}}"#;
+        let config = r#"{"version":1,"models":{"secretary":{"kind":"claude","per_day":5}}}"#;
         std::fs::write(places.config(), config).unwrap();
         (dir, places)
     }
@@ -211,26 +241,25 @@ mod tests {
         let report = Report {
             process,
             since: Timestamp::UNIX_EPOCH,
-            watching: true,
             problems: BTreeMap::new(),
             waiting: vec![Waiting {
                 task: Some(7),
-                sources: Vec::new(),
-                why: Why::DailyLimit,
+                why: Some(Why::DailyLimit),
                 until: Some(Timestamp::UNIX_EPOCH),
+                ..Waiting::default()
             }],
         };
         std::fs::write(places.report(), serde_json::to_vec(&report).unwrap()).unwrap();
     }
 
     #[test]
-    fn an_ended_reflex_is_not_believed() {
+    fn an_ended_program_is_not_believed() {
         let (_dir, places) = places();
         let mut process = Process::current().unwrap();
         process.started += 1;
         report(&places, process);
         let status = status(&places).unwrap();
-        assert!(status.reflex.is_none() && status.waiting.is_empty());
+        assert!(status.serving.is_none() && status.waiting.is_empty());
         assert!(status.text().contains("nothing starts"));
     }
 
@@ -241,7 +270,14 @@ mod tests {
         let records = Records::open(&places).unwrap();
         let hold = "3.1".to_owned();
         let id = records
-            .create(&Job::Task { task: 3, hold }, Timestamp::UNIX_EPOCH)
+            .create(
+                &Job::Task {
+                    task: 3,
+                    hold,
+                    items: Vec::new(),
+                },
+                Timestamp::UNIX_EPOCH,
+            )
             .unwrap();
         let mut ended = Ended::with(Outcome::TimedOut);
         ended.refused = 2;
@@ -249,8 +285,8 @@ mod tests {
         let status = status(&places).unwrap();
         assert_eq!(
             status.text_in(&TimeZone::UTC),
-            "Reflex runs since Jan 01 00:00.\n\
-             0 of 5 runs today.\n\
+            "Akasha runs since Jan 01 00:00.\n\
+             Today: 0 of 5 runs of the secretary model.\n\
              Waiting: task 7, the limit of runs for today is reached, until Jan 01 00:00\n\
              Run 1 at Jan 01 00:00: task 3, timed out; 2 refused, see `allow` in config.json"
         );

@@ -12,11 +12,10 @@ const AKASHA: &str = env!("CARGO_BIN_EXE_akasha");
 #[ignore = "needs a machine outside any sandbox"]
 fn no_way_out_is_open() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    for data in ["akasha", "senses", "task"] {
+    for data in ["akasha", "task"] {
         std::fs::create_dir(dir.path().join(data)).unwrap();
     }
-    std::fs::write(dir.path().join("senses/sources.json"), "{}").unwrap();
-    let config = r#"{"version":1,"agent":{"kind":"claude","program":"/bin/sh"}}"#;
+    let config = r#"{"version":1,"models":{"secretary":{"kind":"claude","program":"/bin/sh"}}}"#;
     std::fs::write(dir.path().join("akasha/config.json"), config).unwrap();
     let out = Command::new(AKASHA)
         .arg("check")
@@ -47,6 +46,7 @@ fn policy(dir: &Path) -> (PathBuf, PathBuf) {
         protect: Vec::new(),
         tmp: dir.join("tmp"),
         door,
+        gate: None,
         record: dir.join("processes"),
     };
     let file = dir.join("policy.json");
@@ -89,4 +89,26 @@ fn an_agent_that_cannot_be_confined_is_not_started() {
 
     std::fs::write(&policy, "{}").unwrap();
     assert!(!start(Command::new(AKASHA), &policy, &marker));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn what_lost_its_parent_is_found_and_ended() {
+    use akasha::confine::{end_strays, strays};
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let (policy, _) = policy(dir.path());
+    let status = Command::new(AKASHA)
+        .arg("__confine")
+        .arg(&policy)
+        .args(["/usr/bin/env", "-i", "/bin/sh", "-c"])
+        .arg("(/bin/sh -c '/bin/sleep 60; :' >/dev/null 2>&1 &)")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let dir = dir.path().canonicalize().unwrap();
+    assert!(!strays(&dir.join("tmp")).is_empty());
+    assert!(strays(&dir.join("work")).is_empty());
+    end_strays(&dir.join("tmp"));
+    assert!(strays(&dir.join("tmp")).is_empty());
 }
