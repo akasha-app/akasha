@@ -13,7 +13,7 @@ repositories, and each can be used alone.
 | Senses | What changed since I last looked? | [Experimental](https://github.com/akasha-app/akasha-senses) |
 | Cortex | What do I know that matters here? | [Experimental](https://github.com/akasha-app/akasha-cortex) |
 | Archive | Where is the text we finished? | [Experimental](https://github.com/akasha-app/akasha-archive) |
-| Task | What is still open, and when do I look again? | First version, not published |
+| Task | What is still open, and when do I look again? | [First version](https://github.com/akasha-app/akasha-task) |
 | Reflex | None; it starts the agent when something waits | Proposed |
 | Gate | May I do this outside, and what came of it? | First version, not published |
 
