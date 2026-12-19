@@ -124,13 +124,14 @@ same thing.
 
 ## Where components differ from the conventions
 
-Compared with the [conventions](../spec/conventions.md) on 2026-12-19:
+Compared with the [conventions](../spec/conventions.md) on 2026-12-19. Task
+and Gate were written to them and are not listed.
 
 | Convention | Senses | Cortex | Archive |
 | --- | --- | --- | --- |
 | Error shape | `{"error":"code"}` | As agreed on `main`; v0.1.0 has `{"error":"code"}` | `{"error":{"code":…,"message":…}}` |
 | Where errors go | stderr | stdout; `fragment` uses stderr in v0.1.0 | stdout |
-| Shared error codes | Not compared; being ported | As agreed on `main`; v0.1.0 has older names | As agreed where it has them |
+| Shared error codes | `usage`, `invalid_data_root`, `invalid_config`, `missing_config` and `store_unavailable` for `malformed_request`, `invalid_configuration` and `storage_error`; `failed` for the rest | As agreed on `main`; v0.1.0 has older names | As agreed where it has them |
 | Result of `install skills` | JSON on stdout | JSON on stdout | JSON on stdout |
 | Private data directory | Created private | Created private; refuses a shared one | Created private |
 

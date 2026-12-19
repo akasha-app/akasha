@@ -13,15 +13,17 @@ repositories, and each can be used alone.
 | Senses | What changed since I last looked? | [Experimental](https://github.com/akasha-app/akasha-senses) |
 | Cortex | What do I know that matters here? | [Experimental](https://github.com/akasha-app/akasha-cortex) |
 | Archive | Where is the text we finished? | [Experimental](https://github.com/akasha-app/akasha-archive) |
-| Task | What is still open, and when do I look again? | Proposed |
+| Task | What is still open, and when do I look again? | First version, not published |
 | Reflex | None; it starts the agent when something waits | Proposed |
-| Gate | May I do this outside, and what came of it? | Proposed |
+| Gate | May I do this outside, and what came of it? | First version, not published |
 
 The secretary asks these questions, decides what the answers mean and acts
 within the limits its person set. How it starts and stays with its
 work is [proposed](docs/design/starting-and-finishing.md), and so is how the
-person [talks with it](docs/design/talking.md). How its limits are enforced
-and how it grows are [open](docs/design/questions.md).
+person [talks with it](docs/design/talking.md). Its limits rest on
+[Gate](docs/design/gate.md) and on
+[confining the agent](docs/design/confinement.md). How it grows is
+[open](docs/design/questions.md).
 
 ## One change, start to finish
 

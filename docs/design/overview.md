@@ -32,10 +32,10 @@ flowchart LR
 
 | Part | Job | Runs as | State |
 | --- | --- | --- | --- |
-| Gate | Holds accounts and keys, applies limits, is the only way to outside services | Resident process | Proposed |
-| Senses | Notices changes, the passing of time included | Command; a resident `watch` beside Reflex | Go, experimental; no `watch` yet |
+| Gate | Holds accounts and keys, applies limits, is the only way to outside services | Resident process | Rust, first version; never connected to a real service |
+| Senses | Notices changes, the passing of time included | Command; a resident `watch` beside Reflex | Rust, experimental; no `watch` yet |
 | Reflex | Starts the agent and limits how often | Resident process, part of the `akasha` command | Proposed |
-| Task | Keeps open work | Command | Proposed |
+| Task | Keeps open work | Command | Rust, first version |
 | Cortex | Keeps and recalls memories | Command | Rust, experimental |
 | Archive | Keeps finished writing | Command | Rust, experimental |
 | Secretary | Judges and acts | An existing agent, confined, one process per run | Exists |
@@ -90,20 +90,6 @@ the two and proposes the design.
 
 The person talks with the secretary over Slack, through Gate, as described
 in [Talking with the person](talking.md).
-
-## Should Senses move to Rust?
-
-Processes make the language free, so nothing here requires it.
-
-**Decided on 2026-12-19.** Move it all the same, and before the first
-outside service. Everything else is or would be Rust, so Senses could use the
-core library and the client of Gate instead of copies of both. It is
-small now, about 2,000 lines without tests on 2026-12-19, and its
-specification need not change. Afterwards it grows with every source.
-
-The price is a rewrite that gives the person nothing new by itself. The Go
-version keeps working until the Rust version passes the same scenarios
-through the command.
 
 ## Repositories
 
