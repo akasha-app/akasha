@@ -57,8 +57,8 @@ what Akasha aims for. Nobody has asked the secretary anything.
 
 You need macOS, or Linux with [bubblewrap](https://github.com/containers/bubblewrap);
 one of Claude Code, Codex and Pi; and `akasha-senses` and `akasha-task`.
-Build Senses from its `main`: v0.1.0 has no `watch` yet. Cortex and Archive
-are used when they are installed.
+Senses must be v0.2.0 or later. Cortex and Archive are used when they are
+installed.
 
 1. Install the command from a copy of this repository, with Nix or with a
    current stable Rust:

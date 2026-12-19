@@ -33,7 +33,7 @@ flowchart LR
 | Part | Job | Runs as | State |
 | --- | --- | --- | --- |
 | Gate | Holds accounts and keys, applies limits, is the only way to outside services | Resident process | Rust, first version; never connected to a real service |
-| Senses | Notices changes, the passing of time included | Command; a resident `watch` beside Reflex | Rust, experimental; `watch` not released |
+| Senses | Notices changes, the passing of time included | Command; a resident `watch` beside Reflex | Rust, experimental |
 | Reflex | Starts the agent and limits how often | Resident process, part of the `akasha` command | Rust, first version; never run with a real account |
 | Task | Keeps open work | Command | Rust, first version |
 | Cortex | Keeps and recalls memories | Command | Rust, experimental |
