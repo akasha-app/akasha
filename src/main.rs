@@ -1,8 +1,8 @@
 use akasha::config::Config;
 use akasha::error::{Error, Result};
 use akasha::places::Places;
-use akasha::{check, confine, run};
-use serde_json::Value;
+use akasha::{check, confine, reflex, run, status};
+use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
@@ -13,6 +13,8 @@ Turn an AI agent into a secretary of your own.
 
 usage: akasha <command>
 
+  reflex                   stay up and start the agent when something waits
+  status [--text]          what runs, what waits and why nothing happens
   check                    try the ways out of the agent's confinement on this
                            machine; do so after each update of the system or agent";
 
@@ -31,6 +33,15 @@ fn main() -> ExitCode {
     let answer = match args.as_slice() {
         ["--help" | "-h" | "help"] => return print(HELP),
         ["--version" | "-V"] => return print(concat!("akasha ", env!("CARGO_PKG_VERSION"))),
+        ["status", "--text"] => {
+            match Places::from_env().and_then(|places| status::status(&places)) {
+                Ok(status) => return print(&status.text()),
+                Err(error) => {
+                    eprintln!("akasha: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         _ => answer(&args),
     };
     match answer {
@@ -46,6 +57,14 @@ fn main() -> ExitCode {
 
 fn answer(args: &[&str]) -> Result<Value> {
     match args {
+        ["reflex"] => {
+            reflex::reflex(&Places::from_env()?)?;
+            Ok(json!({}))
+        }
+        ["status"] => {
+            let status = status::status(&Places::from_env()?)?;
+            Ok(serde_json::to_value(status).expect("plain data"))
+        }
         ["check"] => {
             let places = Places::from_env()?;
             check::check(&places, &Config::read(&places.config())?)

@@ -6,13 +6,17 @@
 compile_error!("the agent can be confined on macOS and Linux only");
 
 pub mod check;
+pub mod components;
 pub mod config;
 pub mod confine;
 pub mod error;
 pub mod permission;
 pub mod places;
+pub mod plan;
 pub mod process;
 pub mod program;
 pub mod proxy;
 pub mod records;
+pub mod reflex;
 pub mod run;
+pub mod status;

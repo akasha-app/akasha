@@ -3,7 +3,7 @@
 //! Reflex, and its crash ends one run only.
 
 use crate::config::{AgentKind, Config};
-use crate::confine::{self, COMPONENTS, Policy, prepare, temporary};
+use crate::confine::{self, COMPONENTS, Policy, prepare};
 use crate::error::{Error, Result};
 use crate::permission::Rules;
 use crate::places::{Places, make_private};
@@ -59,13 +59,12 @@ const ENVIRONMENT: &[&str] = &[
 ];
 
 /// The command that starts the run as a process that does not end with this
-/// one.
-pub fn command(places: &Places, config: &Config, id: i64) -> Result<Command> {
+/// one. The run uses `outer` for what is temporary, and removes it.
+pub fn command(places: &Places, config: &Config, id: i64, outer: &Path) -> Result<Command> {
     let dir = places.run(id);
     make_private(&dir)?;
     let log = std::fs::File::create(dir.join("log"))?;
-    let outer = temporary()?.keep();
-    std::os::unix::fs::symlink(&outer, dir.join("tmp"))?;
+    std::os::unix::fs::symlink(outer, dir.join("tmp"))?;
     make_private(&outer.join(OPENED))?;
     let mut command = Command::new(std::env::current_exe()?);
     let further = config.agent.env.iter().map(String::as_str);
@@ -257,6 +256,7 @@ impl Talk<'_> {
                     let call = request.tool_call.tool_call_id.0.to_string();
                     if !allows && asked.lock().unwrap().insert(call) {
                         refused.fetch_add(1, Ordering::Relaxed);
+                        eprintln!("akasha: refused {}", asked_for(&request));
                     }
                     responder.respond(RequestPermissionResponse::new(answer))
                 },
@@ -324,6 +324,18 @@ impl Talk<'_> {
     }
 }
 
+/// What the agent wanted, for the log of the run.
+fn asked_for(request: &RequestPermissionRequest) -> String {
+    let fields = &request.tool_call.fields;
+    let input = fields.raw_input.as_ref();
+    let command = input.and_then(|input| input.get("command")?.as_str());
+    let title = fields
+        .title
+        .as_deref()
+        .unwrap_or("something without a name");
+    command.unwrap_or(title).into()
+}
+
 /// Changes have no session to continue: each small event would pay for
 /// rereading all before it.
 const CHANGES: &str = "changes";
@@ -333,7 +345,9 @@ const CHANGES: &str = "changes";
 /// words would pass for the person's.
 fn prompt(job: &Job) -> String {
     match job {
-        Job::Changes { sources, urgent } => format!(
+        Job::Changes {
+            sources, urgent, ..
+        } => format!(
             "Changes{} wait in Akasha Senses for the consumer `{CONSUMER}`, from: {}. Nobody is watching this run. Read them with `akasha-senses changes --no-sync --consumer {CONSUMER}`, handle them and acknowledge what you handled.",
             if *urgent {
                 ", some of them urgent,"
@@ -460,6 +474,7 @@ mod tests {
         let text = prompt(&Job::Changes {
             sources: vec!["notes".into(), "mail".into()],
             urgent: false,
+            acked: 0,
         });
         assert!(text.contains("from: notes, mail.") && !text.contains("urgent"));
         let text = prompt(&Job::Task {
@@ -474,13 +489,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path()).unwrap();
         let text = br#"{"version":1,"agent":{"kind":"claude","env":["CARGO_PKG_NAME"]}}"#;
-        let command = command(&places, &Config::parse(text).unwrap(), 1).unwrap();
+        let outer = dir.path().join("outer");
+        let command = command(&places, &Config::parse(text).unwrap(), 1, &outer).unwrap();
         let names: Vec<&str> = command.get_envs().filter_map(|(n, _)| n.to_str()).collect();
         assert!(names.contains(&"CARGO_PKG_NAME") && names.contains(&"PATH"));
         assert!(!names.contains(&"CARGO_PKG_VERSION"));
         let data = command.get_envs().find(|(name, _)| *name == "AKASHA_DATA");
         assert_eq!(data.unwrap().1.unwrap(), places.root());
-        let outer = std::fs::read_link(places.run(1).join("tmp")).unwrap();
         assert!(outer.is_dir());
         clean_up(&places, 1);
         assert!(!outer.exists());

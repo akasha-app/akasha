@@ -6,16 +6,23 @@ use crate::error::Result;
 use crate::places::Places;
 use crate::process::Process;
 use jiff::Timestamp;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// What a run is started for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "for", rename_all = "lowercase")]
 pub enum Job {
     /// Changes from these sources, of which some are urgent.
-    Changes { sources: Vec<String>, urgent: bool },
+    Changes {
+        sources: Vec<String>,
+        urgent: bool,
+        /// Up to where they were acknowledged before.
+        acked: i64,
+    },
     /// A task, with the hold the run works under.
     Task { task: i64, hold: String },
 }
@@ -25,9 +32,13 @@ impl Job {
     pub fn subject(&self) -> String {
         match self {
             Self::Changes { .. } => "changes".into(),
-            Self::Task { task, .. } => format!("task-{task}"),
+            Self::Task { task, .. } => task_subject(*task),
         }
     }
+}
+
+fn task_subject(task: i64) -> String {
+    format!("task-{task}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +70,19 @@ pub struct Ended {
     pub hosts: Vec<String>,
 }
 
+impl Outcome {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Finished => "finished",
+            Self::Stopped => "stopped",
+            Self::TimedOut => "timed_out",
+            Self::SignedOut => "signed_out",
+            Self::Failed => "failed",
+            Self::Died => "died",
+        }
+    }
+}
+
 impl Ended {
     pub fn with(outcome: Outcome) -> Self {
         Self {
@@ -85,6 +109,7 @@ pub struct Records(Connection);
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  subject TEXT NOT NULL,
   job TEXT NOT NULL,
   created INTEGER NOT NULL,
   process TEXT,
@@ -94,6 +119,7 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS unsettled ON runs (id) WHERE settled = 0;
 CREATE INDEX IF NOT EXISTS created ON runs (created);
+CREATE INDEX IF NOT EXISTS subject ON runs (subject);
 CREATE TABLE IF NOT EXISTS sessions (
   subject TEXT NOT NULL,
   agent TEXT NOT NULL,
@@ -107,16 +133,28 @@ const COLUMNS: &str = "id, job, created, process, ended_at, ended";
 impl Records {
     pub fn open(places: &Places) -> Result<Self> {
         let connection = Connection::open(places.records())?;
-        connection.busy_timeout(Duration::from_secs(5))?;
-        connection.pragma_update(None, "journal_mode", "wal")?;
+        connection.busy_timeout(PATIENCE)?;
+        let patience = Instant::now() + PATIENCE;
+        loop {
+            match connection.pragma_update(None, "journal_mode", "wal") {
+                // SQLite itself does not wait for this change.
+                Err(error)
+                    if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                        && Instant::now() < patience =>
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                changed => break changed?,
+            }
+        }
         connection.execute_batch(SCHEMA)?;
         Ok(Self(connection))
     }
 
     pub fn create(&self, job: &Job, now: Timestamp) -> Result<i64> {
         self.0.execute(
-            "INSERT INTO runs (job, created) VALUES (?1, ?2)",
-            params![json(job), now.as_millisecond()],
+            "INSERT INTO runs (subject, job, created) VALUES (?1, ?2, ?3)",
+            params![job.subject(), json(job), now.as_millisecond()],
         )?;
         Ok(self.0.last_insert_rowid())
     }
@@ -156,6 +194,15 @@ impl Records {
     /// The latest runs, the newest first.
     pub fn latest(&self, limit: u32) -> Result<Vec<Run>> {
         self.runs("ORDER BY id DESC LIMIT ?1", [limit])
+    }
+
+    pub fn run(&self, id: i64) -> Result<Option<Run>> {
+        Ok(self.runs("WHERE id = ?1", [id])?.pop())
+    }
+
+    pub fn last_of_task(&self, task: i64) -> Result<Option<Run>> {
+        let which = "WHERE subject = ?1 ORDER BY id DESC LIMIT 1";
+        Ok(self.runs(which, [task_subject(task)])?.pop())
     }
 
     pub fn created_since(&self, time: Timestamp) -> Result<u32> {
@@ -242,6 +289,19 @@ mod tests {
     fn task(task: i64) -> Job {
         let hold = format!("{task}.1");
         Job::Task { task, hold }
+    }
+
+    #[test]
+    fn many_can_open_new_records_at_the_same_time() {
+        for _ in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let places = Places::at(dir.path()).unwrap();
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| Records::open(&places).map(drop).unwrap());
+                }
+            });
+        }
     }
 
     const ME: Process = Process { pid: 1, started: 2 };

@@ -176,6 +176,8 @@ impl Policy {
             .env("TMPDIR", &self.tmp)
             // Claude Code puts the output of its commands elsewhere otherwise.
             .env("CLAUDE_CODE_TMPDIR", &self.tmp)
+            // zsh puts here-documents elsewhere otherwise.
+            .env("TMPPREFIX", self.tmp.join("zsh"))
             .env("NODE_USE_ENV_PROXY", "1");
         let proxy = format!("http://127.0.0.1:{}", system::port(self));
         for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
