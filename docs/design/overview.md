@@ -100,17 +100,18 @@ run, with nothing opened but its own login.
 
 | Part | State |
 | --- | --- |
-| Confined runs of Claude Code, Codex and Pi; limits on runs; tasks and changes that start them | Built as `akasha reflex` with `akasha-task` and `akasha-senses` beside it; never run with a real account |
-| Gate with one Slack workspace | Built, not connected to Akasha |
-| Cortex, Archive | Released as previews. They do not read [another record](several-secretaries.md#what-is-missing) yet |
-| Inbox, Triage, the Gate model, Journal, Desk and Web | Not built |
+| Senses, Inbox, Triage, Wake, Tasks, Journal, the Gate model, Desk and Web, erasing | Built as `akasha serve`; tried with stand-ins for the models and for Slack, never with a real account |
+| Confined runs of Claude Code, Codex and Pi | Built. Claude Code and Codex ran signed in |
+| Gate with Slack | Built for this Akasha; tried against a stand-in for Slack |
+| Cortex, Archive | Released as previews that can read [another record](several-secretaries.md) |
+| Changing settings on the Web page | Not built |
 | Installing the components together, starting at login | Not built |
 
 ## Repositories
 
 `akasha` holds the program, the skill of a secretary and these documents.
 `akasha-cortex`, `akasha-archive` and `akasha-gate` hold one component each.
-What was `akasha-senses` and `akasha-task` moves into `akasha`.
+What was `akasha-senses` and `akasha-task` is part of `akasha` now.
 
 The name `akasha` is taken on crates.io by an unrelated recording tool, so
-the command is distributed as a release file and not under that name there.
+the command is installed from this repository and not from there.

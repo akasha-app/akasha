@@ -6,6 +6,11 @@ What Akasha promises across its components, one topic per file:
 - [Working together](working-together.md): how material moves between them
 - [Conventions](conventions.md): what callers can expect of each one
 
+and of the component that lives in this repository:
+
+- [The akasha command](akasha.md): sources, items, erasing
+- [Tasks](tasks.md): what a task holds and how it is worked on
+
 ## Who reads it
 
 People who write or change a component, and authors of agents, skills and
@@ -13,7 +18,8 @@ programs that use more than one.
 
 ## What belongs here
 
-Only what involves more than one component. Commands, fields, formats and
+Only what involves more than one component, beside the pages of `akasha`
+itself. Commands, fields, formats and
 error codes belong to the specification of the component that defines
 them, and are linked rather than repeated.
 

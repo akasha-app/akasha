@@ -116,9 +116,6 @@ private memories with the employer's provider does not add the record.
 
 ## What is missing
 
-| Component | Missing |
-| --- | --- |
-| Cortex | Taking in a shared folder without offering anything there, kept apart from its own memories and named in answers. An erasure from that folder has to take effect here |
-| Archive | Searching a further archive with its index and its vectors below its own root, without writing `Browse/`, moves or repairs there |
-| Both | Reading `records.json`, and refusing a change that names something in another record |
-| Akasha | Opening the named folders for reading alone, and protecting the file |
+Cortex, Archive and Akasha read `records.json` and keep to what stands above.
+None of it was tried with two real computers and a synchronized folder between
+them.

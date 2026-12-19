@@ -301,8 +301,9 @@ names. The adapter should refuse links that lead out of the agent's folder.
 `akasha check` found no way out for any of the three agents on either
 system, with the versions above.
 
-Not built yet are the closed Inbox and Journal, the other records, and the
-entrance of Gate for a run.
+On macOS a process that lost its parent is found by its confinement. The
+system does not show the environment of its own programs, such as a shell,
+so a mark kept there would miss them.
 
 A model that only answers, for [Triage or Gate](overview.md#models), is
 confined the same way and gets nothing but its login.

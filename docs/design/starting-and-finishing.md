@@ -191,8 +191,9 @@ findings and what the wrapper must do.
 A run that dies on macOS can leave its agent running. Each run therefore
 records the agent's process, and Akasha ends what a dead run left behind
 before it starts the task again. A command can also detach itself from the
-agent before it is recorded. Every process of a run carries a mark in its
-environment, by which such a one is found when the run ends.
+agent before it is recorded. The confinement of each run carries a mark of
+its own, which no process can shed, and by which such a one is found when the
+run ends.
 
 Signed-in agents ran and renewed their login under the confinement on
 macOS. A login also brings the services connected to the person's account,
@@ -239,3 +240,26 @@ reason yet to keep an agent running or to put changes into the prompt.
 
 Not tried: a real account, a whole day, sleep and waking of the machine,
 and Cortex and Archive on Linux.
+
+## The trial of the whole
+
+Tried on 2026-12-20 on disposable machines, macOS 26 and Debian 13, with
+`akasha serve` as it is described here, Claude Code 2.1.353 and a real Gate
+between two stand-ins, one for the model's service and one for Slack. Where
+no system is named, both were tried.
+
+| Expected | Result |
+| --- | --- |
+| A changed note is judged by the small model, leads to a task, and the task is finished | Yes |
+| A message of the person starts a run at once, and the answer reaches its thread | Yes |
+| A mention by somebody else is answered after the Gate model let the answer pass | Yes |
+| What the Gate model does not let pass waits on the Desk, goes out with the text the person changed, and its outcome starts the next run | Yes, on Linux |
+| A dropped action is not sent, and “do not ask again” becomes a rule of Gate | Yes, on Linux |
+| A command outside the rules is refused and shown in the log and the status | Yes, on Linux |
+| Triage served by Codex 0.179.0 and Gate by Pi 1.10.0 | Yes, on Linux. Claude Code and Pi got no tools; Codex kept a few that reach nothing outside |
+| The page in Chromium, with a passkey registered and used, on a wide and a narrow screen | Yes, on Linux with a virtual authenticator |
+| An erased text is in no file of Akasha or Gate afterwards | Yes, on Linux |
+
+The verdicts came from the stand-in, so nothing is known yet about how well a
+real small model judges. Not tried: a real account of any kind, the real
+Slack, a whole day, and sleep and waking of the machine.

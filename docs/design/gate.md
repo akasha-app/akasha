@@ -6,10 +6,6 @@ how. What concerns Gate alone is specified in
 [its repository](https://github.com/akasha-app/akasha-gate). This page keeps
 the reasons and what Akasha has to know.
 
-A first version was built on 2026-12-19. It asks the person with buttons in
-Slack, has separate entrances for what is now one Akasha, and asks no model.
-[What has to change](#what-has-to-change) lists the difference.
-
 **In short.** Gate gives every role, and every run of the secretary, a
 socket of its own. It classifies each action by facts it establishes itself.
 Rules decide first, then a model compares what is left with the person's
@@ -441,18 +437,6 @@ itself, and how a message that a program posted in the person's name differs
 from one the person typed, which it does not say. If they cannot be told
 apart, any program with access to the person's Slack account can instruct the
 secretary. It still could not approve by writing, because only the Desk does.
-
-## What has to change
-
-| Today | Then |
-| --- | --- |
-| Entrances of Senses and Reflex | One entrance of Akasha |
-| The person's words and other arrivals in two queues | One queue, with the mark |
-| A reaching or final action asks the person | The model is asked first |
-| A run knows its task or conversation | It also knows the person's words, and passes them on to a task it makes |
-| Buttons in Slack, for “do it once” and “don't” | Answers from the Desk, with a changed text or a rule; Slack only says that something waits |
-| Mentions in channels are ordinary arrivals | They carry a mark of their own, which Triage uses |
-| No policy | A file with the person's sentences beside the rules |
 
 ## Decided
 
