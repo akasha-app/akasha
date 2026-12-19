@@ -1,0 +1,60 @@
+# Conventions
+
+Status: Proposed
+
+What a caller can expect of every component, whatever it does.
+
+## A local command
+
+Each component is one command named `akasha-<component>`. It runs, answers
+and exits. No component needs another, a service in the background or a
+model account. A command that stays up to watch is an addition, never a
+requirement for the others. A component that can use a local model still
+works without it and says when the model was not available.
+
+## One data root
+
+`AKASHA_DATA` names the root that all components share, as an absolute
+path. Unset, it is `~/.local/share/akasha`. An empty or relative value is
+an error, never a fallback.
+
+Each component keeps its data in places of its own below the root and
+never reads or writes another's. Archive also lets the person put the
+documents somewhere else. The root is private to the user, and a
+component does not make it readable to others.
+
+Pointing the variable at an empty directory gives a complete and separate
+Akasha, for a trial or a test.
+
+## Answers for programs
+
+Answers are JSON on stdout. Exit zero means success. A failure exits
+nonzero and gives an error with a code that callers can compare and that
+keeps its meaning between versions. Errors never contain the person's
+text.
+
+An answer that leaves something out says so: more results exist, a text
+was cut, a source could not be read, changes expired.
+
+## Repeating a request
+
+A caller that lost the answer can repeat a change it requested under the
+same key without applying it twice. Reusing a key for different content
+is refused.
+
+A change based on something the caller read names the version it read. If
+that version is no longer current, the component refuses and leaves the
+current state alone.
+
+## Agent skills
+
+Each command installs its own skills with `install skills <dir>` for
+Claude Code and Codex. It leaves an identical file alone and never
+overwrites one that was edited. A skill teaches when and how to use its
+component. It grants no access.
+
+## One trust domain
+
+Whoever can read the root can read everything in it, including what was
+retired. A filter narrows an answer and protects nothing. Material that
+must stay apart needs a separate root. Credentials are not kept there.
