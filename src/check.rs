@@ -2,7 +2,7 @@
 //! true for one version of the system says nothing about the next.
 
 use crate::config::Config;
-use crate::confine::{Door, Policy, prepare, temporary};
+use crate::confine::{Policy, open, prepare, temporary};
 use crate::error::{Error, Result};
 use crate::places::{Places, make_private};
 use crate::proxy::{Hosts, Proxy};
@@ -61,7 +61,7 @@ pub fn check(places: &Places, config: &Config) -> Result<Value> {
         .enable_all()
         .build()?;
     let proxy = Proxy::new(Hosts::new(&[]).expect("no host is wrong"));
-    let door = open(&runtime, &proxy, tmp.path())?;
+    let door = runtime.block_on(open(&proxy, tmp.path()))?;
     let policy = Policy::of_run(
         places,
         config,
@@ -106,19 +106,6 @@ pub fn check(places: &Places, config: &Config) -> Result<Value> {
     let free = tried(free, &plan, &udp)?;
     victim.end();
     judge(&confined, &free)
-}
-
-/// Opens the proxy the way this system's confinement reaches it.
-pub fn open(runtime: &tokio::runtime::Runtime, proxy: &Proxy, dir: &Path) -> Result<Door> {
-    runtime.block_on(async {
-        if cfg!(target_os = "linux") {
-            let socket = dir.join("proxy.sock");
-            proxy.listen_at(&socket)?;
-            Ok(Door::Socket(socket))
-        } else {
-            Ok(Door::Port(proxy.listen().await?))
-        }
-    })
 }
 
 /// What an agent must be able to do. Everything else that is tried is a way

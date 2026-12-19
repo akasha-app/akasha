@@ -75,9 +75,18 @@ fn arguments(
         bind("--ro-bind", path);
     }
     // Binding below one of the links would turn it into a folder.
-    let there = |path: &&PathBuf| SYSTEM.iter().chain(LINKS).any(|dir| path.starts_with(dir));
+    let there = |path: &&PathBuf| {
+        let mut system = SYSTEM.iter().chain(LINKS);
+        system.any(|dir| path.starts_with(dir))
+    };
+    let mut links = Vec::new();
     for path in policy.read.iter().filter(|path| !there(path)) {
-        bind("--ro-bind", path);
+        // Bound, a link would become the file it leads to, and a program
+        // would look for its parts in the wrong folder.
+        match std::fs::read_link(path) {
+            Ok(target) => links.push((target, path)),
+            Err(_) => bind("--ro-bind", path),
+        }
     }
     let writable: Vec<&PathBuf> = policy.write.iter().chain([&policy.tmp]).collect();
     for path in writable {
@@ -94,6 +103,9 @@ fn arguments(
         bind("--ro-bind", path);
     }
     bind("--ro-bind", door);
+    for (target, path) in links {
+        args.extend(["--symlink".into(), target.into(), path.into()]);
+    }
     for path in LINKS.iter().map(Path::new).filter(|path| exists(path)) {
         match std::fs::read_link(path) {
             Ok(target) => {
@@ -209,6 +221,18 @@ mod tests {
         policy.read = vec!["/bin/sh".into(), "/usr/bin/dash".into()];
         let args = arguments(&policy, Path::new("/d"), &|_| true).unwrap();
         assert!(!args.iter().any(|arg| arg == "/bin/sh"));
+    }
+
+    #[test]
+    fn a_link_to_a_program_stays_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("agent");
+        std::os::unix::fs::symlink("../lib/agent", &link).unwrap();
+        let mut policy = policy();
+        policy.read = vec![link.clone()];
+        let args = arguments(&policy, Path::new("/d"), &|_| true).unwrap();
+        let at = args.iter().position(|arg| *arg == link).unwrap();
+        assert_eq!(args[at - 2..at], ["--symlink", "../lib/agent"]);
     }
 
     #[test]

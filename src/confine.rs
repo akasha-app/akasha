@@ -19,6 +19,7 @@ use crate::error::{Error, Result};
 use crate::places::{Places, make_private};
 use crate::process::Process;
 use crate::program;
+use crate::proxy::Proxy;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::io::Write;
@@ -92,7 +93,19 @@ impl Policy {
         let work = work.canonicalize()?;
         let mut write = vec![work.clone(), state.canonicalize()?];
         let data = DATA.map(|name| places.root().join(name));
-        write.extend(data.into_iter().filter(|folder| folder.is_dir()));
+        let archive = std::env::var_os("AKASHA_ARCHIVE").map(PathBuf::from);
+        for folder in data
+            .into_iter()
+            .chain(archive)
+            .filter(|folder| folder.is_dir())
+        {
+            // The person may keep one elsewhere and leave a link here.
+            let real = folder.canonicalize()?;
+            if real != folder {
+                read.push(folder);
+            }
+            write.push(real);
+        }
         for folder in &config.folders.write {
             write.push(existing(folder)?);
         }
@@ -219,6 +232,17 @@ pub fn recorded(path: &Path) -> Vec<Process> {
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect()
+}
+
+/// Opens the proxy the way this system's confinement reaches it.
+pub async fn open(proxy: &Proxy, dir: &Path) -> Result<Door> {
+    if cfg!(target_os = "linux") {
+        let socket = dir.join("proxy.sock");
+        proxy.listen_at(&socket)?;
+        Ok(Door::Socket(socket))
+    } else {
+        Ok(Door::Port(proxy.listen().await?))
+    }
 }
 
 /// A temporary folder for one run. Its path is short, since acp-adapter puts

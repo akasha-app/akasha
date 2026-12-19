@@ -1,7 +1,7 @@
 use akasha::config::Config;
 use akasha::error::{Error, Result};
 use akasha::places::Places;
-use akasha::{check, confine};
+use akasha::{check, confine, run};
 use serde_json::Value;
 use std::ffi::OsString;
 use std::io::Write;
@@ -65,6 +65,23 @@ fn internal() -> Option<ExitCode> {
         }
         #[cfg(target_os = "linux")]
         ("__inside", [door, command @ ..]) => confine::inside(Path::new(door), command),
+        ("__run", [id]) => {
+            let id = id.to_str().and_then(|id| id.parse().ok());
+            let done = Places::from_env().and_then(|places| {
+                run::run(
+                    &places,
+                    id.ok_or(Error::Malformed("a run has a number".into()))?,
+                )
+            });
+            match done {
+                Ok(()) => return Some(ExitCode::SUCCESS),
+                Err(error) => error,
+            }
+        }
+        ("__permission", [address]) => match run::serve_permissions(address.to_str()?) {
+            Ok(()) => return Some(ExitCode::SUCCESS),
+            Err(error) => error,
+        },
         ("__probe", [plan]) => match check::probe(Path::new(plan)) {
             Ok(tried) => return Some(print(&tried.to_string())),
             Err(error) => error,

@@ -1,4 +1,5 @@
 use crate::error::{Error, Result};
+use crate::permission::Rules;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,6 +13,8 @@ pub struct Config {
     pub agent: Agent,
     #[serde(default)]
     pub folders: Folders,
+    #[serde(default)]
+    pub allow: Rules,
     #[serde(default)]
     pub runs: Runs,
 }
