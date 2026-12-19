@@ -1,0 +1,935 @@
+//! What each page shows.
+
+use super::doors::Doors;
+use super::html::{Html, html};
+use super::{Reply, Visit, version};
+use crate::config::Role;
+use crate::error::{Error, Result};
+use crate::inbox::{Decided, Inbox, Item, State};
+use crate::journal::{Entry, Journal, Kind, shown_words};
+use crate::others::Others;
+use crate::records::{Outcome, Records};
+use crate::status::{self, about, explain, what_waits};
+use crate::triage;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// How often a day a target is not asked about after the person said so.
+pub const PER_DAY: u32 = 20;
+
+const LISTED: u32 = 50;
+/// How much of an item a list shows.
+const EXCERPT: usize = 280;
+
+const PAGES: [(&str, &str); 7] = [
+    ("/", "Desk"),
+    ("/now", "Now"),
+    ("/inbox", "Inbox"),
+    ("/tasks", "Tasks"),
+    ("/journal", "Journal"),
+    ("/sent", "Sent"),
+    ("/settings", "Settings"),
+];
+
+fn document(title: &str, name: &str, nav: Html, main: Html) -> Html {
+    html!(
+        r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{} · {}</title><link rel="stylesheet" href="/style.css">
+<script src="/page.js" defer></script></head>
+<body><header><strong>{}</strong>{}</header>{}</body></html>"#,
+        title,
+        name,
+        name,
+        nav,
+        main
+    )
+}
+
+/// How a page goes on by itself.
+#[derive(Clone, Copy, PartialEq)]
+enum Kept {
+    Still,
+    Live,
+    /// Live, and it stays at its end.
+    Followed,
+}
+
+pub fn login(passkeys: bool, wrong: bool) -> Html {
+    let wrong = match wrong {
+        true => html!(r#"<p class="alarm" role="alert">That code is wrong or over.</p>"#),
+        false => Html::none(),
+    };
+    let passkey = match passkeys {
+        true => html!(
+            r#"<p><button class="main" id="passkey-login" type="button">Open with a passkey</button>
+            <span id="passkey-says" class="alarm" role="alert"></span></p>"#
+        ),
+        false => Html::none(),
+    };
+    let main = html!(
+        r#"<main><h1>Open the page</h1>{}{}<form method="post" action="/login" class="sheet">
+        <label for="code">Code</label>
+        <input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" required>
+        <p class="faint">Run <code>akasha web login</code> on the computer Akasha runs on.</p>
+        <button>Open</button></form></main>"#,
+        wrong,
+        passkey
+    );
+    document("Login", "Akasha", Html::none(), main)
+}
+
+pub fn failed(why: &str) -> Html {
+    let main = html!(
+        r#"<main><h1>That did not work</h1><p class="sheet">{}</p><p><a href="/">Back to the Desk</a></p></main>"#,
+        why
+    );
+    document("Failed", "Akasha", Html::none(), main)
+}
+
+/// The page that finds and removes texts, with what an earlier step said.
+pub fn erase(visit: &Visit, answer: Option<&Value>) -> Html {
+    let list = |name: &str| {
+        let names = answer.and_then(|answer| answer[name].as_array());
+        names.cloned().unwrap_or_default()
+    };
+    let found = match answer.and_then(|answer| answer["items"].as_array()) {
+        None => Html::none(),
+        Some(items) if items.is_empty() => html!("<p>Nothing holds it.</p>"),
+        Some(items) => {
+            let boxes: Html = items
+                .iter()
+                .filter_map(|item| item["id"].as_str())
+                .map(|id| html!(
+                    r#"<li><label><input type="checkbox" name="id" value="{}" checked> {}</label></li>"#,
+                    id,
+                    id
+                ))
+                .collect();
+            html!(
+                r#"<form method="post" action="/erase" class="sheet">{}<ul class="list">{}</ul>
+                <button name="do" value="remove">Remove the marked for good</button></form>"#,
+                visit.hidden(),
+                boxes
+            )
+        }
+    };
+    let lines = |title: &'static str, names: Vec<Value>| match names.is_empty() {
+        true => Html::none(),
+        false => {
+            let names = names
+                .iter()
+                .map(|name| html!("<li>{}</li>", name.as_str().unwrap_or("")));
+            html!("<h2>{}</h2><ul>{}</ul>", title, names.collect::<Html>())
+        }
+    };
+    let main = html!(
+        r#"<p>This removes for good what must not be kept, from the Inbox, the Tasks, the Journal and what the agent left. Cortex, Archive and Gate have an <code>erase</code> of their own.</p>
+        <form method="post" action="/erase" class="sheet">{}<label for="text">Text to find</label>
+        <input type="text" id="text" name="text" autocomplete="off" required>
+        <p><button name="do" value="find">Find</button></p></form>{}{}{}{}"#,
+        visit.hidden(),
+        found,
+        lines("Removed", list("erased")),
+        lines("Not found", list("unknown")),
+        lines(
+            "These sources still say it. Change them first",
+            list("still_in")
+        ),
+    );
+    visit.frame("Erase", "/settings", Kept::Still, main)
+}
+
+fn time(at: Timestamp) -> String {
+    let at = at.to_zoned_datetime(TimeZone::system());
+    let today = jiff::ZonedDateTime::now().date() == at.date();
+    let form = if today { "%H:%M" } else { "%b %-d %H:%M" };
+    at.strftime(form).to_string()
+}
+
+fn word(value: &Value) -> &str {
+    value.as_str().unwrap_or("")
+}
+
+fn told_time(value: &Value) -> String {
+    word(value).parse().map(time).unwrap_or_default()
+}
+
+fn excerpt(text: &str) -> String {
+    match text.char_indices().nth(EXCERPT) {
+        Some((cut, _)) => format!("{}…", &text[..cut]),
+        None => text.into(),
+    }
+}
+
+/// The characters that change what a text says without being seen in it.
+fn unseen(text: &str) -> Vec<String> {
+    let hidden = |c: &char| {
+        (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            || matches!(u32::from(*c), 0xAD | 0x61C | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E
+                | 0x2060..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0xE0000..=0xE007F)
+    };
+    let found: std::collections::BTreeSet<char> = text.chars().filter(hidden).collect();
+    found
+        .into_iter()
+        .map(|c| format!("U+{:04X}", u32::from(c)))
+        .collect()
+}
+
+/// A value of Gate in words, such as where an action goes.
+fn words(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Object(map) if map.get("name").is_some_and(Value::is_string) => {
+            word(&map["name"]).to_owned()
+        }
+        Value::Object(map) => {
+            let pairs = map
+                .iter()
+                .filter(|(_, value)| !matches!(value, Value::Null | Value::Bool(false)));
+            let pairs = pairs.map(|(name, value)| format!("{name}: {}", words(value)));
+            pairs.collect::<Vec<_>>().join(", ")
+        }
+        Value::Array(values) => values.iter().map(words).collect::<Vec<_>>().join(", "),
+        other => other.to_string(),
+    }
+}
+
+/// Who can see an action.
+fn reach(value: &Value) -> String {
+    let count = |name: &str| value[name].as_u64().unwrap_or(0);
+    let counted = |n: u64, one: &str, many: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {many}")),
+    };
+    let kind = value["kind"].as_str().map(String::from);
+    let parts = [
+        kind,
+        counted(count("people"), "person", "people"),
+        counted(count("outside"), "from outside", "from outside"),
+        counted(count("apps"), "app", "apps"),
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
+/// Who let an action out.
+fn decided(decision: &Value) -> String {
+    let Some(map) = decision.as_object() else {
+        return word(decision).to_owned();
+    };
+    let by = match map.get("by").map(word).unwrap_or_default() {
+        "class" => "only you can see it",
+        by => by,
+    };
+    let more = ["rule", "why", "answer"]
+        .iter()
+        .filter_map(|name| map.get(*name)?.as_str());
+    let changed = map.get("changed") == Some(&json!(true));
+    let mut text = [by].into_iter().chain(more).collect::<Vec<_>>().join(": ");
+    if changed {
+        text.push_str(", with a changed text");
+    }
+    text
+}
+
+impl Visit<'_> {
+    pub(super) fn show(&self, path: &str, doors: &Doors) -> Result<Reply> {
+        let (page, id) = match path[1..].split_once('/') {
+            Some((page, id)) => (page, Some(id)),
+            None => (&path[1..], None),
+        };
+        let id = id.map(|id| id.parse::<i64>().map_err(|_| Error::Unknown("page")));
+        let page = match (page, id.transpose()?) {
+            ("", None) => self.desk(),
+            ("now", None) => self.now(),
+            ("inbox", None) => self.items(),
+            ("inbox", Some(n)) => self.item(n),
+            ("tasks", None) => self.tasks(),
+            ("tasks", Some(task)) => self.one_task(task),
+            ("journal", None) => self.runs(),
+            ("journal", Some(run)) => self.run(run),
+            ("sent", None) => self.sent(),
+            ("settings", None) => self.settings(doors),
+            ("erase", None) => Ok(erase(self, None)),
+            _ => Err(Error::Unknown("page")),
+        };
+        page.map(Reply::page)
+    }
+
+    fn hidden(&self) -> Html {
+        html!(
+            r#"<input type="hidden" name="proof" value="{}">"#,
+            self.proof()
+        )
+    }
+
+    fn frame(&self, title: &str, at: &str, kept: Kept, main: Html) -> Html {
+        let links = PAGES.iter().map(|&(path, name)| match path == at {
+            true => html!(r#"<a href="{}" aria-current="page">{}</a>"#, path, name),
+            false => html!(r#"<a href="{}">{}</a>"#, path, name),
+        });
+        let nav = html!("<nav>{}</nav>", links.collect::<Html>());
+        let others = Others::read(&self.page.places).ok().flatten();
+        let name = others.map_or_else(|| "Akasha".into(), |others| others.name);
+        let main = html!("<h1>{}</h1>{}", title, main).into_string();
+        let version = version(&main);
+        let main = Html::made(main);
+        let main = match kept {
+            Kept::Still => html!("<main>{}</main>", main),
+            Kept::Live => html!(
+                r#"<main data-live data-version="{}">{}</main>"#,
+                version,
+                main
+            ),
+            Kept::Followed => html!(
+                r#"<main data-live data-follow data-version="{}">{}</main>"#,
+                version,
+                main
+            ),
+        };
+        document(title, &name, nav, main)
+    }
+
+    fn desk(&self) -> Result<Html> {
+        let (actions, trouble) = match self
+            .gate()
+            .and_then(|gate| gate.pending(None, Duration::ZERO))
+        {
+            Ok(pending) => (pending.waiting, Html::none()),
+            Err(Error::Unknown(_)) => (Vec::new(), Html::none()),
+            Err(error) => (
+                Vec::new(),
+                html!(
+                    r#"<p class="alarm">What waits in Gate cannot be shown: {}</p>"#,
+                    error.to_string()
+                ),
+            ),
+        };
+        let asking = self.task("list", json!({ "state": "asking" }))?;
+        let asking = asking["tasks"].as_array().cloned().unwrap_or_default();
+        let together = match actions.len() {
+            0 | 1 => Html::none(),
+            _ => html!(
+                r#"<form method="post" action="/actions" id="together" class="row">{}
+                <button name="do" value="send">Send the marked</button>
+                <button name="do" value="drop">Drop the marked</button></form>"#,
+                self.hidden()
+            ),
+        };
+        let several = actions.len() > 1;
+        let nothing = match actions.is_empty() && asking.is_empty() {
+            true => html!("<p>Nothing waits for you.</p>"),
+            false => Html::none(),
+        };
+        let main = html!(
+            "{}{}{}{}{}",
+            trouble,
+            nothing,
+            actions
+                .iter()
+                .map(|action| self.action(action, several))
+                .collect::<Html>(),
+            together,
+            asking
+                .iter()
+                .map(|task| self.question(task, "/"))
+                .collect::<Html>(),
+        );
+        Ok(self.frame("Desk", "/", Kept::Live, main))
+    }
+
+    fn action(&self, action: &Value, several: bool) -> Html {
+        let reference = word(&action["ref"]);
+        let shows = word(&action["shows"]);
+        let mark = match several {
+            true => html!(
+                r#"<label class="faint"><input type="checkbox" name="ref" value="{}" form="together"> Mark</label>"#,
+                reference
+            ),
+            false => Html::none(),
+        };
+        let text = match action["editable"] == true {
+            true => html!(
+                r#"<textarea name="text" aria-label="The text as it will be sent">{}</textarea>"#,
+                // A browser drops the first end of a line in there.
+                format!("\n{shows}")
+            ),
+            false => html!("<pre>{}</pre>", shows),
+        };
+        let said = action["words"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|words| {
+                html!(
+                    r#"<blockquote>{}</blockquote><p class="faint">You, {}</p>"#,
+                    word(&words["text"]),
+                    told_time(&words["at"])
+                )
+            });
+        let said = match said.collect::<Html>().into_string() {
+            said if said.is_empty() => {
+                html!(r#"<p class="faint">It rests on none of your words.</p>"#)
+            }
+            said => Html::made(said),
+        };
+        let judged = match word(&action["judged"]["why"]) {
+            "" => Html::none(),
+            why => html!("<p>The Gate model did not let it pass: {}</p>", why),
+        };
+        let reason = match word(&action["reason"]) {
+            "" => Html::none(),
+            reason => html!(r#"<p>The secretary's reason: <q>{}</q></p>"#, reason),
+        };
+        let again = match action["target"]["name"].is_string() {
+            true => html!(
+                r#"<label><input type="checkbox" name="again" value="1"> Do not ask about {} again, up to {} a day</label>"#,
+                words(&action["target"]),
+                i64::from(PER_DAY)
+            ),
+            false => Html::none(),
+        };
+        let unseen = unseen(shows);
+        let unseen = match unseen.is_empty() {
+            true => Html::none(),
+            false => html!(
+                r#"<p class="alarm">The text holds characters that cannot be seen: {}</p>"#,
+                unseen.join(", ")
+            ),
+        };
+        let earlier = match action["class"] == "final" {
+            true => html!(r#"<p class="alarm">This cannot be undone.</p>"#),
+            false => Html::none(),
+        };
+        html!(
+            r#"<form method="post" action="/actions" class="action sheet">{}<input type="hidden" name="ref" value="{}">
+            <div class="ends"><h3>{} to {}</h3>{}</div>
+            <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}
+            <div class="row"><button class="main" name="do" value="send">Send</button>
+            <button name="do" value="drop">Drop</button>{}</div></form>"#,
+            self.hidden(),
+            reference,
+            word(&action["action"]),
+            words(&action["target"]),
+            mark,
+            word(&action["account"]),
+            reach(&action["reach"]),
+            told_time(&action["created"]),
+            earlier,
+            text,
+            unseen,
+            said,
+            judged,
+            reason,
+            again
+        )
+    }
+
+    fn question(&self, task: &Value, back: &'static str) -> Html {
+        html!(
+            r#"<form method="post" action="/tasks" class="sheet">{}<input type="hidden" name="task" value="{}">
+            <input type="hidden" name="back" value="{}">
+            <h3><a href="/tasks/{}">{}</a></h3><p class="said">{}</p>
+            <textarea name="answer" aria-label="Answer" required></textarea>
+            <div class="row"><button class="main" name="do" value="answer">Answer</button>
+            <button name="do" value="drop" formnovalidate>Drop the task</button></div></form>"#,
+            self.hidden(),
+            word(&task["ref"]),
+            back,
+            task["id"].as_i64().unwrap_or(0),
+            word(&task["title"]),
+            word(&task["question"])
+        )
+    }
+
+    fn now(&self) -> Result<Html> {
+        let status = status::status(&self.page.places)?;
+        let serving = match status.serving {
+            Some(since) => html!("<p>Akasha runs since {}.</p>", time(since)),
+            None => html!(r#"<p class="alarm">Akasha does not run, so nothing starts.</p>"#),
+        };
+        let problems = status.problems.iter().map(|(what, code)| {
+            html!(
+                r#"<p class="alarm">Problem with {}: {}</p>"#,
+                what.as_str(),
+                code.as_str()
+            )
+        });
+        let running = status.running.iter().map(|run| {
+            html!(
+                r#"<li><a href="/journal/{}">Run {}</a> for {}, since {}</li>"#,
+                run.run,
+                run.run,
+                about(&run.job),
+                time(run.started)
+            )
+        });
+        let waiting = status.waiting.iter().map(|waiting| {
+            let until = waiting.until.map(|at| format!(", until {}", time(at)));
+            html!(
+                "<li>{}, {}{}</li>",
+                what_waits(waiting),
+                waiting.why.map_or("", explain),
+                until.unwrap_or_default()
+            )
+        });
+        let today = status.today.iter().map(|(role, today)| {
+            html!(
+                "<li>{}: {} of {}</li>",
+                *role,
+                i64::from(today.used),
+                i64::from(today.limit)
+            )
+        });
+        let main = html!(
+            "{}{}<h2>Running</h2>{}<h2>Waiting</h2>{}<h2>Used today</h2>{}<h2>Last runs</h2>{}",
+            serving,
+            problems.collect::<Html>(),
+            list(running, "Nothing runs."),
+            list(waiting, "Nothing waits."),
+            list(today, ""),
+            list(status.latest.iter().map(run_line), "Nothing ran yet."),
+        );
+        Ok(self.frame("Now", "/now", Kept::Live, main))
+    }
+
+    fn items(&self) -> Result<Html> {
+        let state = self.query.get("state").and_then(State::parse);
+        let before = self.query.get("before").and_then(|n| n.parse().ok());
+        let items = self.inbox()?.latest(state, before, LISTED)?;
+        let states = State::ALL.iter().map(|one| {
+            let name = one.name().replace('_', " ");
+            match Some(*one) == state {
+                true => html!(r#"<strong>{}</strong> "#, name),
+                false => html!(r#"<a href="/inbox?state={}">{}</a> "#, one.name(), name),
+            }
+        });
+        let more = match items.last().filter(|_| items.len() == LISTED as usize) {
+            Some(last) => {
+                let state =
+                    state.map_or_else(String::new, |state| format!("&state={}", state.name()));
+                html!(
+                    r#"<p><a href="/inbox?before={}{}">Older</a></p>"#,
+                    last.n,
+                    state
+                )
+            }
+            None => Html::none(),
+        };
+        let main = html!(
+            r#"<p class="faint"><a href="/inbox">all</a> {}</p>{}{}"#,
+            states.collect::<Html>(),
+            list(items.iter().map(item_line), "Nothing here."),
+            more
+        );
+        Ok(self.frame("Inbox", "/inbox", Kept::Live, main))
+    }
+
+    fn item(&self, n: i64) -> Result<Html> {
+        let item = self.inbox()?.item(n)?.ok_or(Error::Unknown("item"))?;
+        let mut details = json!(item.change);
+        if let Some(arrival) = item.change.arrival.as_ref().and_then(Value::as_object) {
+            for shown in ["text", "material"] {
+                if arrival.contains_key(shown) {
+                    details["arrival"]
+                        .as_object_mut()
+                        .map(|fields| fields.remove(shown));
+                }
+            }
+        }
+        let material = item
+            .change
+            .arrival
+            .as_ref()
+            .map(|arrival| words(&arrival["material"]));
+        let material = match material.filter(|text| !text.is_empty()) {
+            Some(text) => html!("<h2>Quoted or attached</h2><pre>{}</pre>", text),
+            None => Html::none(),
+        };
+        let said = match &item.said {
+            Some(said) => html!("<p>You said: {}</p>", said.as_str()),
+            None => Html::none(),
+        };
+        let main = html!(
+            r#"<ul class="list sheet">{}</ul>{}<pre class="sheet">{}</pre>{}
+            <form method="post" action="/inbox" class="row">{}<input type="hidden" name="item" value="{}">
+            <button class="main" name="do" value="now">Look at this now</button>
+            <button name="do" value="needless">This was not worth it</button>
+            <button name="do" value="missed">You should have woken up for this</button></form>
+            <h2>As it was recorded</h2><pre>{}</pre>"#,
+            item_line(&item),
+            said,
+            triage::cue(&item),
+            material,
+            self.hidden(),
+            item.n,
+            serde_json::to_string_pretty(&details).unwrap_or_default()
+        );
+        Ok(self.frame("Item", "/inbox", Kept::Still, main))
+    }
+
+    fn tasks(&self) -> Result<Html> {
+        let closed = self.query.get("closed").is_some();
+        let request = if closed {
+            json!({ "state": "all" })
+        } else {
+            json!({})
+        };
+        let answer = self.task("list", request)?;
+        let tasks = answer["tasks"].as_array().cloned().unwrap_or_default();
+        let lines = tasks.iter().map(|task| {
+            let at = match told_time(&task["at"]) {
+                at if at.is_empty() => String::new(),
+                at => format!(", {at}"),
+            };
+            html!(
+                r#"<li><div class="ends"><a href="/tasks/{}">{}</a><span class="faint">{}{}</span></div>
+                <span class="faint">{}</span></li>"#,
+                task["id"].as_i64().unwrap_or(0),
+                word(&task["title"]),
+                word(&task["state"]),
+                at,
+                word(&task["next"])
+            )
+        });
+        let other = match closed {
+            true => html!(r#"<a href="/tasks">only open ones</a>"#),
+            false => html!(r#"<a href="/tasks?closed">closed ones too</a>"#),
+        };
+        let main = html!(
+            r#"<p class="faint">{}</p>{}"#,
+            other,
+            list(lines, "Nothing is open.")
+        );
+        Ok(self.frame("Tasks", "/tasks", Kept::Live, main))
+    }
+
+    fn one_task(&self, id: i64) -> Result<Html> {
+        let shown = self
+            .task("show", json!({ "task": id.to_string(), "log": 200 }))
+            .map_err(|_| Error::Unknown("task"))?;
+        let task = &shown["task"];
+        let open = !matches!(word(&task["state"]), "done" | "dropped");
+        let facts = [
+            ("State", word(&task["state"]).to_owned()),
+            ("Why", word(&task["why"]).to_owned()),
+            ("Next", word(&task["next"]).to_owned()),
+            ("Waits for", word(&task["waits_for"]).to_owned()),
+            ("Comes up", told_time(&task["at"])),
+            ("Repeats", word(&task["every"]["rule"]).to_owned()),
+            ("Held by", word(&task["hold"]["by"]).to_owned()),
+            ("Question", word(&task["question"]).to_owned()),
+            ("Answer", word(&task["answer"]).to_owned()),
+        ];
+        let facts = facts
+            .iter()
+            .filter(|(_, what)| !what.is_empty())
+            .map(|(name, what)| {
+                html!(
+                    r#"<li><span class="faint">{}</span><div class="said">{}</div></li>"#,
+                    *name,
+                    what.as_str()
+                )
+            });
+        let question = match word(&task["state"]) == "asking" {
+            true => self.question(task, "/tasks"),
+            false if open => html!(
+                r#"<form method="post" action="/tasks" class="row">{}<input type="hidden" name="task" value="{}">
+                <button name="do" value="now">Work on it now</button>
+                <button name="do" value="drop">Drop it</button></form>"#,
+                self.hidden(),
+                word(&task["ref"])
+            ),
+            false => Html::none(),
+        };
+        let records = Records::open(&self.page.places)?;
+        let run = match records.last_of_task(id)? {
+            Some(run) => html!(
+                r#"<p>Last worked on in <a href="/journal/{}">run {}</a>.</p>"#,
+                run.id,
+                run.id
+            ),
+            None => Html::none(),
+        };
+        let log = shown["log"].as_array().into_iter().flatten().rev();
+        let log = log.map(|entry| {
+            html!(
+                "<li><pre>{}</pre></li>",
+                serde_json::to_string_pretty(entry).unwrap_or_default()
+            )
+        });
+        let main = html!(
+            r#"<h2>{}</h2><ul class="list sheet">{}</ul>{}{}<h2>History</h2>{}"#,
+            word(&task["title"]),
+            facts.collect::<Html>(),
+            question,
+            run,
+            list(log, "")
+        );
+        Ok(self.frame("Task", "/tasks", Kept::Live, main))
+    }
+
+    fn runs(&self) -> Result<Html> {
+        let before = self.query.get("before").and_then(|n| n.parse().ok());
+        let runs = Records::open(&self.page.places)?.before(before, LISTED)?;
+        let more = match runs.last().filter(|_| runs.len() == LISTED as usize) {
+            Some(last) => html!(r#"<p><a href="/journal?before={}">Older</a></p>"#, last.id),
+            None => Html::none(),
+        };
+        let lines = runs.into_iter().map(|run| run_line(&run.into()));
+        let main = html!("{}{}", list(lines, "Nothing ran yet."), more);
+        Ok(self.frame("Journal", "/journal", Kept::Live, main))
+    }
+
+    fn run(&self, id: i64) -> Result<Html> {
+        let places = &self.page.places;
+        let run = Records::open(places)?
+            .run(id)?
+            .ok_or(Error::Unknown("run"))?;
+        let entries = Journal::open(places)?.of_run(id, 1)?;
+        let items = Inbox::open(&places.inbox())?.of_run(id)?;
+        let items = match items.is_empty() {
+            true => Html::none(),
+            false => {
+                let links = items
+                    .iter()
+                    .map(|item| html!(r#"<a href="/inbox/{}">{}</a> "#, item.n, item.n));
+                html!("<p>Items: {}</p>", links.collect::<Html>())
+            }
+        };
+        let kept = match run.ended {
+            None => Kept::Followed,
+            Some(_) => Kept::Still,
+        };
+        let main = html!(
+            r#"<ul class="list sheet">{}</ul>{}{}"#,
+            run_line(&run.into()),
+            items,
+            entries.iter().map(entry_block).collect::<Html>()
+        );
+        Ok(self.frame("Run", "/journal", kept, main))
+    }
+
+    fn sent(&self) -> Result<Html> {
+        let requests = self
+            .gate()?
+            .ask(&json!({ "op": "requests", "limit": LISTED }))?;
+        let requests = requests["requests"].as_array().cloned().unwrap_or_default();
+        let lines = requests.iter().map(|request| {
+            html!(
+                r#"<li><div class="ends"><span>{} to {}</span><span class="faint">{}, {}</span></div>
+                <div class="said">{}</div><span class="faint">{} {}</span></li>"#,
+                word(&request["action"]),
+                words(&request["target"]),
+                word(&request["state"]),
+                told_time(&request["updated"]),
+                word(&request["summary"]),
+                word(&request["account"]),
+                match decided(&request["decided"]) {
+                    by if by.is_empty() => String::new(),
+                    by => format!("· {by}"),
+                }
+            )
+        });
+        let main = list(lines, "Nothing left through Gate yet.");
+        Ok(self.frame("Sent", "/sent", Kept::Live, main))
+    }
+
+    fn settings(&self, doors: &Doors) -> Result<Html> {
+        let places = &self.page.places;
+        let models = Role::ALL.iter().map(|&role| {
+            let set = match self.config.models.of(role) {
+                Some(agent) => {
+                    let model = agent.model.as_deref().unwrap_or("its usual model");
+                    format!(
+                        "{}, {model}, up to {} a day",
+                        agent.kind.name(),
+                        agent.per_day(role)
+                    )
+                }
+                None => "not set".into(),
+            };
+            html!("<li>{}: {}</li>", role.name(), set)
+        });
+        let files = [places.config(), places.sources(), places.others()];
+        let files = files.iter().map(|path| {
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let text = std::fs::read_to_string(path).unwrap_or_else(|_| "not there".into());
+            html!(
+                r#"<details id="{}"><summary>{}</summary><pre>{}</pre></details>"#,
+                name.clone(),
+                name,
+                text
+            )
+        });
+        let policy = self.gate().and_then(|gate| {
+            let rules = gate.ask(&json!({ "op": "rules" }))?;
+            Ok((gate.policy()?, rules))
+        });
+        let gate = match policy {
+            Ok((policy, rules)) => {
+                let rules = rules["rules"].as_array().cloned().unwrap_or_default();
+                let rules = rules
+                    .iter()
+                    .map(|rule| html!("<li>{}</li>", word(&rule["rule"])));
+                html!(
+                    r#"<h2>Gate</h2>{}<details id="policy"><summary>policy.md</summary><pre>{}</pre></details>"#,
+                    list(rules, "No rules."),
+                    policy
+                )
+            }
+            Err(Error::Unknown(_)) => html!("<h2>Gate</h2><p>Not set up.</p>"),
+            Err(error) => html!(r#"<h2>Gate</h2><p class="alarm">{}</p>"#, error.to_string()),
+        };
+        let keys = doors.passkeys()?;
+        let keys = keys.iter().map(|key| {
+            html!(
+                r#"<li class="ends"><span>{}, since {}</span><form method="post" action="/passkey/remove">{}
+                <input type="hidden" name="id" value="{}"><button>Remove</button></form></li>"#,
+                key.host.as_str(),
+                time(key.created),
+                self.hidden(),
+                key.id.as_str()
+            )
+        });
+        let main = html!(
+            r#"<h2>Models</h2>{}<h2>Files</h2><p class="faint">They are changed on the computer, not here.</p>{}{}
+            <h2>Passkeys</h2>{}<div class="row"><button type="button" id="passkey-register" data-proof="{}">Register this device</button>
+            <span id="passkey-says" class="alarm" role="alert"></span></div>
+            <h2>Sessions</h2><form method="post" action="/leave" class="row">{}
+            <button name="do" value="this">Log out</button><button name="do" value="all">Log out everywhere</button></form>
+            <h2>Erase</h2><p><a href="/erase">Remove for good what must not be kept</a></p>"#,
+            list(models, ""),
+            files.collect::<Html>(),
+            gate,
+            list(keys, "None is registered."),
+            self.proof(),
+            self.hidden()
+        );
+        Ok(self.frame("Settings", "/settings", Kept::Still, main))
+    }
+}
+
+fn list(lines: impl Iterator<Item = Html>, none: &'static str) -> Html {
+    match lines.collect::<Html>().into_string() {
+        lines if lines.is_empty() => html!("<p>{}</p>", none),
+        lines => html!(r#"<ul class="list sheet">{}</ul>"#, Html::made(lines)),
+    }
+}
+
+fn run_line(run: &status::Shown) -> Html {
+    let (class, result) = match &run.result {
+        None => ("faint", "running".to_owned()),
+        Some(result) => {
+            let mut text = result.outcome.name().replace('_', " ");
+            if let Some(error) = &result.error {
+                text.push_str(&format!(" ({error})"));
+            }
+            if result.refused > 0 {
+                text.push_str(&format!(", {} refused", result.refused));
+            }
+            if !result.hosts.is_empty() {
+                text.push_str(&format!(", not let through to {}", result.hosts.join(", ")));
+            }
+            let well = result.outcome == Outcome::Finished && result.refused == 0;
+            (if well { "faint" } else { "alarm" }, text)
+        }
+    };
+    html!(
+        r#"<li><div class="ends"><a href="/journal/{}">Run {}</a><span class="faint">{}</span></div>
+        <div>{}</div><span class="{}">{}</span></li>"#,
+        run.run,
+        run.run,
+        time(run.started),
+        about(&run.job),
+        class,
+        result
+    )
+}
+
+fn item_line(item: &Item) -> Html {
+    let by = match item.decided {
+        Some(Decided::Rule) => "by rule",
+        Some(Decided::Model) => "by the model",
+        Some(Decided::Person) => "by you",
+        None => "",
+    };
+    let run = match item.run {
+        Some(run) => html!(r#" · <a href="/journal/{}">run {}</a>"#, run, run),
+        None => Html::none(),
+    };
+    let task = match item.task {
+        Some(task) => html!(r#" · <a href="/tasks/{}">task {}</a>"#, task, task),
+        None => Html::none(),
+    };
+    html!(
+        r#"<li><div class="ends"><a href="/inbox/{}">{} · {}</a><span class="faint">{}</span></div>
+        <div class="said">{}</div><span class="faint">{} {}: {}{}{}</span></li>"#,
+        item.n,
+        item.change.source.as_str(),
+        item.change.entity.as_str(),
+        told_time(&json!(item.change.observed_at)),
+        excerpt(&triage::cue(item)),
+        item.state.name().replace('_', " "),
+        by,
+        item.why.as_deref().unwrap_or(""),
+        run,
+        task
+    )
+}
+
+fn entry_block(entry: &Entry) -> Html {
+    let kind = json!(entry.kind);
+    let class = match entry.kind {
+        Kind::Permission if entry.body["allowed"] != true => "alarm",
+        Kind::Host => "alarm",
+        _ => "",
+    };
+    let words = shown_words(entry);
+    let whole = match entry.kind {
+        Kind::Prompt | Kind::Result | Kind::Thought if words.len() > 4 * EXCERPT => html!(
+            r#"<details id="entry-{}"><summary>{}</summary><pre>{}</pre></details>"#,
+            entry.n,
+            excerpt(&words),
+            words.as_str()
+        ),
+        Kind::Message => html!(r#"<div class="said">{}</div>"#, words.as_str()),
+        _ => html!(r#"<pre class="{}">{}</pre>"#, class, words.as_str()),
+    };
+    html!(
+        r#"<section><p class="faint">{} · {}</p>{}</section>"#,
+        time(entry.at),
+        word(&kind),
+        whole
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn characters_nobody_sees_are_named() {
+        assert!(unseen("春の会議\r\n\t12:00 — ok").is_empty());
+        assert_eq!(
+            unseen("pay \u{202e}001\u{200b}\u{200b}"),
+            ["U+200B", "U+202E"]
+        );
+    }
+
+    #[test]
+    fn who_can_see_an_action_is_told_in_words() {
+        let value = json!({ "kind": "public channel", "people": 3, "outside": 1, "apps": 0 });
+        assert_eq!(reach(&value), "public channel, 3 people, 1 from outside");
+        assert_eq!(reach(&Value::Null), "");
+    }
+}

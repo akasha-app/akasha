@@ -15,10 +15,12 @@ path = "src/main.rs"
 [dependencies]
 # It pins the ACP SDK exactly and re-exports it, so the SDK is not named here.
 acp-adapter = "0.22.0"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 getrandom = "0.4.4"
 jiff = { version = "1.1.1", features = ["serde"] }
 libc = "0.2.191"
 notify = "9.0.1"
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }

@@ -1,0 +1,255 @@
+use super::passkey::tests::Device;
+use super::*;
+use serde_json::json;
+use tokio::sync::mpsc;
+
+struct Site {
+    _dir: tempfile::TempDir,
+    page: Page,
+    _events: mpsc::Receiver<Event>,
+}
+
+const HERE: &str = "http://localhost:4173";
+const PUBLISHED: &str = "https://desk.example.ts.net";
+
+impl Site {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path()).unwrap();
+        let config = json!({
+            "version": 1, "models": { "secretary": { "kind": "claude" } },
+            "web": { "link": PUBLISHED },
+        });
+        std::fs::write(places.config(), config.to_string()).unwrap();
+        let (events, received) = mpsc::channel(64);
+        let page = Page {
+            places,
+            events,
+            challenges: Mutex::default(),
+        };
+        Self {
+            _dir: dir,
+            page,
+            _events: received,
+        }
+    }
+
+    fn ask(&self, origin: &str, token: &str, path: &str, form: Option<&str>) -> Reply {
+        let (_, host) = origin.split_once("://").unwrap();
+        let mut request = http::Request::builder()
+            .uri(path)
+            .header(header::HOST, host)
+            .header(header::COOKIE, format!("other=1; {COOKIE}={token}"));
+        if form.is_some() {
+            request = request
+                .method(http::Method::POST)
+                .header(header::ORIGIN, origin);
+        }
+        let (parts, ()) = request.body(()).unwrap().into_parts();
+        self.page.answer(&parts, form.unwrap_or("").as_bytes())
+    }
+
+    fn get(&self, token: &str, path: &str) -> Reply {
+        self.ask(HERE, token, path, None)
+    }
+
+    fn enter(&self) -> String {
+        let code = login(&self.page.places).unwrap();
+        let form = format!("code={}", code["code"].as_str().unwrap());
+        token(&self.ask(HERE, "", "/login", Some(&form)))
+    }
+
+    fn tasks(&self, op: &str, request: Value) -> Value {
+        let Value::Object(request) = request else {
+            unreachable!()
+        };
+        let mut tasks = Tasks::open(&self.page.places.tasks()).unwrap();
+        tasks.handle(op, request, Moment::current).unwrap()
+    }
+}
+
+fn token(reply: &Reply) -> String {
+    let cookie = reply.cookie.as_ref().expect("let in");
+    let token = cookie.strip_prefix("akasha=").unwrap();
+    token.split(';').next().unwrap().to_owned()
+}
+
+const PAGES: [&str; 8] = [
+    "/",
+    "/now",
+    "/inbox",
+    "/tasks",
+    "/journal",
+    "/settings",
+    "/erase",
+    "/style.css",
+];
+
+#[test]
+fn nobody_sees_a_page_without_a_login() {
+    let site = Site::new();
+    for path in &PAGES[..7] {
+        let reply = site.get("", path);
+        assert_eq!(reply.to.as_deref(), Some("/login"), "{path}");
+    }
+    let token = site.enter();
+    for path in PAGES {
+        assert_eq!(site.get(&token, path).status, StatusCode::OK, "{path}");
+    }
+    let wrong = site.ask(HERE, "", "/login", Some("code=AAAAA-AAAAA"));
+    assert!(wrong.cookie.is_none());
+    assert_eq!(site.get(&token, "/nowhere").status, StatusCode::NOT_FOUND);
+    assert_eq!(site.get(&token, "/journal/7").status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn a_page_under_a_foreign_name_stays_closed() {
+    let site = Site::new();
+    let token = site.enter();
+    for foreign in [
+        "http://evil.example:4173",
+        "http://localhost:80",
+        "http://localhost",
+    ] {
+        let reply = site.ask(foreign, &token, "/", None);
+        assert_eq!(reply.status, StatusCode::MISDIRECTED_REQUEST, "{foreign}");
+    }
+    for own in [PUBLISHED, "http://127.0.0.1:4173"] {
+        assert_eq!(site.ask(own, &token, "/", None).status, StatusCode::OK);
+    }
+}
+
+#[test]
+fn a_change_needs_a_proof_from_the_page_itself() {
+    let site = Site::new();
+    let token = site.enter();
+    let add = json!({ "title": "Order paper", "why": "None is left", "next": "Order" });
+    site.tasks("add", add);
+    let ours = proof(&token);
+    let form = format!("proof={ours}&task=1%401&do=drop");
+    let state = || site.tasks("show", json!({ "task": "1" }))["task"]["state"].clone();
+
+    for wrong in ["task=1%401&do=drop", "proof=x&task=1%401&do=drop"] {
+        let reply = site.ask(HERE, &token, "/tasks", Some(wrong));
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    }
+    let mut request = http::Request::post("/tasks").header(header::HOST, "localhost:4173");
+    request = request
+        .header(header::COOKIE, format!("{COOKIE}={token}"))
+        .header(header::ORIGIN, "https://evil.example");
+    let (parts, ()) = request.body(()).unwrap().into_parts();
+    let reply = site.page.answer(&parts, form.as_bytes());
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert_eq!(state(), "due");
+
+    let reply = site.ask(HERE, &token, "/tasks", Some(&form));
+    assert_eq!(reply.to.as_deref(), Some("/tasks"));
+    assert_eq!(state(), "dropped");
+}
+
+#[test]
+fn an_answer_reaches_the_task_and_its_words_stay_text() {
+    let site = Site::new();
+    let token = site.enter();
+    let add = json!({ "title": "<script>x</script>", "why": "y", "next": "z" });
+    site.tasks("add", add);
+    site.tasks(
+        "ask",
+        json!({ "task": "1@1", "question": "Blue or <b>red</b>?" }),
+    );
+    let desk = site.get(&token, "/").body;
+    assert!(
+        desk.contains("&lt;script&gt;x") && desk.contains("&lt;b&gt;red"),
+        "{desk}"
+    );
+    assert!(!desk.contains("<script>x") && !desk.contains("<b>red"));
+
+    let form = format!(
+        "proof={}&task=1%402&do=answer&answer=Blue&back=%2F",
+        proof(&token)
+    );
+    let reply = site.ask(HERE, &token, "/tasks", Some(&form));
+    assert_eq!(reply.to.as_deref(), Some("/"));
+    let task = site.tasks("show", json!({ "task": "1" }));
+    assert_eq!(task["task"]["answer"], "Blue");
+    assert!(site.get(&token, "/").body.contains("Nothing waits"));
+}
+
+fn signed(site: &Site, device: &Device, act: Act, origin: &str) -> String {
+    let challenge: Value =
+        serde_json::from_str(&site.ask(origin, "", "/passkey/challenge", Some("")).body).unwrap();
+    let challenge = challenge["challenge"].as_str().unwrap().to_owned();
+    let (answer, signature) = device.answer(
+        &Expected {
+            act,
+            challenge: &unhex(&challenge).unwrap(),
+            origin,
+            host: "desk.example.ts.net",
+        },
+        5,
+    );
+    format!(
+        "challenge={challenge}&id=ab&client_data={}&authenticator_data={}&signature={}&key={}",
+        hex(&answer.client_data),
+        hex(&answer.authenticator_data),
+        hex(&signature),
+        hex(&device.key()),
+    )
+}
+
+#[test]
+fn a_registered_device_opens_the_page_once_for_each_challenge() {
+    let site = Site::new();
+    let device = Device::new();
+    let get = || signed(&site, &device, Act::Get, PUBLISHED);
+    let login = |form: &str| site.ask(PUBLISHED, "", "/passkey/login", Some(form));
+    assert_eq!(
+        login(&get()).status,
+        StatusCode::FORBIDDEN,
+        "not registered"
+    );
+
+    let token = site.enter();
+    let create = signed(&site, &device, Act::Create, PUBLISHED);
+    let register = |token: &str| {
+        let form = format!("{create}&proof={}", proof(token));
+        site.ask(PUBLISHED, token, "/passkey/register", Some(&form))
+    };
+    assert_eq!(register("").to.as_deref(), Some("/login"));
+    assert_eq!(register(&token).to.as_deref(), Some("/settings"));
+    assert_eq!(register(&token).status, StatusCode::FORBIDDEN, "used");
+
+    // The device of the test counts no further, as a copied one would not.
+    let doors = Doors::open(&site.page.places).unwrap();
+    let back = || {
+        let key = doors.passkeys().unwrap().pop().unwrap();
+        doors.keep_passkey(&Passkey { counter: 1, ..key }).unwrap();
+    };
+    back();
+    let form = get();
+    let reply = login(&form);
+    let cookie = reply.cookie.as_ref().unwrap();
+    assert!(cookie.contains("HttpOnly") && cookie.contains("Secure"));
+    let inside = site.ask(PUBLISHED, &self::token(&reply), "/", None);
+    assert_eq!(inside.status, StatusCode::OK);
+    assert_eq!(
+        login(&get()).status,
+        StatusCode::FORBIDDEN,
+        "the counter stands"
+    );
+    back();
+    assert_eq!(login(&form).status, StatusCode::FORBIDDEN, "replayed");
+    let elsewhere = signed(&site, &device, Act::Get, HERE);
+    assert_eq!(login(&elsewhere).status, StatusCode::FORBIDDEN);
+}
+
+#[test]
+fn logging_out_everywhere_closes_every_browser() {
+    let site = Site::new();
+    let (here, phone) = (site.enter(), site.enter());
+    let form = format!("proof={}&do=all", proof(&here));
+    site.ask(HERE, &here, "/leave", Some(&form));
+    for token in [here, phone] {
+        assert_eq!(site.get(&token, "/").to.as_deref(), Some("/login"));
+    }
+}

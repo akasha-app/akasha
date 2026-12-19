@@ -18,7 +18,7 @@ use crate::records::{Ended, Job, Outcome, Records, Run};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::wake::{Due, Situation, Waiting};
-use crate::{ask, judge, run, triage};
+use crate::{ask, judge, run, triage, web};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
@@ -133,7 +133,7 @@ pub fn serve(places: &Places) -> Result<()> {
         written: None,
     };
     // Each has connections of its own and ends with this process.
-    for part in [watch_sources, take_arrivals, judge_actions] {
+    for part in [watch_sources, take_arrivals, judge_actions, web::listen] {
         let (places, events) = (places.clone(), events.clone());
         std::thread::spawn(move || part(&places, &events));
     }
