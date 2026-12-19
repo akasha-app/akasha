@@ -89,3 +89,24 @@ component. It grants no access.
 Whoever can read the root can read everything in it, including what was
 retired. A filter narrows an answer and protects nothing. Material that
 must stay apart needs a separate root. Credentials are not kept there.
+
+The same holds for a folder through which a component shares its data with
+other computers. Each root decides for itself whether it shares anything.
+
+## Reading another record
+
+A secretary's record is what Cortex and Archive keep for it. Both can also
+read records of other secretaries, which the person adds under a name. None
+is added by default.
+
+- Reading leaves the other record unchanged, the folder it arrives through
+  included, and works without permission to write there. What a component
+  needs for it, such as an index, it keeps below its own root.
+- A change never reaches another record. A request for one is refused.
+- An answer gives the name of the record with everything that comes from
+  another one.
+- If another record cannot be read, the answer says so and still holds what
+  the rest gave.
+
+Changes in Senses, tasks and the accounts in Gate belong to one secretary
+and are not read by others.

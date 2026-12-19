@@ -66,6 +66,20 @@ A reader who finds `senses:studio:px17.md` knows which component to ask.
 Cortex stores the origin as it was given and does not interpret it. The
 secretary is responsible for its form.
 
+## With another secretary's record
+
+A secretary can be allowed to
+[read another record](conventions.md#reading-another-record), such as the one
+at work reading the private one. What the person decided there counts here
+too, pinned memories included. Where the two disagree, the secretary follows
+its own record.
+
+It does not copy what it finds there. When it records a conclusion that rests
+on such material, it names the other record with the origin.
+
+If the person wants something kept in the other record, they tell the
+secretary that writes it. No secretary passes it on.
+
 ## Acting
 
 The secretary acts on what it found without waiting to be asked, as far as
@@ -91,4 +105,5 @@ A person can ask for something to be forgotten. No component passes that
 request on, so the secretary carries it to each place that may hold a copy
 and reports what remains. Retiring a memory in Cortex keeps its history.
 Excluding a source in Senses stops future reports and recalls nothing
-already recorded.
+already recorded. What lies in another secretary's record is for that
+secretary to forget.

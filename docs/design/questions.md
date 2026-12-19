@@ -108,8 +108,24 @@ same thing.
 Compared with the [conventions](../spec/conventions.md) on 2026-12-19. Task
 and Gate were written to them and are not listed.
 
-The releases v0.2.0 of Senses and Cortex and `main` of Archive follow them.
-No difference is known.
+The releases v0.2.0 of Senses and Cortex and `main` of Archive follow them,
+except for [reading another record](../spec/conventions.md#reading-another-record):
+
+| Component | Today | Missing |
+| --- | --- | --- |
+| Cortex | `share` takes in and offers changes through one folder | Taking in alone, kept apart from its own memories and named in answers |
+| Archive | One archive per call. A search failed when its index could not be written | Searching further archives without writing to them, named in answers |
+| `akasha` | `folders.read` opens a folder to the agent for reading, but one inside a folder it may write can still be written | Keeping the other record read-only even there, or refusing such settings |
+
+### How is another record named in an origin?
+
+[Working together](../spec/working-together.md#with-another-secretarys-record)
+asks for the name of the record with the origin. The
+[form of an origin](../spec/working-together.md#where-a-memory-came-from)
+has no place for it yet.
+
+**Open.** Settle it with the first component that can read another record,
+so that it can resolve what it is given.
 
 ## May an archived document be split into Cortex?
 
