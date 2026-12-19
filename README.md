@@ -21,7 +21,7 @@ you.
 | Archive | Where is the text we finished? | [Experimental](https://github.com/akasha-app/akasha-archive) |
 | Task | What is still open, and when do I look again? | [First version](https://github.com/akasha-app/akasha-task) |
 | Reflex | None; it starts the agent when something waits | First version, the `akasha` command here |
-| Gate | May I do this outside, and what came of it? | First version, not published |
+| Gate | May I do this outside, and what came of it? | [First version](https://github.com/akasha-app/akasha-gate) |
 
 The secretary asks these questions, decides what the answers mean and acts
 within the limits its person set. Those rest on

@@ -108,9 +108,8 @@ same thing.
 Compared with the [conventions](../spec/conventions.md) on 2026-12-19. Task
 and Gate were written to them and are not listed.
 
-The releases v0.2.0 of Senses and Cortex and `main` of Archive follow them,
-with one gap: the skill of Archive does not say yet in which form to record
-an origin.
+The releases v0.2.0 of Senses and Cortex and `main` of Archive follow them.
+No difference is known.
 
 ## May an archived document be split into Cortex?
 
