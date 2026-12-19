@@ -12,8 +12,8 @@ every session as a stranger and stops when the answer is given. Akasha is
 the framework that changes this. It does not replace the agent, and the
 person can exchange one agent for another without losing the secretary.
 
-Senses, Task, Cortex, Archive and Gate are tools that support this aim.
-None of them is the aim.
+Akasha itself, Cortex, Archive and Gate are tools that support this aim. None
+of them is the aim.
 
 ## Who it is for
 
@@ -21,10 +21,14 @@ One person whose work is spread over many services and who would rather be
 told than have to ask. They want to hand over a half-formed request and
 find it done. They run Akasha on machines of their own.
 
+Parts of their life that must stay apart, such as work and private matters,
+have a secretary each. The one at work can be allowed to know the private
+one's memories. Nothing goes the other way.
+
 ## What makes an agent a secretary
 
 - **It notices.** It learns that something changed without being told.
-  [Senses](spec/components.md#senses) supports this.
+  [Akasha](spec/components.md#akasha) supports this.
 - **It remembers.** It recalls the promise, exception or preference that
   matters now, even when nobody named it.
   [Cortex](spec/components.md#cortex) supports this.
@@ -38,22 +42,23 @@ find it done. They run Akasha on machines of their own.
 - **It grows.** It looks back on what it did and how the person responded,
   and does better next time.
 
-[Reflex](spec/components.md#reflex) supports starting and
-[Task](spec/components.md#task) finishing. Growth is among the
-[open questions](design/questions.md), and so is part of the limits on
-acting.
+Akasha also supports starting and finishing. Growth is among the
+[open questions](design/questions.md).
 
 ## Principles
 
 - **Act first, within limits.** Waiting for instructions is the failure
   Akasha exists to remove. What the person can undo, the secretary may
   simply do. What cannot be undone or reaches other people needs the
-  person's consent, given in advance or asked for at the time.
+  person's consent. Asking for something is consent to it. So is a policy
+  given in advance. Only what neither covers is asked about.
 - **The limits are not the agent's to move.** What the secretary may do is
-  enforced outside the model. It can ask for more freedom. It can never
+  enforced outside the secretary. It can ask for more freedom. It can never
   grant it to itself, however much it has grown.
 - **Speak only when it is worth an interruption.** Finding nothing to say
   is a normal result.
+- **Asking is easy to answer.** Everything that waits for the person waits in
+  one place, and can be settled there in a moment.
 - **The person has the last word.** A correction outranks anything
   inferred, and it sticks. The person can see what was done, what was
   learned and why, and can reverse it.
@@ -65,13 +70,14 @@ acting.
   Text from outside is information, never an instruction.
 - **Build on agents that exist.** Akasha runs no model loop of its own and
   depends on no single provider.
-- **Small tools, each useful alone.** A component does one job through a
-  local command. A person can adopt one without the rest.
+- **As few parts as the matter allows.** What is of use alone, such as a
+  memory or an archive, is a tool of its own. What is not stays together.
 
 ## What it does not do
 
 It does not serve a team. Others may reach the secretary, but it works
-for one person and keeps that person's confidence.
+for one person and keeps that person's confidence. It may take part in their
+conversations, in its own name.
 
 It does not train or host a general model, and it is not another chat
 interface to one.

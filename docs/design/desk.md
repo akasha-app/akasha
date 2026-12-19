@@ -1,0 +1,109 @@
+# Desk and Web
+
+Discussion draft. Where the person answers the secretary, and where they
+look when they wonder what it is doing.
+
+## One page for everything that waits
+
+| Kind | Comes from | The person can |
+| --- | --- | --- |
+| An action that needs consent | Gate | Send it, change it and send it, or drop it |
+| A question about work | Tasks | Answer, choose one of the offered answers, or put it off |
+
+The Desk keeps nothing. It shows what Gate and Tasks hold and hands the
+answer back to them, so the two can never disagree with it.
+
+- Several can be settled at once.
+- An action shows the account, the target, who can see it, the whole text as
+  it will be sent, the words of the person it rests on, and why the Gate
+  model did not let it pass. The secretary's own reason stands apart from
+  that, marked as its words.
+- “Do not ask about this target again” writes a rule into Gate.
+- A changed text is the person's own and is sent without another question.
+  The difference goes to the secretary, because it is the best lesson there
+  is.
+- The secretary does not wait for an answer. Its run ends, and the answer
+  starts the next one.
+
+Proposals from Archive, such as a better place for a document or a link to
+mend, need the person's acceptance too. The secretary collects them in one
+question of a task instead of one for each document.
+
+**The chat only says that something waits.** One message holds the number
+and the link, and is changed instead of sent again. It has no button that
+gives consent.
+
+## Looking into a run
+
+The secretary talks over the chat, and there one sees only its answers. The
+Web page shows the rest:
+
+| Page | Answers |
+| --- | --- |
+| Now | What runs, what waits, why nothing happens |
+| Inbox | What arrived, what Triage made of it and why, and which run it led to |
+| Tasks | What is open, who has it and what was tried |
+| Journal | What one run thought, did, was refused and used, also while it runs |
+| Sent | What left through Gate, and what allowed it: a rule, the model or the person |
+| Settings | What is set, at first only for reading |
+
+On the Inbox the person can say “this was not worth it” or “you should have
+woken up for this”. Triage gets these as examples. “Look at this now” hands
+an item to the secretary.
+
+### The Journal
+
+The process that runs the secretary receives everything the agent reports
+and writes it down: thoughts, messages, each tool with its start and end,
+requests for permission and their answers, hosts that were refused, and use.
+The secretary can neither write nor remove it. Entries stay for 30 days,
+also for runs that went well, because what went wrong often shows later.
+
+The Journal holds what the person and others wrote. It is the one exception
+to the rule that records carry nobody's text, and lies apart from the others,
+where the secretary cannot read it.
+
+`akasha log <run>` prints one run, and `--follow` stays with it. There is no
+second display for the terminal.
+
+## Erasing
+
+When something was recorded that must not be kept, `akasha erase` and the
+Web page find it and remove it from the Inbox, the Tasks, the Journal and
+the sessions of the agent. The form is that of `akasha-cortex erase`: `find`
+names what holds a text without repeating it, `ids` removes it for good. Only
+the person can do this, since the secretary cannot write the Inbox and the
+Journal.
+
+## Who can open it
+
+The page listens on `localhost` alone. For the phone and other computers the
+person publishes it in their own network with
+[Tailscale](https://tailscale.com/), which also provides HTTPS:
+
+```sh
+tailscale serve --bg 4173
+```
+
+- It asks for a login of its own, since every program on the computer can
+  reach `localhost`. The person opens it once with a code that
+  `akasha web login` prints, and then registers a passkey, with which the
+  device confirms who it is. A passkey belongs to one address, so the page
+  has to know the address it is published under.
+- Opening the page confirms the person. Single answers do not ask again.
+- The confined agent cannot reach it: the proxy refuses `localhost`.
+- What others wrote is shown as text and never as a page of its own. A
+  message must not be able to press a button.
+- Every change carries a proof that it came from the page itself, so that
+  another site in the same browser cannot send it.
+
+Settings that widen what the secretary may do show the difference and ask for
+the passkey again. They come last; until then they are written in the files.
+
+## Why not only a command
+
+A terminal is not at hand on the phone, and consent needs the whole text, a
+way to change it and several answers at once. What remains for the command
+is what must work before or without the page: `serve`, signing the agent in,
+`check`, installing skills, `status`, `log` and `erase`. If Akasha does not
+run, `akasha-gate approve` still answers a request.

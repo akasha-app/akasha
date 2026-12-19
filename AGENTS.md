@@ -2,9 +2,10 @@
 
 Akasha turns an AI agent such as Claude Code, Codex or Pi into a secretary
 of one person's own that acts without being asked and grows. This
-repository describes the whole and holds the `akasha` command: Reflex, the
-runs it starts and the confinement of the agent. Senses, Task, Cortex,
-Archive and Gate are tools toward that aim, not the aim.
+repository describes the whole and holds the `akasha` command: what notices
+changes, keeps tasks, starts the agent, confines it and shows the person
+what waits. Cortex, Archive and Gate are components of their own. All of them
+are tools toward that aim, not the aim.
 
 ## How it is built
 
@@ -35,7 +36,8 @@ and nowhere else.
 - Dependencies are current. Before adding or bumping one, look up its latest
   release in the registry.
 - Errors and records never carry a person's text, such as a note, a title or
-  a value from the settings.
+  a value from the settings. What exists to hold it, the Inbox, the Tasks and
+  the Journal, is the exception, and never gives it to a log.
 - The agent is never started without its confinement. A failure to apply it
   ends the run.
 

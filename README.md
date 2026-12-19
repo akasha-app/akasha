@@ -4,31 +4,27 @@ Akasha turns an AI agent such as Claude Code, Codex or Pi into a secretary
 of your own: one that acts without being asked, finishes what it takes on
 and grows with you.
 
-This repository holds the `akasha` command, which starts the agent when
-something waits and confines it, and the description of Akasha as a whole.
-The tools that support the secretary live in their own repositories, and
-each can be used alone.
+This repository holds the `akasha` command and the description of Akasha as a
+whole. The tools with a use of their own live in their own repositories.
 
-**First version, not released yet.** It was tried with invented notes and a
-stand-in for the model, never with a real account. Until
-[Gate](docs/design/gate.md) is connected, the secretary reaches nobody but
-you.
+**Being rebuilt, not released yet.** The documents describe the target. The
+command still follows the [earlier shape](docs/design/overview.md#what-is-built):
+it was tried with invented notes and a stand-in for the model, never with a
+real account, and the secretary reaches nobody but you.
 
 | Component | Answers | State |
 | --- | --- | --- |
-| Senses | What changed since I last looked? | [Experimental](https://github.com/akasha-app/akasha-senses) |
-| Cortex | What do I know that matters here? | [Experimental](https://github.com/akasha-app/akasha-cortex) |
-| Archive | Where is the text we finished? | [Experimental](https://github.com/akasha-app/akasha-archive) |
-| Task | What is still open, and when do I look again? | [First version](https://github.com/akasha-app/akasha-task) |
-| Reflex | None; it starts the agent when something waits | First version, the `akasha` command here |
-| Gate | May I do this outside, and what came of it? | [First version](https://github.com/akasha-app/akasha-gate) |
+| Akasha | What came in, what is still open, and is it worth waking the secretary? | Being rebuilt here |
+| [Cortex](https://github.com/akasha-app/akasha-cortex), the memory | What do I know that matters here? | Experimental |
+| [Archive](https://github.com/akasha-app/akasha-archive) | Where is the text we finished? | Experimental |
+| [Gate](https://github.com/akasha-app/akasha-gate) | May this go out, and what came of it? | First version, not connected |
 
-The secretary asks these questions, decides what the answers mean and acts
-within the limits its person set. Those rest on
-[confining the agent](docs/design/confinement.md) and on
-[Gate](docs/design/gate.md). How the person
-[talks with it](docs/design/talking.md) is proposed, and how it grows is
-[open](docs/design/questions.md).
+The secretary decides what the answers mean and acts within the limits you
+set. Those rest on [confining the agent](docs/design/confinement.md) and on
+[Gate](docs/design/gate.md). You [talk with it](docs/design/talking.md) in a
+chat, and answer its questions and look into its work on
+[one page](docs/design/desk.md). Work and private life can have
+[a secretary each](docs/design/several-secretaries.md).
 
 ## One change, start to finish
 
@@ -37,23 +33,26 @@ promised to a gallery, and its coated stock needs a night to dry. This is
 what Akasha aims for. Nobody has asked the secretary anything.
 
 1. **Notice.** The studio's notes now say that pickup moves a day
-   earlier. Senses reports the lines that differ.
+   earlier. Akasha reports the lines that differ, and a small model finds
+   them worth waking the secretary for.
 2. **Remember.** The secretary asks Cortex about PX-17. Cortex returns
    the promise and, through a link, the drying time.
 3. **Act.** The proof would not dry in time. The studio's own print
    schedule can be changed back, so the secretary moves the coating to
-   today. Writing to the gallery reaches someone else, so it prepares the
-   message and asks the person to approve it.
-4. **Finish.** The person approves. The secretary sends the message,
-   follows up until the gallery confirms and records the new time in
-   Cortex.
+   today. Writing to the gallery reaches someone else, and the person has not
+   asked for it, so the message waits for them.
+4. **Finish.** The person shortens the message on their phone and sends it.
+   The secretary follows up until the gallery confirms and records the new
+   time in Cortex.
 5. **Keep.** It writes a short account and saves it in Archive, where the
    person can read and correct it months later.
-6. **Grow.** The person had shortened the message before approving it.
-   Looking back, the secretary remembers that this gallery gets short
+6. **Grow.** Looking back at the shortened message, the secretary remembers that this gallery gets short
    messages. The next one needs no editing.
 
 ## Set it up
+
+These steps are for the command as it is now, with `akasha-senses` and
+`akasha-task` beside it.
 
 You need macOS, or Linux with [bubblewrap](https://github.com/containers/bubblewrap);
 one of Claude Code, Codex and Pi; and `akasha-senses` and `akasha-task`.

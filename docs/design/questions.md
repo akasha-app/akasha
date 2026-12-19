@@ -3,62 +3,25 @@
 Working notes, not promises. A question leaves this page when a decision
 or a specification answers it.
 
-## How far may the secretary act alone?
+## What may grow, and how?
 
-The [concept](../concept.md#principles) lets it do what can be undone and
-asks for consent before what cannot be or what reaches other people. Some
-part must tell these apart, and it cannot be the model, which a text from
-outside can persuade. The supported agents each have permission controls
-of their own, and these differ.
+Cortex can already be reorganized in a dream, when someone asks for one.
+That improves what the secretary recalls. It does not yet improve how it
+works.
 
-**Recommendation.** Do not rely on the agents. Permission requests take
-[one form](starting-and-finishing.md#starting-any-agent) for all of them,
-but Codex does not ask before every command. Their sandboxes differ too,
-and Pi has none. The whole agent is [confined](confinement.md) from outside,
-and every action that leaves the machine should go
-through one Akasha command that applies the limits and records what was
-done. The cost is that this command has to connect to every service the
-secretary may use.
+**Recommendation.** Let growth start from a regular review of what the
+secretary did and what the person corrected, undid or ignored. Allow it to
+change memories first, then its own skills and working habits, each change
+recorded and reversible. Its limits stay out of reach. Adjusting a model's
+weights is a later experiment. Before building it, decide how to tell
+growth from drift, for example by how often the person has to correct the
+same thing.
 
-[Gate](gate.md#limits) proposes how actions are classified, how limits are
-written and how consent is asked for.
+The differences between what the secretary proposed and what the person
+sent from the [Desk](desk.md), and their verdicts on what Triage passed over,
+are the first evidence to start from.
 
-## Who holds the accounts?
-
-Senses needs credentials to read a service, and acting on that service
-needs credentials to write. Each component keeping its own would have the
-person connect every account twice, and two programs renewing the same
-login can invalidate each other's. Somebody has to connect accounts, renew
-and revoke access and say when a login has expired.
-
-Withholding credentials from the secretary is harder than not mentioning
-them. It runs as the same user as the components, so it can read any file
-they can. The [shared root](../spec/conventions.md#one-trust-domain) is
-therefore no place for credentials.
-
-**Recommendation.** Give accounts and limits to one component, working
-name Gate, because whoever holds a credential decides what can be done
-with it.
-
-- The person connects an account once, in Gate.
-- Gate performs every write itself, after applying the limits. The
-  secretary sends a request and never sees a credential.
-- Senses reads services through Gate and receives what arrives from it. It
-  never holds a credential. Local sources need no Gate, so Senses stays
-  useful alone.
-- Gate runs outside the confinement of the agent and keeps credentials
-  where the agent cannot read them, such as the system's keychain with
-  access denied to the agent.
-- Senses watches from outside that confinement too. The secretary reads
-  only what was already recorded.
-
-This changes a decision of Senses, which now expects to keep the
-credentials of remote services itself. No remote source is implemented
-yet, so the change is cheap before the first one and costly after it.
-
-[Gate](gate.md) proposes the design in detail.
-
-### How are the keys kept?
+## How are the keys kept?
 
 Gate keeps credentials in a vault that only Gate opens.
 
@@ -89,43 +52,49 @@ secrets. Two things follow for the master key:
 **Open.** Settle what is [still open](confinement.md#still-open) before any
 real account is connected.
 
-## What may grow, and how?
+## How far does the secretary take on what colleagues ask?
 
-Cortex can already be reorganized in a dream, when someone asks for one.
-That improves what the secretary recalls. It does not yet improve how it
-works.
+It may do by itself what it can, and never commits the person
+([talking](talking.md#conversations-with-others)). Between the two lies much:
+looking something up for an hour, changing a shared document, doing the same
+every week. All of it spends the person's usage limits.
 
-**Recommendation.** Let growth start from a regular review of what the
-secretary did and what the person corrected, undid or ignored. Allow it to
-change memories first, then its own skills and working habits, each change
-recorded and reversible. Its limits stay out of reach. Adjusting a model's
-weights is a later experiment. Before building it, decide how to tell
-growth from drift, for example by how often the person has to correct the
-same thing.
+**Open.** Begin with answers alone, in one channel. Widen it after seeing
+what colleagues ask for.
+
+## Should files be recoverable after a change?
+
+The secretary writes directly in the folders the person opened. A file there
+that no version control covers is gone when it is overwritten, and no
+approval stands in between, since Gate sees only what goes outside. A folder
+that is synchronized with others even reaches them.
+
+**Recommendation.** Keep a copy of these folders before each run where the
+file system can do so cheaply, and offer it on the Web page. Until then,
+open no folder that others share.
 
 ## Where components differ from the conventions
 
-Compared with the [conventions](../spec/conventions.md) on 2026-12-19. Task
-and Gate were written to them and are not listed.
+Compared with the [conventions](../spec/conventions.md) on 2026-12-20, with
+the changes to Cortex and Archive that were about to be released:
 
-The releases v0.2.0 of Senses and Cortex and `main` of Archive follow them,
-except for [reading another record](../spec/conventions.md#reading-another-record):
+| Component | Missing |
+| --- | --- |
+| Cortex | [Reading another record](../spec/conventions.md#reading-another-record). It erases |
+| Archive | Reading another record. It erases through its trash |
+| Gate | Removing the text of a request before its time is over, and what [the design](gate.md#what-has-to-change) lists |
+| Akasha | Opening other records, `records.json`, erasing, and the parts that are [not built](overview.md#what-is-built) |
 
-| Component | Today | Missing |
-| --- | --- | --- |
-| Cortex | `share` takes in and offers changes through one folder | Taking in alone, kept apart from its own memories and named in answers |
-| Archive | One archive per call. A search failed when its index could not be written | Searching further archives without writing to them, named in answers |
-| `akasha` | `folders.read` opens a folder to the agent for reading, but one inside a folder it may write can still be written | Keeping the other record read-only even there, or refusing such settings |
+## Can the secretary be kept from erasing?
 
-### How is another record named in an origin?
+Cortex and Archive erase when they are asked to, and the confined secretary
+may call both. Their skills tell it to ask first. A permission request can be
+refused for `akasha-cortex erase` and `akasha-archive purge`, but
+[Codex does not always ask](confinement.md#what-acp-adapter-delivers), and
+whoever can write the folder can delete its files in any case.
 
-[Working together](../spec/working-together.md#with-another-secretarys-record)
-asks for the name of the record with the origin. The
-[form of an origin](../spec/working-together.md#where-a-memory-came-from)
-has no place for it yet.
-
-**Open.** Settle it with the first component that can read another record,
-so that it can resolve what it is given.
+**Recommendation.** Refuse the two commands by default, and rely on the
+backup of the person for the rest.
 
 ## May an archived document be split into Cortex?
 
@@ -139,39 +108,16 @@ one.
 **Recommendation.** Keep them apart and ask each component. Revisit this
 if agents miss passages that they would have found in one search.
 
-## Should Senses read the archive?
+## Should Akasha read the archive?
 
 The person may correct an archived document in an editor, and nobody
-tells the secretary. Adding the archive as a Markdown source in Senses would.
-It would also report every document an agent had just saved.
+tells the secretary. Adding the archive as a source would. It would also
+report every document an agent had just saved.
 
 **Open.** Try it with a small archive and count how many of the reported
 changes came from the person.
 
-## How are echoes kept out?
-
-[Working together](../spec/working-together.md#avoiding-echoes) asks the
-secretary not to record what it recalled. Unattended runs keep their session
-logs with a state of the agent of their own, at the price of a
-[separate sign-in](confinement.md#the-agents-settings), and work in a folder
-of their own. Senses reads either only if a source covers it. Documents and
-notes that a run changes in the person's folders still come back as changes.
-
-**Open.** Count how many runs the secretary causes by its own edits once it
-works with real notes, and decide then whether Senses has to know who wrote.
-
-## Should a source be acknowledged alone?
-
-Senses counts what a consumer handled in one sequence over all sources. Two
-consequences showed when Reflex was built: an urgent message waits while a
-run reads gathered changes, and the report of a due task stays unread after
-its task is done, until the next run for changes passes over it.
-
-**Recommendation.** Let a consumer read and acknowledge one source in Senses
-once real use shows that either matters. Reflex can then give urgent sources
-a run of their own and acknowledge due tasks itself.
-
-## When should Reflex hold back?
+## When should Akasha hold back?
 
 A subscription has usage limits, and unattended runs spend what the person
 may need later in the day. The adapter can read how much is spent for Claude
@@ -180,12 +126,21 @@ Code and Codex.
 **Open.** The number of runs per day is the only brake so far. Decide how
 much to leave for the person after some days of real use.
 
+## Is the Triage model good enough?
+
+What it passes over, the secretary never sees. Nobody has measured how often
+a small model is wrong here.
+
+**Open.** Run it beside the secretary for some days, let the secretary see
+everything, and count what Triage would have skipped although the secretary
+did something about it. Decide beforehand how many are acceptable.
+
 ## What does forgetting promise?
 
-No component can erase completely. Cortex keeps history, Senses keeps
-unread changes and the current version of each note, and Archive keeps the
-bytes its last revision replaced. A person who asks an agent to forget
-something sensitive probably expects more than retirement.
+Every component that keeps text [erases it](../spec/conventions.md#erasing)
+when the person asks. None reaches backups, earlier versions at a
+synchronizing service, or what the provider of a model keeps. Another
+secretary that read the text may have written it down in its own words.
 
-**Open.** Decide whether Akasha offers erasure, which every component
-would have to support, or says plainly that it does not.
+**Open.** Whether one command should ask every component. Today the secretary
+carries the request, and the person looks in Akasha.

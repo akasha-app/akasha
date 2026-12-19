@@ -7,15 +7,15 @@ What a caller can expect of every component, whatever it does.
 
 ## A local command
 
-Each component is one command named `akasha-<component>`. It runs, answers
-and exits. No component needs another, a service in the background or a
-model account. A command that stays up to watch is an addition, never a
-requirement for the others. A component that can use a local model still
-works without it and says when the model was not available.
+Each component is one command, `akasha` or `akasha-<component>`. It runs,
+answers and exits. Cortex and Archive need no other component, no service in
+the background and no model account. A component that can use a local model
+still works without it and says when the model was not available.
 
-Gate is the exception. It has to stay up to hold connections and keys, and
-whatever uses an outside service needs it running. Everything local works
-without it.
+Two things have to stay up: Akasha to notice and to start the secretary, and
+Gate to hold connections and keys. Whatever uses an outside service needs
+Gate running. Everything local works without it, and tasks can be read and
+changed while Akasha does not run.
 
 ## One data root
 
@@ -24,7 +24,8 @@ path. Unset, it is `~/.local/share/akasha`. An empty or relative value is
 an error, never a fallback.
 
 Each component keeps its data in places of its own below the root and
-never reads or writes another's. Archive also lets the person put the
+never reads or writes another's. Only [`records.json`](#reading-another-record)
+is there for all of them. Archive also lets the person put the
 documents somewhere else. The root is private to the user, and a
 component does not make it readable to others.
 
@@ -59,6 +60,7 @@ What can go wrong in any component has the same code in all of them:
 | `stale_version` | What the change is based on is no longer current |
 | `key_reused` | The key was used for different content |
 | `skill_conflict` | An installed skill was edited |
+| `foreign_record` | The change concerns another secretary's record |
 | `storage_error` | The component's own data cannot be read or written |
 | `io_error` | Another file or stream cannot be read or written |
 
@@ -99,14 +101,47 @@ A secretary's record is what Cortex and Archive keep for it. Both can also
 read records of other secretaries, which the person adds under a name. None
 is added by default.
 
+The person writes them into `records.json` in the data root, and every
+component reads them there:
+
+```json
+{
+  "version": 1,
+  "name": "work",
+  "read": {
+    "home": {
+      "cortex": "/home/me/Shared/home/cortex",
+      "archive": "/home/me/Shared/home/archive"
+    }
+  }
+}
+```
+
+`name` is the secretary's own. Under each other name stand the folder through
+which Cortex there shares its memories and the folder of the documents of
+Archive there, or one of them. No command changes the file, and the secretary
+cannot.
+
 - Reading leaves the other record unchanged, the folder it arrives through
   included, and works without permission to write there. What a component
   needs for it, such as an index, it keeps below its own root.
-- A change never reaches another record. A request for one is refused.
-- An answer gives the name of the record with everything that comes from
-  another one.
+- A change never reaches another record. A request for one is refused with
+  `foreign_record`.
+- An answer gives the name of the record, in `record`, with everything that
+  comes from another one.
 - If another record cannot be read, the answer says so and still holds what
   the rest gave.
+- What was [erased](#erasing) in the other record is no longer returned once
+  the erasure arrived, and no copy of it stays below the own root.
 
-Changes in Senses, tasks and the accounts in Gate belong to one secretary
+The Inbox, tasks, the journal and the accounts in Gate belong to one secretary
 and are not read by others.
+
+## Erasing
+
+Ordinary removal may keep the old text, for a history or a trash. Every
+component that keeps text also offers to remove it for good, at the person's
+request and never by itself. It names what it cannot reach, such as another
+computer that has not run it since.
+
+An erasure cannot be undone. The secretary asks before it erases anything.
