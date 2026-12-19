@@ -79,7 +79,7 @@ session at the latest on Linux.
 **What survives a crash.** When the adapter was killed on Linux, bubblewrap
 ended the agent and its command. On macOS, Claude Code and its command were
 still running three seconds later, with or without the confinement. The run
-therefore has to record the agent's process, and Reflex has to end what a
+therefore has to record the agent's process, and Akasha has to end what a
 dead run left behind.
 
 ## What the confinement denies
@@ -191,9 +191,10 @@ separate sign-in. The person's agent never loads what a confined one left.
 The files in it that are known to name programs or instructions are
 read-only to a run, so that it cannot leave them to the next one either.
 
-Senses has the same weakness. It runs outside the confinement and reads
-whatever its settings name, so an agent that could change
-`sources.json` would have any file read to it. That file is read-only too.
+Akasha has the same weakness. It runs outside the confinement and reads
+whatever its settings name, so an agent that could change the sources of
+Senses, or the [other records](several-secretaries.md#naming-the-other-record)
+to open, would have any file read to it. These files are read-only too.
 
 ## Sandboxes inside the sandbox
 
@@ -281,21 +282,33 @@ names. The adapter should refuse links that lead out of the agent's folder.
 1. A wrapper confines every agent: Seatbelt on macOS, bubblewrap on Linux.
    When the confinement cannot be applied, the agent does not start.
 2. Everything is allowed by list. Open are the folder of the piece of work,
-   the agent's own state, the data of the components, a temporary folder and
-   what the person names. A setting that would open the home directory, the
-   limits or Gate's folder is refused.
-3. The agent gets a new, empty home directory and only a few named variables.
-4. The one way to the network is a proxy that lets through the hosts of the
+   the agent's own state, the data of Tasks, Cortex and Archive, a temporary
+   folder and what the person names. A setting that would open the home
+   directory, the limits or Gate's folder is refused. Closed even for reading
+   are the Inbox, the Journal and the record of runs.
+3. Records of [other secretaries](several-secretaries.md) are open for reading
+   alone, whatever else is open around them.
+4. The agent gets a new, empty home directory and only a few named variables.
+5. The one way to the network is a proxy that lets through the hosts of the
    agent's provider and those the person names. The status shows which others
    a run asked for.
-5. The agent's own sandbox is off, and so are the services connected to its
+6. The agent's own sandbox is off, and so are the services connected to its
    account, as [above](#what-comes-with-the-account).
-6. `akasha check` tries the ways out on the person's machine. Run it after
+7. `akasha check` tries the ways out on the person's machine. Run it after
    each system or agent update. A refusal that was true for one version says
    nothing about the next.
 
 `akasha check` found no way out for any of the three agents on either
 system, with the versions above.
+
+Not built yet are the closed Inbox and Journal, the other records, and the
+entrance of Gate for a run.
+
+A model that only answers, for [Triage or Gate](overview.md#models), is
+confined the same way and gets nothing but its login.
+
+An agent that the person starts by hand with `akasha agent` is not confined.
+It is meant for signing in.
 
 The keychain has no setting that opens it. Claude Code on macOS needs a token
 instead, as [recommended](#the-agents-own-login).

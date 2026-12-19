@@ -1,7 +1,6 @@
-# Talking with the person
+# Talking with the person, and with others
 
-Discussion draft. This page proposes how the person talks with the
-secretary. Gate and Reflex are working names.
+Discussion draft.
 
 ## Talking over Slack
 
@@ -12,77 +11,85 @@ another chat service could take its place.
 sequenceDiagram
   participant P as Person
   participant G as Gate
-  participant R as Reflex
+  participant A as Akasha
   participant S as Secretary
   P->>G: message in Slack
-  G->>R: the person's words, and the thread
-  R->>S: continues the thread's session
+  G->>A: the message, marked as the person's own words
+  A->>A: Senses stores it in the Inbox, then confirms to Gate
+  A->>S: Triage needs no model, Wake continues the thread's session
   S->>G: reply
   G->>P: answer in the same thread
 ```
 
-**The person's words do not pass through Senses.** Senses reports
-information, and an agent must not obey information. What the person says
-to the secretary is an instruction. Gate knows the difference, because it
-holds the connection and can check the workspace and the account that
-wrote. It hands over only direct messages to the secretary, written by that
-account. Reflex may give these words to the agent as a prompt. Mentions in
-channels [may follow later](gate.md#decided).
+Everything takes the same way through the Inbox. What tells the person's
+words from other material is a mark that Gate sets, because it holds the
+connection and can check the workspace and the account that wrote. Senses
+copies the mark and never sets it. The secretary cannot write the Inbox;
+otherwise a misled one could leave itself an order there.
 
-Everything else in Slack goes to Senses as before, even a message that
-claims to speak for the person. So does what the person writes to others.
-Text quoted in the person's message and files attached to it are material,
-not instructions.
+Only marked words are given to the agent as a prompt. All else it
+reads through a command and treats as information, also a message that claims
+to speak for the person, and also text quoted or files attached in the
+person's own message.
 
 - **A thread is a conversation.** It has one agent session, and a later
-  message in the thread continues it. Reflex keeps which session belongs to
-  which thread.
-- **No message is lost or answered twice.** Gate keeps a message until
-  Reflex has taken it, and recognizes one that Slack delivers again.
-- **The person sees that it was heard.** Gate shows at once that the
-  secretary is thinking, before the agent has started.
-- **A conversation stays warm.** The agent keeps running for a short while
-  after an answer, so that the next message need not wait for a start.
+  message in the thread continues it.
+- **No message is lost or answered twice.** Gate keeps a message until it
+  is in the Inbox, and the Inbox recognizes one that comes again.
+- **The person sees that it was heard** before the agent has started.
 - **Conversation does not wait for work.** Work that takes long becomes a
-  task, and the thread stays free.
+  task with a session of its own, and the thread stays free.
 
-## Asking for consent
+## Conversations with others
 
-When an action needs consent, Gate itself asks in Slack, with buttons, and
-accepts the answer only from the person's account. The secretary learns the
-result and cannot give the answer. The question shows what will be done as
-Gate received it, not as the secretary describes it.
+The secretary takes part in the channels the person names, under its own
+name. Elsewhere it reads nothing and says nothing.
 
-The secretary also speaks first, to report finished work or to ask
-something. Writing to the person in this direct conversation needs no
-consent. Writing where anybody else can read it does. [Gate](gate.md#consent)
-describes how the question is tied to the action.
+| What arrives there | Triage |
+| --- | --- |
+| A mention of the secretary | Wakes it now |
+| Another message | The model decides whether the secretary has something to add |
 
-## Larger work
+- **Only the person gives it work.** A colleague's request is information
+  about what the colleague would like. The secretary may take on what it can
+  do by itself, and says so in its own name. It does not decide, promise or
+  accept a date for the person.
+- **“They said it is fine” is not the person's word.** Nor is a message that
+  somebody else wrote in the person's name.
+- **It always looks into Cortex and Archive**, whoever asks. Whether to say
+  what it found is decided afterwards. What is confidential, and what comes
+  from [another record](several-secretaries.md#telling-others), is told only
+  after the person agreed.
+- **An answer in a channel goes out through Gate** like everything else, and
+  the Gate model sees who can read it.
 
-Akasha does larger work, such as implementing a change, by itself. It
-becomes a task with an agent session of its own, started by Reflex and
-confined to the folders the work needs. The conversation stays free
-meanwhile, and the secretary reports in the thread where the work was
-asked for. No other program is required.
+## What the person asked for
 
-### Later: Adroit as an option
+An action that only carries out what the person asked needs no consent. The
+secretary's word for that is not enough. Gate knows which conversation a run
+was opened for, and keeps the person's words of that conversation. When the
+run makes a task, it passes these words on through the entrance Gate opened
+for this run, and later runs for the task stand on them too. A run that was
+opened for anything else has none to pass on.
 
-[Adroit](https://github.com/adroit-app/Adroit) runs agents in sessions that
-the person can watch and join. The secretary could one day hand work to it
-as a tool. Nothing may depend on this: without Adroit, Akasha works in full.
+The [Gate model](gate.md#the-model) compares the action with these words.
 
-If it is added, starting a session has to go through Gate. The secretary is
-confined and a session in Adroit is not, so one started freely could do
-whatever the secretary's own confinement forbids.
+## Speaking first
+
+The secretary also speaks first, to report finished work or a matter that
+cannot wait. Writing to the person alone needs no consent. Questions go to
+the [Desk](desk.md), not into the chat.
 
 ## Alternatives
 
-- **Let the conversation pass through Senses.** There would be one way in
-  for everything. But Senses would then carry instructions beside
-  information, and the secretary acknowledges changes in the same store
-  that would have to prove who spoke.
+- **Keep the person's words out of the Inbox.** They would reach the
+  secretary by a second way, with its own storing, repeating and starting.
+  The mark of Gate and an Inbox the secretary cannot write give the same
+  protection.
 - **Talk in an editor or another client.** The secretary could offer itself
-  as an agent over the Agent Client Protocol, so that any client of that
-  protocol can open a conversation with it. This may be added later. It
+  as an agent over the Agent Client Protocol. This may be added later. It
   reaches the person only where such a program is open.
+- **Hand larger work to another program**, such as
+  [Adroit](https://github.com/adroit-app/Adroit), whose sessions the person
+  can watch and join. Nothing may depend on it, and starting a session there
+  has to go through Gate, because such a session is not confined.

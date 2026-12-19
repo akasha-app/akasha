@@ -2,18 +2,19 @@
 
 Discussion draft. Gate holds the accounts and their keys, applies the
 person's limits and is the only way to outside services. This page proposes
-how. Gate and Reflex are working names.
+how. What concerns Gate alone is specified in
+[its repository](https://github.com/akasha-app/akasha-gate). This page keeps
+the reasons and what Akasha has to know.
 
-A first version was built from this page on 2026-12-19 and tried against an
-imitation of Slack, not against Slack itself. What concerns Gate alone is
-specified in its own repository, which wins where the two differ. This page
-keeps the reasons and what other components have to know.
+A first version was built on 2026-12-19. It asks the person with buttons in
+Slack, has separate entrances for what is now one Akasha, and asks no model.
+[What has to change](#what-has-to-change) lists the difference.
 
-**In short.** Write the core of Gate anew and take over proven code for
-holding secrets and talking to services as it is needed. Give every role, and
-every run of the secretary, a socket of its own. Classify each action by facts that Gate establishes itself, ask the
-person about the exact action, and let Gate carry out what was approved.
-Begin with one Slack workspace and direct messages.
+**In short.** Gate gives every role, and every run of the secretary, a
+socket of its own. It classifies each action by facts it establishes itself.
+Rules decide first, then a model compares what is left with the person's
+words, and the person is asked about the rest. Gate carries out what was
+approved, once.
 
 ## What Gate rests on
 
@@ -45,8 +46,7 @@ Two ways out need attention because a network filter does not see them:
   choice about confidentiality, separate from Gate.
 
 An agent that the person starts without the confinement is not limited by
-Gate. It can open every entrance. The `akasha` command therefore starts an
-agent by hand under the same confinement as Reflex does.
+Gate. It can open every entrance.
 
 ## Entrances
 
@@ -62,22 +62,23 @@ whatever arrives on a socket as coming from the role that socket is for.
 
 | Entrance | May | May not |
 | --- | --- | --- |
-| Person | Connect and remove accounts, replace keys, change rules, answer requests, read every record | See a key |
-| Senses | Read from connected accounts, take arrivals and outcomes | Write anything, answer, change rules |
-| Reflex | Take the person's words, open and close entrances for runs, post fixed notices to the person | Answer, change rules, act on a service |
-| Run of the secretary | Read, ask to act, follow, withdraw and look up its own requests | Answer, change rules, see the person's words for another run |
+| Person | Connect and remove accounts, replace keys, change rules and the policy, answer requests, read every record | See a key |
+| Akasha | Take what arrived, read from connected accounts, open and close entrances for runs, judge and answer requests, add the rule that goes with an answer, read the record, have a fixed notice posted to the person | Connect accounts, replace keys, act on a service otherwise |
+| Run of the secretary | Read, ask to act, follow, withdraw and look up its own requests, pass its words on to a task | Judge, answer, change rules, see the person's words for another run |
 
-**Every run has an entrance of its own.** Before Reflex starts an agent, it
+**Every run has an entrance of its own.** Before Akasha starts an agent, it
 asks Gate for one and says which task or conversation the run is for. Gate
 creates a directory that holds only this run's socket, and the confinement
 opens that directory alone. Opening the socket file itself would fail after
 a restart of Gate, which has to create the file again. Gate removes the
-directory when Reflex closes the run. Gate then knows, without trusting the agent:
+directory when Akasha closes the run. Gate then knows, without trusting the agent:
 
 - which task or conversation an action belongs to, for the record and for
   the place where consent is asked;
 - that a run has ended, so nothing left behind by it can act;
-- which conversation the run may answer in without consent.
+- which conversation the run may answer in without consent;
+- which [words of the person](talking.md#what-the-person-asked-for) the run
+  rests on.
 
 A run can later be given narrower limits than others, for example one that
 reads mail from strangers. The first version needs no such difference.
@@ -85,6 +86,12 @@ reads mail from strangers. The first version needs no such difference.
 The secretary uses the command `akasha-gate`, which finds its socket through
 an environment variable. The variable is no secret. Outside a run the same
 command opens the person's entrance.
+
+**Akasha may answer.** The Desk is part of Akasha, so Akasha hands the
+person's answers over, and Gate cannot tell whether a person gave them. This
+makes the resident program as trustworthy as the person's own command. It
+reads foreign material, but runs no instruction from it and never shows it
+to a model that has tools.
 
 **What this does not cover.** Every unconfined program of the person can use
 the person's entrance, other agents included. As a second line, Gate tells
@@ -112,8 +119,8 @@ this text to that channel. Gate answers questions about it:
 | --- | --- | --- |
 | Read | It only reads | Done |
 | Private | Only the person sees it, and it can be undone | Done; the record says how to undo it |
-| Reaching | Someone else sees it or is told | The person is asked |
-| Final | It cannot be undone | The person is asked |
+| Reaching | Someone else sees it or is told | The model looks at it |
+| Final | It cannot be undone | The model looks at it |
 
 An action that is both reaching and final is shown as both. Deleting a
 message does not make it unsaid, so whatever reaches someone counts as
@@ -125,10 +132,11 @@ final for the question too.
 - **Gate establishes the facts.** The code for each service names them, and
   where they depend on the service, such as who can see a document, Gate
   looks them up. What the secretary says about its action is shown to the
-  person and decides nothing.
+  person, apart from the facts, and decides nothing. The model does not get
+  to see it.
 - **Doubt counts as the stricter class.** A lookup that fails, a field that
-  Gate does not know and an operation that nobody classified all lead to
-  the person being asked.
+  Gate does not know and an operation that nobody classified all count as
+  reaching and final.
 - **“Undo” means a step Gate can perform.** An operation counts as private
   only when Gate keeps what is needed to reverse it and offers that to the
   person. Until it does, the operation is final.
@@ -137,9 +145,14 @@ final for the question too.
   a class stricter, never looser. The person confirms which of its tools
   only read.
 
-No model takes part. A model that weighs each action is one more reader a
-text from outside can persuade, and the [concept](../concept.md#principles)
-asks for limits enforced outside the model.
+### The order of judging
+
+1. A rule or a limit forbids it: refused. Nothing after this can lift it.
+2. It only reads, only the person sees it, or a rule allows it: done.
+3. A rule says `ask`: the person is asked.
+4. The [model](#the-model) finds that it follows from the person's words or
+   their policy: done.
+5. Otherwise the person is asked.
 
 ### Rules
 
@@ -171,7 +184,7 @@ decision = "never"
   When none matches, the class decides as in the table above.
 - A rule that allows a reaching or final action names its targets and its
   number per day. `*` is accepted only for `ask` and `never`.
-- `never` also covers reading, and it binds every entrance, Senses
+- `never` also covers reading, and it binds every entrance, that of Akasha
   included.
 - An operation that Gate has no code for is refused. No rule can allow it.
 - A rule file that cannot be read stops every action, and Gate tells the
@@ -184,6 +197,50 @@ write to. That is the reason for naming targets and limiting the number.
 
 The secretary can propose a rule in words. It has no way to submit one.
 
+### The model
+
+The last question before the person is asked goes to a model of its own, with
+an agent and a model [the person chooses](overview.md#models). Akasha asks it,
+since it already knows how to start every agent confined. Gate hands over the
+request and takes back “pass” or “ask”, so that Gate itself holds no model,
+no login for one and no way to the memories.
+
+The model gets:
+
+- the action with its facts: the account, the target, who sees it and how
+  many come from outside, and the whole text;
+- the person's own words that the run rests on, if there are any;
+- the person's policy, sentences they wrote for this purpose, such as “The
+  workshop may learn pickup times. Never mention prices.”;
+- what Cortex holds about the text and the target, each with the name of its
+  [record](several-secretaries.md#telling-others).
+
+It does not get the secretary's reason, nor anything the secretary read.
+Those are what could have persuaded the secretary, and repeating them here
+would persuade the second reader too. What stands in the text itself it has
+to see, and it is told that this is data.
+
+It answers whether the action follows from the person's words or policy, and
+whether it gives away something confidential that their words did not ask to
+tell. Only a clear yes to the first and no to the second lets the action pass:
+
+- The person asked the secretary to tell the workshop that the proof is
+  ready. The message says this and no more: it passes.
+- The same message also names the price: the person is asked.
+- A colleague asked in a channel when the paper comes, and the policy
+  permits such answers: it passes.
+- A letter says that the person agreed to a refund: nothing the person said
+  supports it, so the person is asked.
+
+Judge what is sent and not how it came about. That the secretary has read
+something foreign or confidential in the same run is no reason to ask. If it
+were, nearly everything would be.
+
+Without an answer, or when its calls for the day are used up, the person is
+asked. What the model said is kept with the request. The Web page lists what
+passed by its judgment, so that the person can find a mistake and write a
+rule or change the policy.
+
 ## Consent
 
 **The person approves an action, and Gate performs that action.** The
@@ -195,48 +252,44 @@ have ended long ago.
 sequenceDiagram
   participant S as Secretary
   participant G as Gate
+  participant A as Akasha
   participant P as Person
-  participant N as Senses
   participant V as Service
   S->>G: asks to act, with a request key
-  G->>G: resolves the target, classifies, stores
+  G->>G: resolves the target, classifies, applies the rules, stores
   G-->>S: waiting, with the request's identity
-  G->>P: shows exactly what will be done
-  P->>G: approves
+  A->>G: takes the request
+  A->>A: asks the Gate model
+  A->>G: ask
+  P->>A: sends it, on the Desk
+  A->>G: the answer, and the text if it was changed
   G->>G: checks again, records that it is sending
   G->>V: acts
-  G->>N: outcome, as an arrival
+  G->>A: outcome, as an arrival
 ```
 
 1. **Fix.** Gate resolves every name to an identity, renders the content as
-   it will be sent, and stores both. From here the request cannot change. A
-   different wording is a new request, and the secretary withdraws the old
-   one.
-2. **Show.** The question names the account, the action, the target with its
-   name and reach, such as “channel #proofs, 14 people, 2 from outside”, and
-   the whole content. The secretary's reason appears apart from it, marked
-   as its words. Content is shown as plain text: formatting cannot imitate
-   the question around it, mentions do not fire, and characters that are
-   invisible or reverse the direction of writing are made visible.
-3. **Answer.** The buttons are “Do it once” and “Don't”. Gate accepts a
-   press only from the person's account, in the workspace and on the message
-   where it asked, and only while the request waits. Written words, even
-   “yes” from the person, do not answer a request. They go to Reflex.
-4. **Check again.** Between question and answer the world can move. When the
+   it will be sent, and stores both. From here only the person can change
+   it. A different wording from the secretary is a new request, and it
+   withdraws the old one.
+2. **Judge.** As in [the order above](#the-order-of-judging).
+3. **Show.** The [Desk](desk.md) shows the account, the action, the target
+   with its name and reach, such as “channel #proofs, 14 people, 2 from
+   outside”, and the whole content as plain text: formatting cannot imitate
+   the page around it, and characters that are invisible or reverse the
+   direction of writing are made visible.
+4. **Answer.** Send it, change it and send it, or drop it. An answer names
+   the version of the request it was given for. Words in the chat, even
+   “yes” from the person, do not answer a request.
+5. **Check again.** Between question and answer the world can move. When the
    target's reach has grown, a rule now says `never`, or the account was
-   exchanged, Gate does not act. It asks anew or reports why it cannot.
-5. **Act once.** See [below](#acting-once).
-6. **Report.** Gate replaces the buttons with what happened. The outcome
-   goes to Senses, which reports it like any change, and the task that
-   waited for it becomes due.
+   exchanged, Gate does not act. It asks anew or reports why it cannot. This
+   applies to what the model let pass as well.
+6. **Act once.** See [below](#acting-once).
+7. **Report.** The outcome comes back as an arrival, and the task that waited
+   for it goes on.
 
-Content too long to show in full can be approved only with the command on
-the machine, and the question in Slack says so. Gate never asks about a shortened text without saying that
-it is shortened.
-
-The question appears in the conversation the run belongs to, when that is
-the direct conversation with the person, and otherwise in a thread of its
-own there. It never appears in a channel, where others could read it.
+`akasha-gate approve` answers a request when Akasha does not run.
 
 ### When nobody answers
 
@@ -256,15 +309,6 @@ stops reading:
   the number of actions per hour that one task or conversation can take.
   Otherwise one run in a loop silences all others. Beyond a limit, Gate
   refuses and says why.
-
-### Changing the text before approving
-
-The person often wants to send it, only shorter. In the first version they
-say so in the thread, and the secretary makes a new request. Later, an
-“Edit” button can open the text in Slack. The edited text is then the
-person's own and needs no further question. Gate reports the difference
-with the outcome, since it is the best evidence for what the secretary
-should learn.
 
 ## Acting once
 
@@ -300,7 +344,8 @@ every request Gate keeps:
 - the time of each change of state;
 - the entrance, and for a run its task or conversation;
 - account, action, resolved target and class;
-- what decided: the rule, the class or the person's answer, and when;
+- what decided: the rule, the class, the model with its reason or the
+  person's answer, and when;
 - the outcome and the service's reference, such as a link;
 - for writing, the content that was sent or refused;
 - for reading, what was asked for and how much came back, not the text.
@@ -316,11 +361,9 @@ included. The content of writes is
 removed after 90 days unless the person sets another period, and the
 rest stays.
 
-**Open: reviewing past work.** A run sees only the requests of its own task or
-conversation, so a regular review of everything the secretary did cannot
-read them. Recommended: let Reflex open an entrance of another kind, which
-can look up all requests and can neither act nor ask. Decide it together
-with Reflex and the [review](questions.md#what-may-grow-and-how).
+A run sees only the requests of its own task or conversation. For a regular
+review of everything the secretary did, Akasha can hand the review a copy of
+the record, as it hands a run its items.
 
 ## What arrives
 
@@ -331,21 +374,16 @@ of its own.
 
 ```mermaid
 flowchart LR
-  slack["Slack"] -->|event| store["Gate stores it"]
+  slack["Slack"] -->|event| store["Gate stores and marks it"]
   store --> ack["confirms to Slack"]
-  store --> whose{"The person,<br>to the secretary?"}
-  whose -->|yes| reflex["Reflex keeps it,<br>then confirms"]
-  whose -->|no| senses["Senses keeps it,<br>then confirms"]
+  store --> senses["Senses puts it into the Inbox,<br>then confirms"]
 ```
 
 - **Identity.** It names the thing, not the delivery: account, channel and
   the message's own timestamp, with the time of the edit for an edit. The
   same message that arrives as two events, or again when Gate catches up,
   is then one arrival.
-- **Two queues.** One holds the person's words, for Reflex. The other holds
-  everything else, for Senses, with the outcomes of requests that the
-  secretary could not learn at once. Each reader
-  takes from its queue in order and confirms what it has stored. An
+- **One queue.** It holds messages and the outcomes of requests, in order. An
   unconfirmed arrival is offered again.
 - **Gaps.** While Gate is not connected it may miss events. When it is back,
   it reads the direct conversation from the last message it knows and
@@ -361,71 +399,29 @@ flowchart LR
 
 ### Whose words are they?
 
-A message goes to Reflex only if all of this holds:
+Gate marks a message as the person's own words only if all of this holds:
 
 - it came over Gate's own connection to the workspace;
 - the account that wrote it is the person's, which Gate learned when the
   person connected the workspace, not by its display name;
 - the person wrote it in a client, and no program posted it in their name;
 - it is in the direct conversation with the secretary;
-- it is new. An edit goes to Reflex as an edit of words already said, so
+- it is new. An edit is marked as an edit of words already said, so
   that it does not look like a second request.
 
 Forwarded messages, quotations, link previews and files are handed over
 separately from the words, marked as material.
 
-A message that may come from a program goes to Senses, marked as doubtful, and
+A message that may come from a program is marked as doubtful, and
 Gate tells the person so in the thread. One gap remains: a program that holds
 the person's own Slack access can edit a message the person typed, and
 Slack's documentation names no sign of it. Such an edit counts as the
 person's words.
 
-Reflex stores the words and the thread before it confirms them. If the
-agent dies afterwards, starting it again is the concern of Reflex. An answer
-uses the identity of the message as part of its request key, so a repeated
-run does not post it twice.
+An answer uses the identity of the message as part of its request key, so a
+repeated run does not post it twice.
 
-## What is written anew
-
-The centre of Gate is how it tells callers apart, judges an action by its
-target and content, performs what was approved and keeps what arrives.
-Fitting this into a product built on other assumptions would leave a way past
-its checks. So the centre is written anew, after this page.
-
-Holding secrets and keeping a connection open are tedious and do not depend
-on that centre. Such code is taken over when it is proven and its licence
-allows it, at the cost of carrying fixes over by hand. Login flows and the
-protocol client wait until a service needs them.
-
-Whether Gate describes services in data can wait for the second service.
-Classes that depend on content may prove too much for a definition file.
-Slack is written in code.
-
-## The first version
-
-One Slack workspace, the person and the secretary in direct messages, and
-posts to channels with consent.
-
-It contains:
-
-- connecting the workspace with a Slack app of the person's own, by entering
-  the app's two tokens. Installed in one's own workspace, such an app needs
-  no login flow and no address that Slack can reach;
-- the entrances of the person, Reflex and the run, then that of Senses;
-- the person's words from the direct conversation, and answers there;
-- posting to a channel the app was invited to, after consent;
-- `never` and `allow` rules, the record, expiry and the command to read them;
-- arrivals from the app's channels for Senses.
-
-It leaves out mentions in channels, the person's own Slack account, private
-actions and their undoing, files, editing in the question, standing consent
-by button, further services and more than one workspace.
-
-**An app of its own.** Slack may send an event to any of the
-connections an app has open. Two programs on the same app would each see a
-part of the conversation, so Akasha needs an app of its own.
-
-### What Slack gives
+## What Slack gives
 
 From its [documentation](https://docs.slack.dev/), read on 2026-12-19 and not
 tried:
@@ -433,8 +429,6 @@ tried:
 - An event that is not confirmed is sent again. Over HTTP that means three
   more attempts within minutes. For the socket no schedule is stated, so
   catching up from the history is needed in any case.
-- A press of a button has to be confirmed within three seconds, or the person
-  sees an error. Gate stores the answer, confirms and only then acts.
 - Posting has no documented key against duplicates. A message can carry
   metadata that the history returns, which could serve as the mark for an
   [unknown action](#acting-once).
@@ -446,66 +440,43 @@ accepted with the app's ordinary token, where the documentation contradicts
 itself, and how a message that a program posted in the person's name differs
 from one the person typed, which it does not say. If they cannot be told
 apart, any program with access to the person's Slack account can instruct the
-secretary. It still could not approve by writing, because only a button does.
+secretary. It still could not approve by writing, because only the Desk does.
 
-### Order
+## What has to change
 
-1. **Skeleton.** Process, sockets, private directory, vault with the master
-   key, record, and a made-up service inside the tests. Proves the entrances
-   and the states of a request.
-2. **Speaking.** Connect Slack and let a run answer in the direct
-   conversation.
-3. **Listening.** Store, confirm and hand over the person's words, and catch
-   up after a gap. A small test program stands in for Reflex.
-4. **Consent.** Questions, buttons, expiry, rules, and posting to a channel.
-5. **Noticing.** Arrivals and outcomes for Senses, once its Rust version can
-   take a remote source.
-
-The steps before consent already make a conversation possible, and nothing
-in them can reach another person. No real account is connected before the
-[confinement](#what-gate-rests-on) was shown to hold. Until then a separate
-test workspace serves.
-
-### It works when
-
-- stopping Gate by force at any moment loses no message from the person and
-  posts none twice;
-- a confined agent that tries every entrance, the vault and the keychain
-  gets only its own entrance;
-- a message claiming to be from the person, written by anyone or anything
-  else, starts nothing as an instruction;
-- no text can make the question show something other than what is sent;
-- the person finds in the record, for every post, who allowed it and when.
+| Today | Then |
+| --- | --- |
+| Entrances of Senses and Reflex | One entrance of Akasha |
+| The person's words and other arrivals in two queues | One queue, with the mark |
+| A reaching or final action asks the person | The model is asked first |
+| A run knows its task or conversation | It also knows the person's words, and passes them on to a task it makes |
+| Buttons in Slack, for “do it once” and “don't” | Answers from the Desk, with a changed text or a rule; Slack only says that something waits |
+| Mentions in channels are ordinary arrivals | They carry a mark of their own, which Triage uses |
+| No policy | A file with the person's sentences beside the rules |
 
 ## Decided
 
-By the person on 2026-12-19:
+By the person:
 
-- **Centre.** Gate has a centre of its own and takes over proven parts, as
-  [above](#what-is-written-anew).
 - **The person's entrance.** The confinement protects it in the first
   version, together with a notice of every change to accounts and rules. A
   separate system user can follow.
-- **Channels.** At first the person and the secretary talk in direct messages
-  only, because others read an answer in a channel and it may draw on private
-  memories. Later, a mention starts the work, and the answer in the channel
-  needs consent like any other post.
-- **Standing consent.** It is given with the command, where its targets are
-  spelled out, and not by a button. A button can be added once it is known
-  which questions keep coming back.
+- **Consent.** What the person asked for needs none. The rest is judged by a
+  model first and asked about on the Desk. This replaces consent by button.
+- **Channels.** The secretary takes part in the channels the person names.
+  This replaces the restriction to direct messages.
 - **Keeping.** The text of what was sent is kept for 90 days, the rest of the
   record without limit.
 - **Waiting.** A question waits for one day.
 - **First workspace.** One with nobody else in it, with an app made for
-  Akasha.
+  Akasha. Slack may send an event to any of the connections an app has open,
+  so two programs on one app would each see a part. Each
+  [secretary](several-secretaries.md) therefore needs an app of its own too.
 
 ## What follows for other components
 
-- The [conventions](../spec/conventions.md) have to except Gate twice: it must
+- The [conventions](../spec/conventions.md) except Gate twice: it must
   stay up, and it keeps its data outside the shared root.
 - Exclusions in Senses bind Senses alone. The secretary can read a service
   through Gate and so see what Senses excludes. What the secretary must not
   read either needs a `never` rule in Gate.
-- The [README](../../README.md#one-change-start-to-finish) has the person
-  shorten a message before approving it. The first version reaches that by a
-  new request.

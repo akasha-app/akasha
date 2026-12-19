@@ -1,133 +1,116 @@
 # Overview
 
-Discussion draft. Every part of Akasha on one page, which of them run as
-processes and which as libraries.
+Discussion draft. Every part of Akasha on one page. What is already built is
+listed [below](#what-is-built).
 
 ```mermaid
 flowchart LR
-  services["Services"]
-  files["Local files"]
-  gate["Gate"]
-  senses["Senses"]
-  reflex["Reflex"]
-  secretary(["Secretary"])
-  task[("Task")]
-  cortex[("Cortex")]
-  archive[("Archive")]
-  services <--> gate
-  gate -->|arrivals| senses
-  gate -->|the person's words| reflex
-  files --> senses
-  task -->|due work| senses
-  senses -->|signal| reflex
-  reflex -->|starts| secretary
-  secretary -->|reads changes| senses
-  secretary <--> task
-  secretary <--> cortex
-  secretary <--> archive
-  secretary -->|asks to act| gate
+  out["Outside services"] <--> gate["Gate"]
+  local["This computer"] --> senses
+  gate -->|what arrived| senses
+  subgraph akasha["Akasha"]
+    senses["Senses"] --> inbox[("Inbox")] --> triage["Triage"] --> wake["Wake"]
+    tasks[("Tasks")] -->|due| wake
+    journal[("Journal")]
+    desk["Desk"]
+  end
+  triage <-.->|worth waking for?| small(["Triage model"])
+  wake -->|starts a run| secretary(["Secretary"])
+  secretary <--> tasks
+  secretary <--> memory[("Cortex, Archive")]
+  other[("Another secretary's<br>Cortex, Archive")] -->|read only| secretary
+  secretary -.->|what it thought and did| journal
+  secretary -->|acts outside| gate
+  gate <-.->|may this go out?| judge(["Gate model"])
+  gate <-->|requests, answers| desk
+  tasks <-->|questions, answers| desk
+  desk <--> person["Person"]
+  journal --> person
 ```
 
 ## Parts
 
-| Part | Job | Runs as | State |
-| --- | --- | --- | --- |
-| Gate | Holds accounts and keys, applies limits, is the only way to outside services | Resident process | Rust, first version; tried briefly with one real Slack workspace |
-| Senses | Notices changes, the passing of time included | Command; a resident `watch` beside Reflex | Rust, experimental |
-| Reflex | Starts the agent and limits how often | Resident process, part of the `akasha` command | Rust, first version; never run with a real account |
-| Task | Keeps open work | Command | Rust, first version |
-| Cortex | Keeps and recalls memories | Command | Rust, experimental |
-| Archive | Keeps finished writing | Command | Rust, experimental |
-| Secretary | Judges and acts | An existing agent, confined, one process per run | Runs for Claude Code, Codex and Pi |
-| Core | Data root, private directories, error shape, skill installation | Library | Proposed |
+| Part | Job |
+| --- | --- |
+| Senses | Notices what changed on this computer and takes what Gate received. The only part that writes to the Inbox |
+| Inbox | Holds what arrived, and what became of each item |
+| Triage | Decides whether an item is worth waking the secretary, now or later |
+| Wake | Decides whether a run may start now: what is running already, how often, how long after a failure |
+| Tasks | Holds open work, and when to look at it again |
+| Secretary | Thinks, acts and asks. An existing agent with its model, confined, started for one run |
+| Journal | Holds what each run thought, did and was refused |
+| Desk | Shows what waits for the person, and takes their answers |
+| Cortex | Keeps and recalls memories |
+| Archive | Keeps finished writing |
+| Gate | The only way to services outside: holds the keys, receives, confirms what goes out, sends it once, records it |
 
-The person starts Reflex, and Gate once an outside service is connected.
-Everything else runs when called.
+## What runs
 
-## Process or library?
+| Program | Runs | Contains |
+| --- | --- | --- |
+| `akasha serve` | All the time | Senses, Triage, Wake, the Web page with the Desk |
+| `akasha-gate serve` | All the time, once an outside service is connected | Gate |
+| A run | For one piece of work | A process of `akasha` that starts the secretary confined and writes the Journal |
+| `akasha task`, `akasha-cortex`, `akasha-archive` | When called | One answer each |
 
-**Between components, processes.**
+Inside Akasha the parts are modules of one program, not processes. Triage
+and Wake are functions that are called when something happened and keep
+nothing in between: what they decide from lies in the Inbox, the Tasks and
+the record of runs. A restart therefore loses nothing.
 
-- The secretary can be any agent, and what every agent can do is run a
-  command. Task, Cortex, Archive and Senses need one in any case.
-- Gate must be a process of its own. A library runs inside its caller, so
-  the caller could read the keys.
-- Components are released separately. If Reflex contained Senses as a
-  library, its copy and the installed command could differ in version and
-  write the same data.
-- Any part can be replaced or restarted alone.
+Gate is a process of its own because a part of Akasha could read the keys.
+Cortex and Archive stay commands of their own because the person also uses
+them from agents they start themselves, and because each brings a search
+model that Akasha does not need.
 
-A process costs its start. That matters little beside starting an agent.
-Where it does matter, as with the embedding model in Cortex, one process
-already accepts many requests.
+## One secretary, one Akasha
 
-**Within a component, and for what all share, libraries.** Each command is
-a thin layer over a library, for tests and for a later need to embed it.
-The rules every component must follow alike belong in one library rather
-than in several copies, which have already
-[drifted apart](questions.md#where-components-differ-from-the-conventions).
+Work and private life can have a secretary each, on computers of their own.
+Each then has a whole Akasha and a Gate of its own, and the two share nothing
+but a view of memories and documents, in one direction. See
+[several secretaries](several-secretaries.md).
 
-## Gate and Senses
+## Models
 
-Gate talks to the services. It passes what arrives to Senses without
-judging it, except for what the person says to the secretary, which goes to
-Reflex. Senses asks through it for what it must fetch. Senses decides what
-counts as a change, keeps it and applies the exclusions. No key leaves
-Gate, not even one for reading.
+Three roles use a model, and the person chooses for each which agent and
+which model serve it. All go through acp-adapter, so Claude Code, Codex and
+Pi serve every role.
 
-Gate has a separate entrance for each role: the person, who connects
-accounts and approves; Senses, which only reads; Reflex, which takes the
-person's words; and the secretary, which reads and asks to act. The
-confinement of the agent opens only the last one. Otherwise the secretary
-could present itself as the person and approve its own request.
+| Role | Sees | Can do |
+| --- | --- | --- |
+| `secretary` | What its work needs | Use tools, confined |
+| `triage` | Items, and what memory and Tasks hold about them | Answer |
+| `gate` | One outgoing action, the person's words and policy, what memory holds about it | Answer |
 
-[Gate](gate.md) describes the design.
+They never share a session. A role that only answers is started without tools,
+in an empty folder, under the same [confinement](confinement.md) as a
+run, with nothing opened but its own login.
 
-## Talking
+## Where to read on
 
-The person talks with the secretary over Slack, through Gate, as described
-in [Talking with the person](talking.md).
+- [Starting and finishing](starting-and-finishing.md): from a change to a
+  finished piece of work.
+- [Talking with the person](talking.md): conversations, with others in them
+  too.
+- [Desk and Web](desk.md): questions, consent and looking into a run.
+- [Gate](gate.md), [several secretaries](several-secretaries.md) and
+  [confinement](confinement.md).
+
+## What is built
+
+| Part | State |
+| --- | --- |
+| Confined runs of Claude Code, Codex and Pi; limits on runs; tasks and changes that start them | Built as `akasha reflex` with `akasha-task` and `akasha-senses` beside it; never run with a real account |
+| Gate with one Slack workspace | Built, not connected to Akasha |
+| Cortex, Archive | Released as previews. They do not read [another record](several-secretaries.md#what-is-missing) yet |
+| Inbox, Triage, the Gate model, Journal, Desk and Web | Not built |
+| Installing the components together, starting at login | Not built |
 
 ## Repositories
 
-**Proposal.** Keep a repository for every part that is useful alone, and
-let one named `akasha` turn them into a secretary.
-
-| Repository | Delivers |
-| --- | --- |
-| `akasha` | The `akasha` command, the skills that use several components, the `akasha-core` library and these documents |
-| `akasha-senses`, `akasha-cortex`, `akasha-archive`, `akasha-task`, `akasha-gate` | One command each, with the skill for that command |
-
-The `akasha` command:
-
-- runs Reflex, which has no use without the rest and so needs neither a
-  repository nor a command of its own;
-- confines the agent, and tries on request whether the confinement holds;
-- installs the skill of a secretary;
-- says what runs, what waits and why nothing happens.
-
-It does not do this yet:
-
-- install the components in versions tested together, and update them;
-- install the skills of all components for the agents the person uses;
-- start at login.
-
-Its skill says how to be a secretary: how to go from a change to an
-action, when to speak and how to look back on past work. A component's
-skill says only how to use that component.
-
-`akasha-core` holds only what every component must do identically, such as
-the data root, private directories, the error shape and the installation
-of skills. What merely happens to be similar stays in the components.
-Otherwise every change to it would become a release of everything. It
-lives in the `akasha` repository, since it states in code what the
-conventions there state in words.
-
-One repository for everything would make shared changes easier and rule
-out mismatched versions. It would also tie every release together and
-build Cortex's inference engine for a change in Task. Reconsider it if
-most changes turn out to touch several repositories.
+`akasha` holds the program, the skill of a secretary and these documents.
+`akasha-cortex`, `akasha-archive` and `akasha-gate` hold one component each.
+What was `akasha-senses` and `akasha-task` moves into `akasha`.
 
 The name `akasha` is taken on crates.io by an unrelated recording tool, so
-the command is distributed as a release file and not under that name
-there. `akasha-core` was free on 2026-12-19.
+the command is distributed as a release file and not under that name there.
