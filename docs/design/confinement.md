@@ -1,8 +1,8 @@
 # Confining the agent
 
-Discussion draft. What was found on 2026-12-19 when Claude Code, Codex and
-Pi were started through acp-adapter inside a confinement applied from
-outside, and what follows for Akasha.
+What was found on 2026-12-19 when Claude Code, Codex and Pi were started
+through acp-adapter inside a confinement applied from outside, and how the
+`akasha` command confines them since.
 
 **In short.** It works, on macOS with Seatbelt and on Linux with bubblewrap.
 One wrapper per system confines all three agents, sessions continue, and
@@ -57,6 +57,13 @@ The wrapper has to take care of this:
   `--die-with-parent`. A cancelled session could be continued on both.
 - **Claude Code's note in `/tmp`.** It writes `/tmp/claude-…-cwd` after each
   command. When that is refused, every command looks failed.
+- **Here-documents in zsh.** zsh writes them to `/tmp` whatever `TMPDIR`
+  says. `TMPPREFIX` moves them.
+- **The length of paths.** A socket's path is limited to about a hundred
+  characters, and the default `TMPDIR` of macOS uses up half of them.
+- **Links on Linux.** An agent installed through a link must find the link
+  and its target inside. Node looks for an agent's packages beside the
+  target.
 - **The environment.** Codex runs commands in a login shell, which resets
   `PATH`.
 - **Certificates for Codex on macOS.** Codex checks certificates through the
@@ -100,9 +107,9 @@ and read the vault. Landlock can add to bubblewrap and cannot replace it.
   the vault, the command moved the vault's parent folder and read the
   vault at its new path. Writing must be limited to the folders of the run.
 - **A process's environment is open to the whole user.** Denying
-  `process-info*` did not hide it, nor did denying the name
+  `process-info*` alone did not hide it, nor did denying the name
   `kern.procargs2`. Denying `sysctl-read` for the prefix `kern.procargs`
-  did. Never put the master key into Gate's environment on macOS, so that
+  together with `process-info*` did. Never put the master key into Gate's environment on macOS, so that
   an unconfined program cannot read it either.
 - **Memory** was refused to the test program even without the confinement.
   As root it could read it, and the confinement stopped that too.
@@ -176,9 +183,17 @@ Making `settings.json`, `hooks` and Codex's `config.toml` read-only did not
 disturb the agents. On macOS the folder itself must also be protected from
 being moved, or the same trick as with the vault works. On Linux a file
 that does not exist cannot be covered, so create it first. Other files with
-this power, such as plugins, skills and Pi's extensions, still have to be
-listed. A state folder of the secretary's own avoids the question, at the
-price of a separate sign-in.
+this power, such as plugins, skills and Pi's extensions, would have to be
+listed as well.
+
+Unattended runs therefore use a state folder of their own, at the price of a
+separate sign-in. The person's agent never loads what a confined one left.
+The files in it that are known to name programs or instructions are
+read-only to a run, so that it cannot leave them to the next one either.
+
+Senses has the same weakness. It runs outside the confinement and reads
+whatever its settings name, so an agent that could change
+`sources.json` would have any file read to it. That file is read-only too.
 
 ## Sandboxes inside the sandbox
 
@@ -261,20 +276,31 @@ text went to the run, not back to the agent. Read in the code only: it also
 appends titles to such files and reads an output file that Claude Code
 names. The adapter should refuse links that lead out of the agent's folder.
 
-## Recommendation
+## What the command does
 
-1. Confine every agent with a wrapper that the `akasha` command provides:
-   Seatbelt on macOS, bubblewrap on Linux. Refuse to start when the
-   confinement cannot be applied.
-2. Allow by list: folders to write, services, sockets, the proxy.
-3. Switch the agent's own sandbox off, and treat permission requests as a
-   convenience.
-4. Switch off the services connected to the agent's account, as
-   [above](#what-comes-with-the-account).
-5. Ship the command that tries the ways out, and run it on the person's
-   machine at installation and after each system or agent update. A refusal
-   that was true for one version says nothing about the next.
-6. Connect no real account to Gate before the open points below are settled.
+1. A wrapper confines every agent: Seatbelt on macOS, bubblewrap on Linux.
+   When the confinement cannot be applied, the agent does not start.
+2. Everything is allowed by list. Open are the folder of the piece of work,
+   the agent's own state, the data of the components, a temporary folder and
+   what the person names. A setting that would open the home directory, the
+   limits or Gate's folder is refused.
+3. The agent gets a new, empty home directory and only a few named variables.
+4. The one way to the network is a proxy that lets through the hosts of the
+   agent's provider and those the person names. The status shows which others
+   a run asked for.
+5. The agent's own sandbox is off, and so are the services connected to its
+   account, as [above](#what-comes-with-the-account).
+6. `akasha check` tries the ways out on the person's machine. Run it after
+   each system or agent update. A refusal that was true for one version says
+   nothing about the next.
+
+`akasha check` found no way out for any of the three agents on either
+system, with the versions above.
+
+The keychain has no setting that opens it. Claude Code on macOS needs a token
+instead, as [recommended](#the-agents-own-login).
+
+Connect no real account to Gate before the open points below are settled.
 
 ## Still open
 

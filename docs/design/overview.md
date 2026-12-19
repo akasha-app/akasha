@@ -1,7 +1,7 @@
 # Overview
 
 Discussion draft. Every part of Akasha on one page, which of them run as
-processes and which as libraries. Gate and Reflex are working names.
+processes and which as libraries.
 
 ```mermaid
 flowchart LR
@@ -33,12 +33,12 @@ flowchart LR
 | Part | Job | Runs as | State |
 | --- | --- | --- | --- |
 | Gate | Holds accounts and keys, applies limits, is the only way to outside services | Resident process | Rust, first version; never connected to a real service |
-| Senses | Notices changes, the passing of time included | Command; a resident `watch` beside Reflex | Rust, experimental; no `watch` yet |
-| Reflex | Starts the agent and limits how often | Resident process, part of the `akasha` command | Proposed |
+| Senses | Notices changes, the passing of time included | Command; a resident `watch` beside Reflex | Rust, experimental; `watch` not released |
+| Reflex | Starts the agent and limits how often | Resident process, part of the `akasha` command | Rust, first version; never run with a real account |
 | Task | Keeps open work | Command | Rust, first version |
 | Cortex | Keeps and recalls memories | Command | Rust, experimental |
 | Archive | Keeps finished writing | Command | Rust, experimental |
-| Secretary | Judges and acts | An existing agent, confined, one process per run | Exists |
+| Secretary | Judges and acts | An existing agent, confined, one process per run | Runs for Claude Code, Codex and Pi |
 | Core | Data root, private directories, error shape, skill installation | Library | Proposed |
 
 The person starts Reflex, and Gate once an outside service is connected.
@@ -103,15 +103,19 @@ let one named `akasha` turn them into a secretary.
 
 The `akasha` command:
 
-- installs the components in versions tested together, and updates them;
-- installs the skills for the agents the person uses;
-- prepares the confinement of the agent and the start at login;
 - runs Reflex, which has no use without the rest and so needs neither a
   repository nor a command of its own;
-- reports whether every part is present, running and able to reach what it
-  needs.
+- confines the agent, and tries on request whether the confinement holds;
+- installs the skill of a secretary;
+- says what runs, what waits and why nothing happens.
 
-Its skills say how to be a secretary: how to go from a change to an
+It does not do this yet:
+
+- install the components in versions tested together, and update them;
+- install the skills of all components for the agents the person uses;
+- start at login.
+
+Its skill says how to be a secretary: how to go from a change to an
 action, when to speak and how to look back on past work. A component's
 skill says only how to use that component.
 

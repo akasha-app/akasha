@@ -70,7 +70,9 @@ Reflex starts the agent when Senses signals that something waits, and
 when Task still lists due work that nobody holds. It holds a task before it
 starts a run for it, so that every attempt counts. When a run ends and the
 changes it was started for still wait, Reflex tries again. It limits how
-often runs happen, gives up on work that does not move and says so.
+often runs happen, gives up on work that does not move and says so. It
+starts the agent confined, or not at all, and shows the person what runs,
+what waits and why nothing happens.
 
 It does not read the material, judge it or use a model. A person who
 starts the agent by hand can do without it.
@@ -103,8 +105,8 @@ and the work at hand together, so it alone:
 The agent underneath can be exchanged. What makes the secretary the same
 one afterwards is what the components hold, not the session or the model.
 
-Confining the agent and letting it grow are part of Akasha too, but not
-settled yet; see the [open questions](../design/questions.md).
+Letting it grow is part of Akasha too, but not settled yet; see the
+[open questions](../design/questions.md).
 
 ## Where something belongs
 

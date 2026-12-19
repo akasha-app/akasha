@@ -2,20 +2,26 @@
 
 Akasha turns an AI agent such as Claude Code, Codex or Pi into a secretary
 of one person's own that acts without being asked and grows. This
-repository describes the whole; it holds no software. Senses, Cortex and
-Archive are tools toward that aim, not the aim.
+repository describes the whole and holds the `akasha` command: Reflex, the
+runs it starts and the confinement of the agent. Senses, Task, Cortex,
+Archive and Gate are tools toward that aim, not the aim.
 
 ## How it is built
 
-Each layer holds one thing. Put a fact in the one layer that owns it, and
-nowhere else.
+**Test first.** Red → green → refactor. Write the failing test before the
+code that makes it pass.
+
+**Each layer holds one thing.** Put a fact in the one layer that owns it,
+and nowhere else.
 
 | Layer | Holds |
 | --- | --- |
 | `docs/concept.md` | what Akasha is, for whom, and the principles |
 | `docs/spec/` | what the components promise together |
 | `docs/adr/` | one decision that binds more than one component, and why |
-| `docs/design/` | open questions and where components differ from the spec |
+| `docs/design/` | how the `akasha` command is designed and why, open questions, and where components differ from the spec |
+| Tests | the details that pin the behaviour of the command down |
+| Comments | why something is not done another way |
 | A component's repository | everything that concerns that component alone |
 
 - Before writing, fixing or reviewing a record, read `docs/adr/README.md`;
@@ -26,10 +32,38 @@ nowhere else.
 - Changing a promise here does not change a component. List the gap in
   `docs/design/questions.md` and fix it in the component's repository.
 - Examples are fictional. Never use real notes, logs or names.
+- Dependencies are current. Before adding or bumping one, look up its latest
+  release in the registry.
+- Errors and records never carry a person's text, such as a note, a title or
+  a value from the settings.
+- The agent is never started without its confinement. A failure to apply it
+  ends the run.
+
+## Quality gate
+
+Run `just ci` before reporting a change as done. CI runs the same recipe.
+
+After changing what the agent may touch, or how it is started, also run
+`just confinement` on macOS and on Linux. It starts programs that try to get
+out and cannot run inside another sandbox, so use a disposable machine.
+
+Set `AKASHA_DATA` to a temporary directory whenever you run the command. The
+default is the person's own data.
+
+## Layout
+
+| Path | What lives there |
+| --- | --- |
+| `docs/` | concept, specs, ADRs and design |
+| `src/` | the library and the `akasha` command |
+| `tests/` | Reflex with stand-ins for the components and the run, and the confinement |
+| `skills/` | the skill of a secretary, which each run is also told |
+| `scripts/` | the version stamp the release runs and `just ci` checks |
+| `.github/` | CI workflows |
 
 ## Language
 
-English for documents and commit messages.
+English for documents, code, messages of the command and commits.
 
 ## Commits
 
@@ -49,3 +83,9 @@ within 72 characters. The body explains why.
 | `docs` | README, concept, open questions and writing conventions |
 | `spec` | `docs/spec/` |
 | `adr` | `docs/adr/` |
+| `confine` | what the agent may touch, the proxy and `akasha check` |
+| `run` | one run: the agent's session, permission requests and records |
+| `reflex` | when a run starts, the talk with Senses and Task, and the status |
+| `skills` | `skills/` and their installation |
+| `build` | `Cargo.toml`, `flake.nix`, `justfile`, toolchain, `scripts/` |
+| `ci` | `.github/workflows/` |

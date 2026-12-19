@@ -4,9 +4,15 @@ Akasha turns an AI agent such as Claude Code, Codex or Pi into a secretary
 of your own: one that acts without being asked, finishes what it takes on
 and grows with you.
 
-**Draft.** This repository describes Akasha as a whole. It holds no
-software. The tools that support the secretary live in their own
-repositories, and each can be used alone.
+This repository holds the `akasha` command, which starts the agent when
+something waits and confines it, and the description of Akasha as a whole.
+The tools that support the secretary live in their own repositories, and
+each can be used alone.
+
+**First version, not released yet.** It was tried with invented notes and a
+stand-in for the model, never with a real account. Until
+[Gate](docs/design/gate.md) is connected, the secretary reaches nobody but
+you.
 
 | Component | Answers | State |
 | --- | --- | --- |
@@ -14,15 +20,14 @@ repositories, and each can be used alone.
 | Cortex | What do I know that matters here? | [Experimental](https://github.com/akasha-app/akasha-cortex) |
 | Archive | Where is the text we finished? | [Experimental](https://github.com/akasha-app/akasha-archive) |
 | Task | What is still open, and when do I look again? | [First version](https://github.com/akasha-app/akasha-task) |
-| Reflex | None; it starts the agent when something waits | Proposed |
+| Reflex | None; it starts the agent when something waits | First version, the `akasha` command here |
 | Gate | May I do this outside, and what came of it? | First version, not published |
 
 The secretary asks these questions, decides what the answers mean and acts
-within the limits its person set. How it starts and stays with its
-work is [proposed](docs/design/starting-and-finishing.md), and so is how the
-person [talks with it](docs/design/talking.md). Its limits rest on
-[Gate](docs/design/gate.md) and on
-[confining the agent](docs/design/confinement.md). How it grows is
+within the limits its person set. Those rest on
+[confining the agent](docs/design/confinement.md) and on
+[Gate](docs/design/gate.md). How the person
+[talks with it](docs/design/talking.md) is proposed, and how it grows is
 [open](docs/design/questions.md).
 
 ## One change, start to finish
@@ -48,12 +53,132 @@ what Akasha aims for. Nobody has asked the secretary anything.
    Looking back, the secretary remembers that this gallery gets short
    messages. The next one needs no editing.
 
+## Set it up
+
+You need macOS, or Linux with [bubblewrap](https://github.com/containers/bubblewrap);
+one of Claude Code, Codex and Pi; and `akasha-senses` and `akasha-task`.
+Build Senses from its `main`: v0.1.0 has no `watch` yet. Cortex and Archive
+are used when they are installed.
+
+1. Install the command from a copy of this repository, with Nix or with a
+   current stable Rust:
+
+   ```sh
+   nix profile install .
+   cargo install --locked --path .
+   ```
+
+2. Name the agent in `~/.local/share/akasha/akasha/config.json`:
+
+   ```json
+   { "version": 1, "agent": { "kind": "claude" } }
+   ```
+
+3. Sign the agent in for its unattended work. It has a login and sessions
+   of its own there, apart from those you use yourself:
+
+   ```sh
+   akasha agent            # then sign in as usual; Codex: akasha agent login
+   ```
+
+   This start is not confined. Claude Code on macOS keeps its login in the
+   keychain, which stays closed to unattended runs. Give it a token instead:
+   set `CLAUDE_CODE_OAUTH_TOKEN` where you start Reflex, and add
+   `"env": ["CLAUDE_CODE_OAUTH_TOKEN"]` to `agent`.
+
+4. Tell Senses what to read, in `~/.local/share/akasha/senses/sources.json`.
+   Include the tasks, and exclude the folder the runs work in if one of your
+   sources covers it:
+
+   ```json
+   {
+     "version": 1,
+     "sources": [
+       { "id": "studio", "kind": "markdown", "root": "/home/me/studio-notes" },
+       { "id": "tasks", "kind": "task" }
+     ],
+     "exclude": { "paths": ["/home/me/.local/share/akasha/akasha/work"] }
+   }
+   ```
+
+5. See whether the confinement holds on your machine. Do this again after
+   each update of the system or the agent:
+
+   ```sh
+   akasha check
+   ```
+
+6. Start Reflex and leave it running:
+
+   ```sh
+   akasha reflex
+   ```
+
+`akasha status --text` says what runs, what waits and why nothing happens.
+When a run needs you, it asks in its task: `akasha-task list --text` shows
+the question, and your answer lets the work go on.
+
+If you also want an agent you start yourself to work this way, install the
+skill with `akasha install skills "$HOME/.claude/skills"`, or
+`"$HOME/.agents/skills"` for Codex.
+
+### Settings
+
+Only `version` and `agent.kind` are required. Reflex reads the file again
+before each step, and an unknown name in it is an error.
+
+```json
+{
+  "version": 1,
+  "agent": {
+    "kind": "claude",
+    "program": "/home/me/bin/claude",
+    "model": "sonnet",
+    "hosts": ["registry.example.com"],
+    "env": ["CLAUDE_CODE_OAUTH_TOKEN"]
+  },
+  "folders": {
+    "read": ["/home/me/studio-notes"],
+    "write": ["/home/me/studio-schedule"]
+  },
+  "allow": {
+    "commands": ["git status", "git diff"],
+    "kinds": ["fetch"]
+  },
+  "runs": {
+    "per_day": 40,
+    "attempts": 3,
+    "parallel": 2,
+    "gather": "2m",
+    "retry": "5m",
+    "look": "1h",
+    "limit": "1h"
+  }
+}
+```
+
+| Name | Meaning |
+| --- | --- |
+| `agent.hosts` | Hosts the agent may reach besides those of its provider. Pi has none of its own, so name its provider's |
+| `agent.env` | Variables it gets from where Reflex was started |
+| `folders` | Your folders it may read, or read and write. Everything else of yours is closed |
+| `allow` | Commands by their first words, and kinds of tools, that it may use besides the components and programs that only print. `*` allows all |
+| `runs.per_day` | How many runs may start on one day |
+| `runs.attempts` | How often something is tried without moving before you are asked |
+| `runs.parallel` | How many tasks are worked on at the same time |
+| `runs.gather` | How long changes that are not urgent are gathered |
+| `runs.retry` | The wait before the next attempt, longer after each |
+| `runs.look` | How often Task is asked what is due, besides the signals |
+| `runs.limit` | How long one run may take |
+
+The values shown under `runs` are the defaults. A source in Senses with
+`"urgent": true` is not gathered.
+
 ## Read more
 
 - [Concept](docs/concept.md): the purpose, who it is for and the
   principles behind it.
-- [Overview](docs/design/overview.md): every part on one page, as currently
-  proposed.
+- [Overview](docs/design/overview.md): every part on one page.
 - [Components](docs/spec/components.md): what each one is responsible for
   and what it leaves to others.
 - [Working together](docs/spec/working-together.md): how the secretary carries
@@ -62,3 +187,12 @@ what Akasha aims for. Nobody has asked the secretary anything.
   every component.
 - [Decisions](docs/adr/README.md) and
   [open questions](docs/design/questions.md).
+
+## Develop
+
+Enter `nix develop` and run `just ci` for formatting, lint and tests.
+[AGENTS.md](AGENTS.md) holds the project's conventions.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

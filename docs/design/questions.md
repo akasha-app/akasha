@@ -3,25 +3,6 @@
 Working notes, not promises. A question leaves this page when a decision
 or a specification answers it.
 
-## What starts the secretary?
-
-A secretary that acts without being asked has to be running when something
-happens. Today a person or a scheduler of theirs starts the agent.
-
-**Proposal.** Keep judgment in the agent and build only what wakes it, as
-described in [Starting and finishing](starting-and-finishing.md).
-
-## Who holds the secretary to unfinished work?
-
-A session ends, crashes or runs out of budget in the middle of a task.
-None of the components keeps tasks: Senses drops a change once it is
-handled, Cortex holds memories that may or may not surface, and Archive
-holds finished writing.
-
-**Proposal.** Give open work a place of its own, also described in
-[Starting and finishing](starting-and-finishing.md). Keeping tasks in Cortex would
-save a component but make finishing depend on a search finding them.
-
 ## How far may the secretary act alone?
 
 The [concept](../concept.md#principles) lets it do what can be undone and
@@ -30,11 +11,11 @@ part must tell these apart, and it cannot be the model, which a text from
 outside can persuade. The supported agents each have permission controls
 of their own, and these differ.
 
-**Recommendation.** Do not rely on the agents. Permission requests take one
-form for all of them, as [proposed](starting-and-finishing.md#starting-any-agent),
+**Recommendation.** Do not rely on the agents. Permission requests take
+[one form](starting-and-finishing.md#starting-any-agent) for all of them,
 but Codex does not ask before every command. Their sandboxes differ too,
-and Pi has none. Confine the whole agent from outside, which
-[works on macOS and Linux](confinement.md), and let every action that leaves the machine go
+and Pi has none. The whole agent is [confined](confinement.md) from outside,
+and every action that leaves the machine should go
 through one Akasha command that applies the limits and records what was
 done. The cost is that this command has to connect to every service the
 secretary may use.
@@ -166,17 +147,34 @@ changes came from the person.
 ## How are echoes kept out?
 
 [Working together](../spec/working-together.md#avoiding-echoes) asks the
-secretary not to record what it recalled. An unattended agent that reads the
-changes also leaves a session log, which Senses reports next time.
+secretary not to record what it recalled. Unattended runs keep their session
+logs with a state of the agent of their own, at the price of a
+[separate sign-in](confinement.md#the-agents-settings), and work in a folder
+of their own. Senses reads either only if a source covers it. Documents and
+notes that a run changes in the person's folders still come back as changes.
 
-**Recommendation.** Keep the session logs of unattended runs outside the
-folders that Senses reads, rather than relying on the secretary to recognize
-its own words. Excluding the working directory of the runs helps less:
-Senses goes by the directory recorded with each entry, so what a run does
-after moving to another directory is still reported.
+**Open.** Count how many runs the secretary causes by its own edits once it
+works with real notes, and decide then whether Senses has to know who wrote.
 
-**Open.** Whether each supported agent can keep its logs elsewhere without
-losing its sign-in.
+## Should a source be acknowledged alone?
+
+Senses counts what a consumer handled in one sequence over all sources. Two
+consequences showed when Reflex was built: an urgent message waits while a
+run reads gathered changes, and the report of a due task stays unread after
+its task is done, until the next run for changes passes over it.
+
+**Recommendation.** Let a consumer read and acknowledge one source in Senses
+once real use shows that either matters. Reflex can then give urgent sources
+a run of their own and acknowledge due tasks itself.
+
+## When should Reflex hold back?
+
+A subscription has usage limits, and unattended runs spend what the person
+may need later in the day. The adapter can read how much is spent for Claude
+Code and Codex.
+
+**Open.** The number of runs per day is the only brake so far. Decide how
+much to leave for the person after some days of real use.
 
 ## What does forgetting promise?
 

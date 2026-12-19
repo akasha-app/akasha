@@ -12,8 +12,8 @@ every session as a stranger and stops when the answer is given. Akasha is
 the framework that changes this. It does not replace the agent, and the
 person can exchange one agent for another without losing the secretary.
 
-Senses, Cortex and Archive are tools that support this aim. None of them
-is the aim.
+Senses, Task, Cortex, Archive and Gate are tools that support this aim.
+None of them is the aim.
 
 ## Who it is for
 
@@ -38,9 +38,10 @@ find it done. They run Akasha on machines of their own.
 - **It grows.** It looks back on what it did and how the person responded,
   and does better next time.
 
-[Task](spec/components.md#task) and [Reflex](spec/components.md#reflex) are
-proposed for starting and finishing. Limits on acting, and growth, are
-among the [open questions](design/questions.md).
+[Reflex](spec/components.md#reflex) supports starting and
+[Task](spec/components.md#task) finishing. Growth is among the
+[open questions](design/questions.md), and so is part of the limits on
+acting.
 
 ## Principles
 
