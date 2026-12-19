@@ -1,14 +1,25 @@
+use akasha::config::Config;
 use akasha::error::{Error, Result};
+use akasha::places::Places;
+use akasha::{check, confine};
 use serde_json::Value;
+use std::ffi::OsString;
 use std::io::Write;
+use std::path::Path;
 use std::process::ExitCode;
 
 const HELP: &str = "\
 Turn an AI agent into a secretary of your own.
 
-usage: akasha <command>";
+usage: akasha <command>
+
+  check                    try the ways out of the agent's confinement on this
+                           machine; do so after each update of the system or agent";
 
 fn main() -> ExitCode {
+    if let Some(code) = internal() {
+        return code;
+    }
     let args: Option<Vec<String>> = std::env::args_os()
         .skip(1)
         .map(|arg| arg.into_string().ok())
@@ -23,13 +34,50 @@ fn main() -> ExitCode {
         _ => answer(&args),
     };
     match answer {
+        // A check that found a way out says so beside what it found.
+        Ok(answer) if answer.get("error").is_some() => {
+            let _ = print(&answer.to_string());
+            ExitCode::FAILURE
+        }
         Ok(answer) => print(&answer.to_string()),
         Err(error) => fail(&error),
     }
 }
 
-fn answer(_args: &[&str]) -> Result<Value> {
-    Err(Error::Malformed("see akasha --help".into()))
+fn answer(args: &[&str]) -> Result<Value> {
+    match args {
+        ["check"] => {
+            let places = Places::from_env()?;
+            check::check(&places, &Config::read(&places.config())?)
+        }
+        _ => Err(Error::Malformed("see akasha --help".into())),
+    }
+}
+
+/// What this program starts itself as. The agent's arguments pass through
+/// here and need not be UTF-8.
+fn internal() -> Option<ExitCode> {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let (name, rest) = args.split_first()?;
+    let error = match (name.to_str()?, rest) {
+        ("__confine", [policy, command @ ..]) => {
+            confine::become_confined(Path::new(policy), command)
+        }
+        #[cfg(target_os = "linux")]
+        ("__inside", [door, command @ ..]) => confine::inside(Path::new(door), command),
+        ("__probe", [plan]) => match check::probe(Path::new(plan)) {
+            Ok(tried) => return Some(print(&tried.to_string())),
+            Err(error) => error,
+        },
+        ("__victim", []) => {
+            check::victim();
+            return Some(ExitCode::SUCCESS);
+        }
+        _ => return None,
+    };
+    // stdout belongs to the agent's protocol here.
+    eprintln!("akasha: {error}");
+    Some(ExitCode::FAILURE)
 }
 
 fn print(text: &str) -> ExitCode {

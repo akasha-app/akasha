@@ -5,6 +5,11 @@
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 compile_error!("the agent can be confined on macOS and Linux only");
 
+pub mod check;
 pub mod config;
+pub mod confine;
 pub mod error;
 pub mod places;
+pub mod process;
+pub mod program;
+pub mod proxy;
