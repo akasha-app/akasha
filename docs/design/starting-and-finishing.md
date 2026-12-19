@@ -110,6 +110,10 @@ secretary reads them from Senses itself. Its rules need no judgment:
   run the hold. A run that dies before its first command then counts as an
   attempt, and cannot be started again without end.
 - A held task is not taken by a second run.
+- After each run Reflex looks whether changes still wait, and starts
+  another run if they do. Senses signals a waiting change once, so after a
+  run that died no new signal comes by itself. These attempts are limited
+  as well.
 - The same task is tried a limited number of times. If nothing moved,
   Reflex stops and marks it as needing the person.
 - Runs have a daily limit set by the person. When it is reached, work

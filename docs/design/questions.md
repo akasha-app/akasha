@@ -169,9 +169,14 @@ changes came from the person.
 secretary not to record what it recalled. An unattended agent that reads the
 changes also leaves a session log, which Senses reports next time.
 
-**Recommendation.** Give unattended runs a working directory of their own
-and exclude it in Senses, rather than relying on the secretary to recognize
-its own words.
+**Recommendation.** Keep the session logs of unattended runs outside the
+folders that Senses reads, rather than relying on the secretary to recognize
+its own words. Excluding the working directory of the runs helps less:
+Senses goes by the directory recorded with each entry, so what a run does
+after moving to another directory is still reported.
+
+**Open.** Whether each supported agent can keep its logs elsewhere without
+losing its sign-in.
 
 ## What does forgetting promise?
 

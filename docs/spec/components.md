@@ -21,7 +21,9 @@ sections below say what each component leaves to others.
 Senses reads the sources the person configured and returns what differs
 from the last time, in the source's own words and with its origin. It
 keeps a change until its reader says it is finished with it, or until a
-retention period ends, and it says when changes expired unread.
+retention period ends, and it says when changes expired unread. A program
+that stays connected is signalled when changes wait. Senses does not remind
+it of changes it already signalled.
 
 It applies the person's exclusions before storing or returning anything.
 These bind Senses alone. What the secretary must not read through
@@ -66,8 +68,9 @@ what became due. Appointments stay in the person's calendar.
 
 Reflex starts the agent when Senses signals that something waits, and
 when Task still lists due work that nobody holds. It holds a task before it
-starts a run for it, so that every attempt counts. It limits how often runs
-happen, gives up on work that does not move and says so.
+starts a run for it, so that every attempt counts. When a run ends and the
+changes it was started for still wait, Reflex tries again. It limits how
+often runs happen, gives up on work that does not move and says so.
 
 It does not read the material, judge it or use a model. A person who
 starts the agent by hand can do without it.
