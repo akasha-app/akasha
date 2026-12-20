@@ -69,7 +69,13 @@ The wrapper has to take care of this:
   target.
 - **Linked folders.** Nix puts programs behind folders that are links
   themselves. On macOS each link on the way must be readable, or the program
-  does not start.
+  does not start. An update moves such a link, and the one it then leads
+  through is closed to a run under way: every command of Codex failed from
+  there on. A run is therefore given `PATH`, `SHELL` and its programs by the
+  folders where they really lie, and keeps the versions it began with.
+  bubblewrap copies the links at the start, so a run on Linux never saw the
+  update. A program that is itself a link in an ordinary folder is still
+  followed each time it is started.
 - **The environment.** Codex runs commands in a login shell, which resets
   `PATH`.
 - **Certificates for Codex on macOS.** Codex checks certificates through the

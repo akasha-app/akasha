@@ -3,6 +3,7 @@
 
 use crate::config::{self, AgentKind};
 use crate::error::Result;
+use crate::program;
 use acp_adapter::acp::{self, Client, ConnectTo};
 use acp_adapter::{claude, codex, pi};
 use std::ffi::OsString;
@@ -58,7 +59,7 @@ impl Launch {
         });
         Ok(match self.kind {
             AgentKind::Claude => {
-                let helper = vec![std::env::current_exe()?.into(), "__permission".into()];
+                let helper = vec![program::own()?.path.into(), "__permission".into()];
                 let mut claude = claude::ClaudeConfig::new(helper);
                 claude.program = program;
                 claude.model = model;

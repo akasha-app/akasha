@@ -2,7 +2,8 @@
 # Speaks as `pi --mode rpc` does. A run of the secretary hands an errand out
 # for task 1 and finishes the task once the errand is over. The crew leaves a
 # file where it works; asked to "wait" it goes on until it is stopped, and
-# asked to "ask" it wants a permission first.
+# asked to "ask" it wants a permission first. The secretary begins once no
+# file "wait" lies beside the tasks.
 use strict;
 use warnings;
 
@@ -31,6 +32,12 @@ sub akasha {
 }
 
 sub secretary {
+    my $tasks = "$ENV{AKASHA_DIR}/data/task";
+    if (-e "$tasks/wait") {
+        open my $begun, '>', "$tasks/begun" or die $!;
+        close $begun;
+        select undef, undef, undef, 0.05 while -e "$tasks/wait";
+    }
     my $task = akasha('', 'task show 1');
     my ($ref) = $task =~ /"ref":\s*"(1@\d+)"/ or return 'no task';
     my $hold = $task =~ /"hold":\s*\{[^}]*"id":\s*"([^"]+)"/ ? "--hold $1" : '';

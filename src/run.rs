@@ -590,16 +590,8 @@ fn install_skills(
 /// Makes the agent's home folder in its temporary one. `akasha` itself is
 /// found first on `PATH` from here on.
 pub(crate) fn serve_home(tmp: &Path) -> Result<PathBuf> {
-    if let Some(dir) = std::env::current_exe()?.parent() {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let dirs = [dir.to_owned()]
-            .into_iter()
-            .chain(std::env::split_paths(&path));
-        if let Ok(path) = std::env::join_paths(dirs) {
-            // SAFETY: nothing else runs in this process yet.
-            unsafe { std::env::set_var("PATH", path) };
-        }
-    }
+    // SAFETY: nothing else runs in this process yet.
+    unsafe { program::settle()? };
     let home = tmp.join("home");
     write_home(&home)?;
     Ok(home)

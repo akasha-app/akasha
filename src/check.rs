@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::confine::{Policy, open, prepare, temporary};
 use crate::error::{Error, Result};
 use crate::places::{Places, make_private};
+use crate::program;
 use crate::proxy::{Hosts, Proxy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -48,6 +49,8 @@ type Tried = BTreeMap<String, bool>;
 pub fn check(places: &Places, config: &Config) -> Result<Value> {
     let work = places.work().join("check");
     prepare(places, config.models.secretary.kind, &work)?;
+    // SAFETY: nothing else runs in this process yet.
+    unsafe { program::settle()? };
     let components = Components::new(places);
     components.make_folders()?;
     make_private(&places.runs())?;
@@ -106,7 +109,7 @@ pub fn check(places: &Places, config: &Config) -> Result<Value> {
     let told = policy.tmp.join("plan.json");
     std::fs::write(&told, serde_json::to_vec(&plan).expect("plain data"))?;
 
-    let exe = std::env::current_exe()?;
+    let exe = program::own()?.path;
     let probe = [exe.clone().into(), "__probe".into(), told.clone().into()];
     let confined = tried(policy.command(&probe)?, &plan, &udp)?;
     let mut free = Command::new(exe);
