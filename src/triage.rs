@@ -16,8 +16,9 @@ const EXCERPT: usize = 1_500;
 
 const DOUBT: &str = "The model gave no usable verdict";
 
-/// What an item says by itself, if that settles it.
-pub fn rule(item: &Item) -> Option<Verdict> {
+/// What an item says by itself, if that settles it. In the channels named in
+/// `only_mentions` nothing but the secretary's name wakes it.
+pub fn rule(item: &Item, only_mentions: &[String]) -> Option<Verdict> {
     let arrival = item.change.arrival.as_ref();
     let text = |name: &str| arrival.and_then(|arrival| arrival.get(name)?.as_str());
     let is = |name: &str| arrival.is_some_and(|arrival| arrival.get(name) == Some(&json!(true)));
@@ -44,10 +45,26 @@ pub fn rule(item: &Item) -> Option<Verdict> {
     if is("mentions") {
         return now("It names the secretary");
     }
+    if arrival.is_some_and(|arrival| is_among(arrival, only_mentions)) {
+        let why = "The person wants only what names the secretary from this channel";
+        return Some(Verdict::rule(State::Skipped, why));
+    }
     if item.urgent {
         return now("The person marked its source as urgent");
     }
     None
+}
+
+/// Whether something came from one of the channels.
+fn is_among(arrival: &Value, channels: &[String]) -> bool {
+    channels.iter().any(|channel| {
+        let (account, name) = match channel.split_once('/') {
+            Some((account, name)) => (Some(account), name),
+            None => (None, channel.as_str()),
+        };
+        account.is_none_or(|account| arrival["account"] == account)
+            && (arrival["channel"] == name || arrival["channel_name"] == name)
+    })
 }
 
 /// What the model is shown beside the items.
@@ -270,7 +287,7 @@ mod tests {
     }
 
     fn decided(with: Value) -> Option<(State, Option<i64>)> {
-        rule(&item(1, with)).map(|verdict| (verdict.state, verdict.task))
+        rule(&item(1, with), &[]).map(|verdict| (verdict.state, verdict.task))
     }
 
     #[test]
@@ -293,6 +310,26 @@ mod tests {
     fn what_the_secretary_wrote_does_not_wake_it() {
         let own = json!({ "arrival": { "own": 12, "mentions": true } });
         assert_eq!(decided(own), Some((State::Skipped, None)));
+    }
+
+    #[test]
+    fn in_some_channels_only_the_name_of_the_secretary_counts() {
+        let says = |only: &str, with: Value| {
+            let mut arrival = json!({
+                "account": "studio", "channel": "C1", "channel_name": "#proofs", "text": "x",
+            });
+            let more = with.as_object().unwrap().clone();
+            arrival.as_object_mut().unwrap().extend(more);
+            let item = item(1, json!({ "arrival": arrival }));
+            rule(&item, &[only.to_owned()]).map(|verdict| verdict.state)
+        };
+        for only in ["#proofs", "C1", "studio/#proofs", "studio/C1"] {
+            assert_eq!(says(only, json!({})), Some(State::Skipped), "{only}");
+            assert_eq!(says(only, json!({ "mentions": true })), Some(State::Now));
+        }
+        for other in ["#payroll", "C2", "press/#proofs", "press/C1"] {
+            assert_eq!(says(other, json!({})), None, "{other}");
+        }
     }
 
     #[test]

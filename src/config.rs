@@ -219,6 +219,9 @@ pub struct Triage {
     /// there or spoke itself.
     #[serde(with = "span")]
     pub attend: Duration,
+    /// Channels in which nothing but the secretary's name wakes it, as
+    /// `#name` or by their ID, after the account and a slash if it matters.
+    pub only_mentions: Vec<String>,
 }
 
 impl Default for Triage {
@@ -227,6 +230,7 @@ impl Default for Triage {
             gather: Duration::from_secs(60),
             later: Time::constant(8, 0, 0, 0),
             attend: Duration::from_secs(3600),
+            only_mentions: Vec::new(),
         }
     }
 }
@@ -347,6 +351,16 @@ impl Config {
         }
         if self.runs.limit < Duration::from_secs(1) {
             return wrong("runs.limit must be at least 1s");
+        }
+        let is_channel = |name: &String| {
+            let name = name
+                .rsplit_once('/')
+                .map_or(name.as_str(), |(_, name)| name);
+            let mut letters = name.chars();
+            matches!(letters.next(), Some('#' | 'C' | 'G')) && letters.next().is_some()
+        };
+        if !self.triage.only_mentions.iter().all(is_channel) {
+            return wrong("triage.only_mentions must hold channels such as #proofs or their IDs");
         }
         let crew = self.models.crew.as_ref();
         if crew.is_some_and(|crew| crew.parallel == 0 || crew.limit < Duration::from_secs(1)) {
@@ -579,6 +593,17 @@ mod tests {
         let stay = |rest: &str| with(rest).unwrap().runs.stay;
         assert_eq!(stay(""), Duration::from_secs(600));
         assert_eq!(stay("runs.stay = \"0s\""), Duration::ZERO);
+    }
+
+    #[test]
+    fn channels_are_named_as_gate_names_them() {
+        let only = |name: &str| with(&format!("triage.only_mentions = [\"{name}\"]"));
+        for right in ["#proofs", "studio/#proofs", "C012", "studio/C012"] {
+            assert!(only(right).is_ok(), "{right}");
+        }
+        for wrong in ["", "#", "proofs", "studio/", "studio/proofs"] {
+            assert!(only(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
