@@ -64,6 +64,9 @@ The wrapper has to take care of this:
 - **Links on Linux.** An agent installed through a link must find the link
   and its target inside. Node looks for an agent's packages beside the
   target.
+- **Linked folders.** Nix puts programs behind folders that are links
+  themselves. On macOS each link on the way must be readable, or the program
+  does not start.
 - **The environment.** Codex runs commands in a login shell, which resets
   `PATH`.
 - **Certificates for Codex on macOS.** Codex checks certificates through the

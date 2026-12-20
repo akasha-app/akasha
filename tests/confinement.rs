@@ -2,7 +2,9 @@
 //! run this.
 
 use akasha::confine::{Door, Policy};
+use akasha::program::find;
 use serde_json::Value;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -11,13 +13,54 @@ const AKASHA: &str = env!("CARGO_BIN_EXE_akasha");
 #[test]
 #[ignore = "needs a machine outside any sandbox"]
 fn no_way_out_is_open() {
+    check(Path::new(AKASHA));
+}
+
+/// Nix installs programs this way.
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn akasha_runs_confined_from_a_linked_folder() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let dir = dir.path();
+    std::fs::create_dir_all(dir.join("store/bin")).unwrap();
+    symlink(AKASHA, dir.join("store/bin/akasha")).unwrap();
+    symlink("store", dir.join("profile")).unwrap();
+    check(&dir.join("profile/bin/akasha"));
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn an_agent_runs_confined_from_a_linked_folder() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(dir.join("store/bin")).unwrap();
+    std::fs::copy(AKASHA, dir.join("store/agent")).unwrap();
+    symlink("../agent", dir.join("store/bin/agent")).unwrap();
+    symlink("store", dir.join("profile")).unwrap();
+    let agent = dir.join("profile/bin/agent");
+
+    let (file, _) = policy(&dir);
+    let mut policy: Policy = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    policy.read.extend(find(&agent).unwrap().reads);
+    std::fs::write(&file, serde_json::to_vec(&policy).unwrap()).unwrap();
+    let out = Command::new(AKASHA)
+        .arg("__confine")
+        .arg(&file)
+        .arg(&agent)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(out.stdout.starts_with(b"akasha "), "{out:?}");
+}
+
+fn check(akasha: &Path) {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     for data in ["akasha", "task"] {
         std::fs::create_dir(dir.path().join(data)).unwrap();
     }
     let config = r#"{"version":1,"models":{"secretary":{"kind":"claude","program":"/bin/sh"}}}"#;
     std::fs::write(dir.path().join("akasha/config.json"), config).unwrap();
-    let out = Command::new(AKASHA)
+    let out = Command::new(akasha)
         .arg("check")
         .env("AKASHA_DATA", dir.path())
         .output()
