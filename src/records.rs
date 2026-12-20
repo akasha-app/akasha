@@ -36,6 +36,8 @@ pub enum Job {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         items: Vec<i64>,
     },
+    /// Work for the crew, which belongs to a task.
+    Errand { errand: i64, task: i64 },
 }
 
 impl Job {
@@ -50,6 +52,7 @@ impl Job {
                 format!("talk-{hex}")
             }
             Self::Task { task, .. } => task_subject(*task),
+            Self::Errand { errand, .. } => errand_subject(*errand),
         }
     }
 
@@ -58,6 +61,7 @@ impl Job {
             Self::Items { items, .. }
             | Self::Conversation { items, .. }
             | Self::Task { items, .. } => items,
+            Self::Errand { .. } => &[],
         }
     }
 
@@ -75,6 +79,13 @@ const ITEMS: &str = "items";
 fn task_subject(task: i64) -> String {
     format!("task-{task}")
 }
+
+pub(crate) fn errand_subject(errand: i64) -> String {
+    format!("errand-{errand}")
+}
+
+/// Tells the runs of the secretary from those of the crew.
+const SECRETARY: &str = "subject NOT LIKE 'errand-%'";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -163,6 +174,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE TABLE IF NOT EXISTS calls (role TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS calls_at ON calls (at);
+CREATE TABLE IF NOT EXISTS others (run INTEGER PRIMARY KEY);
 ";
 
 const COLUMNS: &str = "id, job, created, process, ended_at, ended";
@@ -258,28 +270,77 @@ impl Records {
         Ok(self.runs(which, [task_subject(task)])?.pop())
     }
 
-    /// How many runs started since then, without those that found the agent
-    /// signed out and did nothing.
+    /// How many runs of the secretary started since then, without those that
+    /// found the agent signed out and did nothing.
     pub fn created_since(&self, time: Timestamp) -> Result<u32> {
-        let sql = "SELECT count(*) FROM runs WHERE created >= ?1
-                   AND (ended IS NULL OR json_extract(ended, '$.outcome') <> 'signed_out')";
-        Ok(self
-            .0
-            .query_row(sql, [time.as_millisecond()], |row| row.get(0))?)
+        self.count_since(SECRETARY, time)
     }
 
-    /// The run that ended last.
+    /// As `created_since`, of the crew.
+    pub fn errands_since(&self, time: Timestamp) -> Result<u32> {
+        self.count_since(&format!("NOT ({SECRETARY})"), time)
+    }
+
+    fn count_since(&self, which: &str, time: Timestamp) -> Result<u32> {
+        let sql = format!(
+            "SELECT count(*) FROM runs WHERE created >= ?1 AND {which}
+             AND (ended IS NULL OR json_extract(ended, '$.outcome') <> 'signed_out')"
+        );
+        Ok(self
+            .0
+            .query_row(&sql, [time.as_millisecond()], |row| row.get(0))?)
+    }
+
+    /// The run of the secretary that ended last.
     pub fn last_ended(&self) -> Result<Option<Run>> {
-        let which = "WHERE ended IS NOT NULL ORDER BY ended_at DESC, id DESC LIMIT 1";
-        Ok(self.runs(which, [])?.pop())
+        let which = format!(
+            "WHERE ended IS NOT NULL AND {SECRETARY} ORDER BY ended_at DESC, id DESC LIMIT 1"
+        );
+        Ok(self.runs(&which, [])?.pop())
     }
 
-    /// The latest run that was under way at some moment since then.
+    /// The latest run of the secretary that was under way at some moment
+    /// since then.
     pub fn during(&self, since: Timestamp) -> Result<Option<i64>> {
-        let sql = "SELECT max(id) FROM runs WHERE ended_at IS NULL OR ended_at >= ?1";
+        let sql = format!(
+            "SELECT max(id) FROM runs WHERE (ended_at IS NULL OR ended_at >= ?1) AND {SECRETARY}"
+        );
         Ok(self
             .0
-            .query_row(sql, [since.as_millisecond()], |row| row.get(0))?)
+            .query_row(&sql, [since.as_millisecond()], |row| row.get(0))?)
+    }
+
+    /// Notes that somebody else's words are behind the run.
+    pub fn rests_on_others(&self, id: i64) -> Result<()> {
+        let sql = "INSERT OR IGNORE INTO others (run) VALUES (?1)";
+        self.0.execute(sql, [id])?;
+        Ok(())
+    }
+
+    pub fn is_by_others(&self, id: i64) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM others WHERE run = ?1)";
+        Ok(self.0.query_row(sql, [id], |row| row.get(0))?)
+    }
+
+    /// Whether somebody else's words were behind an earlier run of the subject.
+    pub fn has_heard_others(&self, subject: &str) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM runs JOIN others ON run = id WHERE subject = ?1)";
+        Ok(self.0.query_row(sql, [subject], |row| row.get(0))?)
+    }
+
+    /// Whether what was written into the task in that second can come from
+    /// somebody else's words. Any run under way can have written it, unless
+    /// it named the hold, which the task's own run has.
+    pub fn others_wrote(&self, task: i64, at: Timestamp, hold: bool) -> Result<bool> {
+        let from = at.as_second() * 1000;
+        let sql = format!(
+            "SELECT id IN (SELECT run FROM others) AS foreign_words FROM runs
+             WHERE created < ?1 + 1000 AND (ended_at IS NULL OR ended_at >= ?1) AND {SECRETARY}
+             ORDER BY (?3 AND subject = ?2) DESC, foreign_words DESC LIMIT 1"
+        );
+        let params = params![from, task_subject(task), hold];
+        let found = self.0.query_row(&sql, params, |row| row.get(0));
+        Ok(found.optional()?.unwrap_or(false))
     }
 
     /// Counts one call of a role that only answers, unless it had as many as
@@ -325,6 +386,13 @@ impl Records {
             [subject, agent.name(), session],
         )?;
         Ok(())
+    }
+
+    /// Whether the file with this name holds a session of the crew.
+    pub fn is_of_crew(&self, name: &str) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM sessions
+                   WHERE subject LIKE 'errand-%' AND instr(?1, session) > 0)";
+        Ok(self.0.query_row(sql, [name], |row| row.get(0))?)
     }
 
     /// Forgets the session whose transcript had this name. Agents put
@@ -495,6 +563,60 @@ mod tests {
         assert_eq!(records.during(at(6)).unwrap(), None);
         let second = records.create(&task(2), at(9)).unwrap();
         assert_eq!(records.during(at(6)).unwrap(), Some(second));
+    }
+
+    #[test]
+    fn the_crew_is_counted_apart_from_the_secretary() {
+        let (_dir, _, records) = records();
+        let at = |ms| Timestamp::from_millisecond(ms).unwrap();
+        let errand = Job::Errand { errand: 3, task: 1 };
+        let id = records.create(&errand, at(1)).unwrap();
+        assert_eq!(records.created_since(at(0)).unwrap(), 0);
+        assert_eq!(records.errands_since(at(0)).unwrap(), 1);
+        assert_eq!(records.during(at(5)).unwrap(), None);
+        records
+            .end(id, &Ended::with(Outcome::SignedOut), at(5))
+            .unwrap();
+        assert!(records.last_ended().unwrap().is_none());
+        let kind = AgentKind::Claude;
+        records.keep_session("errand-3", kind, "ab-12").unwrap();
+        records.keep_session("task-1", kind, "cd-34").unwrap();
+        assert!(records.is_of_crew("p/ab-12/agents/x.jsonl").unwrap());
+        assert!(!records.is_of_crew("p/cd-34.jsonl").unwrap());
+    }
+
+    #[test]
+    fn what_a_run_wrote_is_traced_to_whose_words_it_had() {
+        let (_dir, _, records) = records();
+        let at = |second| Timestamp::from_second(second).unwrap();
+        let run = |job: &Job, from, until, others| {
+            let id = records.create(job, at(from)).unwrap();
+            if others {
+                records.rests_on_others(id).unwrap();
+            }
+            records
+                .end(id, &Ended::with(Outcome::Finished), at(until))
+                .unwrap();
+            id
+        };
+        let talk = Job::Conversation {
+            conversation: "studio/C1/1.5".into(),
+            items: vec![1],
+            person: false,
+        };
+        let first = run(&talk, 10, 20, true);
+        run(&task(1), 15, 30, false);
+        assert!(records.is_by_others(first).unwrap() && !records.is_by_others(2).unwrap());
+        assert!(records.has_heard_others(&talk.subject()).unwrap());
+        assert!(!records.has_heard_others(&task(1).subject()).unwrap());
+        let wrote = |task, second, hold| records.others_wrote(task, at(second), hold).unwrap();
+        for hold in [false, true] {
+            assert!(wrote(2, 10, hold) && wrote(2, 17, hold) && wrote(2, 20, hold));
+            assert!(!wrote(2, 9, hold) && !wrote(2, 25, hold));
+            assert!(wrote(1, 12, hold));
+        }
+        assert!(!wrote(1, 17, true), "its own run wrote it");
+        assert!(wrote(1, 17, false), "the conversation can have written it");
     }
 
     #[test]

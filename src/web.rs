@@ -8,6 +8,7 @@ mod passkey;
 mod request;
 
 use crate::config::Config;
+use crate::crew::Crew;
 use crate::error::{Error, Result};
 use crate::gate::Gate;
 use crate::inbox::Inbox;
@@ -441,6 +442,24 @@ impl Visit<'_> {
                 }
                 let back = field("back").unwrap_or("/tasks");
                 Ok(Reply::go(if back == "/" { "/" } else { "/tasks" }))
+            }
+            "/crew" => {
+                let crew = Crew::open(&self.page.places)?;
+                let id = |name| field(name)?.parse::<i64>().map_err(|_| wrong());
+                let done = match field("do")? {
+                    "start" => crew.agree(id("errand")?, now)?,
+                    "drop" => crew.drop_errand(id("errand")?, now)?,
+                    "stop" => crew.stop(id("errand")?, now)?,
+                    "answer" => crew.answer(id("question")?, field("choice")?)?,
+                    _ => return Err(wrong()),
+                };
+                match (done, field("run")) {
+                    (false, _) => Err(Error::Unknown("errand or question any more")),
+                    (true, Ok(run)) if run.parse::<i64>().is_ok() => {
+                        Ok(Reply::go(&format!("/journal/{run}")))
+                    }
+                    (true, _) => Ok(Reply::go("/")),
+                }
             }
             "/inbox" => {
                 let (inbox, n) = (self.inbox()?, number()?);

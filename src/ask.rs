@@ -1,7 +1,7 @@
 //! Asks a model one question and takes its answer. The agent behind it has
 //! no tools, starts in an empty folder and is confined to its own login.
 
-use crate::agent::{Launch, Talk};
+use crate::agent::{Launch, Own, Talk};
 use crate::components::answer;
 use crate::config::{Config, Role};
 use crate::confine::{self, Policy, prepare, temporary};
@@ -105,13 +105,13 @@ fn carry_out(role: &str, outer: &Path) -> Result<String> {
     let record = outer.join(PROCESSES);
     let policy = Policy::of_answer(&places, agent, &work, &tmp, door, record.clone())?;
     let program = program::find(&agent.program())?.path;
-    let launch = Launch {
-        agent,
-        wrapper: policy.write_wrapper(outer, &program)?,
+    let wrapper = policy.write_wrapper(outer, &program)?;
+    let own = Own {
         state: places.agent(agent.kind),
         home,
         tools: false,
     };
+    let launch = Launch::confined(agent, wrapper, own);
     let question = Question {
         work: policy.work.clone(),
         question,

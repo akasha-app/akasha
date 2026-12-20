@@ -1,6 +1,7 @@
 //! Finds and removes for good what was recorded and must not be kept, from
 //! everything the `akasha` command itself holds.
 
+use crate::crew::Crew;
 use crate::error::{Error, Result};
 use crate::inbox::Inbox;
 use crate::journal::Journal;
@@ -44,6 +45,9 @@ fn find(places: &Places, text: &str) -> Result<Value> {
     for task in Tasks::open(&places.tasks())?.find(text)? {
         ids.push(format!("task:{task}"));
     }
+    for errand in Crew::open(places)?.find(text)? {
+        ids.push(format!("errand:{errand}"));
+    }
     for run in Journal::open(places)?.find(text)? {
         ids.push(format!("run:{run}"));
     }
@@ -78,6 +82,7 @@ fn remove(places: &Places, ids: &[&str]) -> Result<Value> {
     }
     let inbox = Inbox::open(&places.inbox())?;
     let journal = Journal::open(places)?;
+    let crew = Crew::open(places)?;
     let mut tasks = Tasks::open(&places.tasks())?;
     let (mut erased, mut unknown) = (Vec::new(), Vec::new());
     for &id in ids {
@@ -86,6 +91,7 @@ fn remove(places: &Places, ids: &[&str]) -> Result<Value> {
         let found = match (kind, number) {
             ("inbox", Some(n)) => inbox.erase(n)?,
             ("task", Some(task)) => tasks.erase(task)?,
+            ("errand", Some(errand)) => crew.erase(errand)?,
             ("run", Some(run)) => journal.erase(run)?,
             ("file", _) => remove_file(places, &records, name)?,
             _ => false,
@@ -179,6 +185,11 @@ mod tests {
         let Value::Object(add) = add else {
             unreachable!()
         };
+        let order = json!({ "add": { "task": 1, "text": SECRET } });
+        let order = serde_json::from_value(order).unwrap();
+        let crew = Crew::open(&places).unwrap();
+        crew.take(4, false, &[order], jiff::Timestamp::UNIX_EPOCH)
+            .unwrap();
         let mut tasks = Tasks::open(&places.tasks()).unwrap();
         tasks.handle("add", add, Moment::current).unwrap();
         (dir, places)
@@ -193,7 +204,12 @@ mod tests {
     fn what_was_found_is_gone_everywhere_once_it_is_erased() {
         let (_dir, places) = filled();
         let found = erase(&places, &json!({ "find": SECRET })).unwrap();
-        let expected = ["task:1", "run:4", "file:agent/claude/projects/x/s-1.jsonl"];
+        let expected = [
+            "task:1",
+            "errand:1",
+            "run:4",
+            "file:agent/claude/projects/x/s-1.jsonl",
+        ];
         assert_eq!(ids(&found), expected);
         assert!(!found.to_string().contains("9999"));
 
@@ -202,6 +218,8 @@ mod tests {
         let again = erase(&places, &json!({ "find": SECRET })).unwrap();
         assert_eq!(again, json!({ "items": [] }));
         for file in [
+            "crew.sqlite3",
+            "crew.sqlite3-wal",
             "journal.sqlite3",
             "journal.sqlite3-wal",
             "../task/task.sqlite3",

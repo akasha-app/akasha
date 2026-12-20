@@ -27,7 +27,7 @@ test:
 # another sandbox, and it starts programs that try to get out: use a
 # disposable machine or CI.
 confinement:
-    cargo test --test confinement -- --ignored
+    cargo test --test confinement --test serve -- --ignored
 
 # Stamp a copy of the manifests the way a release does, so a placeholder the
 # release workflow would no longer find fails here, on every OS.

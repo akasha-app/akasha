@@ -1,9 +1,13 @@
-//! `akasha serve` as a program. The agent is one that fails at once, so each
-//! run ends without moving anything.
+//! `akasha serve` as a program. The secretary is one that fails at once, so
+//! each of its runs ends without moving anything. The crew is a stand-in.
 
+use akasha::crew::{Crew, Errand, Order, Stage, Wish};
 use akasha::inbox::{Inbox, New, State};
+use akasha::places::Places;
+use akasha::records::Outcome;
 use akasha::senses::{Change, ChangeKind, Kind, RawText};
 use akasha::tasks::{Moment, Tasks};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -13,6 +17,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const AKASHA: &str = env!("CARGO_BIN_EXE_akasha");
+const STAND_IN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-ins/pi");
 
 struct Lab {
     dir: tempfile::TempDir,
@@ -21,12 +26,25 @@ struct Lab {
 
 impl Lab {
     fn new(per_day: u32) -> Self {
+        let secretary = json!({ "kind": "pi", "program": "/usr/bin/false", "per_day": per_day });
+        Self::with(json!({ "secretary": secretary }))
+    }
+
+    fn with_crew(secretary: &str) -> Self {
+        Self::with(json!({
+            "secretary": { "kind": "pi", "program": secretary },
+            "crew": { "kind": "pi", "program": STAND_IN },
+        }))
+    }
+
+    fn with(models: Value) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let lab = Self { dir, serve: None };
         std::fs::create_dir_all(lab.path("data/akasha")).unwrap();
+        std::fs::create_dir(lab.path("home")).unwrap();
         let config = json!({
             "version": 1,
-            "models": { "secretary": { "kind": "pi", "program": "/usr/bin/false", "per_day": per_day } },
+            "models": models,
             "runs": { "retry": "0s", "attempts": 2, "limit": "10s", "parallel": 1 },
             "web": { "port": 0 },
         });
@@ -44,6 +62,7 @@ impl Lab {
             .args(args)
             .env("AKASHA_DATA", self.path("data"))
             .env("AKASHA_GATE_DIR", self.path("no-gate"))
+            .env("HOME", self.path("home"))
             .env(
                 "PATH",
                 format!("{}:/usr/bin:/bin", self.dir.path().display()),
@@ -84,7 +103,11 @@ impl Lab {
     }
 
     fn add_task(&self) {
-        let add = json!({ "title": "SECRET", "why": "x", "next": "y" });
+        self.add_task_at("now");
+    }
+
+    fn add_task_at(&self, at: &str) {
+        let add = json!({ "title": "SECRET", "why": "x", "next": "y", "at": at });
         let Value::Object(add) = add else {
             unreachable!()
         };
@@ -96,12 +119,49 @@ impl Lab {
         self.answer(&["task", "show", id])
     }
 
+    fn crew(&self) -> Crew {
+        Crew::open(&Places::at(self.path("data")).unwrap()).unwrap()
+    }
+
+    /// Writes an errand down for a task of tomorrow.
+    fn hand_out(&self, text: &str, others: bool) {
+        self.add_task_at("+1d");
+        let wish = Wish {
+            task: 1,
+            folder: "~".into(),
+            text: text.into(),
+            continues: None,
+        };
+        let orders = [Order::Add(wish)];
+        let taken = self.crew().take(1, others, &orders, Timestamp::now());
+        taken.unwrap();
+    }
+
+    fn until_errand(&self, state: Stage) -> Errand {
+        let errand = || self.crew().errand(1).unwrap();
+        self.until(|_| errand().is_some_and(|errand| errand.state == state));
+        errand().unwrap()
+    }
+
+    /// How often the task came up for the errand.
+    fn reminders(&self) -> usize {
+        let task = self.task("1");
+        let log = task["log"].as_array().unwrap().iter();
+        log.filter(|entry| entry.to_string().contains("The crew is done with errand 1"))
+            .count()
+    }
+
     fn inbox(&self) -> Inbox {
         Inbox::open(&self.path("data/akasha/inbox.sqlite3")).unwrap()
     }
 
     /// Puts an item into the Inbox as Senses does.
     fn receive(&self, person: bool) {
+        self.receive_by(person, None);
+    }
+
+    fn receive_by(&self, person: bool, arrival: Option<Value>) {
+        let urgent = arrival.is_some();
         let change = Change {
             id: "a1".into(),
             source: "chat".into(),
@@ -113,7 +173,7 @@ impl Lab {
             entries: Vec::new(),
             text: Some("SECRET".into()),
             diff: String::new(),
-            arrival: None,
+            arrival,
             truncated: false,
         };
         let new = New {
@@ -124,7 +184,7 @@ impl Lab {
             rules: "",
             conversation: person.then_some("chat/D1/1"),
             person,
-            urgent: false,
+            urgent,
             during: None,
         };
         assert!(self.inbox().store(&new).unwrap());
@@ -299,4 +359,110 @@ fn the_log_of_a_run_and_the_items_are_shown_to_the_person() {
             .status
             .success()
     );
+}
+
+#[test]
+fn an_errand_is_carried_out_where_it_says_and_its_task_comes_up() {
+    let lab = Lab::with_crew("/usr/bin/false");
+    lab.hand_out("Print the proofs", false);
+    let lab = lab.start();
+    let errand = lab.until_errand(Stage::Ended);
+    assert_eq!(errand.outcome, Some(Outcome::Finished));
+    assert!(lab.path("home/carried-out").exists());
+    let shown = lab.answer(&["errand", "show", "1"]);
+    assert_eq!(shown["errand"]["result"], "Carried out");
+    let status = lab.until(|status| *runs(status) == 2);
+    assert_eq!(status["today"]["crew"]["used"], 1);
+    assert_eq!(lab.reminders(), 1);
+    assert!(!status.to_string().contains("proofs"));
+}
+
+#[test]
+fn a_task_somebody_works_on_comes_up_for_its_errand_once_they_let_go() {
+    let lab = Lab::with_crew("/usr/bin/false");
+    lab.hand_out("Print the proofs", false);
+    let held = lab.answer(&["task", "hold", "1@1", "--until", "+1h"]);
+    let lab = lab.start();
+    lab.until_errand(Stage::Ended);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(lab.reminders(), 0);
+    let (task, hold) = (&held["task"]["ref"], &held["task"]["hold"]["id"]);
+    let (task, hold) = (task.as_str().unwrap(), hold.as_str().unwrap());
+    let release = ["task", "release", task, "--hold", hold, "--at", "+1d"];
+    lab.answer(&release);
+    lab.until(|_| lab.reminders() == 1);
+}
+
+#[test]
+fn an_errand_somebody_else_caused_waits_for_the_person() {
+    let lab = Lab::with_crew("/usr/bin/false");
+    lab.hand_out("Print the proofs", true);
+    let lab = lab.start();
+    lab.until(|status| status["waiting"][0]["why"] == "consent");
+    assert!(lab.crew().agree(1, Timestamp::now()).unwrap());
+    let errand = lab.until_errand(Stage::Ended);
+    assert_eq!(errand.outcome, Some(Outcome::Finished));
+}
+
+#[test]
+fn the_crew_waits_for_the_persons_answer() {
+    let lab = Lab::with_crew("/usr/bin/false");
+    lab.hand_out("ask", false);
+    let lab = lab.start();
+    lab.until(|_| lab.crew().asking().unwrap() == 1);
+    let asked = lab.crew().questions().unwrap().remove(0);
+    assert_eq!(asked.question.what, "print proofs");
+    let options = asked.question.options;
+    let yes = options.iter().find(|choice| choice.allows).unwrap();
+    assert!(lab.crew().answer(asked.id, &yes.id).unwrap());
+    lab.until_errand(Stage::Ended);
+    let shown = lab.answer(&["errand", "show", "1"]);
+    assert_eq!(shown["errand"]["result"], "Carried out");
+}
+
+#[test]
+fn an_errand_goes_on_across_a_restart_and_can_be_stopped() {
+    let lab = Lab::with_crew("/usr/bin/false");
+    lab.hand_out("wait", false);
+    let mut lab = lab.start();
+    let before = lab.until_errand(Stage::Running);
+    let session = |lab: &Lab| {
+        let out = lab.command(&["log", "1"]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().contains("wait")
+    };
+    lab.until(|_| session(&lab));
+    lab.stop();
+    let lab = lab.start();
+    lab.until(|status| status["serving"] != Value::Null);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(lab.until_errand(Stage::Running).run, before.run);
+    lab.answer(&["errand", "stop", "1"]);
+    let errand = lab.until_errand(Stage::Ended);
+    assert_eq!(errand.outcome, Some(Outcome::Stopped));
+    lab.until(|_| lab.reminders() == 1);
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn a_confined_secretary_hands_work_out_and_checks_it() {
+    let lab = Lab::with_crew(STAND_IN);
+    lab.add_task();
+    let lab = lab.start();
+    let status = lab.until(|_| lab.task("1")["task"]["state"] == "done");
+    assert_eq!(*runs(&status), 2);
+    assert_eq!(status["today"]["crew"]["used"], 1);
+    assert!(lab.path("home/carried-out").exists());
+    assert_eq!(lab.crew().latest(9).unwrap().len(), 1);
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn work_that_rests_on_a_message_from_somebody_else_is_asked_about() {
+    let lab = Lab::with_crew(STAND_IN);
+    lab.add_task_at("+1d");
+    lab.receive_by(false, Some(json!({ "kind": "message" })));
+    let lab = lab.start();
+    let errand = lab.until_errand(Stage::Asking);
+    assert!(errand.others);
+    assert!(!lab.path("home/carried-out").exists());
 }

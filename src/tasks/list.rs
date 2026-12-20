@@ -512,6 +512,7 @@ impl Change<'_> {
             "at": self.now,
             "event": self.op,
             "by": self.text("by"),
+            "hold": self.text("hold"),
             "text": self.text("question").or_else(|| self.text("answer")),
             "note": self.text("note"),
             "before": replaced,

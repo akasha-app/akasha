@@ -175,6 +175,66 @@ fn an_answer_reaches_the_task_and_its_words_stay_text() {
     assert!(site.get(&token, "/").body.contains("Nothing waits"));
 }
 
+#[test]
+fn the_person_decides_on_the_desk_what_the_crew_may_do() {
+    use crate::crew::{Choice, Crew, Question, Stage};
+    let site = Site::new();
+    let token = site.enter();
+    let add = json!({ "title": "Torn pages", "why": "y", "next": "z" });
+    site.tasks("add", add);
+    let crew = Crew::open(&site.page.places).unwrap();
+    let orders = ["Print <b>all</b>", "Burn all"]
+        .map(|text| serde_json::from_value(json!({ "add": { "task": 1, "text": text } })).unwrap());
+    let now = Timestamp::now();
+    crew.take(3, true, &orders, now).unwrap();
+    let post = |rest: &str| {
+        let form = format!("proof={}&{rest}", proof(&token));
+        site.ask(HERE, &token, "/crew", Some(&form)).status
+    };
+    let desk = || site.get(&token, "/").body;
+    assert!(desk().contains("Print &lt;b&gt;all") && desk().contains("Burn all"));
+    assert_eq!(post("do=start&errand=1"), StatusCode::SEE_OTHER);
+    assert_eq!(post("do=drop&errand=2"), StatusCode::SEE_OTHER);
+    assert_eq!(post("do=start&errand=2"), StatusCode::NOT_FOUND);
+    let state = |id| crew.errand(id).unwrap().unwrap().state;
+    assert_eq!((state(1), state(2)), (Stage::Waiting, Stage::Dropped));
+    assert!(desk().contains("Nothing waits"));
+
+    let records = crate::records::Records::open(&site.page.places).unwrap();
+    let job = crate::records::Job::Errand { errand: 1, task: 1 };
+    let run = records.create(&job, now).unwrap();
+    crew.begin(1, run, now).unwrap();
+    let question = Question {
+        what: "git push".into(),
+        detail: "to the studio".into(),
+        options: vec![Choice {
+            id: "allow".into(),
+            name: "Allow".into(),
+            allows: true,
+        }],
+    };
+    let id = crew.ask(1, &question, now).unwrap();
+    assert!(desk().contains("git push") && desk().contains(">Allow<"));
+    assert_eq!(
+        post(&format!("do=answer&question={id}&choice=other")),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        post(&format!("do=answer&question={id}&choice=allow")),
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(crew.answer_to(id).unwrap().as_deref(), Some("allow"));
+
+    let page = site.get(&token, &format!("/journal/{run}")).body;
+    assert!(page.contains("Stop it"));
+    assert!(site.get(&token, "/tasks/1").body.contains("Errand 2"));
+    assert_eq!(
+        post(&format!("do=stop&errand=1&run={run}")),
+        StatusCode::SEE_OTHER
+    );
+    assert!(crew.is_stopped(1).unwrap());
+}
+
 fn signed(site: &Site, device: &Device, act: Act, origin: &str) -> String {
     let challenge: Value =
         serde_json::from_str(&site.ask(origin, "", "/passkey/challenge", Some("")).body).unwrap();

@@ -78,6 +78,9 @@ impl Run<'_> {
             }
             Found::File(path, rel) if paths::bytes(rel).ends_with(b".jsonl") => {
                 let entity = RawText(paths::bytes(rel).to_vec());
+                if (self.engine.of_crew)(&rel.to_string_lossy()) {
+                    return Ok(());
+                }
                 seen.insert(entity.clone());
                 let previous = known.get(&entity).cloned();
                 let pending = match &previous {

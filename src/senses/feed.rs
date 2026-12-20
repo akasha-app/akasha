@@ -31,4 +31,7 @@ pub struct Engine {
     /// The current time in seconds since the Unix epoch.
     pub now: Box<dyn Fn() -> i64 + Send>,
     pub during: During,
+    /// Whether the session file with this name tells what the crew did, which
+    /// is the secretary's own work and no news.
+    pub of_crew: Box<dyn Fn(&str) -> bool + Send>,
 }

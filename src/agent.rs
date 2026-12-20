@@ -1,5 +1,5 @@
-//! Starts an agent of any kind behind its wrapper and hands it to whoever
-//! talks with it. Every role goes through here.
+//! Starts an agent of any kind and hands it to whoever talks with it. Every
+//! role goes through here.
 
 use crate::config::{self, AgentKind};
 use crate::error::Result;
@@ -11,10 +11,17 @@ use std::path::PathBuf;
 /// Names the folder of Pi's state.
 pub const PI_STATE: &str = "PI_CODING_AGENT_DIR";
 
-pub struct Launch<'a> {
-    pub agent: &'a config::Agent,
-    /// The program that confines the agent and becomes it.
-    pub wrapper: PathBuf,
+pub struct Launch {
+    pub kind: AgentKind,
+    pub model: Option<String>,
+    pub program: PathBuf,
+    /// Where the agent finds itself. The person's own agent is nowhere else
+    /// than usual.
+    pub own: Option<Own>,
+}
+
+/// What an agent of Akasha's has apart from the person's.
+pub struct Own {
     pub state: PathBuf,
     pub home: PathBuf,
     /// Without tools the agent can only answer.
@@ -28,37 +35,55 @@ pub trait Talk {
     async fn with(self, agent: impl ConnectTo<Client> + 'static) -> acp::Result<Self::Answer>;
 }
 
-impl Launch<'_> {
+impl Launch {
+    /// An agent of Akasha's behind the wrapper, which is the program that
+    /// confines it and becomes it.
+    pub fn confined(agent: &config::Agent, wrapper: PathBuf, own: Own) -> Self {
+        Self {
+            kind: agent.kind,
+            model: agent.model.clone(),
+            program: wrapper,
+            own: Some(own),
+        }
+    }
+
     pub async fn talk<T: Talk>(self, talk: T) -> Result<acp::Result<T::Answer>> {
-        let model = self.agent.model.clone();
-        let args = arguments(self.agent.kind, self.tools);
-        let mut env: Vec<(OsString, OsString)> = vec![("HOME".into(), self.home.into())];
-        Ok(match self.agent.kind {
+        let (program, model) = (self.program, self.model);
+        let mut args = Vec::new();
+        let mut env: Vec<(OsString, OsString)> = Vec::new();
+        let state = self.own.map(|own| {
+            args = arguments(self.kind, own.tools);
+            env.push(("HOME".into(), own.home.into()));
+            own.state
+        });
+        Ok(match self.kind {
             AgentKind::Claude => {
                 let helper = vec![std::env::current_exe()?.into(), "__permission".into()];
                 let mut claude = claude::ClaudeConfig::new(helper);
-                claude.program = self.wrapper;
+                claude.program = program;
                 claude.model = model;
-                claude.config_dir = Some(self.state);
+                claude.config_dir = state;
                 claude.env = env;
                 claude.args = args;
                 talk.with(claude::adapter(claude)).await
             }
             AgentKind::Codex => {
                 let mut codex = codex::CodexConfig::new();
-                codex.program = self.wrapper;
+                codex.program = program;
                 codex.model = model;
-                codex.home = Some(self.state);
+                codex.home = state;
                 codex.env = env;
                 codex.args = args;
                 talk.with(codex::adapter(codex)).await
             }
             AgentKind::Pi => {
                 let mut pi = pi::PiConfig::new();
-                pi.program = self.wrapper;
+                pi.program = program;
                 pi.model = model;
-                pi.session_dir = Some(self.state.join("sessions"));
-                env.push((PI_STATE.into(), self.state.into()));
+                if let Some(state) = state {
+                    pi.session_dir = Some(state.join("sessions"));
+                    env.push((PI_STATE.into(), state.into()));
+                }
                 pi.env = env;
                 pi.args = args;
                 talk.with(pi::adapter(pi)).await

@@ -1,7 +1,8 @@
 //! The rules by which something that waits becomes a run. Nothing here
 //! judges, starts or asks anything, and the time is an argument.
 
-use crate::config::Runs;
+use crate::config::{self, Runs};
+use crate::crew::{Errand, Stage};
 use crate::inbox::{State, Waiting as Item};
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
@@ -63,12 +64,17 @@ pub enum Why {
     /// The last run moved nothing.
     RetryLater,
     SignedOut,
+    /// Somebody else's words are behind it, and the person has to agree.
+    Consent,
+    NoCrew,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Waiting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errand: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
     /// How many items, unless it is a task.
@@ -298,6 +304,47 @@ impl Situation {
     fn daily_limit(&self) -> Held {
         (Why::DailyLimit, Some(self.tomorrow))
     }
+}
+
+/// Which errands start now, the oldest first, and why the others wait.
+pub fn plan_errands(
+    open: &[Errand],
+    limits: Option<&config::Crew>,
+    today: u32,
+    tomorrow: Timestamp,
+) -> (Vec<i64>, Vec<Waiting>) {
+    let running = open.iter().filter(|one| one.state == Stage::Running);
+    // Two at a time in one conversation would each miss what the other did.
+    let mut talks: Vec<i64> = running.map(|one| one.talk).collect();
+    let running = talks.len();
+    let is_open = |id: i64| open.iter().any(|one| one.id == id);
+    let (mut start, mut waiting) = (Vec::new(), Vec::new());
+    for errand in open.iter().filter(|one| one.state != Stage::Running) {
+        let mut until = None;
+        let why = match limits {
+            _ if errand.state == Stage::Asking => Why::Consent,
+            None => Why::NoCrew,
+            Some(_) if errand.wish.continues.is_some_and(is_open) => Why::Running,
+            Some(_) if talks.contains(&errand.talk) => Why::Running,
+            Some(limits) if running + start.len() >= limits.parallel => Why::ParallelLimit,
+            Some(limits) if today as usize + start.len() >= limits.per_day as usize => {
+                until = Some(tomorrow);
+                Why::DailyLimit
+            }
+            Some(_) => {
+                start.push(errand.id);
+                talks.push(errand.talk);
+                continue;
+            }
+        };
+        waiting.push(Waiting {
+            errand: Some(errand.id),
+            why: Some(why),
+            until,
+            ..Waiting::default()
+        });
+    }
+    (start, waiting)
 }
 
 /// The first time after `since` at which items that can wait are read, which
@@ -597,6 +644,72 @@ mod tests {
         );
         situation.due = vec![due(1, 3, "08:00:00")];
         assert_eq!(situation.plan(&limits(), at("09:01:00")).ask.len(), 1);
+    }
+
+    fn errand(id: i64, state: Stage, continues: Option<i64>) -> Errand {
+        Errand {
+            id,
+            wish: crate::crew::Wish {
+                task: 1,
+                folder: "~".into(),
+                text: "x".into(),
+                continues,
+            },
+            state,
+            author: 1,
+            others: false,
+            created: at("08:00:00"),
+            run: None,
+            outcome: None,
+            error: None,
+            talk: continues.unwrap_or(id),
+            stopped: false,
+            updated: at("08:00:00"),
+        }
+    }
+
+    #[test]
+    fn errands_start_up_to_their_own_limits() {
+        let crew = |parallel, per_day| -> config::Crew {
+            let text = format!(r#"{{"kind":"codex","parallel":{parallel},"per_day":{per_day}}}"#);
+            serde_json::from_str(&text).unwrap()
+        };
+        let open = [
+            errand(1, Stage::Running, None),
+            errand(2, Stage::Asking, None),
+            errand(3, Stage::Waiting, Some(1)),
+            errand(4, Stage::Waiting, None),
+            errand(5, Stage::Waiting, Some(99)),
+            errand(6, Stage::Waiting, None),
+            errand(7, Stage::Waiting, Some(99)),
+        ];
+        let tomorrow = at("23:59:59");
+        let plan = |crew: Option<config::Crew>, today| {
+            let (start, waiting) = plan_errands(&open, crew.as_ref(), today, tomorrow);
+            let why: Vec<_> = waiting
+                .iter()
+                .map(|one| (one.errand.unwrap(), one.why.unwrap()))
+                .collect();
+            (start, why)
+        };
+        let (start, why) = plan(Some(crew(3, 20)), 1);
+        assert_eq!(start, [4, 5]);
+        let consent = (2, Why::Consent);
+        assert_eq!(
+            why,
+            [
+                consent,
+                (3, Why::Running),
+                (6, Why::ParallelLimit),
+                (7, Why::Running),
+            ]
+        );
+        let (start, why) = plan(Some(crew(9, 2)), 1);
+        assert_eq!(start, [4]);
+        assert_eq!(why[2..], [5, 6, 7].map(|id| (id, Why::DailyLimit)));
+        let (start, why) = plan(None, 0);
+        assert!(start.is_empty());
+        assert_eq!(why[1..], [3, 4, 5, 6, 7].map(|id| (id, Why::NoCrew)));
     }
 
     #[test]

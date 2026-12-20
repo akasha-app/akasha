@@ -206,3 +206,15 @@ fn a_session_directory_unreadable_at_the_quiet_start_stays_quiet_when_readable()
     f.chmod("claude/old", 0o700);
     assert_eq!(f.sync_and_read(), []);
 }
+
+#[test]
+fn what_the_crew_did_is_no_news() {
+    let f = Fixture::new(CLAUDE);
+    f.mkdir("claude");
+    f.sync_and_read();
+    let line = claude("user", "/studio", "t1", r#""Print the proofs.""#);
+    f.write("claude/p/crew-1.jsonl", &line);
+    f.write("claude/p/crew-1/agents/a.jsonl", &line);
+    f.write("claude/p/mine.jsonl", &line);
+    assert_eq!(one(f.sync_and_read()).entity, "p/mine.jsonl");
+}

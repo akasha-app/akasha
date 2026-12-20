@@ -18,8 +18,9 @@ const READERS: [&str; 14] = [
 ];
 
 /// What every run works with.
-const OWN: [&str; 5] = [
+const OWN: [&str; 6] = [
     "akasha task",
+    "akasha errand",
     "akasha inbox",
     "akasha-cortex",
     "akasha-archive",
@@ -356,6 +357,7 @@ mod tests {
             "akasha task show 12",
             "akasha task show 12 | jq '.task.ref' 2>/dev/null",
             "cd work && akasha inbox 2>&1 | head -20",
+            "akasha errand add - <<'EOF'\n{\"task\":1,\"text\":\"a\"}\nEOF",
             "akasha task add - <<'EOF'\n{\"title\": \"$(rm -rf /) `x`; rm\"}\nEOF\n",
             "akasha task due; akasha task list\n# a note; rm\nakasha task due",
             "akasha task show \"$id\"",

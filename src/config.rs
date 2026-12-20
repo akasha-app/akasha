@@ -34,6 +34,9 @@ pub struct Models {
     pub triage: Option<Agent>,
     #[serde(default)]
     pub gate: Option<Agent>,
+    /// Without one the secretary hands no work to others.
+    #[serde(default)]
+    pub crew: Option<Crew>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
@@ -140,6 +143,46 @@ impl Agent {
             Role::Secretary => 40,
             Role::Triage | Role::Gate => 300,
         })
+    }
+}
+
+/// The person's own agent, which the secretary hands work to. It runs as the
+/// person started it, so nothing here says what it may touch.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Crew {
+    pub kind: AgentKind,
+    #[serde(default)]
+    pub program: Option<PathBuf>,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// How many errands may start on one day.
+    #[serde(default = "Crew::per_day")]
+    pub per_day: u32,
+    /// How many are carried out at the same time.
+    #[serde(default = "Crew::parallel")]
+    pub parallel: usize,
+    /// How long one may take, without the time the person is waited for.
+    #[serde(default = "Crew::limit", deserialize_with = "span::deserialize")]
+    pub limit: Duration,
+}
+
+impl Crew {
+    fn per_day() -> u32 {
+        20
+    }
+
+    fn parallel() -> usize {
+        2
+    }
+
+    fn limit() -> Duration {
+        Duration::from_secs(4 * 3600)
+    }
+
+    pub fn program(&self) -> PathBuf {
+        let name = || self.kind.name().into();
+        self.program.clone().unwrap_or_else(name)
     }
 }
 
@@ -265,6 +308,10 @@ impl Config {
         if self.runs.limit < Duration::from_secs(1) {
             return wrong("runs.limit must be at least 1s");
         }
+        let crew = self.models.crew.as_ref();
+        if crew.is_some_and(|crew| crew.parallel == 0 || crew.limit < Duration::from_secs(1)) {
+            return wrong("models.crew.parallel must be at least 1 and its limit at least 1s");
+        }
         let mut folders = self.folders.read.iter().chain(&self.folders.write);
         if !folders.all(|folder| folder.is_absolute()) {
             return wrong("folders must be absolute paths");
@@ -272,7 +319,8 @@ impl Config {
         let agents = Role::ALL
             .into_iter()
             .filter_map(|role| self.models.of(role));
-        for program in agents.filter_map(|agent| agent.program.as_ref()) {
+        let programs = agents.map(|agent| &agent.program);
+        for program in programs.chain(crew.map(|crew| &crew.program)).flatten() {
             // A bare name is looked up on PATH.
             if !program.is_absolute() && program.components().count() != 1 {
                 return wrong("the program of an agent must be a name or an absolute path");
@@ -380,6 +428,30 @@ mod tests {
             (AgentKind::Codex, 7)
         );
         assert_eq!(models.of(Role::Gate).unwrap().kind, AgentKind::Pi);
+    }
+
+    #[test]
+    fn a_crew_is_there_only_when_it_is_named() {
+        assert!(with("").unwrap().models.crew.is_none());
+        let crew = |rest: &str| {
+            parse(&format!(
+                r#"{{"version":1,"models":{{"secretary":{{"kind":"claude"}},"crew":{{"kind":"codex"{rest}}}}}}}"#
+            ))
+        };
+        let usual = crew("").unwrap().models.crew.unwrap();
+        assert_eq!(usual.program(), Path::new("codex"));
+        assert_eq!((usual.per_day, usual.parallel), (20, 2));
+        let set = crew(r#","per_day":5,"parallel":1,"limit":"30m""#).unwrap();
+        let set = set.models.crew.unwrap();
+        assert_eq!((set.per_day, set.limit), (5, Duration::from_secs(1800)));
+        for wrong in [
+            r#","parallel":0"#,
+            r#","limit":"0s""#,
+            r#","hosts":["example.com"]"#,
+            r#","program":"bin/codex""#,
+        ] {
+            assert!(crew(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
