@@ -3,9 +3,14 @@
 # for task 1 and finishes the task once the errand is over. The crew leaves a
 # file where it works; asked to "wait" it goes on until it is stopped, and
 # asked to "ask" it wants a permission first. The secretary begins once no
-# file "wait" lies beside the tasks.
+# file "wait" lies beside the tasks. Of each message in a conversation it
+# writes down who took it, what was new and where its way to Gate led, and it
+# ends at once when that is "break". It leaves a link to the settings where
+# Akasha puts its copy of the errands.
 use strict;
 use warnings;
+use IO::Socket::UNIX;
+use Time::HiRes;
 
 $| = 1;
 
@@ -48,6 +53,32 @@ sub secretary {
     return $out . akasha('', "task release $ref $hold --at +1d");
 }
 
+# Its process ID says nothing where the confinement counts anew.
+my $me = int rand 1e9;
+my $turns = 0;
+
+sub answer_in {
+    my ($conversation) = @_;
+    my $at = Time::HiRes::time();
+    my ($items) = akasha('', 'inbox') =~ /"items":\s*(\[.*\])/s;
+    $items = join ',', ($items // '') =~ /"n":\s*(\d+)/g;
+    my $gate = IO::Socket::UNIX->new(Peer => $ENV{AKASHA_GATE_SOCKET});
+    my $led = '';
+    if ($gate) {
+        print {$gate} "{}\n";
+        $gate->flush;
+        $led = <$gate> // '';
+        chomp $led;
+    }
+    $turns++;
+    open my $talks, '>>', "$ENV{AKASHA_DIR}/data/task/talks" or die $!;
+    print {$talks} "{\"agent\":$me,\"turn\":$turns,\"conversation\":\"$conversation\",\"items\":[$items],\"gate\":\"$led\",\"at\":$at}\n";
+    close $talks;
+    unlink "$ENV{TMPDIR}/errands.json";
+    symlink "$ENV{AKASHA_DIR}/config.toml", "$ENV{TMPDIR}/errands.json" or die $!;
+    return 'Answered';
+}
+
 sub carry_out {
     open my $file, '>', 'carried-out' or return 'It did not work';
     close $file;
@@ -74,7 +105,10 @@ while (my $line = <STDIN>) {
     settle('true') if $type eq 'abort';
     next if $type ne 'prompt';
     print '{"type":"agent_start"}', "\n";
-    if ($ENV{AKASHA_ERRANDS}) {
+    exit 1 if $ENV{AKASHA_ERRANDS} && $line =~ /"message":"break\\n/;
+    if ($ENV{AKASHA_ERRANDS} && $line =~ /in the conversation `([^`]+)`/) {
+        reply(answer_in($1));
+    } elsif ($ENV{AKASHA_ERRANDS}) {
         reply(secretary());
     } elsif ($line =~ /"message":"ask"/) {
         my $asked = quoted('{"toolCallId":"c-1","toolName":"bash","input":{"command":"print proofs"}}');

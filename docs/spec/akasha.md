@@ -188,6 +188,24 @@ Without it they go by the language the person uses. It changes neither the
 language between the secretary and the crew, which is English, nor the labels
 of the page and the commands.
 
+## Conversations
+
+Each conversation is worked on in runs of its own, one after the other, which
+go on with one session of the agent. `runs.stay` in `config.toml` is how long
+the agent stays after it answered. `"0s"` ends it at once.
+
+- A message that arrives while the agent stays is taken by it at once. One
+  that arrives while it works is taken after the turn.
+- A message in the direct conversation outside a thread goes on with the
+  conversation there that was last worked on, if that was within the time. It
+  is still answered in its own thread, and its later messages go on as well.
+- Each message, or the few that came together, remains a run of its own in
+  `akasha status` and `akasha log`, with its own outcome, limits and entrance
+  to Gate.
+- An agent that stays counts as no run and reaches nobody through Gate.
+- It leaves earlier when `akasha` or `config.toml` changed, when
+  `akasha serve` has been gone for half a minute, or when more than a few stay.
+
 ## Erase
 
 `akasha erase` reads one JSON object from stdin. `{"find": "..."}` names what
@@ -209,7 +227,8 @@ holds a text without repeating it, and `{"ids": ["..."]}` removes it for good.
 `still_in` names the sources that still say it. Change them first, or the
 text comes back. The answer to `ids` is `{"erased": [...], "unknown": [...]}`.
 Nothing of a run can be erased while one is under way, which fails with
-`busy`. The secretary cannot call it.
+`busy`. An agent that only [stays for the next message](#conversations) is
+ended first. The secretary cannot call it.
 
 Cortex, Archive and Gate erase what they hold themselves. The sessions of the
 crew lie with the person's own, and are for the person to remove.

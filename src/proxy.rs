@@ -56,10 +56,10 @@ impl Proxy {
         }
     }
 
-    /// The hosts that were asked for and refused.
-    pub fn refused(&self) -> Vec<String> {
-        let refused = self.refused.lock().unwrap();
-        refused.iter().cloned().collect()
+    /// The hosts that were asked for and refused since this was last asked.
+    pub fn take_refused(&self) -> Vec<String> {
+        let refused = std::mem::take(&mut *self.refused.lock().unwrap());
+        refused.into_iter().collect()
     }
 
     /// Listens on a port of this machine that the system chooses.
@@ -272,10 +272,11 @@ mod tests {
         let tunnel = format!("CONNECT localhost:{there} HTTP/1.1\r\n\r\nhello");
         let tunnel = ask(port, tunnel).await;
         assert_eq!(tunnel, "HTTP/1.1 200 OK\r\n\r\nGOT hello");
-        assert_eq!(proxy.refused(), Vec::<String>::new());
+        assert_eq!(proxy.take_refused(), Vec::<String>::new());
 
         let other = ask(port, format!("CONNECT 127.0.0.1:{there} HTTP/1.1\r\n\r\n")).await;
         assert!(other.starts_with("HTTP/1.1 403"), "{other}");
-        assert_eq!(proxy.refused(), [format!("127.0.0.1:{there}")]);
+        assert_eq!(proxy.take_refused(), [format!("127.0.0.1:{there}")]);
+        assert!(proxy.take_refused().is_empty());
     }
 }

@@ -72,8 +72,10 @@ secretary says. An errand has to wait for the person when
 - an item that somebody else caused was among those its run was started for,
 - its run continued a conversation, or the work on a task, in which such an item
   came up before, or
-- a run with such an item can have written in the errand's task before. An
-  entry that names the hold of the task is that of the task's own run.
+- a run with such an item can have written in the errand's task before, or a
+  program it left running while its agent
+  [stayed](starting-and-finishing.md#staying-for-the-next-message). An entry
+  that names the hold of the task is that of the task's own run.
 
 Two things follow. An errand can be asked about although the person wanted it,
 because a message of somebody else was read in the same run. And it is not

@@ -33,7 +33,9 @@ to speak for the person, and also text quoted or files attached in the
 person's own message.
 
 - **A thread is a conversation.** It has one agent session, and a later
-  message in the thread continues it.
+  message in the thread continues it. For a while the agent
+  [stays](starting-and-finishing.md#staying-for-the-next-message) to answer at
+  once, and takes what the person writes beside the thread as the same talk.
 - **No message is lost or answered twice.** Gate keeps a message until it
   is in the Inbox, and the Inbox recognizes one that comes again.
 - **The person sees that it was heard** before the agent has started, and

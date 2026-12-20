@@ -37,6 +37,8 @@ pub struct Situation {
     /// When the last run for each task ended.
     pub tasks_ended: HashMap<i64, Timestamp>,
     pub reading_items: bool,
+    /// The conversation each goes on with, where it is another one.
+    pub talks: HashMap<String, String>,
     /// The conversations and the tasks that have a run.
     pub talking: HashSet<String>,
     pub working_on: HashSet<i64>,
@@ -96,6 +98,8 @@ pub struct Conversation {
     pub items: Vec<i64>,
     /// Whether the person themselves wrote in it.
     pub person: bool,
+    /// The conversation it goes on with, where it is another one.
+    pub talk: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -142,9 +146,13 @@ impl Situation {
 
         // Conversations go first: somebody waits for an answer.
         let mut rest = Vec::new();
+        // Two runs cannot go on with the same session at once.
+        let mut talking: HashSet<&str> = self.talking.iter().map(String::as_str).collect();
         for (name, items) in conversations(waiting, &mut rest) {
             let person = items.iter().any(|item| item.person);
-            let reason = if self.talking.contains(name) {
+            let goes_on = self.talks.get(name);
+            let talk = goes_on.map_or(name, String::as_str);
+            let reason = if talking.contains(talk) {
                 Some((Why::Running, None))
             } else {
                 self.held(&items, limits, now)
@@ -153,10 +161,12 @@ impl Situation {
             match reason {
                 None => {
                     left = left.saturating_sub(1);
+                    talking.insert(talk);
                     plan.conversations.push(Conversation {
                         name: name.to_owned(),
                         items: items.iter().map(|item| item.n).collect(),
                         person,
+                        talk: goes_on.cloned(),
                     });
                 }
                 Some((why, until)) => plan.waiting.push(Waiting {
@@ -414,6 +424,7 @@ mod tests {
             due: Vec::new(),
             tasks_ended: HashMap::new(),
             reading_items: false,
+            talks: HashMap::new(),
             talking: HashSet::new(),
             working_on: HashSet::new(),
             today: 0,
@@ -510,6 +521,37 @@ mod tests {
     }
 
     #[test]
+    fn what_goes_on_with_another_conversation_waits_for_it() {
+        let items = vec![
+            message(1, State::Now, "a", true),
+            message(2, State::Now, "b", true),
+            message(3, State::Now, "c", true),
+        ];
+        let mut situation = situation(items);
+        for name in ["b", "c"] {
+            situation.talks.insert(name.into(), "a".into());
+        }
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(plan.conversations.len(), 1, "they share a session");
+        assert_eq!(plan.conversations[0].name, "a");
+        assert_eq!(why(&plan), [(Why::Running, None), (Why::Running, None)]);
+        situation.items.remove(0);
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        let started = &plan.conversations[0];
+        assert_eq!(
+            (started.name.as_str(), started.talk.as_deref()),
+            ("b", Some("a"))
+        );
+        situation.talking.insert("a".into());
+        assert!(
+            situation
+                .plan(&limits(), at("09:00:00"))
+                .conversations
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn each_conversation_has_its_own_run() {
         let items = vec![
             message(1, State::Now, "a", true),
@@ -526,11 +568,13 @@ mod tests {
             name: "a".into(),
             items: vec![1, 3],
             person: true,
+            talk: None,
         };
         let c = Conversation {
             name: "c".into(),
             items: vec![4],
             person: false,
+            talk: None,
         };
         assert_eq!(plan.conversations, [a, c]);
         let waiting: Vec<_> = plan

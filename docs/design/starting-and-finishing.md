@@ -150,6 +150,62 @@ agent. What must be known across sessions belongs in Cortex.
 A session can be lost or its agent exchanged. The task therefore always
 says enough to continue without it.
 
+## Staying for the next message
+
+Who talks writes again soon. Starting an agent anew for each message costs the
+start, and with a fresh session also the reading of its skills and memories.
+After an answer the agent of a conversation therefore stays for a while, with
+its session open, and takes the next message as a further turn.
+
+- **A run is still one answer.** The process ends the run as if it had ended
+  itself: the Journal, the outcome and the items are settled, and the place
+  among the runs under way is free. It notes that it stays, and `akasha serve`
+  hands it the next run of the conversation instead of starting a process.
+  Nobody but Wake decides what is worked on, and when.
+- **Nothing is lost with it.** What it was handed and did not begin is given to
+  a new process when it is gone, and what it had begun counts as a run that
+  died. The next message continues the session from what the agent kept.
+- **Each turn has its own entrance to Gate.** Gate opens an entrance for one
+  conversation, and the confinement holds one place for it. The process
+  listens at that place and passes everything on to the entrance of the run
+  under way. Gate needs no change for this, and no entrance is open for more
+  than one conversation.
+- **What an agent left running goes on.** Between two runs it reaches nobody
+  through Gate, and in the next one it can do what the agent can. It can still
+  write a task while the agent stays. Where the agent heard somebody else, that
+  counts as [possibly theirs](crew.md#whose-words-led-to-it), as it does during
+  a run.
+- **The direct conversation is one talk.** People seldom open a thread for "and
+  tomorrow?". What the person writes there outside a thread goes on with the
+  session of the last talk while its agent would stay, and is answered in its
+  own thread.
+- **It is started anew rather than changed.** An agent keeps the settings and
+  the confinement it was started with, and leaves once `akasha` or its settings
+  changed. A new version of the agent or of a component is taken with the next
+  start.
+- **It costs memory.** Only a few stay, and the one that was used last stays
+  longest. Waiting asks no model and does not keep the machine awake.
+
+What the person agreed to does not pass from one thread to another, though the
+agent remembers it: Gate knows only the words of the conversation it opened the
+entrance for. "Yes, send it" written outside the thread may therefore still
+lead to a question on the Desk.
+
+Measured on 2026-12-20 in a Debian 13 virtual machine, with stand-ins for Gate
+and for the confined agent, over twelve conversations of two messages. From the moment Gate had the message to the agent's first
+command:
+
+| Message | Time |
+| --- | --- |
+| The first of a conversation | 17 to 25 ms |
+| One that came while the agent stayed | 4 to 14 ms |
+
+The stand-in starts at once and reads nothing, so this shows only that handing
+over adds nothing. The gain is what is left out: the start of a real agent,
+about a second in [the first trial](#the-first-trial), and with a fresh session
+the turns in which it reads its skills and memories. No real agent or model was
+measured with it.
+
 ## The prompt
 
 A run starts with a short note that says what waits. It quotes nothing but
@@ -226,9 +282,16 @@ which the run has to [switch off](confinement.md#what-comes-with-the-account).
   the [decision](../adr/20261220-keep-what-arrives-and-what-is-open-in-one-program.md).
 - **Use cron or launchd alone.** This works for times, but not for
   messages or unfinished work, and nobody limits runs or retries.
-- **Keep the agent running and let it wait.** It answers fastest, but pays
-  for waiting and loses its place when it stops. It may return for
-  conversations if starting an agent proves too slow.
+- **Keep one agent running and let it wait for all work.** It answers fastest,
+  but an agent that waits by itself pays for it with turns of its model, and
+  one session for everything grows without end. For conversations alone the
+  agent [stays](#staying-for-the-next-message), and the process around it
+  waits.
+- **Put the skills and the pinned memories into the first prompt.** It would
+  save a fresh conversation some of its first turns. But it would copy texts
+  the components own into every start, also where they are not needed, and a
+  memory would stand where only the instructions and the person's words do.
+  What it saves should be measured with a real model first.
 
 ## The first trial
 
@@ -256,8 +319,10 @@ agent. Urgent was measured with Claude Code alone.
 
 Starting Claude Code confined takes less than a second of this. The gathering,
 which Senses and Reflex each do, takes most of the rest. With a real model
-its answers will take longer than everything else together. There is no
-reason yet to keep an agent running or to put changes into the prompt.
+its answers will take longer than everything else together. Nothing here was a
+reason to keep an agent running or to put changes into the prompt. People who
+talk with it later were, and it now
+[stays for them](#staying-for-the-next-message).
 
 Not tried: a real account, a whole day, sleep and waking of the machine,
 and Cortex and Archive on Linux.

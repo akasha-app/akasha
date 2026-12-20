@@ -159,6 +159,19 @@ pub fn make_private(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Writes a file where a confined agent may write as well. Whatever it left
+/// under the name is taken away rather than written to, since a link would lead
+/// to what is closed to the agent.
+pub(crate) fn write_anew(path: &Path, text: &str) -> Result<()> {
+    use std::io::{ErrorKind, Write};
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let mut file = std::fs::File::create_new(path)?;
+    Ok(file.write_all(text.as_bytes())?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

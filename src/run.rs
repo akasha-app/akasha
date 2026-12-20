@@ -9,16 +9,16 @@ use crate::config::{self, AgentKind, Config};
 use crate::confine::{self, Policy, prepare};
 use crate::crew::{self, Crew};
 use crate::error::{Error, Result};
-use crate::gate::{self, Gate};
+use crate::gate::{self, Gate, Relay};
 use crate::inbox::{Inbox, Item};
 use crate::journal::{Journal, Kind, Writer};
-use crate::permission::Rules;
-use crate::places::{HOME, Places, home, make_private};
+use crate::places::{HOME, Places, home, make_private, write_anew};
 use crate::process::{self, Process};
 use crate::program;
 use crate::progress::Progress;
 use crate::proxy::{Hosts, Proxy};
 use crate::records::{Ended, Job, Outcome, Records};
+use crate::serve::Report;
 use crate::skills;
 use acp_adapter::acp::schema::ProtocolVersion;
 use acp_adapter::acp::v1::ConnectionTo;
@@ -31,20 +31,29 @@ use acp_adapter::acp::{self, Agent, Client, ConnectTo, ErrorCode};
 use acp_adapter::claude;
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::ffi::OsString;
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::time::Instant;
 
 /// How long an agent may take to end its turn when it is asked to.
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How often a process that stays looks for the next run without being woken.
+const GLANCE: Duration = Duration::from_secs(1);
+/// How long it stays when `akasha serve` is gone, which may just be starting
+/// anew.
+const ALONE: Duration = Duration::from_secs(30);
 
 /// The part of a run's temporary folder that the agent may use. The way to
 /// the proxy and the wrapper lie beside it.
@@ -147,8 +156,26 @@ pub fn by_hand(places: &Places, agent: &config::Agent, args: &[OsString]) -> Res
     Err(error.into())
 }
 
-/// Carries out the run in this process.
+/// What an agent would be started with now. One that stays is of no use after
+/// either the program or the settings changed.
+pub(crate) fn stamp(places: &Places) -> String {
+    let path = std::env::current_exe().unwrap_or_default();
+    let path = path.canonicalize().unwrap_or(path);
+    let meta = std::fs::metadata(&path).ok();
+    let changed = meta.as_ref().and_then(|meta| meta.modified().ok());
+    let length = meta.map(|meta| meta.len());
+    let program = format!("{} {changed:?} {length:?}", path.display());
+    let settings = std::fs::read(places.config()).unwrap_or_default();
+    let digest = Sha256::new().chain_update(program).chain_update([0]);
+    let digest = digest.chain_update(settings).finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Carries out the run in this process. One for a conversation stays for the
+/// next ones and carries them out as well.
 pub fn run(places: &Places, id: i64) -> Result<()> {
+    // Before the settings are read: what changes later is noticed.
+    let stamp = stamp(places);
     let records = Records::open(places)?;
     let me = Process::current().ok_or(Error::Io(std::io::ErrorKind::NotFound))?;
     let Some(job) = records.begin(id, me)? else {
@@ -156,12 +183,25 @@ pub fn run(places: &Places, id: i64) -> Result<()> {
     };
     let journal = Arc::new(Mutex::new(Writer::new(Journal::open(places)?, id)));
     let dir = places.run(id);
+    let seat = Seat {
+        home: id,
+        current: Arc::new(AtomicI64::new(id)),
+        process: me,
+        stamp,
+    };
     let worked = match job {
         Job::Errand { errand, .. } => crew::carry_out(places, &records, errand, &dir, &journal),
-        _ => work(places, &records, &job, &dir, &journal),
+        _ => work(places, &records, &job, &dir, &journal, &seat),
     };
     // Whoever follows the run up does it again.
+    let last = seat.current.load(Ordering::Relaxed);
+    if last != NONE && last != id {
+        let _ = clean_up(places, last);
+    }
     let _ = clean_up(places, id);
+    if last == NONE {
+        return worked.map(drop);
+    }
     let ended = worked.unwrap_or_else(|error| {
         // The log is the person's own, beside the limits.
         eprintln!("akasha: {error}");
@@ -170,23 +210,67 @@ pub fn run(places: &Places, id: i64) -> Result<()> {
             ..Ended::with(Outcome::Failed)
         }
     });
+    finish(&journal, &ended);
+    records.end(last, &ended, Timestamp::now())
+}
+
+fn finish(journal: &Notes, ended: &Ended) {
     let mut journal = journal.lock().unwrap();
     for host in &ended.hosts {
         journal.note(Kind::Host, &json!({ "host": host }));
     }
     journal.finish(&json!(ended));
-    records.end(id, &ended, Timestamp::now())
 }
+
+/// No run is under way.
+const NONE: i64 = 0;
+
+/// Where this process stands among the runs.
+#[derive(Clone)]
+struct Seat {
+    /// The run it was started for, whose folder is its own.
+    home: i64,
+    /// The run it carries out now, or `NONE` while it waits.
+    current: Arc<AtomicI64>,
+    process: Process,
+    stamp: String,
+}
+
+const PROCESSES: &str = "processes";
 
 /// Where a run notes every process it started.
 fn processes(places: &Places, id: i64) -> PathBuf {
-    places.run(id).join("processes")
+    places.run(id).join(PROCESSES)
 }
 
 /// Ends what the run started and did not end itself, and removes its
 /// temporary folder and its entrance to Gate. The folder stays while what the
 /// run wants the crew to do cannot be taken out of it.
 pub fn clean_up(places: &Places, id: i64) -> Result<()> {
+    leave_gate(places, id);
+    process::end(&confine::recorded(&processes(places, id)));
+    if let Ok(outer) = std::fs::read_link(places.run(id).join("tmp")) {
+        if let Ok(tmp) = outer.join(OPENED).canonicalize() {
+            confine::end_strays(&tmp);
+            take_orders(places, id, &tmp)?;
+        }
+        let _ = std::fs::remove_dir_all(outer);
+    }
+    Ok(())
+}
+
+/// Keeps what the run wants the crew to do: whoever follows it up finds no
+/// temporary folder.
+fn take_orders(places: &Places, id: i64, tmp: &Path) -> Result<()> {
+    let lines = crew::read_orders(&crew::orders(tmp));
+    if !lines.is_empty() {
+        crew::write_orders(&orders(places, id), &lines)?;
+    }
+    Ok(())
+}
+
+/// Closes the entrance to Gate that was opened for the run.
+fn leave_gate(places: &Places, id: i64) {
     let entrance = places.run(id).join(ENTRANCE);
     if let Ok(entered) = std::fs::read_to_string(&entrance)
         && let Some(gate) = Gate::there(places)
@@ -194,19 +278,6 @@ pub fn clean_up(places: &Places, id: i64) -> Result<()> {
     {
         let _ = std::fs::remove_file(entrance);
     }
-    process::end(&confine::recorded(&processes(places, id)));
-    if let Ok(outer) = std::fs::read_link(places.run(id).join("tmp")) {
-        if let Ok(tmp) = outer.join(OPENED).canonicalize() {
-            confine::end_strays(&tmp);
-            // Whoever follows the run up finds no temporary folder.
-            let lines = crew::read_orders(&crew::orders(&tmp));
-            if !lines.is_empty() {
-                crew::write_orders(&orders(places, id), &lines)?;
-            }
-        }
-        let _ = std::fs::remove_dir_all(outer);
-    }
-    Ok(())
 }
 
 /// What the run wants the crew to do.
@@ -258,6 +329,7 @@ fn work(
     job: &Job,
     dir: &Path,
     journal: &Notes,
+    seat: &Seat,
 ) -> Result<Ended> {
     let config = Config::read(&places.config())?;
     let agent = &config.models.secretary;
@@ -269,14 +341,12 @@ fn work(
     let outer = std::fs::read_link(dir.join("tmp"))?;
     let tmp = outer.join(OPENED);
     let home = serve_home(&tmp)?;
-    let items = take_items(places, job, &tmp)?;
-    let task = match job {
-        Job::Task { task, .. } => Some(*task),
-        _ => None,
-    };
-    crew::lay_out(places, config.models.crew.is_some(), task, &tmp)?;
+    let items = lay_out(places, &config, job, &tmp)?;
     // SAFETY: nothing else runs in this process yet.
-    unsafe { std::env::set_var(crew::DESK, &tmp) };
+    unsafe {
+        std::env::set_var(ITEMS, tmp.join(COPY));
+        std::env::set_var(crew::DESK, &tmp);
+    }
 
     let skills = tmp.join("skills");
     let components = Components::new(places);
@@ -287,19 +357,36 @@ fn work(
         .build()?;
     let proxy = Proxy::new(hosts);
     let door = runtime.block_on(confine::open(&proxy, &outer))?;
-    let record = dir.join("processes");
+    let record = dir.join(PROCESSES);
     let entrance = enter_gate(places, job, dir);
-    if let Some(entrance) = &entrance {
+    let stays = matches!(job, Job::Conversation { .. }) && !config.runs.stay.is_zero();
+    let mut way = entrance
+        .as_ref()
+        .map(|entrance| (entrance.socket.clone(), entrance.directory.clone()));
+    let mut relay = None;
+    let mut woken = None;
+    if let Some(entrance) = entrance.filter(|_| stays) {
+        let _runs = runtime.enter();
+        // Before anybody can know of it: a signal nobody expects ends the
+        // process.
+        woken = Some(signal(SignalKind::user_defined1())?);
+        let dir = outer.join("gate");
+        let opened = Relay::open(&dir)?;
+        opened.lead_to(Some(entrance.socket));
+        way = Some((opened.socket.clone(), dir.canonicalize()?));
+        relay = Some(opened);
+    }
+    if let Some((socket, _)) = &way {
         // SAFETY: the runtime has one thread, which is this one, and what
         // the skills were installed by has ended.
-        unsafe { std::env::set_var(gate::SOCKET, &entrance.socket) };
+        unsafe { std::env::set_var(gate::SOCKET, socket) };
     }
     let policy = Policy::of_run(
         places,
         &config,
         &work,
         &tmp,
-        entrance.map(|entrance| entrance.directory),
+        way.map(|(_, directory)| directory),
         door,
         record.clone(),
     )?;
@@ -324,18 +411,22 @@ fn work(
         .note(Kind::Prompt, &json!({ "text": prompt }));
     let refused = Arc::new(AtomicU32::new(0));
     let talk = Work {
+        places,
+        config: &config,
         records,
+        seat: seat.clone(),
+        stays: relay.zip(woken),
+        outer: outer.clone(),
+        proxy: proxy.clone(),
         subject: job.subject(),
         continues: job.continues(),
         kind: agent.kind,
         work: policy.work.clone(),
         instructions: instructions(&skills, config.reads().as_deref()),
         prompt,
-        rules: config.allow.clone(),
         refused: refused.clone(),
-        limit: config.runs.limit,
         journal: journal.clone(),
-        progress: show_progress(places, &config, job),
+        progress: Arc::new(Mutex::new(show_progress(places, &config, job))),
     };
     let spoken = runtime.block_on(async {
         tokio::spawn(note_processes(record));
@@ -348,7 +439,7 @@ fn work(
     Ok(Ended {
         error: (outcome == Outcome::Failed).then(|| "agent_failed".into()),
         refused: refused.load(Ordering::Relaxed),
-        hosts: proxy.refused(),
+        hosts: proxy.take_refused(),
         ..Ended::with(outcome)
     })
 }
@@ -365,7 +456,15 @@ pub(crate) fn spoken_outcome(spoken: acp::Result<Outcome>) -> Outcome {
 }
 
 struct Work<'a> {
+    places: &'a Places,
+    config: &'a Config,
     records: &'a Records,
+    seat: Seat,
+    /// The way to Gate of an agent that stays for the next run, and what wakes
+    /// it. Without them it ends after the first.
+    stays: Option<(Relay, Signal)>,
+    outer: PathBuf,
+    proxy: Proxy,
     subject: String,
     /// Whether the session goes on where the last one ended.
     continues: bool,
@@ -373,20 +472,19 @@ struct Work<'a> {
     work: PathBuf,
     instructions: String,
     prompt: String,
-    rules: Rules,
     refused: Arc<AtomicU32>,
-    limit: Duration,
     journal: Notes,
-    progress: Option<Progress>,
+    progress: Arc<Mutex<Option<Progress>>>,
 }
 
 impl Talk for Work<'_> {
     type Answer = Outcome;
 
-    /// Gives the agent its job and waits until it ended its turn.
+    /// Gives the agent its job and waits until it ended its turn, and then
+    /// the next one, as long as it stays. Returns how the last one ended.
     async fn with(mut self, agent: impl ConnectTo<Client> + 'static) -> acp::Result<Outcome> {
-        let mut progress = self.progress.take();
-        let rules = self.rules.clone();
+        let progress = self.progress.clone();
+        let rules = self.config.allow.clone();
         let refused = self.refused.clone();
         let asked = Arc::new(Mutex::new(HashSet::new()));
         // An agent that goes on with a session tells all of it again.
@@ -410,7 +508,7 @@ impl Talk for Work<'_> {
             .on_receive_notification(
                 async move |notification: SessionNotification, _cx| {
                     if hears.load(Ordering::Relaxed) {
-                        if let Some(progress) = &mut progress {
+                        if let Some(progress) = &mut *progress.lock().unwrap() {
                             progress.update(&notification.update);
                         }
                         heard.lock().unwrap().update(notification.update);
@@ -420,18 +518,42 @@ impl Talk for Work<'_> {
                 acp::on_receive_notification!(),
             )
             .connect_with(agent, async move |cx| {
-                let limit = Instant::now() + self.limit;
+                let mut limit = Instant::now() + self.config.runs.limit;
                 let opened = tokio::time::timeout_at(limit, self.open(&cx)).await;
                 let Ok(session) = opened else {
                     return Ok(Outcome::TimedOut);
                 };
                 let session = session?;
-                begun.store(true, Ordering::Relaxed);
-                let over = async {
-                    tokio::time::sleep_until(limit).await;
-                    Outcome::TimedOut
-                };
-                take_turn(&cx, session, self.prompt, over).await
+                let mut prompt = std::mem::take(&mut self.prompt);
+                let mut stays = self.stays.take();
+                loop {
+                    begun.store(true, Ordering::Relaxed);
+                    let over = async {
+                        tokio::time::sleep_until(limit).await;
+                        Outcome::TimedOut
+                    };
+                    let outcome = take_turn(&cx, session.clone(), prompt, over).await?;
+                    if outcome != Outcome::Finished {
+                        return Ok(outcome);
+                    }
+                    let Some((relay, woken)) = &mut stays else {
+                        return Ok(outcome);
+                    };
+                    begun.store(false, Ordering::Relaxed);
+                    let next = match self.rest(relay) {
+                        Ok(()) => self.next(relay, woken).await,
+                        Err(error) => Err(error),
+                    };
+                    match next {
+                        Ok(Some(next)) => prompt = next,
+                        Ok(None) => return Ok(outcome),
+                        Err(error) => {
+                            eprintln!("akasha: {error}");
+                            return Err(acp::Error::internal_error());
+                        }
+                    }
+                    limit = Instant::now() + self.config.runs.limit;
+                }
             })
             .await
     }
@@ -468,6 +590,107 @@ pub(crate) fn standing(instructions: &str) -> Meta {
 }
 
 impl Work<'_> {
+    /// Ends the run under way as if its process had ended, except that the
+    /// agent stays.
+    fn rest(&self, relay: &Relay) -> Result<()> {
+        let id = self.seat.current.load(Ordering::Relaxed);
+        drop(self.progress.lock().unwrap().take());
+        relay.lead_to(None);
+        leave_gate(self.places, id);
+        let tmp = self.outer.join(OPENED);
+        take_orders(self.places, id, &tmp)?;
+        let _ = std::fs::remove_file(crew::orders(&tmp));
+        // What the person erases meanwhile must not lie here.
+        let _ = std::fs::remove_file(tmp.join(COPY));
+        if id != self.seat.home {
+            // Whoever follows the run up would end this process by them.
+            for link in LINKS {
+                std::fs::remove_file(self.places.run(id).join(link))?;
+            }
+        }
+        self.wait_for_next()?;
+        let ended = Ended {
+            refused: self.refused.swap(0, Ordering::Relaxed),
+            hosts: self.proxy.take_refused(),
+            ..Ended::with(Outcome::Finished)
+        };
+        finish(&self.journal, &ended);
+        self.records.end(id, &ended, Timestamp::now())?;
+        self.seat.current.store(NONE, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn wait_for_next(&self) -> Result<()> {
+        let Seat {
+            home,
+            process,
+            stamp,
+            ..
+        } = &self.seat;
+        self.records
+            .stand_by(*home, &self.subject, *process, stamp, Timestamp::now())
+    }
+
+    /// Waits for the next run and returns its prompt. Nothing when it is time
+    /// to leave.
+    async fn next(&self, relay: &Relay, woken: &mut Signal) -> Result<Option<String>> {
+        let home = self.seat.home;
+        let until = SystemTime::now() + self.config.runs.stay;
+        let mut seen = Instant::now();
+        let mut looked = seen;
+        loop {
+            let _ = tokio::time::timeout(GLANCE, woken.recv()).await;
+            let Some(me) = self.records.standby(home)? else {
+                return Ok(None);
+            };
+            if let Some(id) = me.next {
+                match self.begin(id, relay)? {
+                    Some(prompt) => return Ok(Some(prompt)),
+                    // It was given up before.
+                    None => self.wait_for_next()?,
+                }
+            }
+            if looked.elapsed() > ALONE / 6 {
+                looked = Instant::now();
+                if is_served(self.places) {
+                    seen = looked;
+                }
+            }
+            let over = SystemTime::now() >= until || seen.elapsed() > ALONE;
+            if me.leaves || over && self.records.leave(home)? {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Takes over a run and lays out for it what one finds that has just
+    /// been started.
+    fn begin(&self, id: i64, relay: &Relay) -> Result<Option<String>> {
+        let Some(job) = self.records.begin(id, self.seat.process)? else {
+            return Ok(None);
+        };
+        self.seat.current.store(id, Ordering::Relaxed);
+        let dir = self.places.run(id);
+        make_private(&dir)?;
+        log_to(&dir)?;
+        let home = self.places.run(self.seat.home);
+        // By them the process is ended and cleared away if it dies.
+        for link in LINKS {
+            let there = home.join(link);
+            let there = std::fs::read_link(&there).unwrap_or(there);
+            std::os::unix::fs::symlink(there, dir.join(link))?;
+        }
+        *self.journal.lock().unwrap() = Writer::new(Journal::open(self.places)?, id);
+        let items = lay_out(self.places, self.config, &job, &self.outer.join(OPENED))?;
+        let entrance = enter_gate(self.places, &job, &dir);
+        relay.lead_to(entrance.map(|entrance| entrance.socket));
+        let prompt = prompt(&job, &items);
+        let note = json!({ "text": prompt });
+        self.journal.lock().unwrap().note(Kind::Prompt, &note);
+        *self.progress.lock().unwrap() = show_progress(self.places, self.config, &job);
+        Ok(Some(prompt))
+    }
+
     /// Continues the session of the subject, or opens a new one.
     async fn open(&self, cx: &ConnectionTo<Agent>) -> acp::Result<SessionId> {
         cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
@@ -515,18 +738,43 @@ pub(crate) fn asked_for(request: &RequestPermissionRequest) -> String {
     command.unwrap_or(title).into()
 }
 
-/// Puts a copy of the job's items where the agent can read it, since the
-/// Inbox itself stays closed to it.
-fn take_items(places: &Places, job: &Job, tmp: &Path) -> Result<Vec<Item>> {
+/// From here on this process writes its errors into the folder.
+fn log_to(dir: &Path) -> Result<()> {
+    let log = std::fs::File::create(dir.join("log"))?;
+    // SAFETY: both are open, and nothing here holds the old one by itself.
+    match unsafe { libc::dup2(log.as_raw_fd(), libc::STDERR_FILENO) } {
+        -1 => Err(std::io::Error::last_os_error().into()),
+        _ => Ok(()),
+    }
+}
+
+/// What leads from the folder of a run to its processes and what is temporary.
+const LINKS: [&str; 2] = ["tmp", PROCESSES];
+
+/// Whether `akasha serve` runs.
+fn is_served(places: &Places) -> bool {
+    let report = std::fs::read(places.report()).ok();
+    let report = report.and_then(|text| serde_json::from_slice::<Report>(&text).ok());
+    report.is_some_and(|report| report.process.runs())
+}
+
+/// The copy of the items, in the temporary folder.
+const COPY: &str = "items.json";
+
+/// Puts copies of what the job is about where the agent can read them, since
+/// the Inbox and the errands themselves stay closed to it.
+fn lay_out(places: &Places, config: &Config, job: &Job, tmp: &Path) -> Result<Vec<Item>> {
+    let task = match job {
+        Job::Task { task, .. } => Some(*task),
+        _ => None,
+    };
+    crew::lay_out(places, config.models.crew.is_some(), task, tmp)?;
     let inbox = Inbox::open(&places.inbox())?;
     let mut items = Vec::new();
     for &n in job.items() {
         items.extend(inbox.item(n)?);
     }
-    let copy = tmp.join("items.json");
-    std::fs::write(&copy, json!({ "items": items }).to_string())?;
-    // SAFETY: nothing else runs in this process yet.
-    unsafe { std::env::set_var(ITEMS, copy) };
+    write_anew(&tmp.join(COPY), &json!({ "items": items }).to_string())?;
     Ok(items)
 }
 
@@ -543,15 +791,20 @@ fn prompt(job: &Job, items: &[Item]) -> String {
             },
             sources.join(", "),
         ),
-        Job::Conversation { conversation, .. } => {
+        Job::Conversation {
+            conversation, talk, ..
+        } => {
             let words: Vec<&str> = items
                 .iter()
                 .filter(|item| item.person)
                 .filter_map(|item| item.change.arrival.as_ref()?["text"].as_str())
                 .collect();
-            let place = format!(
+            let mut place = format!(
                 "in the conversation `{conversation}`. `akasha inbox` shows all that is new there, and what you say reaches it through `akasha-gate`."
             );
+            if talk.is_some() {
+                place.push_str(" It goes on with what you talked about before, in a thread of its own: answer there.");
+            }
             match words.is_empty() {
                 true => format!("Somebody wrote {place} None of it is from your person."),
                 false => format!(
@@ -704,12 +957,19 @@ mod tests {
             conversation: "studio/C1/1.5".into(),
             items: vec![1, 2],
             person: true,
+            talk: None,
         };
         let text = prompt(&talk, &items);
         assert!(text.starts_with("Is PX-17 dry?") && text.contains("`studio/C1/1.5`"));
         assert!(!text.contains("fees"));
         let text = prompt(&talk, &items[1..]);
         assert!(!text.contains("fees") && text.contains("None of it is from your person"));
+        let mut goes_on = talk.clone();
+        assert!(!prompt(&goes_on, &items).contains("thread of its own"));
+        if let Job::Conversation { talk, .. } = &mut goes_on {
+            *talk = Some("studio/C1/0.5".into());
+        }
+        assert!(prompt(&goes_on, &items).contains("thread of its own"));
         let job = Job::Items {
             items: vec![1, 2],
             sources: vec!["notes".into(), "gate".into()],
@@ -756,6 +1016,44 @@ mod tests {
             assert!(!outer.exists());
             let kept = std::fs::read_to_string(orders(&places, 1)).unwrap();
             assert_eq!(kept, left, "what it wants done outlives its folder");
+        }
+    }
+
+    #[test]
+    fn what_the_agent_left_leads_no_copy_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path().join("data")).unwrap();
+        let config = Config::parse("models.secretary = { kind = \"claude\" }").unwrap();
+        let job = Job::Items {
+            items: Vec::new(),
+            sources: Vec::new(),
+        };
+        let tmp = dir.path().join("tmp");
+        make_private(&tmp).unwrap();
+        let closed = dir.path().join("closed");
+        std::fs::write(&closed, "kept").unwrap();
+        lay_out(&places, &config, &job, &tmp).unwrap();
+        let names: Vec<_> = std::fs::read_dir(&tmp)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(names.len(), 2);
+        let links: [fn(&Path, &Path) -> std::io::Result<()>; 2] = [
+            |to, at| std::os::unix::fs::symlink(to, at),
+            |to, at| std::fs::hard_link(to, at),
+        ];
+        for link in links {
+            for name in &names {
+                std::fs::remove_file(name).unwrap();
+                link(&closed, name).unwrap();
+            }
+            lay_out(&places, &config, &job, &tmp).unwrap();
+            assert_eq!(std::fs::read_to_string(&closed).unwrap(), "kept");
+            for name in &names {
+                let copy: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(name).unwrap()).unwrap();
+                assert!(copy.is_object());
+            }
         }
     }
 
