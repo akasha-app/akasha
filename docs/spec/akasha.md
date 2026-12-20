@@ -21,7 +21,7 @@ message holds text of a person.
 | `akasha web login` | A code that opens the Web page once |
 | `akasha erase` | Removing a text for good |
 | `akasha agent` | Signing the agent of a role in |
-| `akasha check` | Trying the ways out of the confinement |
+| `akasha check` | Trying the ways out of the confinement, and whether the components work in it |
 | `akasha install skills` | The skills of a secretary |
 
 `status`, `task` and `inbox` take `--text` for a person. `log` always prints
@@ -175,7 +175,7 @@ Cortex, Archive and Gate erase what they hold themselves.
 | `agent_failed` | The agent ended with an error |
 | `not_confined` | The confinement could not be applied, so nothing was started |
 | `confinement_leaks` | `akasha check` found a way out |
-| `component_failed` | Another command failed |
+| `component_failed` | Another command failed, or does not work under the confinement |
 | `foreign_record` | The record of another secretary cannot be opened |
 | `unknown_id` | There is nothing under this name |
 | `busy` | A run is under way |

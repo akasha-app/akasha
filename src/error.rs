@@ -23,6 +23,10 @@ pub enum Error {
     SignedOut,
     #[error("{command} failed ({code})")]
     Component { command: String, code: String },
+    #[error(
+        "{0} does not work under the confinement; if it keeps or shares something outside the data root, name that folder under folders.write"
+    )]
+    Unusable(String),
     #[error("the record of another secretary cannot be opened: {0}")]
     ForeignRecord(String),
     #[error("a run is under way; ask again when it has ended")]
@@ -46,7 +50,7 @@ impl Error {
             Self::Leaks => "confinement_leaks",
             Self::Agent(_) => "agent_failed",
             Self::SignedOut => "signed_out",
-            Self::Component { .. } => "component_failed",
+            Self::Component { .. } | Self::Unusable(_) => "component_failed",
             Self::ForeignRecord(_) => "foreign_record",
             Self::Busy => "busy",
             Self::Unknown(_) => "unknown_id",

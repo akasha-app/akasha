@@ -5,6 +5,7 @@ use crate::error::{Error, Result};
 use crate::places::Places;
 use crate::program;
 use serde_json::{Value, json};
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -17,6 +18,17 @@ const RECALLED: u32 = 4;
 
 /// The longest cue. More of a text finds nothing better.
 const CUE: usize = 600;
+
+/// What shows that a component works and changes nothing a person keeps.
+const QUESTIONS: [(&str, &[&str], &str); 3] = [
+    ("akasha", &["task", "list"], "{}"),
+    (
+        "akasha-cortex",
+        &["inspect"],
+        r#"{"limit":1,"fields":["id"]}"#,
+    ),
+    ("akasha-archive", &["status"], "{}"),
+];
 
 /// The commands of the components, which the agent may run.
 pub const COMPONENTS: [&str; 4] = ["akasha", "akasha-cortex", "akasha-archive", "akasha-gate"];
@@ -68,12 +80,42 @@ impl Components {
     }
 
     fn ask(&self, name: &str, args: &[&str], stdin: &str, patience: Duration) -> Result<Value> {
+        let mut command = Command::new(name);
+        command.args(args);
+        self.answered(command, &format!("{name} {}", args[0]), stdin, patience)
+    }
+
+    /// Asks each installed component one question, through the command that
+    /// `confined` makes of it.
+    pub fn try_each(
+        &self,
+        confined: impl Fn(&[OsString]) -> Result<Command>,
+    ) -> Result<Vec<(&'static str, Result<Value>)>> {
+        let mut tried = Vec::new();
+        for (name, args, question) in QUESTIONS {
+            let Ok(program) = program::find(Path::new(name)) else {
+                continue;
+            };
+            let mut command = vec![program.path.into_os_string()];
+            command.extend(args.iter().map(OsString::from));
+            let answer = self.answered(confined(&command)?, name, question, PATIENCE);
+            tried.push((name, answer));
+        }
+        Ok(tried)
+    }
+
+    fn answered(
+        &self,
+        mut command: Command,
+        name: &str,
+        stdin: &str,
+        patience: Duration,
+    ) -> Result<Value> {
         let failed = |code: &str| Error::Component {
-            command: format!("{name} {}", args[0]),
+            command: name.into(),
             code: code.into(),
         };
-        let child = Command::new(name)
-            .args(args)
+        let child = command
             .env("AKASHA_DATA", &self.data)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

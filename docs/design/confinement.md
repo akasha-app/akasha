@@ -133,6 +133,10 @@ and read the vault. Landlock can add to bubblewrap and cannot replace it.
   through a socket file and a small relay inside.
 - The home directory is empty and temporary. What the agent writes there
   outside its own folders is gone after the run.
+- The folders on the way to something opened are imitations. Left writable,
+  they take files and lose them: a component whose folder was not opened
+  answered that it had saved. They are made read-only once they are built, so
+  that it fails instead.
 - bubblewrap needs user namespaces. Some distributions restrict them, which
   was not tried.
 
@@ -288,7 +292,10 @@ names. The adapter should refuse links that lead out of the agent's folder.
    the agent's own state, the data of Tasks, Cortex and Archive, a temporary
    folder and what the person names. A setting that would open the home
    directory, the limits or Gate's folder is refused. Closed even for reading
-   are the Inbox, the Journal and the record of runs.
+   are the Inbox, the Journal and the record of runs. The folders of the
+   components are created before the start, since the agent may not add one to
+   the data root. Archive's model is open for reading alone, because the
+   person's own commands load it.
 3. Records of [other secretaries](several-secretaries.md) are open for reading
    alone, whatever else is open around them.
 4. The agent gets a new, empty home directory and only a few named variables.
@@ -297,8 +304,10 @@ names. The adapter should refuse links that lead out of the agent's folder.
    a run asked for.
 6. The agent's own sandbox is off, and so are the services connected to its
    account, as [above](#what-comes-with-the-account).
-7. `akasha check` tries the ways out on the person's machine. Run it after
-   each system or agent update. A refusal that was true for one version says
+7. `akasha check` tries the ways out on the person's machine, and asks each
+   installed component one question from inside. Run it after each update of
+   the system, the agent or a component, and after changing where a component
+   keeps or shares its data. An answer that was true for one version says
    nothing about the next.
 
 `akasha check` found no way out for any of the three agents on either
@@ -316,6 +325,18 @@ It is meant for signing in.
 
 The keychain has no setting that opens it. Claude Code on macOS needs a token
 instead, as [recommended](#the-agents-own-login).
+
+### Data outside the root
+
+- **The folder through which Cortex shares.** The person names it under
+  `folders.write`. Akasha does not ask Cortex for it, for the
+  [reason](several-secretaries.md#naming-the-other-record) it asks no
+  component. Without it every command of Cortex ends with `sharing_error`,
+  which `akasha check` shows.
+- **Documents kept elsewhere.** `AKASHA_ARCHIVE` has to be set where Akasha is
+  started. A run does not start when the folder is away, or when Archive has
+  an index here but neither the variable nor the folder `archive` exists.
+  Otherwise a second, empty archive would begin unnoticed.
 
 Connect no real account to Gate before the open points below are settled.
 

@@ -33,7 +33,8 @@ usage: akasha <command>
                            not confined
   install skills <dir>     install the skills of a secretary below the directory
   check                    try the ways out of the agent's confinement on this
-                           machine; do so after each update of the system or agent";
+                           machine, and whether the components work in it; do so
+                           after each update of the system, agent or a component";
 
 /// How often a run that is followed is looked at.
 const PACE: Duration = Duration::from_millis(300);
