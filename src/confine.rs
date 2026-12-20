@@ -78,7 +78,7 @@ impl Policy {
     ) -> Result<Self> {
         let agent = &config.models.secretary;
         let state = places.agent(agent.kind);
-        let mut read = vec![std::env::current_exe()?];
+        let mut read = program::own()?.reads;
         read.extend(program::find(&agent.program())?.reads);
         for name in COMPONENTS {
             if let Ok(found) = program::find(Path::new(name)) {
@@ -99,11 +99,8 @@ impl Policy {
             .filter(|folder| folder.is_dir())
         {
             // The person may keep one elsewhere and leave a link here.
-            let real = folder.canonicalize()?;
-            if real != folder {
-                read.push(folder);
-            }
-            write.push(real);
+            read.extend(program::links(&folder));
+            write.push(folder.canonicalize()?);
         }
         for folder in &config.folders.write {
             write.push(existing(folder)?);
@@ -144,7 +141,8 @@ impl Policy {
     ) -> Result<Self> {
         let state = places.agent(agent.kind);
         let work = work.canonicalize()?;
-        let mut read = vec![std::env::current_exe()?, work.clone()];
+        let mut read = vec![work.clone()];
+        read.extend(program::own()?.reads);
         read.extend(program::find(&agent.program())?.reads);
         let policy = Self {
             work,
@@ -163,7 +161,9 @@ impl Policy {
     /// Refuses a policy that opens one of `closed`.
     fn keep_closed(&self, closed: &[PathBuf]) -> Result<()> {
         let opened = |path: &&PathBuf| closed.iter().any(|closed| closed.starts_with(path));
-        match self.read.iter().chain(&self.write).find(opened) {
+        // A link to read opens itself alone and not what it leads to.
+        let read = self.read.iter().filter(|path| !path.is_symlink());
+        match read.chain(&self.write).find(opened) {
             Some(_) => Err(Error::configuration(
                 "a folder that is opened to the agent holds the home directory, the limits of Akasha or the keys of Gate",
             )),
@@ -408,6 +408,21 @@ mod tests {
         }
         let beside = policy(&["/home/me/dat"], &["/home/me/data/akasha/work"]);
         assert!(beside.keep_closed(&closed).is_ok());
+    }
+
+    #[test]
+    fn a_link_around_something_closed_opens_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(dir.join("real/me")).unwrap();
+        std::os::unix::fs::symlink("real", dir.join("home")).unwrap();
+        let closed = [dir.join("home/me"), dir.join("real/me")];
+        let opens = |folder: &str| {
+            let folder = dir.join(folder);
+            policy(&[folder.to_str().unwrap()], &[]).keep_closed(&closed)
+        };
+        assert!(opens("home").is_ok());
+        assert!(opens("real").is_err());
     }
 
     fn places() -> (tempfile::TempDir, Places, Config) {

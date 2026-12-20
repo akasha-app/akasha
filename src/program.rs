@@ -1,4 +1,5 @@
 use crate::error::{Error, Result};
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 /// A program, and what has to be readable to run it.
@@ -11,6 +12,11 @@ pub struct Program {
 /// Finds a program as a shell does: by its path, or by its name on `PATH`.
 pub fn find(program: &Path) -> Result<Program> {
     find_in(program, &std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// This program itself.
+pub fn own() -> Result<Program> {
+    find(&std::env::current_exe()?)
 }
 
 fn find_in(program: &Path, search: &std::ffi::OsStr) -> Result<Program> {
@@ -47,17 +53,31 @@ fn runs(path: &Path) -> bool {
         .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
-/// Every link passed on the way to the real file.
-fn links(path: &Path) -> Vec<PathBuf> {
+/// Every link passed on the way to the real file, those among its folders
+/// too. Each is named by where it really lies.
+pub fn links(path: &Path) -> Vec<PathBuf> {
+    let parts = |path: &Path| -> Vec<OsString> {
+        let parts = path.components().rev();
+        parts.map(|part| part.as_os_str().to_owned()).collect()
+    };
     let mut found = Vec::new();
-    let mut at = path.to_owned();
-    // More links in a row than the system follows.
-    while found.len() < 40
-        && let Ok(target) = std::fs::read_link(&at)
-    {
-        let next = at.parent().unwrap_or(Path::new("/")).join(target);
-        found.push(at);
-        at = next;
+    let mut at = PathBuf::new();
+    let mut left = parts(path);
+    while let Some(part) = left.pop() {
+        if part == ".." {
+            at.pop();
+            continue;
+        }
+        let next = at.join(part);
+        match std::fs::read_link(&next) {
+            // More links than the system follows.
+            Ok(_) if found.len() == 40 => break,
+            Ok(target) => {
+                left.extend(parts(&target));
+                found.push(next);
+            }
+            Err(_) => at = next,
+        }
     }
     found
 }
@@ -136,6 +156,35 @@ mod tests {
         symlink("versions/1", dir.join("agent")).unwrap();
         let found = find(&dir.join("agent")).unwrap();
         assert_eq!(found.reads, [dir.join("agent"), dir.join("versions/1")]);
+    }
+
+    #[test]
+    fn a_program_in_a_linked_folder_needs_each_link_on_the_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        write(&dir.join("store/agent/bin/agent"), "\x7fELF");
+        std::fs::create_dir_all(dir.join("store/profile/bin")).unwrap();
+        std::fs::create_dir(dir.join("profiles")).unwrap();
+        symlink(
+            dir.join("store/agent/bin/agent"),
+            dir.join("store/profile/bin/agent"),
+        )
+        .unwrap();
+        symlink("../store/profile", dir.join("profiles/1")).unwrap();
+        symlink("1", dir.join("profiles/current")).unwrap();
+        symlink(dir.join("profiles/current"), dir.join("mine")).unwrap();
+        let found = find_in(Path::new("agent"), dir.join("mine/bin").as_os_str()).unwrap();
+        assert_eq!(found.path, dir.join("mine/bin/agent"));
+        assert_eq!(
+            found.reads,
+            [
+                dir.join("mine"),
+                dir.join("profiles/1"),
+                dir.join("profiles/current"),
+                dir.join("store/agent/bin/agent"),
+                dir.join("store/profile/bin/agent"),
+            ]
+        );
     }
 
     #[test]
