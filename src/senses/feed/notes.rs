@@ -1,11 +1,12 @@
-use super::change::{ChangeKind, digest, truncate};
+use super::change::{Change, ChangeKind, digest, truncate};
 use super::exclusion::Places;
-use super::sync::{Content, Run, is_below_pending_dir, pending_dir};
+use super::sync::{Content, Earlier, Run, is_below_pending_dir, pending_dir};
 use super::walk::{Found, walk};
 use super::{MAX_SOURCE_BYTES, TOO_LARGE, UNREADABLE};
 use crate::error::{Error, Result};
 use crate::senses::RawText;
 use crate::senses::{json, paths, textdiff};
+use crate::triage::shows_all;
 use rusqlite::params;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -84,7 +85,16 @@ impl Run<'_> {
             }
             let path = paths::join(source.root(), paths::from_bytes(entity.0.clone()));
             if !self.quiet && previous.body.is_some() && !places.cover_resolved(&path) {
-                self.record(ChangeKind::Deleted, &entity, Content::default())?;
+                self.put(
+                    ChangeKind::Deleted,
+                    &entity,
+                    Content::default(),
+                    |earlier, _| match earlier.change {
+                        ChangeKind::Created => Earlier::Undone,
+                        ChangeKind::Updated => Earlier::Replaced,
+                        _ => Earlier::Stays,
+                    },
+                )?;
             }
             engine.inbox.execute(
                 "DELETE FROM snapshots WHERE source=? AND entity=?",
@@ -144,16 +154,11 @@ impl Run<'_> {
                     ..Content::default()
                 }
             }
-            None => {
-                let (shown, truncated) = truncate(&text.0, limit);
-                Content {
-                    text: Some(json::lossy(shown).into_owned()),
-                    truncated,
-                    ..Content::default()
-                }
-            }
+            None => whole(&text, limit),
         };
-        self.record(change, entity, content)
+        self.put(change, entity, content, |earlier, change| {
+            join(earlier, change, &text, limit)
+        })
     }
 
     /// Removes recorded changes of a note that now matches an exclusion; even
@@ -180,4 +185,43 @@ impl Run<'_> {
         )?;
         Ok(())
     }
+}
+
+fn whole(text: &RawText, limit: i64) -> Content {
+    let (shown, truncated) = truncate(&text.0, limit);
+    Content {
+        text: Some(json::lossy(shown).into_owned()),
+        truncated,
+        ..Content::default()
+    }
+}
+
+/// Has an edit of the note, which now holds `text`, also say what `earlier`
+/// said. Two diffs are put one after the other, as the text between them is
+/// not kept. What Triage would not be shown to its end stays apart, since the
+/// latest edit is often there.
+fn join(earlier: &Change, change: &mut Change, text: &RawText, limit: i64) -> Earlier {
+    if change.change != ChangeKind::Updated {
+        return Earlier::Stays;
+    }
+    let fits = |text: &str| {
+        i64::try_from(text.len()).is_ok_and(|len| len <= limit) && shows_all(&earlier.entity, text)
+    };
+    if earlier.text.is_some() {
+        if !fits(&json::lossy(&text.0)) {
+            return Earlier::Stays;
+        }
+        let whole = whole(text, limit);
+        change.change = earlier.change;
+        change.text = whole.text;
+        change.diff = String::new();
+        change.truncated = whole.truncated;
+        return Earlier::Replaced;
+    }
+    let diff = format!("{}{}", earlier.diff, change.diff);
+    if earlier.change != ChangeKind::Updated || !fits(&diff) {
+        return Earlier::Stays;
+    }
+    change.diff = diff;
+    Earlier::Replaced
 }

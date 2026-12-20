@@ -1,4 +1,5 @@
 use super::fixture::{Fixture, NOTES, one};
+use akasha::inbox::State;
 use akasha::senses::ChangeKind::{Created, Deleted, Updated};
 
 const BACKFILL: &str = r#"{"version":1,"sources":[{"id":"studio","kind":"markdown","root":"DIR/notes","backfill":true}]}"#;
@@ -232,4 +233,154 @@ fn a_symlinked_root_is_read() {
     f.write("real/a.md", "two\n");
     let c = one(f.sync_and_read());
     assert_eq!((c.entity.as_str(), c.change), ("a.md", Updated));
+}
+
+/// A watched folder with one note the secretary knows.
+fn known_note() -> Fixture {
+    let f = Fixture::new(NOTES);
+    f.write("notes/plan.md", "Proofs use blue paper.\n");
+    f.sync();
+    f
+}
+
+#[test]
+fn a_new_note_that_is_written_on_stays_one_item_with_all_of_it() {
+    for waiting in [State::Unread, State::Later] {
+        let f = known_note();
+        f.write("notes/px17.md", "Pickup\n");
+        f.sync();
+        f.decide(waiting);
+        f.write("notes/px17.md", "Pickup on Thursday.\n");
+        f.sync();
+        let item = <[_; 1]>::try_from(f.inbox().latest(None, None, 9).unwrap());
+        let [item] = item.expect("one item");
+        assert_eq!(item.state, State::Unread, "judged anew");
+        assert_eq!(item.change.change, Created);
+        assert_eq!(item.change.text.as_deref(), Some("Pickup on Thursday.\n"));
+        assert_eq!(item.change.diff, "");
+    }
+}
+
+#[test]
+fn a_new_note_that_is_renamed_or_removed_leaves_nothing_behind() {
+    let f = known_note();
+    f.write("notes/untitled.md", "Pickup on Thursday.\n");
+    f.sync();
+    std::fs::rename(f.path("notes/untitled.md"), f.path("notes/px17.md")).unwrap();
+    f.sync();
+    assert_eq!(one(f.unread()).entity, "px17.md");
+    f.remove("notes/px17.md");
+    f.sync();
+    assert_eq!(f.unread(), []);
+}
+
+#[test]
+fn edits_of_a_known_note_are_gathered_in_their_order() {
+    let f = known_note();
+    f.write("notes/plan.md", "Proofs use white\n");
+    f.sync();
+    f.write("notes/plan.md", "Proofs use white paper.\n");
+    f.sync();
+    let c = one(f.unread());
+    assert_eq!(c.change, Updated);
+    assert_eq!(
+        c.diff,
+        "@@ -1,1 +1,1 @@\n-Proofs use blue paper.\n+Proofs use white\n\
+         @@ -1,1 +1,1 @@\n-Proofs use white\n+Proofs use white paper.\n"
+    );
+    f.remove("notes/plan.md");
+    f.sync();
+    assert_eq!(one(f.unread()).change, Deleted);
+}
+
+#[test]
+fn edits_that_do_not_fit_into_one_item_stay_apart() {
+    let mut f = known_note();
+    f.configure(&NOTES.replace("}]}", r#"}],"max_text_bytes":80}"#));
+    for text in ["one\n", "two\n", "three\n"] {
+        f.write("notes/plan.md", text);
+        f.sync();
+    }
+    let diffs: Vec<_> = f.unread().into_iter().map(|c| c.diff).collect();
+    assert_eq!(diffs.len(), 2);
+    assert!(diffs.concat().ends_with("-two\n+three\n"));
+}
+
+#[test]
+fn an_item_that_something_was_done_with_stays_as_it_is() {
+    for state in [State::Now, State::Running, State::Skipped, State::Later] {
+        let f = known_note();
+        f.write("notes/px17.md", "Pickup\n");
+        f.sync();
+        let (inbox, n) = (f.inbox(), f.inbox().latest(None, None, 1).unwrap()[0].n);
+        match state {
+            State::Running => {
+                f.decide(State::Now);
+                inbox.take(&[n], 1, jiff::Timestamp::UNIX_EPOCH).unwrap();
+            }
+            State::Later => {
+                f.decide(State::Later);
+                inbox.comment(n, "This was not worth it.").unwrap();
+            }
+            state => f.decide(state),
+        }
+        let before = inbox.item(n).unwrap();
+        f.write("notes/px17.md", "Pickup on Thursday.\n");
+        f.sync();
+        assert_eq!(inbox.item(n).unwrap(), before);
+        assert_eq!(one(f.unread()).change, Updated);
+    }
+}
+
+#[test]
+fn what_the_secretary_may_have_written_is_not_mixed_with_what_the_person_wrote() {
+    let f = known_note();
+    f.write("notes/px17.md", "Pickup\n");
+    f.sync();
+    f.write("notes/px17.md", "Pickup on Thursday.\n");
+    let mut engine = f.engine();
+    engine.during = Box::new(|_, _| Some(7));
+    engine.sync().unwrap();
+    assert_eq!(f.unread().len(), 2);
+}
+
+#[test]
+fn a_note_that_is_written_on_is_judged_no_later_for_it() {
+    let mut f = known_note();
+    f.write("notes/px17.md", "Pickup\n");
+    f.sync();
+    let waits_since = |f: &Fixture| f.inbox().latest(None, None, 1).unwrap()[0].updated;
+    let first = waits_since(&f);
+    f.pass(30);
+    f.write("notes/px17.md", "Pickup on Thursday.\n");
+    f.sync();
+    assert_eq!(waits_since(&f), first);
+    assert_eq!(one(f.unread()).observed_at, "2026-12-18T09:00:30Z");
+}
+
+#[test]
+fn an_edit_that_triage_would_not_be_shown_stays_apart() {
+    // With its name, also the last one is longer than what Triage is shown.
+    let named = format!("notes/{}.md", "n".repeat(100));
+    for (note, lines) in [("notes/plan.md", 100), ("notes/px17.md", 100), (&named, 62)] {
+        let f = known_note();
+        let long = "Proofs use blue paper.\n".repeat(lines);
+        f.write(note, &long);
+        f.sync();
+        f.write(note, format!("{long}Pickup on Thursday.\n"));
+        f.sync();
+        let last = f.unread().pop().unwrap();
+        assert_eq!(f.unread().len(), 2);
+        assert!(last.diff.ends_with("+Pickup on Thursday.\n"));
+    }
+}
+
+#[test]
+fn a_name_that_may_mean_two_files_is_not_joined() {
+    let f = known_note();
+    f.write("notes/a\u{fffd}.md", "one\n");
+    f.sync();
+    f.write("notes/a\u{fffd}.md", "two\n");
+    f.sync();
+    assert_eq!(f.unread().len(), 2);
 }

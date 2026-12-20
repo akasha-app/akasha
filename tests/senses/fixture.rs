@@ -1,4 +1,4 @@
-use akasha::inbox::{Decided, Inbox, State, Verdict};
+use akasha::inbox::{Inbox, State, Verdict};
 use akasha::senses::{Change, Config, Engine, SourceResult};
 use jiff::Timestamp;
 use std::fs::{self, OpenOptions, Permissions};
@@ -45,6 +45,21 @@ impl Fixture {
 
     pub fn configure(&mut self, config: &str) {
         self.config = self.expand(config);
+    }
+
+    pub fn pass(&mut self, seconds: i64) {
+        self.now += seconds;
+    }
+
+    /// Gives every item that Triage has not seen this state.
+    pub fn decide(&self, state: State) {
+        let inbox = self.inbox();
+        for item in inbox.in_state(&[State::Unread]).unwrap() {
+            let verdict = Verdict::rule(state, "");
+            inbox
+                .decide(item.n, &verdict, Timestamp::UNIX_EPOCH)
+                .unwrap();
+        }
     }
 
     pub fn mkdir(&self, rel: &str) {
@@ -106,15 +121,7 @@ impl Fixture {
         self.sync();
         let inbox = self.inbox();
         let items = inbox.in_state(&[State::Unread]).unwrap();
-        for item in &items {
-            let seen = Verdict {
-                state: State::Skipped,
-                why: String::new(),
-                by: Decided::Rule,
-                task: None,
-            };
-            inbox.decide(item.n, &seen, Timestamp::UNIX_EPOCH).unwrap();
-        }
+        self.decide(State::Skipped);
         items.into_iter().map(|item| item.change).collect()
     }
 

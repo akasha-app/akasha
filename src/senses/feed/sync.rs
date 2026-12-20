@@ -37,6 +37,14 @@ pub(super) struct Run<'a> {
     problem: Option<&'static str>,
 }
 
+/// What becomes of an item that waits when its entity changed again.
+pub(super) enum Earlier {
+    Stays,
+    Replaced,
+    /// Both cancel each other out.
+    Undone,
+}
+
 /// What a change says beyond what every change has.
 #[derive(Default)]
 pub(super) struct Content {
@@ -227,7 +235,19 @@ impl Run<'_> {
     }
 
     pub fn record(&mut self, change: ChangeKind, entity: &RawText, content: Content) -> Result<()> {
-        let change = Change {
+        self.put(change, entity, content, |_, _| Earlier::Stays)
+    }
+
+    /// Records a change. `join` is shown what is recorded of the same entity
+    /// and waits untouched, and may change the new one to say both.
+    pub fn put(
+        &mut self,
+        change: ChangeKind,
+        entity: &RawText,
+        content: Content,
+        join: impl FnOnce(&Change, &mut Change) -> Earlier,
+    ) -> Result<()> {
+        let mut change = Change {
             id: new_id()?,
             source: self.source.id.clone(),
             kind: self.source.kind,
@@ -245,18 +265,38 @@ impl Run<'_> {
             let path = paths::join(&self.real, &change.entity);
             (self.engine.during)(&path, self.since)
         };
-        let stored = self.engine.inbox.store(&New {
+        let inbox = &self.engine.inbox;
+        let (root, real) = (
+            &self.source.root,
+            RawText(paths::bytes(&self.real).to_vec()),
+        );
+        // A name that is no text is kept with this mark, and then two files
+        // can look the same.
+        let named = !change.entity.contains(char::REPLACEMENT_CHARACTER);
+        let earlier = match named && self.source.kind == Kind::Markdown {
+            true => inbox.untouched(&change, root, &real, during)?,
+            false => None,
+        };
+        let joined = earlier.map(|earlier| (join(&earlier.change, &mut change), earlier));
+        let new = New {
             change: &change,
             observed: self.observed,
-            root: &self.source.root,
-            real: RawText(paths::bytes(&self.real).to_vec()),
+            root,
+            real,
             rules: &self.rules,
             conversation: None,
             person: false,
             urgent: self.source.urgent,
             during,
-        })?;
-        self.count += usize::from(stored);
+        };
+        match joined {
+            Some((Earlier::Replaced, earlier)) => inbox.replace(&earlier, &new)?,
+            Some((Earlier::Undone, earlier)) => return inbox.remove(earlier.n),
+            Some((Earlier::Stays, _)) | None => {
+                inbox.store(&new)?;
+            }
+        }
+        self.count += 1;
         Ok(())
     }
 
