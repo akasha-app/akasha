@@ -653,6 +653,7 @@ mod tests {
                 task: 1,
                 folder: "~".into(),
                 text: "x".into(),
+                about: None,
                 continues,
             },
             state,

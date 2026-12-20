@@ -83,6 +83,10 @@ asked about when the secretary came across the words by itself:
 - in the person's notes or sessions that quote somebody,
 - in the report of an earlier errand.
 
+The person reads the text the crew gets as well as what the secretary says it
+is for. The text is written for the crew, and perhaps not in the person's
+language, but a secretary that was misled can describe it as something else.
+
 A secretary that was misled in one of these ways can have the crew do harm.
 What is left then are the limits the person gave their own agent.
 
