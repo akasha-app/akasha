@@ -89,15 +89,25 @@ rules.
 
 ## Channels
 
-What Gate hands over from a channel wakes the secretary at once when it names
-the secretary. After the person did so, the channel with its threads is
-attended for the time `triage.attend` sets. What people type there meanwhile
-wakes the secretary at once as well when the model of the role `triage` finds
-that it is said to the secretary, and each such message, and each the
-secretary writes there, makes the time count anew. `"0s"` turns this off, and
-so does having no such model.
+What Gate hands over from a channel wakes the secretary at once when it
+mentions the secretary. After the person did so, the channel with its threads
+is attended for the time `triage.attend` sets. Each message that is said to the
+secretary, and each it writes there, makes the time count anew. `"0s"` turns
+this off, and so does having no model of the role `triage`.
 
-A message that does not name the secretary never counts as the person's words.
+In an attended channel, what somebody types wakes the secretary at once when it
+
+- begins with the name the secretary has in the service, or with one of
+  `triage.names`, or
+- comes directly after a message of the secretary, from whoever spoke to it by
+  name last, and begins with nobody else's name.
+
+In a thread, only the messages of that thread count for this. Everything else
+typed there is gathered for the time `triage.gather_attended` sets, and wakes
+the secretary when the model finds that it is said to it.
+
+A message that does not mention the secretary never counts as the person's
+words, also when it begins with the secretary's name.
 
 Akasha reads only channels its app in the service was invited to. For each the
 person chooses how closely:
@@ -105,7 +115,7 @@ person chooses how closely:
 | What wakes the secretary there | How |
 | --- | --- |
 | What the model finds worth it | Nothing to set. Outside the time a channel is attended, the model reads what was gathered there for the time `triage.gather_channels` sets, or sooner with other items |
-| Only what names the secretary | Name the channel in `triage.only_mentions`. The rest is skipped without asking a model, also while the secretary talks there |
+| Only what mentions the secretary | Name the channel in `triage.only_mentions`. The rest is skipped without asking a model, also while the secretary talks there |
 | Nothing | A rule in [Gate](https://github.com/akasha-app/akasha-gate) that says `never` for `messages.list` there. Akasha then does not get the messages at all |
 
 A channel is named by its ID or by its name with `#`, as Gate hands them over.

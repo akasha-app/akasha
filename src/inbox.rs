@@ -413,17 +413,19 @@ impl Inbox {
         Ok(!found.is_empty())
     }
 
-    /// The last messages in a channel before the item, the oldest first.
+    /// The last messages in a channel before the item, the oldest first, or
+    /// those of one thread there.
     pub fn said_before(
         &self,
         account: &str,
         channel: &str,
+        thread: Option<&str>,
         n: i64,
         limit: u32,
     ) -> Result<Vec<Item>> {
         let mut items = self.items(
-            "WHERE n<? AND json_extract(body,'$.arrival.kind')='message' AND json_extract(body,'$.arrival.account')=? AND json_extract(body,'$.arrival.channel')=? ORDER BY n DESC LIMIT ?",
-            params![n, account, channel, limit],
+            "WHERE n<?1 AND json_extract(body,'$.arrival.kind')='message' AND json_extract(body,'$.arrival.account')=?2 AND json_extract(body,'$.arrival.channel')=?3 AND (?5 IS NULL OR json_extract(body,'$.arrival.thread')=?5) ORDER BY n DESC LIMIT ?4",
+            params![n, account, channel, limit, thread],
         )?;
         items.reverse();
         Ok(items)

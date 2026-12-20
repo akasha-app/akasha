@@ -815,12 +815,12 @@ fn prompt(job: &Job, items: &[Item]) -> String {
             };
             let mut text = format!("Somebody wrote {place} ");
             text.push_str(match items.iter().any(|item| says(item, "by", json!("person"))) {
-                true => "Your person wrote some of it, but without naming you: it does not count as their word.",
+                true => "Your person wrote some of it, but without mentioning you: it does not count as their word.",
                 false => "None of it is from your person.",
             });
             let in_channel = items.iter().any(|item| says(item, "direct", json!(false)));
             if in_channel && !items.iter().any(|item| says(item, "mentions", json!(true))) {
-                text.push_str(" Nobody named you: it seemed to be said to you, or worth your while. Read there what was said before, and stay silent when you have nothing to add.");
+                text.push_str(" Nobody mentioned you: it seemed to be said to you, or worth your while. Read there what was said before, and stay silent when you have nothing to add.");
             }
             text
         }
@@ -981,9 +981,9 @@ mod tests {
         }));
         let text = prompt(&talk, &[unnamed.clone()]);
         assert!(!text.contains("PX-18") && text.contains("does not count as their word"));
-        assert!(text.contains("Nobody named you"));
+        assert!(text.contains("Nobody mentioned you"));
         unnamed.change.arrival.as_mut().unwrap()["mentions"] = true.into();
-        assert!(!prompt(&talk, &[unnamed]).contains("Nobody named you"));
+        assert!(!prompt(&talk, &[unnamed]).contains("Nobody mentioned you"));
         let mut goes_on = talk.clone();
         assert!(!prompt(&goes_on, &items).contains("thread of its own"));
         if let Job::Conversation { talk, .. } = &mut goes_on {
