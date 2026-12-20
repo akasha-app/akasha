@@ -33,8 +33,19 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 pub use bubblewrap::inside;
 
-/// What the components keep below the shared root.
-const DATA: [&str; 4] = ["task", "cortex", "archive", "archive-index"];
+/// What the components write below the shared root, besides the documents of
+/// Archive.
+const DATA: [&str; 5] = [
+    "task",
+    "cortex",
+    "archive-index",
+    "archive-state",
+    "archive-records",
+];
+
+/// What they only read there. The person installs it, and it is loaded by the
+/// commands they start unconfined.
+const INSTALLED: &str = "archive-models";
 
 /// How the agent reaches the proxy: by a port where it shares this machine's
 /// network, by a socket file where it has a network of its own.
@@ -91,18 +102,16 @@ impl Policy {
 
         let work = work.canonicalize()?;
         let mut write = vec![work.clone(), state.canonicalize()?];
-        let data = DATA.map(|name| places.root().join(name));
-        let archive = std::env::var_os("AKASHA_ARCHIVE").map(PathBuf::from);
-        for folder in data
-            .into_iter()
-            .chain(archive)
-            .filter(|folder| folder.is_dir())
-        {
-            // The person may keep one elsewhere and leave a link here.
-            read.extend(program::links(&folder));
-            write.push(folder.canonicalize()?);
+        let installed = places.root().join(INSTALLED);
+        if installed.is_dir() {
+            read.extend(program::links(&installed));
+            read.push(installed.canonicalize()?);
         }
-        for folder in &config.folders.write {
+        let archive = std::env::var_os("AKASHA_ARCHIVE").map(PathBuf::from);
+        for folder in data(places, archive)?.iter().chain(&config.folders.write) {
+            // The person may keep one elsewhere and leave a link here, or
+            // have told a component the way through a link.
+            read.extend(program::links(folder));
             write.push(existing(folder)?);
         }
 
@@ -361,6 +370,37 @@ fn closed(places: &Places) -> Vec<PathBuf> {
     closed
 }
 
+/// The folders of the components. Those that are missing are created, since a
+/// confined component cannot do it.
+fn data(places: &Places, archive: Option<PathBuf>) -> Result<Vec<PathBuf>> {
+    let root = places.root();
+    let missing = |folder: &Path| folder.symlink_metadata().is_err();
+    let archive = match archive {
+        // It may lie on a disk that is away, so it is never created.
+        Some(folder) => existing(&folder).map(|_| folder)?,
+        None => {
+            let folder = root.join("archive");
+            let known = std::fs::read_dir(root.join("archive-index"));
+            if missing(&folder) && known.is_ok_and(|mut known| known.next().is_some()) {
+                return Err(Error::configuration(
+                    "Archive was used with a folder elsewhere; set AKASHA_ARCHIVE where Akasha is started, or create the folder archive in the data root",
+                ));
+            }
+            folder
+        }
+    };
+    let mut folders = DATA.map(|name| root.join(name)).to_vec();
+    folders.push(archive);
+    for folder in folders.iter().filter(|folder| missing(folder)) {
+        make_private(folder)?;
+    }
+    // Finds a link whose end is away.
+    for folder in &folders {
+        existing(folder)?;
+    }
+    Ok(folders)
+}
+
 fn existing(folder: &Path) -> Result<PathBuf> {
     folder.canonicalize().map_err(|_| {
         Error::configuration(format!(
@@ -475,6 +515,77 @@ mod tests {
         for path in settings(AgentKind::Claude, &state) {
             assert!(path.exists(), "{}", path.display());
         }
+    }
+
+    #[test]
+    fn a_component_finds_its_folders_before_its_first_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, places, _) = places();
+        let root = places.root();
+        let open = data(&places, None).unwrap();
+        for name in [
+            "task",
+            "cortex",
+            "archive",
+            "archive-index",
+            "archive-state",
+            "archive-records",
+        ] {
+            let folder = root.join(name);
+            assert!(open.contains(&folder), "{name}");
+            let mode = folder.metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{name}");
+        }
+        assert!(data(&places, None).is_ok(), "also at the next start");
+    }
+
+    #[test]
+    fn no_second_archive_is_begun_where_the_first_is_out_of_sight() {
+        let (dir, places, _) = places();
+        let root = places.root();
+        let begun = || root.join("archive").exists();
+
+        let away = dir.path().join("away");
+        assert!(data(&places, Some(away.clone())).is_err());
+        assert!(!away.exists() && !begun());
+
+        std::fs::create_dir(&away).unwrap();
+        assert!(data(&places, Some(away.clone())).unwrap().contains(&away));
+        assert!(!begun());
+
+        // What Archive leaves here once it was used with the folder above.
+        std::fs::create_dir(root.join("archive-index/of-away")).unwrap();
+        assert!(matches!(data(&places, None), Err(Error::Configuration(_))));
+        assert!(!begun());
+        std::fs::create_dir(root.join("archive")).unwrap();
+        assert!(data(&places, None).is_ok());
+
+        std::fs::remove_dir(root.join("cortex")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("gone"), root.join("cortex")).unwrap();
+        assert!(
+            data(&places, None).is_err(),
+            "a link to a disk that is away"
+        );
+    }
+
+    #[test]
+    fn a_folder_the_person_names_is_also_reached_through_its_link() {
+        let (dir, places, mut config) = places();
+        let dir = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(dir.join("real")).unwrap();
+        std::fs::create_dir_all(places.root().join("archive-models")).unwrap();
+        std::os::unix::fs::symlink("real", dir.join("link")).unwrap();
+        config.folders.write = vec![dir.join("link")];
+        let work = places.work().join("items");
+        prepare(&places, AgentKind::Claude, &work).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let door = Door::Port(1);
+        let policy =
+            Policy::of_run(&places, &config, &work, tmp.path(), None, door, "/r".into()).unwrap();
+        assert!(policy.write.contains(&dir.join("real")));
+        assert!(policy.read.contains(&dir.join("link")));
+        let models = places.root().join("archive-models");
+        assert!(policy.read.contains(&models) && !policy.write.contains(&models));
     }
 
     #[test]

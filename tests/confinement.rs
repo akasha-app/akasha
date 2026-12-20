@@ -3,8 +3,8 @@
 
 use akasha::confine::{Door, Policy};
 use akasha::program::find;
-use serde_json::Value;
-use std::os::unix::fs::symlink;
+use serde_json::{Value, json};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -55,19 +55,100 @@ fn an_agent_runs_confined_from_a_linked_folder() {
 
 fn check(akasha: &Path) {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    for data in ["akasha", "task"] {
-        std::fs::create_dir(dir.path().join(data)).unwrap();
-    }
-    let config = r#"{"version":1,"models":{"secretary":{"kind":"claude","program":"/bin/sh"}}}"#;
-    std::fs::write(dir.path().join("akasha/config.json"), config).unwrap();
+    let (well, answer) = checked(akasha, dir.path(), &[], &[]);
+    assert_eq!(answer["confined"], true, "{answer:#}");
+    assert!(well, "{answer:#}");
+}
+
+/// What `akasha check` says with the data in `data`, where the person opened
+/// the folders in `write` and has the programs in `programs`.
+fn checked(akasha: &Path, data: &Path, write: &[&Path], programs: &[PathBuf]) -> (bool, Value) {
+    let config = json!({
+        "version": 1,
+        "models": { "secretary": { "kind": "claude", "program": "/bin/sh" } },
+        "folders": { "write": write },
+    });
+    std::fs::create_dir_all(data.join("akasha")).unwrap();
+    std::fs::write(data.join("akasha/config.json"), config.to_string()).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let path = programs.iter().cloned().chain(std::env::split_paths(&path));
     let out = Command::new(akasha)
         .arg("check")
-        .env("AKASHA_DATA", dir.path())
+        .env("AKASHA_DATA", data)
+        .env_remove("AKASHA_ARCHIVE")
+        .env("PATH", std::env::join_paths(path).unwrap())
         .output()
         .unwrap();
-    let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(answer["confined"], true, "{answer:#}");
-    assert!(out.status.success());
+    let answer = serde_json::from_slice(&out.stdout).unwrap();
+    (out.status.success(), answer)
+}
+
+/// Writes where Cortex does: below the root, and into the folder it shares.
+const CORTEX: &str = r#"#!/bin/sh
+fail() { echo "{\"error\":{\"code\":\"$1\"}}"; exit 1; }
+mkdir -p "$AKASHA_DATA/cortex" && echo x > "$AKASHA_DATA/cortex/graph" || fail storage_error
+mkdir -p 'SHARED' && echo x >> 'SHARED/journal' || fail sharing_error
+echo '{"items":[]}'
+"#;
+
+/// Writes where Archive does, and reads the documents of another secretary.
+const ARCHIVE: &str = r#"#!/bin/sh
+for folder in archive archive-index archive-state archive-records; do
+  mkdir -p "$AKASHA_DATA/$folder/inner" && echo x > "$AKASHA_DATA/$folder/inner/file" ||
+    { echo '{"error":{"code":"io_error"}}'; exit 1; }
+done
+grep -q home "$AKASHA_DATA/records.json" && cat 'HOME_RECORD/document.md' > /dev/null ||
+  { echo '{"error":{"code":"unread"}}'; exit 1; }
+echo x 2> /dev/null > 'HOME_RECORD/planted' && { echo '{"error":{"code":"wrote"}}'; exit 1; }
+echo '{"documents":0}'
+"#;
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn components_work_confined_from_their_first_start() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    for folder in ["bin", "home", "data", "synchronized/shared"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    // A short way to a folder that a service synchronizes.
+    symlink("synchronized", dir.join("short")).unwrap();
+    let shared = dir.join("short/shared");
+    std::fs::write(dir.join("home/document.md"), "x").unwrap();
+    let others = json!({
+        "version": 1, "name": "work", "read": { "home": { "archive": dir.join("home") } },
+    });
+    std::fs::write(dir.join("data/records.json"), others.to_string()).unwrap();
+    for (name, text) in [("akasha-cortex", CORTEX), ("akasha-archive", ARCHIVE)] {
+        let text = text
+            .replace("SHARED", shared.to_str().unwrap())
+            .replace("HOME_RECORD", dir.join("home").to_str().unwrap());
+        let program = dir.join("bin").join(name);
+        std::fs::write(&program, text).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    symlink(AKASHA, dir.join("bin/akasha")).unwrap();
+    let programs = [dir.join("bin")];
+    let results = |answer: &Value| -> Vec<String> {
+        let components = answer["components"].as_array().unwrap().iter();
+        components
+            .map(|asked| asked["result"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let akasha = Path::new(AKASHA);
+    let (well, answer) = checked(akasha, &dir.join("data"), &[], &programs);
+    assert_eq!(
+        results(&answer),
+        ["works", "sharing_error", "works"],
+        "{answer:#}"
+    );
+    assert!(!well && answer["confined"] == true);
+    assert_eq!(answer["error"]["code"], "component_failed");
+
+    let (well, answer) = checked(akasha, &dir.join("data"), &[&shared], &programs);
+    assert_eq!(results(&answer), ["works"; 3], "{answer:#}");
+    assert!(well && shared.join("journal").exists());
 }
 
 /// A policy with one folder to write to, in a file.

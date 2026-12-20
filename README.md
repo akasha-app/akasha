@@ -103,12 +103,18 @@ their commands are installed.
    }
    ```
 
-5. See whether the confinement holds on your machine. Do this again after
-   each update of the system or the agent:
+5. See whether the confinement holds on your machine and the components work
+   in it. Do this again after each update of the system, the agent or a
+   component:
 
    ```sh
    akasha check
    ```
+
+   Cortex answers with `sharing_error` when it shares through a folder that is
+   closed to the secretary. Name that folder under `folders.write` below. If
+   you keep the documents of Archive elsewhere, set `AKASHA_ARCHIVE` where you
+   start Akasha.
 
 6. Start it and leave it running:
 
@@ -175,7 +181,7 @@ counts from the next start.
 | `models.*.per_day` | How often it may be started on one day |
 | `triage.gather` | How long items are gathered before the model is asked. A note is first left alone for a third of it, so that it is not read half written |
 | `triage.later` | When the items that could wait are read |
-| `folders` | Your folders the secretary may read, or read and write. Everything else of yours is closed |
+| `folders` | Your folders the secretary may read, or read and write, such as the one through which Cortex shares. Everything else of yours is closed |
 | `allow` | Commands by their first words, and kinds of tools, that it may use besides the components and programs that only print. `*` allows all |
 | `runs.attempts` | How often something is tried without moving before you are asked |
 | `runs.parallel` | How many tasks are worked on at the same time |

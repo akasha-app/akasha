@@ -124,6 +124,9 @@ fn arguments(
             Err(_) => args.extend(["--ro-bind".into(), path.into(), path.into()]),
         }
     }
+    // The folders on the way to something opened are imitations. One that takes
+    // a file and loses it would let a component believe that it was kept.
+    args.extend(["--remount-ro".into(), "/".into()]);
     args.extend(["--chdir".into(), policy.work.clone().into()]);
     Ok(args)
 }
@@ -224,6 +227,20 @@ mod tests {
         assert_eq!(args[at("/home/me/state/settings.json") - 1], "--ro-bind");
         assert!(at("/home/me/state") < at("/home/me/state/settings.json"));
         assert!(at("/tmp") < at("/tmp/akasha-x"));
+    }
+
+    /// Otherwise what is written beside an opened folder seems to be kept.
+    #[test]
+    fn the_imitated_folders_take_nothing_once_they_are_built() {
+        let args = arguments(&policy(), Path::new("/d"), &|_| true).unwrap();
+        let sealed = args.iter().position(|arg| arg == "--remount-ro").unwrap();
+        assert_eq!(args[sealed + 1], "/");
+        let builds = ["--bind", "--ro-bind", "--symlink", "--dir"];
+        assert!(
+            !args[sealed..]
+                .iter()
+                .any(|arg| builds.iter().any(|b| arg == b))
+        );
     }
 
     #[test]

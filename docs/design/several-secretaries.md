@@ -70,7 +70,9 @@ Akasha started it or the person did.
 The confined agent can read the file and never write it. It opens folders
 to the agent, so an agent that could change it would have any folder opened.
 For the same reason Akasha does not ask Cortex or Archive which folders they
-read: the agent can write to what they keep.
+read: the agent can write to what they keep. The folder through which the
+own Cortex shares is therefore named by the person too, under `folders.write`
+in [the settings](../../README.md#settings).
 
 Akasha opens the named folders for reading alone, also when they lie inside
 a folder the agent may write. It refuses a record that lies inside the data

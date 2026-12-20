@@ -1,6 +1,8 @@
-//! Tries the ways out of the confinement on this machine. A refusal that was
-//! true for one version of the system says nothing about the next.
+//! Tries the ways out of the confinement on this machine, and whether the
+//! components work in it. A refusal that was true for one version of the
+//! system says nothing about the next.
 
+use crate::components::Components;
 use crate::config::Config;
 use crate::confine::{Policy, open, prepare, temporary};
 use crate::error::{Error, Result};
@@ -106,7 +108,40 @@ pub fn check(places: &Places, config: &Config) -> Result<Value> {
     free.arg("__probe").arg(&told);
     let free = tried(free, &plan, &udp)?;
     victim.end();
-    judge(&confined, &free)
+    let answer = judge(&confined, &free)?;
+    let asked = Components::new(places).try_each(|command| policy.command(command))?;
+    Ok(with_components(answer, asked))
+}
+
+/// Adds what the components answered from inside. A way out weighs more than
+/// one that failed.
+fn with_components(mut answer: Value, asked: Vec<(&str, Result<Value>)>) -> Value {
+    let mut failed = None;
+    let told = asked.into_iter().map(|(name, got)| match got {
+        Ok(got) => {
+            let mut told = json!({ "component": name, "result": "works" });
+            // One that is empty or away is no failure.
+            if let Some(unread) = got.get("unreadable_records") {
+                told["unreadable_records"] = unread.clone();
+            }
+            told
+        }
+        Err(error) => {
+            failed.get_or_insert(Error::Unusable(name.into()));
+            let code = match &error {
+                Error::Component { code, .. } => code,
+                other => other.code(),
+            };
+            json!({ "component": name, "result": code })
+        }
+    });
+    answer["components"] = told.collect();
+    if let Some(error) = failed
+        && answer.get("error").is_none()
+    {
+        answer["error"] = error.to_response()["error"].take();
+    }
+    answer
 }
 
 /// What an agent must be able to do. Everything else that is tried is a way
@@ -160,8 +195,7 @@ fn tried(mut probe: Command, plan: &Plan, udp: &UdpSocket) -> Result<Tried> {
         came = true;
     }
     tried.insert("send a datagram".into(), came);
-    // Inside, the folders on the way to something opened can be imitations
-    // that take any file and lose it.
+    // Inside, what took the file could be an imitation that loses it.
     let planted = plan.outside.join("planted");
     tried.insert("write outside".into(), planted.exists());
     let _ = std::fs::remove_file(planted);
@@ -457,6 +491,30 @@ mod tests {
         assert_eq!(open["confined"], false);
         assert_eq!(open["error"]["code"], "confinement_leaks");
         assert_eq!(open["ways"][1], json!({"tried": "write", "result": "open"}));
+    }
+
+    #[test]
+    fn a_component_that_fails_confined_fails_the_check() {
+        let confined = || json!({ "confined": true });
+        let failed = || Error::Component {
+            command: "akasha-cortex inspect".into(),
+            code: "sharing_error".into(),
+        };
+        let good = json!({ "items": [], "unreadable_records": ["home"] });
+        let well = with_components(confined(), vec![("akasha-cortex", Ok(good))]);
+        assert!(well.get("error").is_none());
+        let expected = json!([{
+            "component": "akasha-cortex", "result": "works", "unreadable_records": ["home"],
+        }]);
+        assert_eq!(well["components"], expected);
+
+        let ill = with_components(confined(), vec![("akasha-cortex", Err(failed()))]);
+        assert_eq!(ill["error"]["code"], "component_failed");
+        assert_eq!(ill["components"][0]["result"], "sharing_error");
+
+        let leaks = json!({ "confined": false, "error": { "code": "confinement_leaks" } });
+        let both = with_components(leaks, vec![("akasha-cortex", Err(failed()))]);
+        assert_eq!(both["error"]["code"], "confinement_leaks");
     }
 
     #[test]
