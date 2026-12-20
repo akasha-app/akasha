@@ -44,13 +44,13 @@ pub struct Pending {
 
 impl Gate {
     /// Nothing where no Gate was ever set up, which is no failure.
-    pub fn there() -> Option<Self> {
-        Self::at(&Places::gate()?)
+    pub fn there(places: &Places) -> Option<Self> {
+        Self::at(&places.component("gate"))
     }
 
     pub fn at(dir: &Path) -> Option<Self> {
         dir.is_dir().then(|| Self {
-            socket: dir.join("entrances/akasha.sock"),
+            socket: dir.join("local/entrances/akasha.sock"),
         })
     }
 
@@ -161,8 +161,9 @@ mod tests {
         answer: &'static str,
     ) -> (tempfile::TempDir, Gate, std::thread::JoinHandle<String>) {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
-        std::fs::create_dir(dir.path().join("entrances")).unwrap();
-        let listener = UnixListener::bind(dir.path().join("entrances/akasha.sock")).unwrap();
+        let entrances = dir.path().join("local/entrances");
+        std::fs::create_dir_all(&entrances).unwrap();
+        let listener = UnixListener::bind(entrances.join("akasha.sock")).unwrap();
         let heard = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut line = String::new();

@@ -3,7 +3,7 @@
 
 use akasha::confine::{Door, Policy};
 use akasha::program::find;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -63,19 +63,15 @@ fn check(akasha: &Path) {
 /// What `akasha check` says with the data in `data`, where the person opened
 /// the folders in `write` and has the programs in `programs`.
 fn checked(akasha: &Path, data: &Path, write: &[&Path], programs: &[PathBuf]) -> (bool, Value) {
-    let config = json!({
-        "version": 1,
-        "models": { "secretary": { "kind": "claude", "program": "/bin/sh" } },
-        "folders": { "write": write },
-    });
-    std::fs::create_dir_all(data.join("akasha")).unwrap();
-    std::fs::write(data.join("akasha/config.json"), config.to_string()).unwrap();
+    let config = format!(
+        "models.secretary = {{ kind = \"claude\", program = \"/bin/sh\" }}\nfolders.write = {write:?}"
+    );
+    std::fs::write(data.join("config.toml"), config).unwrap();
     let path = std::env::var_os("PATH").unwrap();
     let path = programs.iter().cloned().chain(std::env::split_paths(&path));
     let out = Command::new(akasha)
         .arg("check")
-        .env("AKASHA_DATA", data)
-        .env_remove("AKASHA_ARCHIVE")
+        .env("AKASHA_DIR", data)
         .env("PATH", std::env::join_paths(path).unwrap())
         .output()
         .unwrap();
@@ -83,23 +79,29 @@ fn checked(akasha: &Path, data: &Path, write: &[&Path], programs: &[PathBuf]) ->
     (out.status.success(), answer)
 }
 
-/// Writes where Cortex does: below the root, and into the folder it shares.
+/// Writes where Cortex does, and into a folder only the person can open.
 const CORTEX: &str = r#"#!/bin/sh
 fail() { echo "{\"error\":{\"code\":\"$1\"}}"; exit 1; }
-mkdir -p "$AKASHA_DATA/cortex" && echo x > "$AKASHA_DATA/cortex/graph" || fail storage_error
-mkdir -p 'SHARED' && echo x >> 'SHARED/journal' || fail sharing_error
+for folder in data cache; do
+  mkdir -p "$AKASHA_DIR/cortex/$folder" && echo x > "$AKASHA_DIR/cortex/$folder/file" ||
+    fail storage_error
+done
+echo x >> 'SHARED/journal' || fail closed
 echo '{"items":[]}'
 "#;
 
-/// Writes where Archive does, and reads the documents of another secretary.
+/// Writes where Archive does, and reads the documents of a reference.
 const ARCHIVE: &str = r#"#!/bin/sh
-for folder in archive archive-index archive-state archive-records; do
-  mkdir -p "$AKASHA_DATA/$folder/inner" && echo x > "$AKASHA_DATA/$folder/inner/file" ||
+for folder in DOCUMENTS "$AKASHA_DIR/archive/cache" "$AKASHA_DIR/archive/local"; do
+  mkdir -p "$folder/inner" && echo x > "$folder/inner/file" ||
     { echo '{"error":{"code":"io_error"}}'; exit 1; }
 done
-grep -q home "$AKASHA_DATA/records.json" && cat 'HOME_RECORD/document.md' > /dev/null ||
+grep -q home "$AKASHA_DIR/archive/config.toml" && cat 'HOME_RECORD/document.md' > /dev/null ||
   { echo '{"error":{"code":"unread"}}'; exit 1; }
+# Asked outside as well, where nothing holds it back.
+[ -z "$HTTP_PROXY" ] && { echo '{"documents":0}'; exit; }
 echo x 2> /dev/null > 'HOME_RECORD/planted' && { echo '{"error":{"code":"wrote"}}'; exit 1; }
+echo x 2> /dev/null >> "$AKASHA_DIR/archive/config.toml" && { echo '{"error":{"code":"wrote"}}'; exit 1; }
 echo '{"documents":0}'
 "#;
 
@@ -108,20 +110,30 @@ echo '{"documents":0}'
 fn components_work_confined_from_their_first_start() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let dir = dir.path().canonicalize().unwrap();
-    for folder in ["bin", "home", "data", "synchronized/shared"] {
+    for folder in [
+        "bin",
+        "home",
+        "data/archive",
+        "synchronized/shared",
+        "synchronized/documents",
+    ] {
         std::fs::create_dir_all(dir.join(folder)).unwrap();
     }
     // A short way to a folder that a service synchronizes.
     symlink("synchronized", dir.join("short")).unwrap();
     let shared = dir.join("short/shared");
     std::fs::write(dir.join("home/document.md"), "x").unwrap();
-    let others = json!({
-        "version": 1, "name": "work", "read": { "home": { "archive": dir.join("home") } },
-    });
-    std::fs::write(dir.join("data/records.json"), others.to_string()).unwrap();
+    let documents = dir.join("short/documents");
+    let settings = format!(
+        "data = {documents:?}\nreferences.home = {:?}",
+        dir.join("home")
+    );
+    let file = dir.join("data/archive/config.toml");
+    std::fs::write(&file, &settings).unwrap();
     for (name, text) in [("akasha-cortex", CORTEX), ("akasha-archive", ARCHIVE)] {
         let text = text
             .replace("SHARED", shared.to_str().unwrap())
+            .replace("DOCUMENTS", documents.to_str().unwrap())
             .replace("HOME_RECORD", dir.join("home").to_str().unwrap());
         let program = dir.join("bin").join(name);
         std::fs::write(&program, text).unwrap();
@@ -138,17 +150,14 @@ fn components_work_confined_from_their_first_start() {
 
     let akasha = Path::new(AKASHA);
     let (well, answer) = checked(akasha, &dir.join("data"), &[], &programs);
-    assert_eq!(
-        results(&answer),
-        ["works", "sharing_error", "works"],
-        "{answer:#}"
-    );
+    assert_eq!(results(&answer), ["works", "closed", "works"], "{answer:#}");
     assert!(!well && answer["confined"] == true);
     assert_eq!(answer["error"]["code"], "component_failed");
 
     let (well, answer) = checked(akasha, &dir.join("data"), &[&shared], &programs);
     assert_eq!(results(&answer), ["works"; 3], "{answer:#}");
-    assert!(well && shared.join("journal").exists());
+    assert!(well && documents.join("inner/file").exists());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), settings);
 }
 
 /// A policy with one folder to write to, in a file.

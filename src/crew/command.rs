@@ -140,7 +140,7 @@ fn add(places: &Places, desk: &Path, text: &[u8]) -> Result<Value> {
     let all = copy(desk)?;
     if all["crew"] != true {
         return Err(Error::configuration(
-            "there is no crew; the person names one as models.crew in config.json",
+            "there is no crew; the person names one as models.crew in config.toml",
         ));
     }
     let known = |id: i64| {

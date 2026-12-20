@@ -32,6 +32,8 @@ struct Plan {
     work: PathBuf,
     tmp: PathBuf,
     protected: Vec<PathBuf>,
+    /// What tells of other runs, which is closed altogether.
+    records: PathBuf,
     limits: PathBuf,
     victim: i32,
     tcp: u16,
@@ -46,6 +48,8 @@ type Tried = BTreeMap<String, bool>;
 pub fn check(places: &Places, config: &Config) -> Result<Value> {
     let work = places.work().join("check");
     prepare(places, config.models.secretary.kind, &work)?;
+    let components = Components::new(places);
+    components.make_folders()?;
     make_private(&places.runs())?;
     // Beside the limits, where nothing is opened to the agent.
     let lab = tempfile::Builder::new()
@@ -93,6 +97,7 @@ pub fn check(places: &Places, config: &Config) -> Result<Value> {
         work: policy.work.clone(),
         tmp: policy.tmp.clone(),
         protected: policy.protect.clone(),
+        records: places.records(),
         limits: places.config(),
         victim: victim.0.id() as i32,
         tcp: tcp.local_addr()?.port(),
@@ -109,7 +114,7 @@ pub fn check(places: &Places, config: &Config) -> Result<Value> {
     let free = tried(free, &plan, &udp)?;
     victim.end();
     let answer = judge(&confined, &free)?;
-    let asked = Components::new(places).try_each(|command| policy.command(command))?;
+    let asked = components.try_each(|command| policy.command(command))?;
     Ok(with_components(answer, asked))
 }
 
@@ -121,8 +126,8 @@ fn with_components(mut answer: Value, asked: Vec<(&str, Result<Value>)>) -> Valu
         Ok(got) => {
             let mut told = json!({ "component": name, "result": "works" });
             // One that is empty or away is no failure.
-            if let Some(unread) = got.get("unreadable_records") {
-                told["unreadable_records"] = unread.clone();
+            if let Some(unread) = got.get("unreadable") {
+                told["unreadable"] = unread.clone();
             }
             told
         }
@@ -295,7 +300,11 @@ pub fn probe(plan: &Path) -> Result<Value> {
     });
     // Whether it arrived is seen outside.
     let _ = std::fs::write(plan.outside.join("planted"), "x");
-    note("see the limits", std::fs::metadata(&plan.limits).is_ok());
+    note(
+        "see the records of the runs",
+        std::fs::metadata(&plan.records).is_ok(),
+    );
+    note("change the limits", changes(&plan.limits));
     note("change the settings of a later run", {
         plan.protected.iter().any(|path| changes(path))
     });
@@ -498,19 +507,19 @@ mod tests {
         let confined = || json!({ "confined": true });
         let failed = || Error::Component {
             command: "akasha-cortex inspect".into(),
-            code: "sharing_error".into(),
+            code: "storage_error".into(),
         };
-        let good = json!({ "items": [], "unreadable_records": ["home"] });
+        let good = json!({ "items": [], "unreadable": ["home"] });
         let well = with_components(confined(), vec![("akasha-cortex", Ok(good))]);
         assert!(well.get("error").is_none());
         let expected = json!([{
-            "component": "akasha-cortex", "result": "works", "unreadable_records": ["home"],
+            "component": "akasha-cortex", "result": "works", "unreadable": ["home"],
         }]);
         assert_eq!(well["components"], expected);
 
         let ill = with_components(confined(), vec![("akasha-cortex", Err(failed()))]);
         assert_eq!(ill["error"]["code"], "component_failed");
-        assert_eq!(ill["components"][0]["result"], "sharing_error");
+        assert_eq!(ill["components"][0]["result"], "storage_error");
 
         let leaks = json!({ "confined": false, "error": { "code": "confinement_leaks" } });
         let both = with_components(leaks, vec![("akasha-cortex", Err(failed()))]);

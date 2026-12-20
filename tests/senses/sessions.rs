@@ -93,7 +93,13 @@ fn only_messages_are_reported_by_default() {
 #[test]
 fn a_result_names_the_tool_called_in_an_earlier_run() {
     let f = Fixture::new(
-        r#"{"version":1,"sources":[{"id":"claude","kind":"claude","root":"DIR/claude","entries":["tool_result"]}]}"#,
+        r#"
+[[sources]]
+id = "claude"
+kind = "claude"
+root = "DIR/claude"
+entries = ["tool_result"]
+"#,
     );
     f.write(
         "claude/s.jsonl",

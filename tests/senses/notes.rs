@@ -2,7 +2,13 @@ use super::fixture::{Fixture, NOTES, one};
 use akasha::inbox::State;
 use akasha::senses::ChangeKind::{Created, Deleted, Updated};
 
-const BACKFILL: &str = r#"{"version":1,"sources":[{"id":"studio","kind":"markdown","root":"DIR/notes","backfill":true}]}"#;
+const BACKFILL: &str = r#"
+[[sources]]
+id = "studio"
+kind = "markdown"
+root = "DIR/notes"
+backfill = true
+"#;
 
 #[test]
 fn first_run_records_existing_notes_without_reporting_them() {
@@ -95,7 +101,13 @@ fn a_recreated_note_is_reported_again_with_a_new_identity() {
 #[test]
 fn long_text_is_cut_at_a_character_boundary_within_the_limit() {
     let f = Fixture::new(
-        r#"{"version":1,"sources":[{"id":"studio","kind":"markdown","root":"DIR/notes"}],"max_text_bytes":8}"#,
+        r#"
+senses.max_text_bytes = 8
+[[sources]]
+id = "studio"
+kind = "markdown"
+root = "DIR/notes"
+"#,
     );
     f.mkdir("notes");
     f.sync_and_read();
@@ -296,7 +308,7 @@ fn edits_of_a_known_note_are_gathered_in_their_order() {
 #[test]
 fn edits_that_do_not_fit_into_one_item_stay_apart() {
     let mut f = known_note();
-    f.configure(&NOTES.replace("}]}", r#"}],"max_text_bytes":80}"#));
+    f.configure(&format!("senses.max_text_bytes = 80\n{NOTES}"));
     for text in ["one\n", "two\n", "three\n"] {
         f.write("notes/plan.md", text);
         f.sync();

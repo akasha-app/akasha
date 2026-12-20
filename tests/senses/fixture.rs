@@ -1,3 +1,4 @@
+use akasha::config;
 use akasha::inbox::{Inbox, State, Verdict};
 use akasha::senses::{Change, Config, Engine, SourceResult};
 use jiff::Timestamp;
@@ -7,11 +8,26 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
-pub const NOTES: &str =
-    r#"{"version":1,"sources":[{"id":"studio","kind":"markdown","root":"DIR/notes"}]}"#;
-pub const NOTES_WITH_EXCLUSIONS: &str = r#"{"version":1,"sources":[{"id":"studio","kind":"markdown","root":"DIR/notes"}],"exclude":{"paths":["DIR/notes/private"],"text":["CLIENT-PRIVATE"]}}"#;
-pub const CLAUDE: &str =
-    r#"{"version":1,"sources":[{"id":"claude","kind":"claude","root":"DIR/claude"}]}"#;
+pub const NOTES: &str = r#"
+[[sources]]
+id = "studio"
+kind = "markdown"
+root = "DIR/notes"
+"#;
+pub const NOTES_WITH_EXCLUSIONS: &str = r#"
+senses.exclude.paths = ["DIR/notes/private"]
+senses.exclude.text = ["CLIENT-PRIVATE"]
+[[sources]]
+id = "studio"
+kind = "markdown"
+root = "DIR/notes"
+"#;
+pub const CLAUDE: &str = r#"
+[[sources]]
+id = "claude"
+kind = "claude"
+root = "DIR/claude"
+"#;
 
 const NINE_O_CLOCK: i64 = 1_797_584_400; // 2026-12-18T09:00:00Z
 
@@ -101,7 +117,7 @@ impl Fixture {
         let now = self.now;
         Engine {
             inbox: self.inbox(),
-            config: Config::parse(self.config.as_bytes()).unwrap(),
+            config: config(&self.config).unwrap(),
             now: Box::new(move || now),
             during: Box::new(|_, _| None),
             of_crew: Box::new(|name| name.contains("crew")),
@@ -134,6 +150,12 @@ impl Fixture {
             })
             .unwrap()
     }
+}
+
+/// What `config.toml` says about the sources, with a model named before.
+pub fn config(text: &str) -> akasha::error::Result<Config> {
+    let model = "models.secretary.kind = \"claude\"\n";
+    Ok(config::Config::parse(&(model.to_owned() + text))?.senses())
 }
 
 pub fn one(changes: Vec<Change>) -> Change {

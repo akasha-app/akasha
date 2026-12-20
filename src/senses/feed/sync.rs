@@ -80,7 +80,7 @@ impl Engine {
         let Some(id) = text("id") else {
             return Err(Error::Malformed("an arrival has no identity".into()));
         };
-        let exclude = &self.config.exclude;
+        let exclude = &self.config.limits.exclude;
         if !is("person") && covers_arrival(exclude, arrival) {
             return Ok(false);
         }
@@ -132,9 +132,9 @@ impl Engine {
                 engine: self,
                 source,
                 quiet: self.start_over_if_changed(source)? && !source.backfill,
-                places: Places::new(&self.config.exclude),
+                places: Places::new(&self.config.limits.exclude),
                 excluded: HashMap::new(),
-                rules: rules(&self.config.exclude)?,
+                rules: rules(&self.config.limits.exclude)?,
                 real: paths::resolve_existing(source.root()),
                 observed,
                 since: self.last_run(&source.id)?,

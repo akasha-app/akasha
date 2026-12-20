@@ -56,7 +56,7 @@ fn find(places: &Places, text: &str) -> Result<Value> {
     for path in files(places)? {
         if holds(&path, &forms) {
             let name = path
-                .strip_prefix(places.everything())
+                .strip_prefix(places.local())
                 .ok()
                 .and_then(Path::to_str);
             ids.extend(name.map(|name| format!("file:{name}")));
@@ -143,7 +143,7 @@ fn remove_file(places: &Places, records: &Records, name: &str) -> Result<bool> {
     let plain = name
         .components()
         .all(|part| matches!(part, Component::Normal(_)));
-    let path = places.everything().join(name);
+    let path = places.local().join(name);
     // The whole list is asked, so that no link on the way leads elsewhere.
     if !plain || !files(places)?.contains(&path) {
         return Ok(false);
@@ -218,13 +218,13 @@ mod tests {
         let again = erase(&places, &json!({ "find": SECRET })).unwrap();
         assert_eq!(again, json!({ "items": [] }));
         for file in [
-            "crew.sqlite3",
-            "crew.sqlite3-wal",
-            "journal.sqlite3",
-            "journal.sqlite3-wal",
-            "../task/task.sqlite3",
+            "data/crew.sqlite3",
+            "data/crew.sqlite3-wal",
+            "data/journal.sqlite3",
+            "data/journal.sqlite3-wal",
+            "data/task/task.sqlite3",
         ] {
-            let held = std::fs::read(places.everything().join(file)).unwrap_or_default();
+            let held = std::fs::read(places.root().join(file)).unwrap_or_default();
             assert!(!held.windows(4).any(|window| window == b"9999"), "{file}");
         }
     }
@@ -232,12 +232,12 @@ mod tests {
     #[test]
     fn only_what_an_agent_left_is_removed_as_a_file() {
         let (_dir, places) = filled();
-        std::fs::write(places.config(), "{}").unwrap();
+        std::fs::write(places.config(), "").unwrap();
         let link = places.agents().join("link");
         std::os::unix::fs::symlink(places.config(), &link).unwrap();
         let wrong = [
-            "file:config.json",
-            "file:agent/../config.json",
+            "file:../config.toml",
+            "file:agent/../../config.toml",
             "file:agent/link",
             "file:agent/claude/auth.json",
             "inbox:1",

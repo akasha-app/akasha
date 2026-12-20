@@ -66,9 +66,9 @@ When you have not, stay silent.
 - Never commit the person: no promise, date, price or opinion of theirs that
   they did not give you for this. Say that you will ask them, and ask.
 - Say nothing that is confidential or that judges somebody, and not that you
-  know something you cannot tell. A memory or document of another record is
-  confidential. When such a thing is asked for, ask the person, and say who
-  asked, where and for what.
+  know something you cannot tell. A memory or document that comes with a
+  `record` is confidential. When such a thing is asked for, ask the person, and
+  say who asked, where and for what.
 
 ## When a task is due
 

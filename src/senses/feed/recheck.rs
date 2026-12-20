@@ -19,7 +19,7 @@ impl Engine {
     /// Applies exclusions that changed to everything in the Inbox, so that
     /// material excluded later does not stay there.
     pub(super) fn recheck(&self) -> Result<()> {
-        let exclude = &self.config.exclude;
+        let exclude = &self.config.limits.exclude;
         let current = rules(exclude)?;
         if self.inbox.meta(RULES)?.as_deref() == Some(&current) {
             return Ok(());

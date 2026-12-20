@@ -9,7 +9,7 @@ fn command(data: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_akasha"));
     command
         .arg("task")
-        .env("AKASHA_DATA", data)
+        .env("AKASHA_DIR", data)
         .env("TZ", "Asia/Tokyo");
     command
 }
@@ -181,14 +181,14 @@ fn the_data_root_must_be_an_absolute_path() {
 fn without_a_setting_tasks_live_below_the_home_directory() {
     let home = tempfile::tempdir().unwrap();
     let output = command(home.path())
-        .env_remove("AKASHA_DATA")
+        .env_remove("AKASHA_DIR")
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
         .arg("due")
         .output()
         .unwrap();
     answer(&output);
-    assert!(home.path().join(".local/share/akasha/task").is_dir());
+    assert!(home.path().join(".local/share/akasha/data/task").is_dir());
 }
 
 #[cfg(unix)]
@@ -200,18 +200,22 @@ fn the_data_is_closed_to_other_accounts() {
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     answer(&run(&data, &["due"]));
     assert_eq!(mode(&data), 0o700);
-    assert_eq!(mode(&data.join("task")), 0o700);
+    assert_eq!(mode(&data.join("data/task")), 0o700);
     // A directory left open by something else is closed again.
-    std::fs::set_permissions(data.join("task"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(
+        data.join("data/task"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
     answer(&run(&data, &["due"]));
-    assert_eq!(mode(&data.join("task")), 0o700);
+    assert_eq!(mode(&data.join("data/task")), 0o700);
 }
 
 #[test]
 fn data_from_a_newer_version_is_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     answer(&run(dir.path(), &["due"]));
-    let db = rusqlite::Connection::open(dir.path().join("task/task.sqlite3")).unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("data/task/task.sqlite3")).unwrap();
     db.pragma_update(None, "user_version", 99).unwrap();
     assert_eq!(code(&run(dir.path(), &["due"])), "unsupported_data");
 }

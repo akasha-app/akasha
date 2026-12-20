@@ -61,14 +61,14 @@ tools = ["Read"]
 | `markdown` | `.md` files below `root` |
 | `claude`, `codex` | The session logs of Claude Code and Codex below `root` |
 
-An unknown key or a wrong value is an error, and what was configured before
-stays in force until it is mended. An `id` is of lowercase letters, digits and
-`-`, and `gate` is taken. `entries` selects `message`, which is the default,
-`tool_call` and `tool_result`. Reasoning and the instructions of a host are
-never read.
+An unknown key or a wrong value is an error. Until it is mended the limits set
+before stay in force, and no source is read. An `id` is of lowercase letters,
+digits and `-`, and `gate` is taken. `entries` selects `message`, which is the
+default, `tool_call` and `tool_result`. Reasoning and the instructions of a
+host are never read.
 
 - The first time a source is read, what is there already is noted and not
-  reported, unless the source has `"backfill": true`.
+  reported, unless the source has `backfill = true`.
 - An item of an `urgent` source wakes the secretary without asking a model.
 - A longer text than `max_text_bytes` is cut and marked `truncated`.
 - What Akasha and its runs write in `AKASHA_DIR` is never reported.

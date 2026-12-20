@@ -16,11 +16,8 @@ impl Site {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path()).unwrap();
-        let config = json!({
-            "version": 1, "models": { "secretary": { "kind": "claude" } },
-            "web": { "link": PUBLISHED },
-        });
-        std::fs::write(places.config(), config.to_string()).unwrap();
+        let config = format!("models.secretary.kind = \"claude\"\nweb.link = \"{PUBLISHED}\"");
+        std::fs::write(places.config(), config).unwrap();
         let (events, received) = mpsc::channel(64);
         let page = Page {
             places,

@@ -352,10 +352,10 @@ appears by its name alone. Credentials are removed from error messages
 before these are stored.
 
 Records are only added. They sit in Gate's directory, which is closed to the
-agent, because it must not rewrite its own history. The secretary can read the requests of its own runs, decisions
-included. The content of writes is
-removed after 90 days unless the person sets another period, and the
-rest stays.
+agent, because it must not rewrite its own history. The secretary can read
+the requests of its own runs, decisions included. The content of writes is
+removed after 90 days unless the person sets another period, and the rest
+stays.
 
 A run sees only the requests of its own task or conversation. For a regular
 review of everything the secretary did, Akasha can hand the review a copy of
