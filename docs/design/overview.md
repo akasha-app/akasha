@@ -28,7 +28,7 @@ flowchart LR
   secretary -->|acts outside| gate
   gate <-.->|may this go out?| judge(["Gate model"])
   gate <-->|requests, answers| desk
-  tasks <-->|questions, answers| desk
+  tasks <-->|questions, reports, answers| desk
   errands <-->|what the crew asks, answers| desk
   desk <--> person["Person"]
   journal --> person

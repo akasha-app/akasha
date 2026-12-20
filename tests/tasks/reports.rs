@@ -1,0 +1,119 @@
+use crate::fixture::{Fixture, text};
+use serde_json::{Value, json};
+
+const REPORT: &str = "Pickup is on Friday at ten.\n\nThe proofs are packed.";
+
+fn unread(task: &Value) -> Vec<String> {
+    let reports = task["unread"].as_array().unwrap().iter();
+    reports.map(|report| text(&report["text"])).collect()
+}
+
+#[test]
+fn a_report_stands_until_it_was_read() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({}));
+    let done = f.change("done", json!({ "task": task["ref"], "report": REPORT }));
+    assert_eq!(done["state"], "done");
+    assert_eq!(unread(&done), [REPORT]);
+    assert_eq!(done["unread"][0]["at"], "2026-12-21T00:00:00Z");
+
+    f.clock("2027-06-01T09:00+09:00");
+    let report = done["unread"][0]["id"].clone();
+    assert_eq!(unread(&f.show(&task)), [REPORT]);
+    let read = f.change("read", json!({ "report": report, "by": "person" }));
+    assert_eq!((&read["state"], &read["id"]), (&json!("done"), &task["id"]));
+    assert!(unread(&f.show(&task)).is_empty());
+    assert_eq!(
+        f.code("read", json!({ "report": report })),
+        "unknown_report"
+    );
+
+    let log = f.log(&task);
+    assert_eq!(log[1]["text"], REPORT);
+    assert_eq!(
+        (&log[2]["event"], &log[2]["by"]),
+        (&json!("read"), &json!("person"))
+    );
+}
+
+#[test]
+fn work_that_ends_without_a_report_leaves_nothing_to_read() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({}));
+    let done = f.change(
+        "done",
+        json!({ "task": task["ref"], "note": "Nothing new" }),
+    );
+    assert!(unread(&done).is_empty());
+    let listed = f.ok("list", json!({ "unread": true }));
+    assert_eq!(listed["tasks"], json!([]));
+}
+
+#[test]
+fn each_time_of_a_repeating_task_leaves_a_report_of_its_own() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({ "at": "2026-12-21T09:00", "every": "day" }));
+    let first = f.change("done", json!({ "task": task["ref"], "report": "Monday" }));
+    let second = f.change("done", json!({ "task": first["ref"], "report": "Tuesday" }));
+    assert_eq!(unread(&second), ["Monday", "Tuesday"]);
+    f.change("read", json!({ "report": first["unread"][0]["id"] }));
+    assert_eq!(unread(&f.show(&task)), ["Tuesday"]);
+    // Giving up the rest does not take away what was already done.
+    let dropped = f.change("drop", json!({ "task": second["ref"] }));
+    assert_eq!(unread(&dropped), ["Tuesday"]);
+}
+
+#[test]
+fn reading_does_not_disturb_who_works_on_the_next_time() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({ "at": "2026-12-21T09:00", "every": "day" }));
+    let done = f.change("done", json!({ "task": task["ref"], "report": "Monday" }));
+    f.clock("2026-12-22T09:00+09:00");
+    let held = f.hold(&done, "+30m");
+    f.change("read", json!({ "report": done["unread"][0]["id"] }));
+    let finish = json!({ "task": held["ref"], "hold": held["hold"]["id"] });
+    assert!(unread(&f.change("done", finish)).is_empty());
+}
+
+#[test]
+fn the_unread_ones_are_found_whatever_became_of_their_task() {
+    let mut f = Fixture::new();
+    f.add(json!({ "title": "Open" }));
+    let one = f.add(json!({ "title": "Reopened" }));
+    let one = f.change("done", json!({ "task": one["ref"], "report": "One" }));
+    f.change("reopen", json!({ "task": one["ref"] }));
+    let two = f.add(json!({ "title": "Closed" }));
+    f.change("done", json!({ "task": two["ref"], "report": "Two" }));
+    let titles = |answer: Value| -> Vec<String> {
+        let tasks = answer["tasks"].as_array().unwrap().iter();
+        tasks.map(|task| text(&task["title"])).collect()
+    };
+    let listed = f.ok("list", json!({ "unread": true }));
+    assert_eq!(titles(listed), ["Reopened", "Closed"]);
+    let closed = f.ok("list", json!({ "unread": true, "state": "done" }));
+    assert_eq!(titles(closed), ["Closed"]);
+}
+
+#[test]
+fn what_names_no_report_is_refused() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({}));
+    let empty = json!({ "task": task["ref"], "report": " " });
+    assert_eq!(f.code("done", empty), "malformed_request");
+    for wrong in ["1", "1@1", "x.1", "1.", "+1.1", "-1.1"] {
+        let code = f.code("read", json!({ "report": wrong }));
+        assert_eq!(code, "malformed_request", "{wrong}");
+    }
+    assert_eq!(f.code("read", json!({ "report": "1.1" })), "unknown_report");
+    assert_eq!(f.code("read", json!({ "report": "7.1" })), "unknown_task");
+}
+
+#[test]
+fn a_repeated_request_leaves_one_report() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({ "at": "2026-12-21T09:00", "every": "day" }));
+    let done = json!({ "task": task["ref"], "report": "Monday", "key": "k" });
+    f.change("done", done.clone());
+    assert_eq!(f.ok("done", done)["repeat"], true);
+    assert_eq!(unread(&f.show(&task)), ["Monday"]);
+}

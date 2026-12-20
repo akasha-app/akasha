@@ -52,7 +52,8 @@ Short requests can use options instead: `akasha task edit 12@3 --at +1d`.
    `hold.id` with each change, `edit` included. The `id` in `due` is not a
    hold.
 4. End in exactly one of these ways, with a `--note` on what you did:
-   - finished: `akasha task done 12@4 --hold 12.2 --note "..."`
+   - finished: `akasha task done 12@4 --hold 12.2 --note "..."`, with
+     `--report "..."` when the user waits for the outcome
    - not finished: `akasha task release 12@4 --hold 12.2 --next "..." --at +1d`
    - you need the user: `akasha task ask 12@4 "Matte or gloss?" --hold 12.2`
    - no longer wanted: `akasha task drop 12@4 --note "..."`. It takes no
@@ -62,13 +63,22 @@ If you need longer, hold it again with `--hold` and a new `--until` before
 the time is up. The answer has a new `hold.id`. While you work, write
 progress down so that a crash loses little:
 `akasha task edit 12@4 --hold 12.2 --next "..." --note "..."`.
-A note can be as long as it has to be. Send a long one as JSON, as with `add`.
+A note or report can be as long as it has to be. Send a long one as JSON, as
+with `add`.
 `show` gives the latest 20 entries of the history; when `log_more` is true,
 `--log 200` gives more.
 
 `release` without `--at` makes a due task due again at once. Do not
 postpone work only to be rid of it: `postponed` counts how often that
 happened without other progress. If you cannot get on, ask.
+
+## Reports
+
+A report stands before the user until they say that they read it. Write it for
+somebody who forgot the details: the outcome first, then what they have to
+know, with links. It is plain text. Give none for routine work or for what you
+told them already. `akasha task list --unread` shows what they have not read.
+Never mark one as read for them.
 
 ## Questions
 

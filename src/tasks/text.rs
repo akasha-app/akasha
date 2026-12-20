@@ -108,6 +108,13 @@ impl Page<'_> {
         if task["answer"].is_string() {
             line(format!("answer: {}", plain(&task["answer"])));
         }
+        for report in task["unread"].as_array().into_iter().flatten() {
+            line(format!(
+                "report to read ({}): {}",
+                plain(&report["id"]),
+                plain(&report["text"])
+            ));
+        }
         if task["next"].is_string() {
             line(format!("next: {}", plain(&task["next"])));
         }

@@ -14,7 +14,7 @@ message holds text of a person.
 | Command | For |
 | --- | --- |
 | `akasha serve` | Stays up and does everything that happens by itself |
-| `akasha status` | What runs, what waits and why nothing happens |
+| `akasha status` | What runs, what waits, why nothing happens and how many reports are unread |
 | `akasha task` | [Open work](tasks.md) |
 | `akasha errand` | [Work handed to the crew](#errands) |
 | `akasha inbox` | What arrived |

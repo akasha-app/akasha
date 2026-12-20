@@ -11,6 +11,7 @@ use crate::inbox::{Decided, Inbox, Item, State};
 use crate::journal::{Entry, Journal, Kind, shown_words};
 use crate::records::{Job, Outcome, Records};
 use crate::status::{self, about, explain, what_waits};
+use crate::tasks::Tasks;
 use crate::triage;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -21,6 +22,8 @@ use std::time::Duration;
 pub const PER_DAY: u32 = 20;
 
 const LISTED: u32 = 50;
+/// How many entries of its history the page of a task shows.
+const HISTORY: usize = 200;
 /// How much of an item a list shows.
 const EXCERPT: usize = 280;
 
@@ -309,6 +312,14 @@ impl Visit<'_> {
         };
         let asking = self.task("list", json!({ "state": "asking" }))?;
         let asking = asking["tasks"].as_array().cloned().unwrap_or_default();
+        let reported = Tasks::open(&self.page.places.tasks())?.unread(Timestamp::now())?;
+        let reports: Vec<Html> = reported
+            .iter()
+            .flat_map(|task| {
+                let unread = task["unread"].as_array().into_iter().flatten();
+                unread.map(|report| self.report(task, report))
+            })
+            .collect();
         let crew = Crew::open(&self.page.places)?;
         let errands = crew.open_ones()?;
         let mut crews = Vec::new();
@@ -329,12 +340,13 @@ impl Visit<'_> {
             ),
         };
         let several = actions.len() > 1;
-        let nothing = match actions.is_empty() && asking.is_empty() && crews.is_empty() {
+        let none_waits = actions.is_empty() && asking.is_empty() && crews.is_empty();
+        let nothing = match none_waits && reports.is_empty() {
             true => html!("<p>Nothing waits for you.</p>"),
             false => Html::none(),
         };
         let main = html!(
-            "{}{}{}{}{}{}",
+            "{}{}{}{}{}{}{}",
             trouble,
             nothing,
             actions
@@ -347,6 +359,7 @@ impl Visit<'_> {
                 .iter()
                 .map(|task| self.question(task, "/"))
                 .collect::<Html>(),
+            reports.into_iter().collect::<Html>(),
         );
         Ok(self.frame("Desk", "/", Kept::Live, main))
     }
@@ -496,6 +509,22 @@ impl Visit<'_> {
             task["id"].as_i64().unwrap_or(0),
             word(&task["title"]),
             word(&task["question"])
+        )
+    }
+
+    /// What came of work that has ended.
+    fn report(&self, task: &Value, report: &Value) -> Html {
+        html!(
+            r#"<form method="post" action="/tasks" class="sheet">{}<input type="hidden" name="report" value="{}">
+            <div class="ends"><h3><a href="/tasks/{}">{}</a></h3><span class="faint">Done, {}</span></div>
+            <div class="said">{}</div>
+            <div class="row"><button name="do" value="read">I have read it</button></div></form>"#,
+            self.hidden(),
+            word(&report["id"]),
+            task["id"].as_i64().unwrap_or(0),
+            word(&task["title"]),
+            told_time(&report["at"]),
+            word(&report["text"])
         )
     }
 
@@ -663,10 +692,13 @@ impl Visit<'_> {
 
     fn one_task(&self, id: i64) -> Result<Html> {
         let shown = self
-            .task("show", json!({ "task": id.to_string(), "log": 200 }))
+            .task("show", json!({ "task": id.to_string(), "log": u32::MAX }))
             .map_err(|_| Error::Unknown("task"))?;
         let task = &shown["task"];
         let open = !matches!(word(&task["state"]), "done" | "dropped");
+        let log = shown["log"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let reported = |entry: &&Value| entry["event"] == "done" && entry["text"].is_string();
+        let report = log.iter().rfind(reported).map(|entry| &entry["text"]);
         let facts = [
             ("State", word(&task["state"]).to_owned()),
             ("Why", word(&task["why"]).to_owned()),
@@ -677,6 +709,7 @@ impl Visit<'_> {
             ("Held by", word(&task["hold"]["by"]).to_owned()),
             ("Question", word(&task["question"]).to_owned()),
             ("Answer", word(&task["answer"]).to_owned()),
+            ("Report", report.map(word).unwrap_or_default().to_owned()),
         ];
         let facts = facts
             .iter()
@@ -716,8 +749,7 @@ impl Visit<'_> {
                 list(errands.iter().map(errand_line), "")
             ),
         };
-        let log = shown["log"].as_array().into_iter().flatten().rev();
-        let log = log.map(|entry| {
+        let log = log.iter().rev().take(HISTORY).map(|entry| {
             html!(
                 "<li><pre>{}</pre></li>",
                 serde_json::to_string_pretty(entry).unwrap_or_default()

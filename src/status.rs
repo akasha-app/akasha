@@ -7,6 +7,7 @@ use crate::places::Places;
 use crate::records::{Job, Records, Run};
 use crate::run::midnight;
 use crate::serve::Report;
+use crate::tasks::Tasks;
 use crate::wake::{Waiting, Why};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -26,6 +27,8 @@ pub struct Status {
     pub waiting: Vec<Waiting>,
     /// How many items of the Inbox are in each state.
     pub inbox: BTreeMap<&'static str, u32>,
+    /// How many reports of finished work the person has not read.
+    pub unread_reports: usize,
     pub latest: Vec<Shown>,
 }
 
@@ -105,12 +108,19 @@ pub fn status(places: &Places) -> Result<Status> {
             .into_iter()
             .map(|(state, n)| (state.name(), n))
             .collect(),
+        unread_reports: unread(places)?,
         latest: records
             .latest(LATEST)?
             .into_iter()
             .map(Shown::from)
             .collect(),
     })
+}
+
+fn unread(places: &Places) -> Result<usize> {
+    let tasks = Tasks::open(&places.tasks())?.unread(Timestamp::now())?;
+    let unread = tasks.iter().filter_map(|task| task["unread"].as_array());
+    Ok(unread.map(Vec::len).sum())
 }
 
 impl Status {
@@ -162,7 +172,16 @@ impl Status {
         if let Some(n) = self.inbox.get(State::Unread.name()) {
             line(format!("{n} unread in the Inbox."));
         }
-        if self.serving.is_some() && self.running.is_empty() && self.waiting.is_empty() {
+        match self.unread_reports {
+            0 => {}
+            1 => line("1 report to read on the Desk.".into()),
+            n => line(format!("{n} reports to read on the Desk.")),
+        }
+        if self.serving.is_some()
+            && self.running.is_empty()
+            && self.waiting.is_empty()
+            && self.unread_reports == 0
+        {
             line("Nothing waits.".into());
         }
         for run in &self.latest {
@@ -237,6 +256,8 @@ mod tests {
     use super::*;
     use crate::process::Process;
     use crate::records::{Ended, Outcome};
+    use crate::tasks::Moment;
+    use serde_json::json;
 
     fn places() -> (tempfile::TempDir, Places) {
         let dir = tempfile::tempdir().unwrap();
@@ -270,6 +291,28 @@ mod tests {
         let status = status(&places).unwrap();
         assert!(status.serving.is_none() && status.waiting.is_empty());
         assert!(status.text().contains("nothing starts"));
+    }
+
+    #[test]
+    fn unread_reports_are_counted_and_not_repeated() {
+        let (_dir, places) = places();
+        let process = Process::current().unwrap();
+        report(&places, process);
+        let mut tasks = Tasks::open(&places.tasks()).unwrap();
+        let mut ask = |op: &str, request: serde_json::Value| {
+            let request = request.as_object().unwrap().clone();
+            tasks.handle(op, request, Moment::current).unwrap();
+        };
+        let add = json!({ "title": "Count", "brief": true, "at": "now", "every": "day" });
+        ask("add", add);
+        ask("done", json!({ "task": "1@1", "report": "Two crates" }));
+        let shown = status(&places).unwrap();
+        assert!(shown.text().contains("1 report to read on the Desk."));
+        ask("done", json!({ "task": "1@2", "report": "One crate" }));
+        let shown = status(&places).unwrap();
+        assert!(shown.text().contains("2 reports to read on the Desk."));
+        let json = serde_json::to_string(&shown).unwrap();
+        assert!(json.contains(r#""unread_reports":2"#) && !json.contains("crate"));
     }
 
     #[test]

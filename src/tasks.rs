@@ -27,6 +27,7 @@ usage: akasha task <operation> [<argument>...] [--<option> <value>...]
 Look:
   list                     open tasks, what needs attention first
                            [--state due|asking|held|later|parked|done|dropped|all] [--limit N]
+                           [--unread] only those with a report nobody read
   due                      what is due now, and when the next task comes up
   show TASK                one task and its history [--log N]
 
@@ -42,6 +43,8 @@ Work:
   ask TASK QUESTION        let it wait for the person [--hold HOLD] [--next TEXT] [--at TIME]
   answer TASK ANSWER       answer its question
   done TASK                finish it, or this occurrence of it [--hold HOLD]
+                           [--report TEXT] what came of it, for the person to read
+  read REPORT              the person read a report, such as 12.5
   drop TASK                give it up
   reopen TASK              take back done or drop [--next TEXT] [--at TIME]
 

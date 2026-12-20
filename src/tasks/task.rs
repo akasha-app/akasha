@@ -26,13 +26,16 @@ pub(crate) struct Task {
     pub every: Option<Every>,
     /// Stays after it ran out, until somebody handles the task.
     pub hold: Option<Hold>,
-    /// The last mark given out, for a time or a hold.
+    /// The last mark given out, for a time, a hold or a report.
     pub marks: i64,
     pub attempts: i64,
     /// Releases to a later time since the task last moved otherwise.
     #[serde(default)]
     pub postponed: i64,
     pub closed: Option<Closed>,
+    /// What the person has not read yet. The history keeps every report.
+    #[serde(default)]
+    pub unread: Vec<Report>,
     pub created: Timestamp,
     pub updated: Timestamp,
 }
@@ -67,6 +70,14 @@ pub(crate) struct Hold {
     pub mark: i64,
     pub by: Option<String>,
     pub until: Timestamp,
+}
+
+/// What came of the work, for the person.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Report {
+    pub mark: i64,
+    pub at: Timestamp,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +154,7 @@ impl Task {
             attempts: 0,
             postponed: 0,
             closed: None,
+            unread: Vec::new(),
             created: now,
             updated: now,
         }
@@ -190,6 +202,11 @@ impl Task {
     pub fn take(&mut self, by: Option<String>, until: Timestamp) {
         let mark = self.mark();
         self.hold = Some(Hold { mark, by, until });
+    }
+
+    pub fn report(&mut self, text: String, at: Timestamp) {
+        let mark = self.mark();
+        self.unread.push(Report { mark, at, text });
     }
 
     /// What would make the task come up, with the moment it does.
@@ -274,6 +291,11 @@ impl Task {
             })),
             "attempts": self.attempts,
             "postponed": self.postponed,
+            "unread": self.unread.iter().map(|report| json!({
+                "id": self.marked(report.mark),
+                "at": report.at,
+                "text": report.text,
+            })).collect::<Vec<_>>(),
             "created": self.created,
             "updated": self.updated,
         })
