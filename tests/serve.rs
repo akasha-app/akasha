@@ -442,7 +442,8 @@ fn a_run_whose_task_was_erased_is_settled() {
 fn nobody_is_told_that_nothing_waits_while_gate_was_not_heard() {
     let without = Lab::new(1).start();
     without.until(|status| status["questions"] == 0);
-    let lab = Lab::new(1);
+    // The system limits the length of a socket's path.
+    let lab = Lab::below(Path::new("/tmp"), 1);
     std::fs::create_dir_all(lab.path("data/gate")).unwrap();
     let lab = lab.start();
     let status = lab.until(|status| status["problems"]["gate"] == "not_running");
