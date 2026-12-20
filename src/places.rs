@@ -67,6 +67,11 @@ impl Places {
         self.own().join("journal.sqlite3")
     }
 
+    /// What the crew was asked to do, and what it asks.
+    pub fn crew(&self) -> PathBuf {
+        self.own().join("crew.sqlite3")
+    }
+
     /// Who may open the Web page.
     pub fn web(&self) -> PathBuf {
         self.own().join("web.sqlite3")

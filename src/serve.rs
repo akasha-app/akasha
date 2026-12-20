@@ -8,6 +8,7 @@
 use crate::components::Components;
 use crate::config::{Config, Role, Runs, Triage};
 use crate::confine::temporary;
+use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
 use crate::gate::Gate;
 use crate::inbox::{Inbox, Item, Settled, State, Verdict};
@@ -17,7 +18,7 @@ use crate::process::Process;
 use crate::records::{Ended, Job, Outcome, Records, Run};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
-use crate::wake::{Due, Situation, Waiting, next_reading};
+use crate::wake::{Due, Situation, Waiting, next_reading, plan_errands};
 use crate::{ask, judge, run, triage, web};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
@@ -47,6 +48,13 @@ const SIGNED_OUT: Duration = Duration::from_secs(3600);
 /// How long after the person could not be told that something waits it is
 /// tried again.
 const AGAIN: Duration = Duration::from_secs(5);
+/// How much of a task's history tells whose words are behind it.
+const LOG: u32 = 1000;
+
+/// What Akasha itself notes in a task that comes up, the second with the
+/// number of the errand.
+const ARRIVED: &str = "Something arrived about it";
+const ERRAND: &str = "The crew is done with errand ";
 /// How long one request to Gate waits for something new.
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -84,6 +92,7 @@ struct Serve {
     records: Records,
     inbox: Inbox,
     tasks: Tasks,
+    crew: Crew,
     config: Config,
     events: Events,
     triaging: bool,
@@ -117,6 +126,7 @@ pub fn serve(places: &Places) -> Result<()> {
         records: Records::open(places)?,
         inbox: Inbox::open(&places.inbox())?,
         tasks: Tasks::open(&places.tasks())?,
+        crew: Crew::open(places)?,
         config,
         events: events.clone(),
         triaging: false,
@@ -231,6 +241,7 @@ impl Serve {
         if let Some(at) = self.triage()? {
             wake = wake.min(at);
         }
+        self.hand_back()?;
         let due = self.ask_tasks("due", json!({}));
         if let Some(mut answer) = self.note("tasks", due) {
             self.due = serde_json::from_value(answer["due"].take())?;
@@ -240,7 +251,7 @@ impl Serve {
         }
 
         let now = Timestamp::now();
-        let plan = self.situation(&running)?.plan(&limits, now);
+        let mut plan = self.situation(&running)?.plan(&limits, now);
         let mut started = false;
         for due in &plan.ask {
             let question = self.tried_enough(due)?;
@@ -270,6 +281,7 @@ impl Serve {
         for due in &plan.tasks {
             started |= self.start_task(due, &limits)?;
         }
+        started |= self.send_crew(&mut plan.waiting)?;
         self.tell_waiting();
 
         for waiting in &plan.waiting {
@@ -338,7 +350,7 @@ impl Serve {
         if verdict.state == State::Now
             && let Some(task) = verdict.task
         {
-            let due = self.make_due(task);
+            let due = self.make_due(task, ARRIVED);
             self.note("tasks", due);
         }
         if verdict.state == State::Now
@@ -383,15 +395,82 @@ impl Serve {
         }
     }
 
-    fn make_due(&mut self, task: i64) -> Result<()> {
+    /// Has the task come up now, unless it is gone or over.
+    fn make_due(&mut self, task: i64, note: &str) -> Result<bool> {
         let shown = self.change_task("show", json!({ "task": task.to_string() }))?;
-        let Some(task) = shown.filter(|task| task["state"] != "due") else {
-            return Ok(());
+        let Some(task) = shown else {
+            return Ok(false);
         };
+        if task["state"] == "due" {
+            return Ok(true);
+        }
         let request = json!({
-            "task": task["ref"], "at": "now", "by": "akasha", "note": "Something arrived about it",
+            "task": task["ref"], "at": "now", "by": "akasha", "note": note,
         });
-        self.change_task("edit", request).map(drop)
+        Ok(self.change_task("edit", request)?.is_some())
+    }
+
+    fn is_held(&mut self, task: i64) -> Result<bool> {
+        let shown = self.change_task("show", json!({ "task": task.to_string() }))?;
+        Ok(shown.is_some_and(|task| task["state"] == "held"))
+    }
+
+    /// Has the tasks come up whose errands are over. One that is held is
+    /// tried again: the run that holds it may not have seen the end.
+    fn hand_back(&mut self) -> Result<()> {
+        for errand in self.crew.untold()? {
+            let over = crew::is_over(&self.places, errand.wish.task);
+            let Some(over) = self.note("tasks", over) else {
+                return Ok(());
+            };
+            let note = format!("{ERRAND}{}", errand.id);
+            let told = over || {
+                let due = self
+                    .is_held(errand.wish.task)
+                    .and_then(|held| Ok(!held && self.make_due(errand.wish.task, &note)?));
+                self.note("tasks", due).unwrap_or(false)
+            };
+            if told {
+                self.crew.told(errand.id)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts the errands that may start, and drops those nobody needs.
+    fn send_crew(&mut self, waiting: &mut Vec<Waiting>) -> Result<bool> {
+        let now = Timestamp::now();
+        let mut open = Vec::new();
+        for errand in self.crew.open_ones()? {
+            let over = crew::is_over(&self.places, errand.wish.task);
+            let Some(over) = self.note("tasks", over) else {
+                return Ok(false);
+            };
+            if !(over && self.crew.drop_errand(errand.id, now)?) {
+                open.push(errand);
+            }
+        }
+        let today = self.records.errands_since(run::midnight())?;
+        let limits = self.config.models.crew.clone();
+        let (start, others) = plan_errands(&open, limits.as_ref(), today, tomorrow());
+        waiting.extend(others);
+        let started = open.iter().filter(|errand| start.contains(&errand.id));
+        for errand in started {
+            let (errand, task) = (errand.id, errand.wish.task);
+            let id = self.records.create(&Job::Errand { errand, task }, now)?;
+            match self.crew.begin(errand, id, now)? {
+                true => {
+                    let command = run::command_of_crew(&self.places, id);
+                    self.launch(id, command)?;
+                }
+                // It was stopped meanwhile.
+                false => {
+                    let stopped = Ended::with(Outcome::Stopped);
+                    self.records.end(id, &stopped, now)?;
+                }
+            }
+        }
+        Ok(!start.is_empty())
     }
 
     fn put_question(&mut self, reference: &str, hold: Option<&str>, question: &str) -> Result<()> {
@@ -457,11 +536,6 @@ impl Serve {
     }
 
     fn situation(&self, running: &[Job]) -> Result<Situation> {
-        let today = ZonedDateTime::now();
-        let midnight = today.start_of_day().unwrap_or_else(|_| today.clone());
-        let tomorrow = midnight
-            .tomorrow()
-            .map_or(Timestamp::MAX, |day| day.timestamp());
         let mut situation = Situation {
             items: self.inbox.waiting()?,
             due: self.due.clone(),
@@ -469,9 +543,9 @@ impl Serve {
             reading_items: false,
             talking: HashSet::new(),
             working_on: HashSet::new(),
-            today: self.records.created_since(midnight.timestamp())?,
+            today: self.records.created_since(run::midnight())?,
             per_day: self.config.models.secretary.per_day(Role::Secretary),
-            tomorrow,
+            tomorrow: tomorrow(),
             later: self.config.triage.later,
             zone: TimeZone::system(),
             signed_out: self.signed_out()?,
@@ -485,6 +559,7 @@ impl Serve {
                 Job::Task { task, .. } => {
                     situation.working_on.insert(*task);
                 }
+                Job::Errand { .. } => {}
             }
         }
         for due in &self.due {
@@ -536,13 +611,17 @@ impl Serve {
             if ended.outcome == Outcome::Finished && ended.refused == 0 {
                 let _ = std::fs::remove_dir_all(self.places.run(run.id));
             }
+            let who = match run.job {
+                Job::Errand { .. } => "crew",
+                _ => "agent",
+            };
             match ended.outcome {
                 Outcome::SignedOut => {
                     let code = Error::SignedOut.code();
-                    self.report.problems.insert("agent".into(), code.into());
+                    self.report.problems.insert(who.into(), code.into());
                 }
                 Outcome::Finished => {
-                    self.report.problems.remove("agent");
+                    self.report.problems.remove(who);
                 }
                 _ => {}
             }
@@ -564,7 +643,7 @@ impl Serve {
         if alive {
             return Ok(None);
         }
-        run::clean_up(&self.places, run.id);
+        let _ = run::clean_up(&self.places, run.id);
         let died = Ended::with(Outcome::Died);
         self.records.end(run.id, &died, Timestamp::now())?;
         // It may have written its own end before it went.
@@ -573,6 +652,20 @@ impl Serve {
 
     fn follow(&mut self, run: &Run, ended: &Ended) -> Result<()> {
         let now = Timestamp::now();
+        if let Job::Errand { errand, .. } = run.job {
+            return self.crew.end(errand, run.id, ended, now);
+        }
+        run::clean_up(&self.places, run.id)?;
+        let orders = run::orders(&self.places, run.id);
+        let mut others = self.records.is_by_others(run.id)?;
+        let wanted = crew::read_orders(&orders);
+        for order in &wanted {
+            if let Order::Add(wish) = order {
+                others = others || self.others_wrote(wish.task)?;
+            }
+        }
+        self.crew.take(run.id, others, &wanted, now)?;
+        let _ = std::fs::remove_file(orders);
         let refused = ended.refused > 0 && ended.outcome != Outcome::Finished;
         if let Job::Task { task, hold, .. } = &run.job {
             self.follow_task(*task, hold, run.id, ended)?;
@@ -640,6 +733,7 @@ impl Serve {
 
     fn start(&mut self, job: &Job) -> Result<bool> {
         let now = Timestamp::now();
+        let others = self.is_by_others(job)?;
         let id = self.inbox.transaction(|| {
             // Nothing is started for an item that is gone. What took its
             // place is judged first.
@@ -647,16 +741,67 @@ impl Serve {
                 return Ok(None);
             }
             let id = self.records.create(job, now)?;
+            if others {
+                self.records.rests_on_others(id)?;
+            }
             self.inbox.take(job.items(), id, now)?;
             Ok(Some(id))
         })?;
         let Some(id) = id else {
             return Ok(false);
         };
-        let child = temporary().and_then(|outer| {
-            let command = run::command(&self.places, &self.config, id, &outer.keep())?;
-            Ok(tokio::process::Command::from(command).spawn()?)
-        });
+        let command = temporary()
+            .and_then(|outer| run::command(&self.places, &self.config, id, &outer.keep()));
+        self.launch(id, command)?;
+        Ok(true)
+    }
+
+    /// Whether the job hands the secretary words that are neither the
+    /// person's nor its own. Work they led to keeps that through its task.
+    fn is_by_others(&mut self, job: &Job) -> Result<bool> {
+        for &n in job.items() {
+            if self.inbox.item(n)?.is_some_and(|item| item.is_by_others()) {
+                return Ok(true);
+            }
+        }
+        // The session goes on and still knows what was said before. Items are
+        // read in a fresh one.
+        let goes_on = !matches!(job, Job::Items { .. });
+        if goes_on && self.records.has_heard_others(&job.subject())? {
+            return Ok(true);
+        }
+        match job {
+            Job::Task { task, .. } => self.others_wrote(*task),
+            _ => Ok(false),
+        }
+    }
+
+    /// Whether the task can hold what somebody else's words led to.
+    fn others_wrote(&mut self, task: i64) -> Result<bool> {
+        let show = json!({ "task": task.to_string(), "log": LOG });
+        // What cannot be traced could be anybody's.
+        let Ok(shown) = self.ask_tasks("show", show) else {
+            return Ok(true);
+        };
+        if shown["log_more"] == true {
+            return Ok(true);
+        }
+        for entry in shown["log"].as_array().into_iter().flatten() {
+            let at = entry["at"].as_str().and_then(|at| at.parse().ok());
+            if !says_nothing(entry)
+                && let Some(at) = at
+                && self
+                    .records
+                    .others_wrote(task, at, !entry["hold"].is_null())?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn launch(&mut self, id: i64, command: Result<std::process::Command>) -> Result<()> {
+        let child = command.and_then(|command| Ok(tokio::process::Command::from(command).spawn()?));
         let error = child.as_ref().err().map(code);
         match self.note("run", child) {
             Some(mut child) => {
@@ -674,7 +819,7 @@ impl Serve {
                 self.records.end(id, &failed, Timestamp::now())?;
             }
         }
-        Ok(true)
+        Ok(())
     }
 
     fn tried_enough(&self, due: &Due) -> Result<String> {
@@ -696,7 +841,11 @@ impl Serve {
         let Some(asking) = self.note("tasks", asking) else {
             return;
         };
-        let count = asking + self.consent;
+        let crew = self.crew.asking();
+        let Some(crew) = self.note("crew_errands", crew) else {
+            return;
+        };
+        let count = asking + self.consent + crew;
         if self.telling || self.told == Some(count) {
             return;
         }
@@ -724,6 +873,7 @@ impl Serve {
         self.cleaned = Some(now);
         self.inbox.forget_old(now)?;
         Journal::open(&self.places)?.forget_old(now)?;
+        self.crew.forget_old(now)?;
         let old = |entry: &std::fs::DirEntry| {
             let modified = entry.metadata().and_then(|meta| meta.modified());
             modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEEP))
@@ -756,6 +906,13 @@ fn code(error: &Error) -> String {
         Error::Component { code, .. } => code.clone(),
         error => error.code().into(),
     }
+}
+
+/// When the day begins that limits are counted by next.
+fn tomorrow() -> Timestamp {
+    let day = ZonedDateTime::now().start_of_day();
+    let next = day.and_then(|day| day.tomorrow());
+    next.map_or(Timestamp::MAX, |day| day.timestamp())
 }
 
 fn after(from: Timestamp, span: Duration) -> Timestamp {
@@ -842,11 +999,13 @@ fn engine(places: &Places) -> Result<Engine> {
             .any(|folder| path.starts_with(folder))
             .then_some(run)
     };
+    let others = Records::open(places)?;
     Ok(Engine {
         inbox,
         config: sources(places)?,
         now: Box::new(|| Timestamp::now().as_second()),
         during: Box::new(during),
+        of_crew: Box::new(move |name| others.is_of_crew(name).unwrap_or(false)),
     })
 }
 
@@ -966,6 +1125,19 @@ fn judge_actions(places: &Places, events: &Events) {
     });
 }
 
+/// Whether an entry in the history of a task holds nobody's words, whoever
+/// wrote it.
+fn says_nothing(entry: &Value) -> bool {
+    let note = entry["note"].as_str().unwrap_or_default();
+    let number = note.strip_prefix(ERRAND).map(str::parse::<i64>);
+    let is_ours = note.is_empty() || note == ARRIVED || matches!(number, Some(Ok(_)));
+    let words = ["title", "why", "next", "waits_for"];
+    matches!(entry["event"].as_str(), Some("hold" | "edit"))
+        && is_ours
+        && entry["text"].is_null()
+        && words.iter().all(|name| entry["before"].get(name).is_none())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -985,5 +1157,23 @@ mod tests {
         assert_eq!(settle(), Duration::from_secs(60));
         std::fs::write(places.config(), b"{").unwrap();
         assert_eq!(settle(), Duration::from_secs(60), "while it is edited");
+    }
+
+    #[test]
+    fn an_entry_without_words_says_nothing() {
+        let says = |entry| !says_nothing(&entry);
+        let errand = format!("{ERRAND}12");
+        assert!(!says(
+            json!({ "event": "edit", "note": errand, "before": { "at": null } })
+        ));
+        assert!(!says(json!({ "event": "hold", "by": "akasha" })));
+        assert!(says(
+            json!({ "event": "edit", "note": format!("{errand}. Send it") })
+        ));
+        assert!(says(json!({ "event": "hold", "note": "Send it" })));
+        assert!(says(
+            json!({ "event": "edit", "before": { "next": "Print" } })
+        ));
+        assert!(says(json!({ "event": "add" })));
     }
 }

@@ -81,6 +81,11 @@ pub fn status(places: &Places) -> Result<Status> {
         let limit = agent.per_day(role);
         today.insert(role.name(), Today { used, limit });
     }
+    if let Some(crew) = &config.models.crew {
+        let used = records.errands_since(midnight)?;
+        let limit = crew.per_day;
+        today.insert("crew", Today { used, limit });
+    }
     let running = records
         .open_ended()?
         .into_iter()
@@ -132,13 +137,11 @@ impl Status {
         }
         for (role, today) in &self.today {
             let calls = match *role {
-                "secretary" => "runs",
-                _ => "questions",
+                "crew" => "errands of the crew".into(),
+                "secretary" => "runs of the secretary model".into(),
+                role => format!("questions of the {role} model"),
             };
-            line(format!(
-                "Today: {} of {} {calls} of the {role} model.",
-                today.used, today.limit
-            ));
+            line(format!("Today: {} of {} {calls}.", today.used, today.limit));
         }
         for run in &self.running {
             line(format!(
@@ -198,10 +201,14 @@ pub(crate) fn about(job: &Job) -> String {
         Job::Items { sources, .. } => format!("items from {}", sources.join(", ")),
         Job::Conversation { conversation, .. } => format!("conversation {conversation}"),
         Job::Task { task, .. } => format!("task {task}"),
+        Job::Errand { errand, task } => format!("errand {errand} of task {task}"),
     }
 }
 
 pub(crate) fn what_waits(waiting: &Waiting) -> String {
+    if let Some(errand) = waiting.errand {
+        return format!("errand {errand}");
+    }
     match (waiting.task, &waiting.conversation) {
         (Some(task), _) => format!("task {task}"),
         (None, Some(conversation)) => format!("conversation {conversation}"),
@@ -216,10 +223,12 @@ pub(crate) fn explain(why: Why) -> &'static str {
     match why {
         Why::Later => "read together once a day",
         Why::Running => "after the run that is busy with the same",
-        Why::ParallelLimit => "as many tasks as allowed are in work",
+        Why::ParallelLimit => "as many as allowed are in work",
         Why::DailyLimit => "the limit of runs for today is reached",
         Why::RetryLater => "the last run moved nothing",
         Why::SignedOut => "the agent is signed out; sign it in with `akasha agent`",
+        Why::Consent => "you have to agree on the Desk, since somebody else's words are behind it",
+        Why::NoCrew => "config.json names no crew",
     }
 }
 

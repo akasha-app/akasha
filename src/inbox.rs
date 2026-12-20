@@ -132,6 +132,15 @@ impl Verdict {
     }
 }
 
+impl Item {
+    /// Whether somebody else wrote it to the secretary. What came of the
+    /// secretary's own action arrives the same way and is nobody's word.
+    pub fn is_by_others(&self) -> bool {
+        let arrival = self.change.arrival.as_ref();
+        !self.person && arrival.is_some_and(|arrival| arrival["kind"] != "outcome")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub n: i64,

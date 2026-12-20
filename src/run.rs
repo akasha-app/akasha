@@ -1,11 +1,13 @@
 //! One run: a process of its own that starts the agent confined, gives it
 //! one job and answers its permission requests. It outlives a restart of
-//! `akasha serve`, and its crash ends one run only.
+//! `akasha serve`, and its crash ends one run only. An errand of the crew is
+//! a run as well, with an agent that is the person's own and not confined.
 
-use crate::agent::{Launch, PI_STATE, Talk};
+use crate::agent::{Launch, Own, PI_STATE, Talk};
 use crate::components::Components;
 use crate::config::{self, AgentKind, Config};
 use crate::confine::{self, Policy, prepare};
+use crate::crew::{self, Crew};
 use crate::error::{Error, Result};
 use crate::gate::{self, Gate};
 use crate::inbox::{Inbox, Item};
@@ -86,20 +88,32 @@ pub(crate) fn midnight() -> Timestamp {
 /// The command that starts the run as a process that does not end with this
 /// one. The run uses `outer` for what is temporary, and removes it.
 pub fn command(places: &Places, config: &Config, id: i64, outer: &Path) -> Result<Command> {
-    let dir = places.run(id);
-    make_private(&dir)?;
-    let log = std::fs::File::create(dir.join("log"))?;
-    std::os::unix::fs::symlink(outer, dir.join("tmp"))?;
+    let mut command = of_its_own(places, id)?;
+    std::os::unix::fs::symlink(outer, places.run(id).join("tmp"))?;
     make_private(&outer.join(OPENED))?;
-    let mut command = Command::new(std::env::current_exe()?);
     command
-        .arg("__run")
-        .arg(id.to_string())
         .env_clear()
         .envs(environment(&config.models.secretary))
         .env("AKASHA_DATA", places.root())
         // acp-adapter hands the agent files from there.
-        .env("TMPDIR", outer.join(OPENED))
+        .env("TMPDIR", outer.join(OPENED));
+    Ok(command)
+}
+
+/// The command that starts a run whose agent has this process's whole
+/// environment, as if the person had started it.
+pub fn command_of_crew(places: &Places, id: i64) -> Result<Command> {
+    of_its_own(places, id)
+}
+
+fn of_its_own(places: &Places, id: i64) -> Result<Command> {
+    let dir = places.run(id);
+    make_private(&dir)?;
+    let log = std::fs::File::create(dir.join("log"))?;
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .arg("__run")
+        .arg(id.to_string())
         .current_dir(&dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -141,8 +155,13 @@ pub fn run(places: &Places, id: i64) -> Result<()> {
         return Err(Error::Malformed("there is no such run to begin".into()));
     };
     let journal = Arc::new(Mutex::new(Writer::new(Journal::open(places)?, id)));
-    let worked = work(places, &records, &job, &places.run(id), &journal);
-    clean_up(places, id);
+    let dir = places.run(id);
+    let worked = match job {
+        Job::Errand { errand, .. } => crew::carry_out(places, &records, errand, &dir, &journal),
+        _ => work(places, &records, &job, &dir, &journal),
+    };
+    // Whoever follows the run up does it again.
+    let _ = clean_up(places, id);
     let ended = worked.unwrap_or_else(|error| {
         // The log is the person's own, beside the limits.
         eprintln!("akasha: {error}");
@@ -165,8 +184,9 @@ fn processes(places: &Places, id: i64) -> PathBuf {
 }
 
 /// Ends what the run started and did not end itself, and removes its
-/// temporary folder and its entrance to Gate.
-pub fn clean_up(places: &Places, id: i64) {
+/// temporary folder and its entrance to Gate. The folder stays while what the
+/// run wants the crew to do cannot be taken out of it.
+pub fn clean_up(places: &Places, id: i64) -> Result<()> {
     let entrance = places.run(id).join(ENTRANCE);
     if let Ok(entered) = std::fs::read_to_string(&entrance)
         && let Some(gate) = Gate::there()
@@ -178,9 +198,20 @@ pub fn clean_up(places: &Places, id: i64) {
     if let Ok(outer) = std::fs::read_link(places.run(id).join("tmp")) {
         if let Ok(tmp) = outer.join(OPENED).canonicalize() {
             confine::end_strays(&tmp);
+            // Whoever follows the run up finds no temporary folder.
+            let lines = crew::read_orders(&crew::orders(&tmp));
+            if !lines.is_empty() {
+                crew::write_orders(&orders(places, id), &lines)?;
+            }
         }
         let _ = std::fs::remove_dir_all(outer);
     }
+    Ok(())
+}
+
+/// What the run wants the crew to do.
+pub(crate) fn orders(places: &Places, id: i64) -> PathBuf {
+    places.run(id).join("errands.jsonl")
 }
 
 /// Where a run notes the entrance Gate opened for it.
@@ -193,7 +224,7 @@ fn enter_gate(job: &Job, dir: &Path) -> Option<gate::Entrance> {
     let opened = match job {
         Job::Conversation { conversation, .. } => gate.open_run("conversation", conversation),
         Job::Task { task, .. } => gate.open_run("task", &task.to_string()),
-        Job::Items { .. } => return None,
+        Job::Items { .. } | Job::Errand { .. } => return None,
     };
     match opened {
         Ok(entrance) => {
@@ -227,6 +258,13 @@ fn work(
     let tmp = outer.join(OPENED);
     let home = serve_home(&tmp)?;
     let items = take_items(places, job, &tmp)?;
+    let task = match job {
+        Job::Task { task, .. } => Some(*task),
+        _ => None,
+    };
+    crew::lay_out(places, config.models.crew.is_some(), task, &tmp)?;
+    // SAFETY: nothing else runs in this process yet.
+    unsafe { std::env::set_var(crew::DESK, &tmp) };
 
     let skills = tmp.join("skills");
     let skills = install_skills(&Components::new(places), &skills, config.runs.limit)?;
@@ -252,16 +290,21 @@ fn work(
         record.clone(),
     )?;
     let program = program::find(&agent.program())?.path;
-    let launch = Launch {
-        agent,
-        wrapper: policy.write_wrapper(&outer, &program)?,
+    let wrapper = policy.write_wrapper(&outer, &program)?;
+    let own = Own {
         state: places.agent(agent.kind),
         home,
         tools: true,
     };
+    let launch = Launch::confined(agent, wrapper, own);
 
     let name = Others::read(places)?.map(|others| others.name);
-    let prompt = prompt(job, &items);
+    let mut prompt = prompt(job, &items);
+    if let Job::Task { task, .. } = job
+        && !Crew::open(places)?.of_task(*task)?.is_empty()
+    {
+        prompt.push_str(" The crew has errands for it: `akasha errand` shows where they stand.");
+    }
     journal
         .lock()
         .unwrap()
@@ -287,20 +330,24 @@ fn work(
     // What still runs loses its way out before it is ended.
     drop(runtime);
 
-    let outcome = match spoken {
-        Ok(outcome) => outcome,
-        Err(error) if error.code == ErrorCode::AUTH_REQUIRED => Outcome::SignedOut,
-        Err(error) => {
-            eprintln!("akasha: {error}");
-            Outcome::Failed
-        }
-    };
+    let outcome = spoken_outcome(spoken);
     Ok(Ended {
         error: (outcome == Outcome::Failed).then(|| "agent_failed".into()),
         refused: refused.load(Ordering::Relaxed),
         hosts: proxy.refused(),
         ..Ended::with(outcome)
     })
+}
+
+pub(crate) fn spoken_outcome(spoken: acp::Result<Outcome>) -> Outcome {
+    match spoken {
+        Ok(outcome) => outcome,
+        Err(error) if error.code == ErrorCode::AUTH_REQUIRED => Outcome::SignedOut,
+        Err(error) => {
+            eprintln!("akasha: {error}");
+            Outcome::Failed
+        }
+    }
 }
 
 struct Work<'a> {
@@ -361,22 +408,44 @@ impl Talk for Work<'_> {
                 };
                 let session = session?;
                 begun.store(true, Ordering::Relaxed);
-                let prompt = PromptRequest::new(session.clone(), vec![self.prompt.into()]);
-                let mut turn = std::pin::pin!(cx.send_request(prompt).block_task());
-                match tokio::time::timeout_at(limit, &mut turn).await {
-                    Ok(answer) => Ok(match answer?.stop_reason {
-                        StopReason::EndTurn => Outcome::Finished,
-                        _ => Outcome::Stopped,
-                    }),
-                    Err(_) => {
-                        cx.send_notification(CancelNotification::new(session))?;
-                        let _ = tokio::time::timeout(PATIENCE, turn).await;
-                        Ok(Outcome::TimedOut)
-                    }
-                }
+                let over = async {
+                    tokio::time::sleep_until(limit).await;
+                    Outcome::TimedOut
+                };
+                take_turn(&cx, session, self.prompt, over).await
             })
             .await
     }
+}
+
+/// Gives the agent its prompt and waits until it ended its turn, or is
+/// asked to because it is `over`.
+pub(crate) async fn take_turn(
+    cx: &ConnectionTo<Agent>,
+    session: SessionId,
+    prompt: String,
+    over: impl Future<Output = Outcome>,
+) -> acp::Result<Outcome> {
+    let prompt = PromptRequest::new(session.clone(), vec![prompt.into()]);
+    let mut turn = std::pin::pin!(cx.send_request(prompt).block_task());
+    tokio::select! {
+        answer = &mut turn => Ok(match answer?.stop_reason {
+            StopReason::EndTurn => Outcome::Finished,
+            _ => Outcome::Stopped,
+        }),
+        outcome = over => {
+            cx.send_notification(CancelNotification::new(session))?;
+            let _ = tokio::time::timeout(PATIENCE, turn).await;
+            Ok(outcome)
+        }
+    }
+}
+
+/// Standing instructions reach the agent through its own channel for them,
+/// again each time the session is opened.
+pub(crate) fn standing(instructions: &str) -> Meta {
+    let meta = json!({ "acpAdapter": { "instructions": instructions } });
+    serde_json::from_value(meta).expect("an object")
 }
 
 impl Work<'_> {
@@ -388,8 +457,8 @@ impl Work<'_> {
         let mut session = None;
         let earlier = self.records.session(&self.subject, self.kind);
         if let Some(earlier) = earlier.ok().flatten().filter(|_| self.continues) {
-            let request =
-                LoadSessionRequest::new(earlier.clone(), self.work.clone()).meta(self.meta());
+            let request = LoadSessionRequest::new(earlier.clone(), self.work.clone())
+                .meta(standing(&self.instructions));
             match cx.send_request(request).block_task().await {
                 Ok(_) => session = Some(SessionId::new(earlier)),
                 Err(error) if error.code == ErrorCode::AUTH_REQUIRED => return Err(error),
@@ -401,7 +470,8 @@ impl Work<'_> {
         let session = match session {
             Some(session) => session,
             None => {
-                let request = NewSessionRequest::new(self.work.clone()).meta(self.meta());
+                let request =
+                    NewSessionRequest::new(self.work.clone()).meta(standing(&self.instructions));
                 cx.send_request(request).block_task().await?.session_id
             }
         };
@@ -412,17 +482,10 @@ impl Work<'_> {
         }
         Ok(session)
     }
-
-    /// Standing instructions reach the agent through its own channel for
-    /// them, again each time the session is opened.
-    fn meta(&self) -> Meta {
-        let meta = json!({ "acpAdapter": { "instructions": self.instructions } });
-        serde_json::from_value(meta).expect("an object")
-    }
 }
 
 /// What the agent wanted, for the log of the run.
-fn asked_for(request: &RequestPermissionRequest) -> String {
+pub(crate) fn asked_for(request: &RequestPermissionRequest) -> String {
     let fields = &request.tool_call.fields;
     let input = fields.raw_input.as_ref();
     let command = input.and_then(|input| input.get("command")?.as_str());
@@ -485,6 +548,8 @@ fn prompt(job: &Job, items: &[Item]) -> String {
                 false => " Something arrived about it: read that with `akasha inbox`.",
             }
         ),
+        // Its text is the prompt.
+        Job::Errand { .. } => String::new(),
     }
 }
 
@@ -670,8 +735,26 @@ mod tests {
         let data = command.get_envs().find(|(name, _)| *name == "AKASHA_DATA");
         assert_eq!(data.unwrap().1.unwrap(), places.root());
         assert!(outer.is_dir());
-        clean_up(&places, 1);
-        assert!(!outer.exists());
+        let left = "{\"stop\":3}\n";
+        std::fs::write(crew::orders(&outer.join(OPENED)), left).unwrap();
+        let in_the_way = orders(&places, 1);
+        std::fs::create_dir(&in_the_way).unwrap();
+        assert!(clean_up(&places, 1).is_err() && outer.exists());
+        std::fs::remove_dir(in_the_way).unwrap();
+        for _ in 0..2 {
+            clean_up(&places, 1).unwrap();
+            assert!(!outer.exists());
+            let kept = std::fs::read_to_string(orders(&places, 1)).unwrap();
+            assert_eq!(kept, left, "what it wants done outlives its folder");
+        }
+    }
+
+    #[test]
+    fn the_crew_starts_with_the_whole_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path()).unwrap();
+        let command = command_of_crew(&places, 1).unwrap();
+        assert_eq!(command.get_envs().count(), 0, "it is taken over as it is");
     }
 
     #[test]

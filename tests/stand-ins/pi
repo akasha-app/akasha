@@ -1,0 +1,79 @@
+#!/usr/bin/env perl
+# Speaks as `pi --mode rpc` does. A run of the secretary hands an errand out
+# for task 1 and finishes the task once the errand is over. The crew leaves a
+# file where it works; asked to "wait" it goes on until it is stopped, and
+# asked to "ask" it wants a permission first.
+use strict;
+use warnings;
+
+$| = 1;
+
+sub quoted {
+    my ($text) = @_;
+    $text =~ s/(["\\])/\\$1/g;
+    $text =~ s/\n/\\n/g;
+    return "\"$text\"";
+}
+sub settle { print "{\"type\":\"agent_settled\",\"aborted\":$_[0]}\n" }
+sub reply {
+    my $text = quoted($_[0]);
+    print '{"type":"message_start","message":{"role":"assistant","content":[]}}', "\n";
+    print "{\"type\":\"message_update\",\"assistantMessageEvent\":{\"type\":\"text_delta\",\"delta\":$text}}\n";
+    print "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":$text}],\"stopReason\":\"stop\"}}\n";
+    settle('false');
+}
+sub akasha {
+    my ($input, @args) = @_;
+    open my $file, '>', "$ENV{TMPDIR}/input" or die $!;
+    print {$file} $input;
+    close $file;
+    return scalar `akasha @args < '$ENV{TMPDIR}/input' 2>&1`;
+}
+
+sub secretary {
+    my $task = akasha('', 'task show 1');
+    my ($ref) = $task =~ /"ref":\s*"(1@\d+)"/ or return 'no task';
+    my $hold = $task =~ /"hold":\s*\{[^}]*"id":\s*"([^"]+)"/ ? "--hold $1" : '';
+    if (akasha('', 'errand show 1') =~ /"result":\s*"Carried out"/) {
+        return akasha('', "task done $ref $hold --note Checked");
+    }
+    my $out = akasha("{\"task\":1,\"folder\":\"~\",\"text\":\"Print the proofs\"}", 'errand add -');
+    return $out . akasha('', "task release $ref $hold --at +1d");
+}
+
+sub carry_out {
+    open my $file, '>', 'carried-out' or return 'It did not work';
+    close $file;
+    return 'Carried out';
+}
+
+while (my $line = <STDIN>) {
+    my ($type) = $line =~ /"type":"(\w+)"/ or next;
+    my ($id) = $line =~ /"id":"([^"]*)"/;
+    my %data = (
+        get_state => '{"sessionId":"s-1","isStreaming":false}',
+        get_available_models => '{"models":[]}',
+        get_available_thinking_levels => '{"levels":[]}',
+        get_commands => '{"commands":[]}',
+        get_session_stats => '{}',
+        prompt => '{"disposition":"started"}',
+    );
+    if ($type eq 'extension_ui_response') {
+        reply($line =~ /"confirmed":true/ ? carry_out() : 'It was refused');
+        next;
+    }
+    my $data = $data{$type} // '{}';
+    print "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"$type\",\"success\":true,\"data\":$data}\n";
+    settle('true') if $type eq 'abort';
+    next if $type ne 'prompt';
+    print '{"type":"agent_start"}', "\n";
+    if ($ENV{AKASHA_ERRANDS}) {
+        reply(secretary());
+    } elsif ($line =~ /"message":"ask"/) {
+        my $asked = quoted('{"toolCallId":"c-1","toolName":"bash","input":{"command":"print proofs"}}');
+        print '{"type":"tool_execution_start","toolCallId":"c-1","toolName":"bash","args":{"command":"print proofs"}}', "\n";
+        print "{\"type\":\"extension_ui_request\",\"id\":\"ui-1\",\"method\":\"confirm\",\"title\":\"acp-adapter permission gate\",\"message\":$asked}\n";
+    } elsif ($line !~ /"message":"wait"/) {
+        reply(carry_out());
+    }
+}

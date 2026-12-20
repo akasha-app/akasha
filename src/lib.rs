@@ -11,6 +11,7 @@ pub mod check;
 pub mod components;
 pub mod config;
 pub mod confine;
+pub mod crew;
 pub mod erase;
 pub mod error;
 pub mod gate;

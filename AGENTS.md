@@ -3,8 +3,8 @@
 Akasha turns an AI agent such as Claude Code, Codex or Pi into a secretary
 of one person's own that acts without being asked and grows. This
 repository describes the whole and holds the `akasha` command: what notices
-changes, keeps tasks, starts the agent, confines it and shows the person
-what waits. Cortex, Archive and Gate are components of their own. All of them
+changes, keeps tasks, starts the agent, confines it, hands work to the crew
+and shows the person what waits. Cortex, Archive and Gate are components of their own. All of them
 are tools toward that aim, not the aim.
 
 ## How it is built
@@ -36,10 +36,10 @@ and nowhere else.
 - Dependencies are current. Before adding or bumping one, look up its latest
   release in the registry.
 - Errors and records never carry a person's text, such as a note, a title or
-  a value from the settings. What exists to hold it, the Inbox, the Tasks and
-  the Journal, is the exception, and never gives it to a log.
-- The agent is never started without its confinement. A failure to apply it
-  ends the run.
+  a value from the settings. What exists to hold it, the Inbox, the Tasks, the
+  errands and the Journal, is the exception, and never gives it to a log.
+- An agent of Akasha's is never started without its confinement. A failure to
+  apply it ends the run. The crew is the person's own agent and has none.
 
 ## Quality gate
 
@@ -58,7 +58,7 @@ default is the person's own data.
 | --- | --- |
 | `docs/` | concept, specs, ADRs and design |
 | `src/` | the library and the `akasha` command |
-| `tests/` | `akasha serve` with an agent that fails, the Tasks, Senses, and the confinement |
+| `tests/` | `akasha serve` with an agent that fails and one that stands in, the Tasks, Senses, and the confinement |
 | `skills/` | the skill of a secretary, which each run is also told, and that of `akasha task` |
 | `scripts/` | the version stamp the release runs and `just ci` checks |
 | `.github/` | CI workflows |
@@ -90,6 +90,7 @@ within 72 characters. The body explains why.
 | `senses` | the sources, the Inbox and what Gate hands over |
 | `triage` | what the small models judge, for the Inbox and for Gate |
 | `tasks` | open work |
+| `crew` | errands and the agents that carry them out |
 | `serve` | when a run starts, the resident program and the status |
 | `web` | the page, its login and erasing |
 | `skills` | `skills/` and their installation |

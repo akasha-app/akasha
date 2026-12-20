@@ -104,6 +104,7 @@ impl Fixture {
             config: Config::parse(self.config.as_bytes()).unwrap(),
             now: Box::new(move || now),
             during: Box::new(|_, _| None),
+            of_crew: Box::new(|name| name.contains("crew")),
         }
     }
 

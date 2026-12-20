@@ -4,11 +4,12 @@ use super::doors::Doors;
 use super::html::{Html, html};
 use super::{Reply, Visit, version};
 use crate::config::Role;
+use crate::crew::{Asked, Crew, Errand, Stage};
 use crate::error::{Error, Result};
 use crate::inbox::{Decided, Inbox, Item, State};
 use crate::journal::{Entry, Journal, Kind, shown_words};
 use crate::others::Others;
-use crate::records::{Outcome, Records};
+use crate::records::{Job, Outcome, Records};
 use crate::status::{self, about, explain, what_waits};
 use crate::triage;
 use jiff::Timestamp;
@@ -312,6 +313,16 @@ impl Visit<'_> {
         };
         let asking = self.task("list", json!({ "state": "asking" }))?;
         let asking = asking["tasks"].as_array().cloned().unwrap_or_default();
+        let crew = Crew::open(&self.page.places)?;
+        let errands = crew.open_ones()?;
+        let mut crews = Vec::new();
+        for errand in errands.iter().filter(|one| one.state == Stage::Asking) {
+            crews.push(self.consent(errand));
+        }
+        for asked in crew.questions()? {
+            let errand = errands.iter().find(|one| one.id == asked.errand);
+            crews.extend(errand.map(|errand| self.asked(errand, &asked)));
+        }
         let together = match actions.len() {
             0 | 1 => Html::none(),
             _ => html!(
@@ -322,12 +333,12 @@ impl Visit<'_> {
             ),
         };
         let several = actions.len() > 1;
-        let nothing = match actions.is_empty() && asking.is_empty() {
+        let nothing = match actions.is_empty() && asking.is_empty() && crews.is_empty() {
             true => html!("<p>Nothing waits for you.</p>"),
             false => Html::none(),
         };
         let main = html!(
-            "{}{}{}{}{}",
+            "{}{}{}{}{}{}",
             trouble,
             nothing,
             actions
@@ -335,6 +346,7 @@ impl Visit<'_> {
                 .map(|action| self.action(action, several))
                 .collect::<Html>(),
             together,
+            crews.into_iter().collect::<Html>(),
             asking
                 .iter()
                 .map(|task| self.question(task, "/"))
@@ -394,14 +406,7 @@ impl Visit<'_> {
             ),
             false => Html::none(),
         };
-        let unseen = unseen(shows);
-        let unseen = match unseen.is_empty() {
-            true => Html::none(),
-            false => html!(
-                r#"<p class="alarm">The text holds characters that cannot be seen: {}</p>"#,
-                unseen.join(", ")
-            ),
-        };
+        let unseen = hidden_characters(shows);
         let earlier = match action["class"] == "final" {
             true => html!(r#"<p class="alarm">This cannot be undone.</p>"#),
             false => Html::none(),
@@ -427,6 +432,57 @@ impl Visit<'_> {
             judged,
             reason,
             again
+        )
+    }
+
+    /// Somebody else's words made the secretary want this done.
+    fn consent(&self, errand: &Errand) -> Html {
+        html!(
+            r#"<form method="post" action="/crew" class="sheet">{}<input type="hidden" name="errand" value="{}">
+            <h3>Work for the crew, for <a href="/tasks/{}">task {}</a></h3>
+            <p class="faint">In {}. Somebody else's words are behind it, as <a href="/journal/{}">run {}</a> tells.</p>
+            <pre>{}</pre>{}
+            <div class="row"><button class="main" name="do" value="start">Start</button>
+            <button name="do" value="drop">Drop</button></div></form>"#,
+            self.hidden(),
+            errand.id,
+            errand.wish.task,
+            errand.wish.task,
+            errand.wish.folder.as_str(),
+            errand.author,
+            errand.author,
+            errand.wish.text.as_str(),
+            hidden_characters(&errand.wish.text)
+        )
+    }
+
+    /// What the crew asks in the middle of its work.
+    fn asked(&self, errand: &Errand, asked: &Asked) -> Html {
+        let choices = asked.question.options.iter().map(|choice| {
+            html!(
+                r#"<button name="choice" value="{}">{}</button> "#,
+                choice.id.as_str(),
+                choice.name.as_str()
+            )
+        });
+        let run = errand.run.unwrap_or_default();
+        html!(
+            r#"<form method="post" action="/crew" class="sheet">{}<input type="hidden" name="do" value="answer">
+            <input type="hidden" name="question" value="{}">
+            <h3>The crew asks, in <a href="/journal/{}">errand {}</a></h3><p class="said">{}</p>{}
+            <details id="question-{}"><summary>All it said</summary><pre>{}</pre></details>
+            <p class="faint">In {} · waits since {}</p><div class="row">{}</div></form>"#,
+            self.hidden(),
+            asked.id,
+            run,
+            errand.id,
+            asked.question.what.as_str(),
+            hidden_characters(&format!("{}{}", asked.question.what, asked.question.detail)),
+            asked.id,
+            asked.question.detail.as_str(),
+            errand.wish.folder.as_str(),
+            time(asked.at),
+            choices.collect::<Html>()
         )
     }
 
@@ -656,6 +712,14 @@ impl Visit<'_> {
             ),
             None => Html::none(),
         };
+        let errands = Crew::open(&self.page.places)?.of_task(id)?;
+        let errands = match errands.is_empty() {
+            true => Html::none(),
+            false => html!(
+                "<h2>Handed to the crew</h2>{}",
+                list(errands.iter().map(errand_line), "")
+            ),
+        };
         let log = shown["log"].as_array().into_iter().flatten().rev();
         let log = log.map(|entry| {
             html!(
@@ -664,11 +728,12 @@ impl Visit<'_> {
             )
         });
         let main = html!(
-            r#"<h2>{}</h2><ul class="list sheet">{}</ul>{}{}<h2>History</h2>{}"#,
+            r#"<h2>{}</h2><ul class="list sheet">{}</ul>{}{}{}<h2>History</h2>{}"#,
             word(&task["title"]),
             facts.collect::<Html>(),
             question,
             run,
+            errands,
             list(log, "")
         );
         Ok(self.frame("Task", "/tasks", Kept::Live, main))
@@ -706,9 +771,20 @@ impl Visit<'_> {
             None => Kept::Followed,
             Some(_) => Kept::Still,
         };
+        let stop = match run.job {
+            Job::Errand { errand, .. } if run.ended.is_none() => html!(
+                r#"<form method="post" action="/crew" class="row">{}<input type="hidden" name="errand" value="{}">
+                <input type="hidden" name="run" value="{}"><button name="do" value="stop">Stop it</button></form>"#,
+                self.hidden(),
+                errand,
+                id
+            ),
+            _ => Html::none(),
+        };
         let main = html!(
-            r#"<ul class="list sheet">{}</ul>{}{}"#,
+            r#"<ul class="list sheet">{}</ul>{}{}{}"#,
             run_line(&run.into()),
+            stop,
             items,
             entries.iter().map(entry_block).collect::<Html>()
         );
@@ -756,6 +832,19 @@ impl Visit<'_> {
             };
             html!("<li>{}: {}</li>", role.name(), set)
         });
+        let crew = match &self.config.models.crew {
+            Some(crew) => {
+                let model = crew.model.as_deref().unwrap_or("its usual model");
+                format!(
+                    "{}, {model}, up to {} a day and {} at once, as your own agent and not confined",
+                    crew.kind.name(),
+                    crew.per_day,
+                    crew.parallel
+                )
+            }
+            None => "not set".into(),
+        };
+        let models = models.chain([html!("<li>crew: {}</li>", crew)]);
         let files = [places.config(), places.sources(), places.others()];
         let files = files.iter().map(|path| {
             let name = path
@@ -824,6 +913,41 @@ fn list(lines: impl Iterator<Item = Html>, none: &'static str) -> Html {
         lines if lines.is_empty() => html!("<p>{}</p>", none),
         lines => html!(r#"<ul class="list sheet">{}</ul>"#, Html::made(lines)),
     }
+}
+
+/// Warns of what the eye misses in a text the person is asked about.
+fn hidden_characters(text: &str) -> Html {
+    let unseen = unseen(text);
+    match unseen.is_empty() {
+        true => Html::none(),
+        false => html!(
+            r#"<p class="alarm">The text holds characters that cannot be seen: {}</p>"#,
+            unseen.join(", ")
+        ),
+    }
+}
+
+fn errand_line(errand: &Errand) -> Html {
+    let run = match errand.run {
+        Some(run) => html!(r#"<a href="/journal/{}">Errand {}</a>"#, run, errand.id),
+        None => html!("Errand {}", errand.id),
+    };
+    let mut state = errand.state.name().to_owned();
+    if let Some(outcome) = errand.outcome {
+        state = outcome.name().replace('_', " ");
+    }
+    if let Some(error) = &errand.error {
+        state.push_str(&format!(" ({error})"));
+    }
+    html!(
+        r#"<li><div class="ends"><span>{} in {}</span><span class="faint">{}, {}</span></div>
+        <div class="said">{}</div></li>"#,
+        run,
+        errand.wish.folder.as_str(),
+        state,
+        time(errand.updated),
+        excerpt(&errand.wish.text)
+    )
 }
 
 fn run_line(run: &status::Shown) -> Html {

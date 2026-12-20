@@ -346,9 +346,10 @@ pub fn shown_words(entry: &Entry) -> String {
         }
         Kind::Result => format!("{}\n{}", field("status"), field("output").trim_end()),
         Kind::Permission => {
-            let answer = match entry.body["allowed"] == true {
-                true => "allowed",
-                false => "refused",
+            let answer = match (field("answer"), entry.body["allowed"] == true) {
+                ("", true) => "allowed",
+                ("", false) => "refused",
+                (answer, _) => answer,
             };
             format!("{answer}: {}", field("what"))
         }

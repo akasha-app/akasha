@@ -4,7 +4,7 @@ use akasha::inbox::Inbox;
 use akasha::journal::{Journal, shown};
 use akasha::places::Places;
 use akasha::records::Records;
-use akasha::{ask, check, confine, erase, run, serve, skills, status, tasks, web};
+use akasha::{ask, check, confine, crew, erase, run, serve, skills, status, tasks, web};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::Write;
@@ -21,6 +21,8 @@ usage: akasha <command>
                            secretary, and show the page
   status [--text]          what runs, what waits and why nothing happens
   task <operation>         read and change the list of open work; see akasha task --help
+  errand <operation>       what the crew, your own agents, does for the secretary;
+                           see akasha errand --help
   inbox [--text]           in a run, the items it was started for; otherwise the
                            latest that arrived
   log [<run>] [--follow]   what a run thought, did and was refused
@@ -59,6 +61,7 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let answer = match args.as_slice() {
         ["--help" | "-h" | "help"] => return print(HELP),
+        ["errand", "--help" | "-h" | "help"] => return print(crew::HELP),
         ["--version" | "-V"] => return print(concat!("akasha ", env!("CARGO_PKG_VERSION"))),
         ["status", "--text"] => {
             let status = Places::from_env().and_then(|places| status::status(&places));
@@ -190,6 +193,7 @@ fn answer(args: &[&str]) -> Result<Value> {
             serve::serve(&Places::from_env()?)?;
             Ok(json!({}))
         }
+        ["errand", rest @ ..] => crew::command(&Places::from_env()?, rest),
         ["inbox"] => inbox(&Places::from_env()?),
         ["web", "login"] => web::login(&Places::from_env()?),
         ["erase"] => {
