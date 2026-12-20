@@ -1,7 +1,7 @@
 # Gate
 
 Discussion draft. Gate holds the accounts and their keys, applies the
-person's limits and is the only way to outside services. This page proposes
+person's limits and is the secretary's only way to outside services. This page proposes
 how. What concerns Gate alone is specified in
 [its repository](https://github.com/akasha-app/akasha-gate). This page keeps
 the reasons and what Akasha has to know.
@@ -42,7 +42,8 @@ Two ways out need attention because a network filter does not see them:
   choice about confidentiality, separate from Gate.
 
 An agent that the person starts without the confinement is not limited by
-Gate. It can open every entrance.
+Gate. It can open every entrance. The same holds for the [crew](crew.md),
+which works as such an agent does.
 
 ## Entrances
 

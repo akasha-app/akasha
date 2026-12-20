@@ -89,7 +89,6 @@ the [Desk](desk.md), not into the chat.
 - **Talk in an editor or another client.** The secretary could offer itself
   as an agent over the Agent Client Protocol. This may be added later. It
   reaches the person only where such a program is open.
-- **Hand larger work to another program**, such as
-  [Adroit](https://github.com/adroit-app/Adroit), whose sessions the person
-  can watch and join. Nothing may depend on it, and starting a session there
-  has to go through Gate, because such a session is not confined.
+- **Have the crew talk with the person itself.** The person would have to
+  follow several agents at once. The [crew](crew.md) puts what it needs to
+  know on the Desk, and the secretary reports.

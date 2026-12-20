@@ -123,6 +123,8 @@ again. It reads no content and uses no model:
   something that no rule allows, since trying again would end the same way.
 - Runs have a number per day. The person's own words are exempt, and the
   person sees on the page when the number is reached.
+- [Errands](crew.md) have a number per day and at a time of their own, so
+  that long work leaves the secretary free.
 
 ## Tasks
 
@@ -189,7 +191,8 @@ akasha serve (resident)
    └─ claude | codex | pi (confined)
 ```
 
-Only the agent is confined. The run stays outside and answers permission
+Only the agent is confined, and the [crew's](crew.md) is not. The run stays
+outside and answers permission
 requests by the person's rules, without a model. Reading, searching,
 editing, the commands of the components and programs that only print are
 allowed from the start; the confinement decides what they reach. The person

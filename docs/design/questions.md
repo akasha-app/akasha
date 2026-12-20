@@ -119,6 +119,15 @@ Code and Codex.
 **Open.** The number of runs per day is the only brake so far. Decide how
 much to leave for the person after some days of real use.
 
+## Is it enough to ask before an errand starts?
+
+What led to an errand is [only partly known](crew.md#whose-words-led-to-it).
+The Gate model could compare each errand with the person's words, as it does
+with an action. Such words are there only for what began in a chat.
+
+**Open.** See first what the secretary hands out in real use, and how often
+the person is asked without need.
+
 ## Is the Triage model good enough?
 
 What it passes over, the secretary never sees. Nobody has measured how often
