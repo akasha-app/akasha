@@ -72,6 +72,10 @@ pub struct Report {
     /// What does not work, with the code of its error.
     pub problems: BTreeMap<String, String>,
     pub waiting: Vec<Waiting>,
+    /// How many questions are known to wait for the person on the Desk. Null
+    /// when none is and Gate, which may have more, was never heard.
+    #[serde(default)]
+    pub questions: Option<usize>,
 }
 
 /// What wakes the loop.
@@ -104,7 +108,8 @@ struct Serve {
     due: Vec<Due>,
     exited: HashSet<i64>,
     /// How many actions wait for the person, and what they were told last.
-    consent: usize,
+    /// Unknown until Gate answered once.
+    consent: Option<usize>,
     told: Option<usize>,
     telling: bool,
     cleaned: Option<Timestamp>,
@@ -137,7 +142,7 @@ pub fn serve(places: &Places) -> Result<()> {
         triaging: false,
         due: Vec::new(),
         exited: HashSet::new(),
-        consent: 0,
+        consent: None,
         told: None,
         telling: false,
         cleaned: None,
@@ -146,6 +151,7 @@ pub fn serve(places: &Places) -> Result<()> {
             since: Timestamp::now(),
             problems: BTreeMap::new(),
             waiting: Vec::new(),
+            questions: None,
         },
         written: None,
     };
@@ -200,7 +206,7 @@ impl Serve {
                     self.decide(n, verdict, asked)?;
                 }
             }
-            Event::Consent(count) => self.consent = count,
+            Event::Consent(count) => self.consent = Some(count),
             Event::Told(count) => {
                 self.telling = false;
                 self.told = count.or(self.told);
@@ -981,7 +987,9 @@ impl Serve {
         let Some(crew) = self.note("crew_errands", crew) else {
             return;
         };
-        let count = asking + self.consent + crew;
+        let count = asking + self.consent.unwrap_or(0) + crew;
+        let is_known = self.consent.is_some() || count > 0;
+        self.report.questions = is_known.then_some(count);
         if self.telling || self.told == Some(count) {
             return;
         }
@@ -1206,6 +1214,7 @@ fn judge_actions(places: &Places, events: &Events) {
         let mut seen = None;
         loop {
             let Some(gate) = Gate::there(places) else {
+                let _ = events.blocking_send(Event::Consent(0));
                 std::thread::sleep(WAIT);
                 continue;
             };

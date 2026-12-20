@@ -559,6 +559,13 @@ impl Visit<'_> {
                 time(run.started)
             )
         });
+        let questions = match status.questions {
+            None | Some(0) => None,
+            Some(1) => Some("1 question".to_owned()),
+            Some(n) => Some(format!("{n} questions")),
+        };
+        let questions = questions
+            .map(|words| html!(r#"<li>{} for you on <a href="/">the Desk</a></li>"#, words));
         let waiting = status.waiting.iter().map(|waiting| {
             let until = waiting.until.map(|at| format!(", until {}", time(at)));
             html!(
@@ -581,7 +588,7 @@ impl Visit<'_> {
             serving,
             problems.collect::<Html>(),
             list(running, "Nothing runs."),
-            list(waiting, "Nothing waits."),
+            list(questions.into_iter().chain(waiting), "Nothing waits."),
             list(today, ""),
             list(status.latest.iter().map(run_line), "Nothing ran yet."),
         );
