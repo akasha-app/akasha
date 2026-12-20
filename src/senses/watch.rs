@@ -54,9 +54,17 @@ impl Watch<'_> {
                 // Also for a change that leaves no source to read.
                 self.engine.sync_these(&[])?;
             }
-            for watched in &mut sources {
-                if watched.notices.are_outdated(&watched.source) {
-                    watched.plan.notice(Instant::now());
+            for (at, watched) in sources.iter_mut().enumerate() {
+                let Watched {
+                    source,
+                    plan,
+                    notices,
+                } = watched;
+                if notices.are_outdated(source) {
+                    // At once: noticed again in each round, the source would
+                    // never count as left alone.
+                    notices.renew(source, at, &self.own, &sender);
+                    plan.notice(Instant::now());
                 }
             }
             if let Some(at) = next_ready(&sources)
@@ -70,11 +78,12 @@ impl Watch<'_> {
     }
 
     fn sources(&self) -> Vec<Watched> {
+        let settle = self.engine.config.settle;
         let sources = self.engine.config.sources.iter();
         sources
             .map(|source| Watched {
                 source: source.clone(),
-                plan: Plan::new(Pace::of(source)),
+                plan: Plan::new(Pace::of(source.kind, source.urgent, settle)),
                 notices: Notices::default(),
             })
             .collect()
@@ -138,15 +147,6 @@ fn wait(sources: &mut [Watched], receiver: &Receiver<Notice>) {
         }
         if let Ok(Notice { source, at }) = receiver.recv_timeout(wait) {
             sources[source].plan.notice(at);
-        }
-    }
-}
-
-impl Pace {
-    fn of(source: &Source) -> Self {
-        match source.urgent {
-            true => Self::URGENT,
-            false => Self::CALM,
         }
     }
 }

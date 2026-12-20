@@ -6,7 +6,7 @@
 //! moment and started again, it goes on from there.
 
 use crate::components::Components;
-use crate::config::{Config, Role, Runs};
+use crate::config::{Config, Role, Runs, Triage};
 use crate::confine::temporary;
 use crate::error::{Error, Result};
 use crate::gate::Gate;
@@ -23,6 +23,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::sync::{Arc, Mutex};
@@ -795,6 +796,18 @@ fn sources(places: &Places) -> Result<senses::Config> {
     Ok(config)
 }
 
+/// The sources as `sources` gives them, with the time a note is left alone.
+/// Settings that cannot be read, as while they are edited, leave it at
+/// `settle`: another time would have every source read at once.
+fn settling_sources(places: &Places, settle: &Cell<Duration>) -> Result<senses::Config> {
+    if let Ok(config) = Config::read(&places.config()) {
+        settle.set(config.triage.gather / 3);
+    }
+    let mut config = sources(places)?;
+    config.settle = settle.get();
+    Ok(config)
+}
+
 fn engine(places: &Places) -> Result<Engine> {
     let inbox = Inbox::open(&places.inbox())?;
     let records = Records::open(places)?;
@@ -839,11 +852,14 @@ pub(crate) fn keep_at(part: &'static str, events: &Events, mut work: impl FnMut(
 }
 
 fn watch_sources(places: &Places, events: &Events) {
+    let settle = Cell::new(Triage::default().gather / 3);
     keep_at("senses", events, || {
+        let mut engine = engine(places)?;
+        engine.config = settling_sources(places, &settle)?;
         let mut watch = Watch {
-            engine: engine(places)?,
+            engine,
             own: places.everything(),
-            load: &|| sources(places),
+            load: &|| settling_sources(places, &settle),
             new: &|| events.blocking_send(Event::Changed).is_ok(),
         };
         let _ = events.blocking_send(Event::Works("senses", None));
@@ -929,4 +945,26 @@ fn judge_actions(places: &Places, events: &Events) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_settles_before_it_is_gathered_for_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path().join("data")).unwrap();
+        let settle = Cell::new(Duration::from_secs(20));
+        let settle = || settling_sources(&places, &settle).unwrap().settle;
+        assert_eq!(settle(), Duration::from_secs(20));
+        std::fs::write(
+            places.config(),
+            br#"{"version":1,"models":{"secretary":{"kind":"claude"}},"triage":{"gather":"3m"}}"#,
+        )
+        .unwrap();
+        assert_eq!(settle(), Duration::from_secs(60));
+        std::fs::write(places.config(), b"{").unwrap();
+        assert_eq!(settle(), Duration::from_secs(60), "while it is edited");
+    }
 }

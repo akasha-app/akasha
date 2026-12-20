@@ -14,6 +14,10 @@ const SILENCE: Duration = Duration::from_secs(3);
 
 const URGENT: &str = r#"{"version":1,"sources":[{"id":"studio","kind":"markdown","root":"DIR/notes","urgent":true}]}"#;
 
+/// Longer than a writer pauses in these tests and than it takes to find that
+/// a folder was replaced.
+const SETTLE: Duration = Duration::from_secs(7);
+
 struct Watching {
     news: Receiver<()>,
     config: Arc<Mutex<String>>,
@@ -32,7 +36,11 @@ impl Watching {
         let own = f.path("data");
         let (shared, heard) = (config.clone(), listening.clone());
         std::thread::spawn(move || {
-            let load = || Config::parse(shared.lock().unwrap().as_bytes());
+            let load = || {
+                let mut config = Config::parse(shared.lock().unwrap().as_bytes())?;
+                config.settle = SETTLE;
+                Ok(config)
+            };
             engine.config = load().unwrap();
             let new = || tell.send(()).is_ok() && heard.load(Ordering::Relaxed);
             let mut watch = Watch {
@@ -97,16 +105,35 @@ fn edits_in_quick_succession_are_gathered() {
 }
 
 #[test]
+fn a_note_is_read_once_it_is_written() {
+    let calm = URGENT.replace("true", "false");
+    let f = Fixture::new(&calm);
+    f.mkdir("notes");
+    let watching = Watching::settled(&f, &calm);
+    f.write("notes/untitled.md", "Pick\n");
+    std::thread::sleep(SILENCE);
+    std::fs::rename(f.path("notes/untitled.md"), f.path("notes/px17.md")).unwrap();
+    f.write("notes/px17.md", "Pickup on\n");
+    std::thread::sleep(SILENCE);
+    f.write("notes/px17.md", "Pickup on Thursday.\n");
+    watching.tells();
+    let change = one(f.unread());
+    assert_eq!(change.text.as_deref(), Some("Pickup on Thursday.\n"));
+}
+
+#[test]
 fn a_folder_that_was_replaced_is_still_watched() {
-    let f = Fixture::new(URGENT);
-    f.mkdir("notes");
-    let watching = Watching::settled(&f, URGENT);
-    std::fs::rename(f.path("notes"), f.path("old")).unwrap();
-    f.mkdir("notes");
-    f.write("notes/a.md", "a\n");
-    watching.tells();
-    f.write("notes/b.md", "b\n");
-    watching.tells();
+    for config in [URGENT, &URGENT.replace("true", "false")] {
+        let f = Fixture::new(config);
+        f.mkdir("notes");
+        let watching = Watching::settled(&f, config);
+        std::fs::rename(f.path("notes"), f.path("old")).unwrap();
+        f.mkdir("notes");
+        f.write("notes/a.md", "a\n");
+        watching.tells();
+        f.write("notes/b.md", "b\n");
+        watching.tells();
+    }
 }
 
 #[test]

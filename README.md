@@ -173,7 +173,7 @@ counts from the next start.
 | `models.*.hosts` | Hosts the agent may reach besides those of its provider. Pi has none of its own, so name its provider's |
 | `models.*.env` | Variables it gets from where Akasha was started |
 | `models.*.per_day` | How often it may be started on one day |
-| `triage.gather` | How long items are gathered before the model is asked |
+| `triage.gather` | How long items are gathered before the model is asked. A note is first left alone for a third of it, so that it is not read half written |
 | `triage.later` | When the items that could wait are read |
 | `folders` | Your folders the secretary may read, or read and write. Everything else of yours is closed |
 | `allow` | Commands by their first words, and kinds of tools, that it may use besides the components and programs that only print. `*` allows all |

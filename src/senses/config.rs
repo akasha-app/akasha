@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::collections::HashSet;
 use std::path::Path;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -28,7 +29,12 @@ pub struct Config {
     pub sources: Vec<Source>,
     pub exclude: Exclude,
     pub max_text_bytes: i64,
+    /// How long a note is left alone before it counts as written. The person
+    /// does not set it here.
+    pub settle: Duration,
 }
+
+const SETTLE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
@@ -103,6 +109,7 @@ fn parse(data: &[u8]) -> Result<Config> {
         sources: Vec::new(),
         exclude: Exclude::default(),
         max_text_bytes: 65_536,
+        settle: SETTLE,
     };
     let data = json::lossy(data);
     for (key, value) in json::members(&data)? {
@@ -256,6 +263,7 @@ mod tests {
                 }],
                 exclude: Exclude::default(),
                 max_text_bytes: 65_536,
+                settle: SETTLE,
             }
         );
     }
