@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS items(
   tried INTEGER NOT NULL DEFAULT 0,
   updated INTEGER NOT NULL,
   said TEXT);
+CREATE TABLE IF NOT EXISTS overheard(n INTEGER PRIMARY KEY);
 CREATE INDEX IF NOT EXISTS items_state ON items(state);
 CREATE INDEX IF NOT EXISTS items_run ON items(run);
 CREATE INDEX IF NOT EXISTS items_updated ON items(updated);
@@ -400,6 +401,34 @@ impl Inbox {
         )
     }
 
+    /// Notes that the item is not said to the secretary, so that nobody asks
+    /// about it again.
+    pub fn overhear(&self, n: i64) -> Result<()> {
+        self.execute("INSERT OR IGNORE INTO overheard(n) VALUES(?)", [n])?;
+        Ok(())
+    }
+
+    pub fn is_overheard(&self, n: i64) -> Result<bool> {
+        let found = self.rows("SELECT n FROM overheard WHERE n=?", [n], |_| Ok(()))?;
+        Ok(!found.is_empty())
+    }
+
+    /// The last messages in a channel before the item, the oldest first.
+    pub fn said_before(
+        &self,
+        account: &str,
+        channel: &str,
+        n: i64,
+        limit: u32,
+    ) -> Result<Vec<Item>> {
+        let mut items = self.items(
+            "WHERE n<? AND json_extract(body,'$.arrival.kind')='message' AND json_extract(body,'$.arrival.account')=? AND json_extract(body,'$.arrival.channel')=? ORDER BY n DESC LIMIT ?",
+            params![n, account, channel, limit],
+        )?;
+        items.reverse();
+        Ok(items)
+    }
+
     /// How many items are in each state.
     pub fn counts(&self) -> Result<Vec<(State, u32)>> {
         self.rows(
@@ -569,6 +598,10 @@ impl Inbox {
         self.execute(
             &format!("DELETE FROM items WHERE updated<? AND state IN ({closed})"),
             [now.as_second() - KEEP],
+        )?;
+        self.execute(
+            "DELETE FROM overheard WHERE n NOT IN (SELECT n FROM items)",
+            [],
         )?;
         Ok(())
     }

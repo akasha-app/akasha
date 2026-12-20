@@ -87,6 +87,18 @@ change.
 They cover this computer alone. What Gate hands over is limited by Gate's own
 rules.
 
+## Channels
+
+What Gate hands over from a channel wakes the secretary at once when it names
+the secretary. After the person did so, the channel with its threads is
+attended for the time `triage.attend` sets. What people type there meanwhile
+wakes the secretary at once as well when the model of the role `triage` finds
+that it is said to the secretary, and each such message, and each the
+secretary writes there, makes the time count anew. `"0s"` turns this off, and
+so does having no such model.
+
+A message that does not name the secretary never counts as the person's words.
+
 ## Items
 
 Everything that arrived is an item of the Inbox. In a run, `akasha inbox`

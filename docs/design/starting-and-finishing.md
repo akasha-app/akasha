@@ -85,7 +85,8 @@ Rules come first, and what they decide costs nothing:
 | A mention of the secretary where it takes part | now |
 | A source the person marked as urgent | now |
 
-Everything else goes to the [Triage model](overview.md#models), gathered for
+A channel in which the person named the secretary is
+[attended for a while](talking.md#after-a-mention). Everything else goes to the [Triage model](overview.md#models), gathered for
 a short while and read together. The question carries the items, what Cortex
 recalls for them, the titles of open Tasks, what the person said about
 earlier verdicts, and the time now and of the next reading. Without the two
