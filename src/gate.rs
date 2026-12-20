@@ -3,6 +3,7 @@
 
 use crate::error::{Error, Result};
 use crate::places::Places;
+use crate::progress::Line;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{ErrorKind, Read, Write};
@@ -15,6 +16,8 @@ pub const SOCKET: &str = "AKASHA_GATE_SOCKET";
 
 /// How long an answer may take that does not wait for anything.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// What only shows something holds nobody up for longer.
+const GLIMPSE: Duration = Duration::from_secs(2);
 
 /// The longest answer that is read.
 const LONGEST: u64 = 64 << 20;
@@ -66,7 +69,7 @@ impl Gate {
         let answer = (|| {
             let mut stream = UnixStream::connect(&self.socket)?;
             stream.set_read_timeout(Some(patience))?;
-            stream.set_write_timeout(Some(PATIENCE))?;
+            stream.set_write_timeout(Some(patience.min(PATIENCE)))?;
             stream.write_all(format!("{request}\n").as_bytes())?;
             let mut answer = Vec::new();
             stream.take(LONGEST).read_to_end(&mut answer)?;
@@ -131,10 +134,19 @@ impl Gate {
             .map(drop)
     }
 
-    /// Shows in a conversation that a message was heard.
-    pub fn heard(&self, conversation: &str) -> Result<()> {
-        let request = json!({ "op": "notify", "notice": "thinking", "conversation": conversation });
-        self.ask(&request).map(drop)
+    /// Shows in a conversation what is done for it, to everybody who reads it.
+    pub fn show(&self, conversation: &str, language: Option<&str>, line: &Line) -> Result<()> {
+        let mut request = json!({
+            "op": "notify", "notice": "thinking", "conversation": conversation,
+            "doing": line.doing,
+        });
+        let further = [("language", language), ("words", line.words.as_deref())];
+        for (name, value) in further {
+            if let Some(value) = value {
+                request[name] = value.into();
+            }
+        }
+        self.ask_within(&request, GLIMPSE).map(drop)
     }
 
     /// Says how much waits for the person, and where.
@@ -180,6 +192,22 @@ mod tests {
         let (_dir, gate, _) = answering(r#"{"error":{"code":"stale_version","message":"SECRET"}}"#);
         let error = gate.judge("12@1", true, "fits").unwrap_err().to_string();
         assert_eq!(error, "akasha-gate judge failed (stale_version)");
+    }
+
+    #[test]
+    fn what_is_shown_goes_to_gate_with_the_language_of_the_person() {
+        let (_dir, gate, heard) = answering("{}");
+        let line = Line {
+            words: Some("納期の決定を探しています".into()),
+            ..Line::of("thinking")
+        };
+        gate.show("studio/D1/1.5", Some("ja"), &line).unwrap();
+        let asked: Value = serde_json::from_str(&heard.join().unwrap()).unwrap();
+        let expected = json!({
+            "op": "notify", "notice": "thinking", "conversation": "studio/D1/1.5",
+            "doing": "thinking", "words": "納期の決定を探しています", "language": "ja",
+        });
+        assert_eq!(asked, expected);
     }
 
     #[test]

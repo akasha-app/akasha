@@ -15,6 +15,7 @@ use crate::inbox::{Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
 use crate::places::Places;
 use crate::process::Process;
+use crate::progress::Line;
 use crate::records::{Ended, Job, Outcome, Records, Run};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
@@ -357,7 +358,11 @@ impl Serve {
         {
             // The person sees that it was heard before the agent has begun.
             let gate = Gate::there(&self.places);
-            std::thread::spawn(move || gate.map(|gate| gate.heard(&conversation)));
+            let language = self.config.language().map(String::from);
+            std::thread::spawn(move || {
+                let thinking = Line::of("thinking");
+                gate.map(|gate| gate.show(&conversation, language.as_deref(), &thinking))
+            });
         }
         Ok(())
     }
