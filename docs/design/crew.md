@@ -44,10 +44,11 @@ can be stopped. What differs is the agent:
   the answer. The person can only choose among the answers the agent offers.
   When it needs more, it ends with its question, and the secretary asks and
   has it go on.
-- It is told that its last message is all the secretary reads, to merge and
-  release only when the errand says so, and to ask before it publishes
-  anything that tells of a vulnerability in a public repository. These are
-  instructions, and nothing enforces them.
+- It is told that its last message is all the secretary reads, to change a
+  repository only in a workspace or worktree of its own, to merge and release
+  only when the errand says so, and to ask before it publishes anything that
+  tells of a vulnerability in a public repository. These are instructions, and
+  nothing enforces them.
 
 The person sets how many errands may run on one day and at one time. Both are
 apart from the limits of the secretary.
