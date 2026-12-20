@@ -135,6 +135,8 @@ again before each step, and an unknown name in it is an error. `web.port`
 counts from the next start.
 
 ```toml
+language = "ja"
+
 [models.secretary]
 kind = "claude"
 program = "~/bin/claude"
@@ -183,6 +185,7 @@ link = "https://desk.example.ts.net"
 
 | Name | Meaning |
 | --- | --- |
+| `language` | The language you read, as a [BCP 47 tag](https://www.rfc-editor.org/info/bcp47), above the first `[section]`. The secretary writes its reports and questions to you in it, and the crew its questions. Without it they go by the language you use |
 | `models` | Who serves each role. Without `triage` everything that no rule settles waits for the daily reading; without `gate` every action that no rule settles waits for you |
 | `models.*.hosts` | Hosts the agent may reach besides those of its provider. Pi has none of its own, so name its provider's |
 | `models.*.env` | Variables it gets from where Akasha was started |
