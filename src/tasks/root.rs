@@ -3,22 +3,9 @@ use std::path::{Path, PathBuf};
 
 /// The directory the tasks are kept in, as the environment names it.
 pub fn directory() -> Result<PathBuf> {
-    let root = match std::env::var_os("AKASHA_DATA") {
-        Some(root) => {
-            let root = PathBuf::from(root);
-            if !root.is_absolute() {
-                return Err(TaskError::Configuration(
-                    "AKASHA_DATA must be an absolute directory",
-                ));
-            }
-            root
-        }
-        None => std::env::home_dir()
-            .filter(|home| home.is_absolute())
-            .ok_or(TaskError::Configuration("there is no home directory"))?
-            .join(".local/share/akasha"),
-    };
-    Ok(root.join("task"))
+    let root = crate::places::directory()
+        .map_err(|_| TaskError::Configuration("AKASHA_DIR must be an absolute directory"))?;
+    Ok(crate::places::tasks(&root))
 }
 
 /// Creates the directory for this account alone, or closes it to others.

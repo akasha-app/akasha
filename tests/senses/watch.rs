@@ -1,5 +1,5 @@
-use super::fixture::{Fixture, one};
-use akasha::senses::{Config, Watch};
+use super::fixture::{Fixture, config as parsed, one};
+use akasha::senses::Watch;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -12,7 +12,13 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// Longer than any urgent edit is gathered.
 const SILENCE: Duration = Duration::from_secs(3);
 
-const URGENT: &str = r#"{"version":1,"sources":[{"id":"studio","kind":"markdown","root":"DIR/notes","urgent":true}]}"#;
+const URGENT: &str = r#"
+[[sources]]
+id = "studio"
+kind = "markdown"
+root = "DIR/notes"
+urgent = true
+"#;
 
 /// Longer than a writer pauses in these tests and than it takes to find that
 /// a folder was replaced.
@@ -37,7 +43,7 @@ impl Watching {
         let (shared, heard) = (config.clone(), listening.clone());
         std::thread::spawn(move || {
             let load = || {
-                let mut config = Config::parse(shared.lock().unwrap().as_bytes())?;
+                let mut config = parsed(&shared.lock().unwrap())?;
                 config.settle = SETTLE;
                 Ok(config)
             };
@@ -142,9 +148,18 @@ fn a_changed_configuration_is_taken_up() {
     f.mkdir("notes");
     f.mkdir("other");
     let watching = Watching::settled(&f, URGENT);
-    let both = r#"{"version":1,"sources":[
-        {"id":"studio","kind":"markdown","root":"DIR/notes","urgent":true},
-        {"id":"other","kind":"markdown","root":"DIR/other","urgent":true}]}"#;
+    let both = r#"
+[[sources]]
+id = "studio"
+kind = "markdown"
+root = "DIR/notes"
+urgent = true
+[[sources]]
+id = "other"
+kind = "markdown"
+root = "DIR/other"
+urgent = true
+"#;
     *watching.config.lock().unwrap() = f.expand(both);
     let started = Instant::now();
     while f.inbox().sources().unwrap().len() < 2 {

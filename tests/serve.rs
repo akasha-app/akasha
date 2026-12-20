@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -26,29 +26,40 @@ struct Lab {
 
 impl Lab {
     fn new(per_day: u32) -> Self {
-        let secretary = json!({ "kind": "pi", "program": "/usr/bin/false", "per_day": per_day });
-        Self::with(json!({ "secretary": secretary }))
+        Self::below(&std::env::temp_dir(), per_day)
+    }
+
+    fn below(folder: &Path, per_day: u32) -> Self {
+        let secretary = format!(
+            r#"secretary = {{ kind = "pi", program = "/usr/bin/false", per_day = {per_day} }}"#
+        );
+        Self::with(folder, &secretary)
     }
 
     fn with_crew(secretary: &str) -> Self {
-        Self::with(json!({
-            "secretary": { "kind": "pi", "program": secretary },
-            "crew": { "kind": "pi", "program": STAND_IN },
-        }))
+        let models = format!(
+            r#"
+            secretary = {{ kind = "pi", program = {secretary:?} }}
+            crew = {{ kind = "pi", program = {STAND_IN:?} }}
+            "#
+        );
+        Self::with(&std::env::temp_dir(), &models)
     }
 
-    fn with(models: Value) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+    fn with(folder: &Path, models: &str) -> Self {
+        let dir = tempfile::tempdir_in(folder).unwrap();
         let lab = Self { dir, serve: None };
-        std::fs::create_dir_all(lab.path("data/akasha")).unwrap();
+        std::fs::create_dir(lab.path("data")).unwrap();
         std::fs::create_dir(lab.path("home")).unwrap();
-        let config = json!({
-            "version": 1,
-            "models": models,
-            "runs": { "retry": "0s", "attempts": 2, "limit": "10s", "parallel": 1 },
-            "web": { "port": 0 },
-        });
-        std::fs::write(lab.path("data/akasha/config.json"), config.to_string()).unwrap();
+        let config = format!(
+            r#"
+            web.port = 0
+            runs = {{ retry = "0s", attempts = 2, limit = "10s", parallel = 1 }}
+            [models]
+            {models}
+            "#
+        );
+        std::fs::write(lab.path("data/config.toml"), config).unwrap();
         lab
     }
 
@@ -60,8 +71,7 @@ impl Lab {
         let mut command = Command::new(AKASHA);
         command
             .args(args)
-            .env("AKASHA_DATA", self.path("data"))
-            .env("AKASHA_GATE_DIR", self.path("no-gate"))
+            .env("AKASHA_DIR", self.path("data"))
             .env("HOME", self.path("home"))
             .env(
                 "PATH",
@@ -111,7 +121,7 @@ impl Lab {
         let Value::Object(add) = add else {
             unreachable!()
         };
-        let mut tasks = Tasks::open(&self.path("data/task")).unwrap();
+        let mut tasks = Tasks::open(&self.path("data/data/task")).unwrap();
         tasks.handle("add", add, Moment::current).unwrap();
     }
 
@@ -152,7 +162,7 @@ impl Lab {
     }
 
     fn inbox(&self) -> Inbox {
-        Inbox::open(&self.path("data/akasha/inbox.sqlite3")).unwrap()
+        Inbox::open(&self.path("data/data/inbox.sqlite3")).unwrap()
     }
 
     /// Puts an item into the Inbox as Senses does.
@@ -259,6 +269,19 @@ fn a_component_that_does_not_answer_does_not_hold_a_run_up() {
 }
 
 #[test]
+fn no_run_starts_while_a_component_cannot_make_its_folders() {
+    let lab = Lab::new(1);
+    let refuses = lab.path("akasha-cortex");
+    let script = "#!/bin/sh\ncase $1 in install) echo '{}';; *) exit 1;; esac\n";
+    std::fs::write(&refuses, script).unwrap();
+    std::fs::set_permissions(refuses, std::fs::Permissions::from_mode(0o755)).unwrap();
+    lab.add_task();
+    let lab = lab.start();
+    let status = lab.until(|status| status["latest"][0]["outcome"] == "failed");
+    assert_eq!(status["latest"][0]["error"], "component_failed");
+}
+
+#[test]
 fn a_run_whose_task_was_erased_is_settled() {
     let lab = Lab::new(10);
     let hangs = lab.path("akasha-cortex");
@@ -267,7 +290,7 @@ fn a_run_whose_task_was_erased_is_settled() {
     lab.add_task();
     let lab = lab.start();
     lab.until(|_| lab.task("1")["task"]["state"] == "held");
-    let mut tasks = Tasks::open(&lab.path("data/task")).unwrap();
+    let mut tasks = Tasks::open(&lab.path("data/data/task")).unwrap();
     assert!(tasks.erase(1).unwrap());
     lab.until(|status| status["latest"][0]["outcome"] == "failed");
     // The first would still take the only place.
@@ -278,10 +301,11 @@ fn a_run_whose_task_was_erased_is_settled() {
 
 #[test]
 fn the_person_is_told_once_gate_is_back() {
-    let lab = Lab::new(1);
-    let entrances = lab.path("no-gate/entrances");
+    // The system limits the length of a socket's path.
+    let lab = Lab::below(Path::new("/tmp"), 1);
+    let entrances = lab.path("data/gate/local/entrances");
     std::fs::create_dir_all(&entrances).unwrap();
-    let mut tasks = Tasks::open(&lab.path("data/task")).unwrap();
+    let mut tasks = Tasks::open(&lab.path("data/data/task")).unwrap();
     for (op, request) in [
         ("add", json!({ "title": "x", "why": "x", "next": "y" })),
         ("ask", json!({ "task": "1@1", "question": "Which one?" })),

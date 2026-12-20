@@ -145,7 +145,7 @@ impl Run<'_> {
             return Ok(());
         }
 
-        let max_text = self.engine.config.max_text_bytes;
+        let max_text = self.engine.config.limits.max_text_bytes;
         let mut entries = Vec::new();
         let mut chunk_size = 0;
         while let Some((line, length)) = read_line(&mut reader) {
@@ -207,11 +207,14 @@ impl Run<'_> {
     fn keep_entry(&mut self, mut entry: Entry, location: &str) -> Option<Entry> {
         if !self.source.entries.contains(&entry.kind)
             || (!location.is_empty() && self.excludes_place(location))
-            || covers_entry(&self.engine.config.exclude, &entry)
+            || covers_entry(&self.engine.config.limits.exclude, &entry)
         {
             return None;
         }
-        let (shown, truncated) = truncate(entry.text.as_bytes(), self.engine.config.max_text_bytes);
+        let (shown, truncated) = truncate(
+            entry.text.as_bytes(),
+            self.engine.config.limits.max_text_bytes,
+        );
         let length = shown.len();
         entry.text.truncate(length);
         entry.truncated = truncated;

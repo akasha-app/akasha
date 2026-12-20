@@ -53,7 +53,7 @@ pub fn ask(places: &Places, config: &Config, role: Role, question: &str) -> Resu
         .arg(outer.path())
         .env_clear()
         .envs(environment(agent))
-        .env("AKASHA_DATA", places.root())
+        .env("AKASHA_DIR", places.root())
         .env("TMPDIR", outer.path().join(OPENED))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

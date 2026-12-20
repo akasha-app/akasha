@@ -26,8 +26,16 @@ fn excluded_notes_are_neither_reported_nor_kept() {
 #[test]
 fn sessions_drop_excluded_directories_text_and_tools() {
     let f = Fixture::new(
-        r#"{"version":1,"sources":[{"id":"claude","kind":"claude","root":"DIR/claude","entries":["message","tool_call","tool_result"]}],
-        "exclude":{"paths":["/private"],"text":["CLIENT-PRIVATE"],"tools":["Read"]}}"#,
+        r#"
+senses.exclude.paths = ["/private"]
+senses.exclude.text = ["CLIENT-PRIVATE"]
+senses.exclude.tools = ["Read"]
+[[sources]]
+id = "claude"
+kind = "claude"
+root = "DIR/claude"
+entries = ["message", "tool_call", "tool_result"]
+"#,
     );
     f.write("claude/a.jsonl", "");
     f.write("claude/b.jsonl", "");
@@ -59,7 +67,14 @@ fn sessions_drop_excluded_directories_text_and_tools() {
 #[test]
 fn results_of_forgotten_calls_are_dropped_when_tools_are_excluded() {
     let f = Fixture::new(
-        r#"{"version":1,"sources":[{"id":"claude","kind":"claude","root":"DIR/claude","entries":["tool_result"]}],"exclude":{"tools":["Read"]}}"#,
+        r#"
+senses.exclude.tools = ["Read"]
+[[sources]]
+id = "claude"
+kind = "claude"
+root = "DIR/claude"
+entries = ["tool_result"]
+"#,
     );
     f.write("claude/s.jsonl", "");
     f.sync_and_read();
@@ -135,7 +150,13 @@ fn recorded_entries_of_a_directory_excluded_later_are_hidden() {
     );
     f.sync();
     f.configure(
-        r#"{"version":1,"sources":[{"id":"claude","kind":"claude","root":"DIR/claude"}],"exclude":{"paths":["/private"]}}"#,
+        r#"
+senses.exclude.paths = ["/private"]
+[[sources]]
+id = "claude"
+kind = "claude"
+root = "DIR/claude"
+"#,
     );
     let c = one(f.sync_and_read());
     assert_eq!(c.entries.len(), 1);
@@ -176,7 +197,13 @@ fn a_path_exclusion_covers_notes_from_an_earlier_root() {
     f.write("private-notes/a.md", "fee=9999\n");
     f.sync();
     f.configure(
-        r#"{"version":1,"sources":[{"id":"studio","kind":"markdown","root":"DIR/public-notes"}],"exclude":{"paths":["DIR/private-notes"]}}"#,
+        r#"
+senses.exclude.paths = ["DIR/private-notes"]
+[[sources]]
+id = "studio"
+kind = "markdown"
+root = "DIR/public-notes"
+"#,
     );
     assert_eq!(f.sync_and_read(), []);
 }
@@ -184,7 +211,13 @@ fn a_path_exclusion_covers_notes_from_an_earlier_root() {
 #[test]
 fn a_truncated_entry_excluded_later_is_withheld() {
     let mut f = Fixture::new(
-        r#"{"version":1,"sources":[{"id":"claude","kind":"claude","root":"DIR/claude"}],"max_text_bytes":8}"#,
+        r#"
+senses.max_text_bytes = 8
+[[sources]]
+id = "claude"
+kind = "claude"
+root = "DIR/claude"
+"#,
     );
     f.write("claude/s.jsonl", "");
     f.sync_and_read();
@@ -194,7 +227,14 @@ fn a_truncated_entry_excluded_later_is_withheld() {
     );
     f.sync();
     f.configure(
-        r#"{"version":1,"sources":[{"id":"claude","kind":"claude","root":"DIR/claude"}],"max_text_bytes":8,"exclude":{"text":["CLIENT-PRIVATE"]}}"#,
+        r#"
+senses.max_text_bytes = 8
+senses.exclude.text = ["CLIENT-PRIVATE"]
+[[sources]]
+id = "claude"
+kind = "claude"
+root = "DIR/claude"
+"#,
     );
     assert_eq!(f.sync_and_read(), []);
 }
@@ -213,7 +253,14 @@ fn a_note_no_longer_excluded_is_reported_when_deleted() {
 #[test]
 fn a_root_linked_into_an_excluded_path_reads_nothing_from_it() {
     let f = Fixture::new(
-        r#"{"version":1,"sources":[{"id":"studio","kind":"markdown","root":"DIR/notes","backfill":true}],"exclude":{"paths":["DIR/private"]}}"#,
+        r#"
+senses.exclude.paths = ["DIR/private"]
+[[sources]]
+id = "studio"
+kind = "markdown"
+root = "DIR/notes"
+backfill = true
+"#,
     );
     f.write("private/a.md", "fee=9999\n");
     f.link("private", "notes");
@@ -223,7 +270,13 @@ fn a_root_linked_into_an_excluded_path_reads_nothing_from_it() {
 #[test]
 fn a_session_directory_reached_through_a_link_is_excluded() {
     let f = Fixture::new(
-        r#"{"version":1,"sources":[{"id":"claude","kind":"claude","root":"DIR/claude"}],"exclude":{"paths":["DIR/client"]}}"#,
+        r#"
+senses.exclude.paths = ["DIR/client"]
+[[sources]]
+id = "claude"
+kind = "claude"
+root = "DIR/claude"
+"#,
     );
     f.mkdir("client");
     f.link("client", "alias");
@@ -252,7 +305,13 @@ fn a_change_keeps_where_its_root_pointed_when_recorded() {
     f.remove("notes");
     f.link("public", "notes");
     f.configure(
-        r#"{"version":1,"sources":[{"id":"studio","kind":"markdown","root":"DIR/notes"}],"exclude":{"paths":["DIR/private"]}}"#,
+        r#"
+senses.exclude.paths = ["DIR/private"]
+[[sources]]
+id = "studio"
+kind = "markdown"
+root = "DIR/notes"
+"#,
     );
     // That it is gone from where the source leads now is no secret.
     let news = f.sync_and_read();

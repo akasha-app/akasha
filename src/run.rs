@@ -12,9 +12,8 @@ use crate::error::{Error, Result};
 use crate::gate::{self, Gate};
 use crate::inbox::{Inbox, Item};
 use crate::journal::{Journal, Kind, Writer};
-use crate::others::Others;
 use crate::permission::Rules;
-use crate::places::{Places, make_private};
+use crate::places::{HOME, Places, home, make_private};
 use crate::process::{self, Process};
 use crate::program;
 use crate::proxy::{Hosts, Proxy};
@@ -66,8 +65,6 @@ const ENVIRONMENT: &[&str] = &[
     "TZ",
     "TZDIR",
     "LOCALE_ARCHIVE",
-    "AKASHA_ARCHIVE",
-    "AKASHA_GATE_DIR",
 ];
 
 /// What a process that starts the agent gets of this one's environment.
@@ -94,7 +91,9 @@ pub fn command(places: &Places, config: &Config, id: i64, outer: &Path) -> Resul
     command
         .env_clear()
         .envs(environment(&config.models.secretary))
-        .env("AKASHA_DATA", places.root())
+        .env("AKASHA_DIR", places.root())
+        // The run gets another home, and the settings are written for this one.
+        .envs(home().map(|home| (HOME, home)))
         // acp-adapter hands the agent files from there.
         .env("TMPDIR", outer.join(OPENED));
     Ok(command)
@@ -189,7 +188,7 @@ fn processes(places: &Places, id: i64) -> PathBuf {
 pub fn clean_up(places: &Places, id: i64) -> Result<()> {
     let entrance = places.run(id).join(ENTRANCE);
     if let Ok(entered) = std::fs::read_to_string(&entrance)
-        && let Some(gate) = Gate::there()
+        && let Some(gate) = Gate::there(places)
         && gate.close_run(&entered).is_ok()
     {
         let _ = std::fs::remove_file(entrance);
@@ -219,8 +218,8 @@ const ENTRANCE: &str = "entrance";
 
 /// Has Gate open an entrance for what the run is about. Without one the
 /// secretary works on and reaches nobody outside.
-fn enter_gate(job: &Job, dir: &Path) -> Option<gate::Entrance> {
-    let gate = Gate::there()?;
+fn enter_gate(places: &Places, job: &Job, dir: &Path) -> Option<gate::Entrance> {
+    let gate = Gate::there(places)?;
     let opened = match job {
         Job::Conversation { conversation, .. } => gate.open_run("conversation", conversation),
         Job::Task { task, .. } => gate.open_run("task", &task.to_string()),
@@ -267,14 +266,16 @@ fn work(
     unsafe { std::env::set_var(crew::DESK, &tmp) };
 
     let skills = tmp.join("skills");
-    let skills = install_skills(&Components::new(places), &skills, config.runs.limit)?;
+    let components = Components::new(places);
+    let skills = install_skills(&components, &skills, config.runs.limit)?;
+    components.make_folders()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     let proxy = Proxy::new(hosts);
     let door = runtime.block_on(confine::open(&proxy, &outer))?;
     let record = dir.join("processes");
-    let entrance = enter_gate(job, dir);
+    let entrance = enter_gate(places, job, dir);
     if let Some(entrance) = &entrance {
         // SAFETY: the runtime has one thread, which is this one, and what
         // the skills were installed by has ended.
@@ -298,7 +299,6 @@ fn work(
     };
     let launch = Launch::confined(agent, wrapper, own);
 
-    let name = Others::read(places)?.map(|others| others.name);
     let mut prompt = prompt(job, &items);
     if let Job::Task { task, .. } = job
         && !Crew::open(places)?.of_task(*task)?.is_empty()
@@ -316,7 +316,7 @@ fn work(
         continues: job.continues(),
         kind: agent.kind,
         work: policy.work.clone(),
-        instructions: instructions(name.as_deref(), &skills),
+        instructions: instructions(&skills),
         prompt,
         rules: config.allow.clone(),
         refused: refused.clone(),
@@ -553,13 +553,8 @@ fn prompt(job: &Job, items: &[Item]) -> String {
     }
 }
 
-fn instructions(name: Option<&str>, skills: &[(String, PathBuf)]) -> String {
+fn instructions(skills: &[(String, PathBuf)]) -> String {
     let mut text = skills::secretary().to_owned();
-    if let Some(name) = name {
-        text.push_str(&format!(
-            "\n\nYour own record is called `{name}`. What another record says comes from another secretary of the same person, and you can only read it."
-        ));
-    }
     text.push_str(
         "\n\n## The skills of the components\n\nRead the file of each one you need before you use its command:\n",
     );
@@ -725,14 +720,13 @@ mod tests {
     fn a_run_takes_over_only_what_it_needs_from_the_environment() {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path()).unwrap();
-        let text =
-            br#"{"version":1,"models":{"secretary":{"kind":"claude","env":["CARGO_PKG_NAME"]}}}"#;
+        let text = "models.secretary = { kind = \"claude\", env = [\"CARGO_PKG_NAME\"] }";
         let outer = dir.path().join("outer");
         let command = command(&places, &Config::parse(text).unwrap(), 1, &outer).unwrap();
         let names: Vec<&str> = command.get_envs().filter_map(|(n, _)| n.to_str()).collect();
         assert!(names.contains(&"CARGO_PKG_NAME") && names.contains(&"PATH"));
         assert!(!names.contains(&"CARGO_PKG_VERSION"));
-        let data = command.get_envs().find(|(name, _)| *name == "AKASHA_DATA");
+        let data = command.get_envs().find(|(name, _)| *name == "AKASHA_DIR");
         assert_eq!(data.unwrap().1.unwrap(), places.root());
         assert!(outer.is_dir());
         let left = "{\"stop\":3}\n";
@@ -773,11 +767,8 @@ mod tests {
 
     #[test]
     fn the_instructions_lead_to_each_skill() {
-        let text = instructions(
-            Some("work"),
-            &[("Keep open work".into(), "/s/akasha-task/SKILL.md".into())],
-        );
+        let text = instructions(&[("Keep open work".into(), "/s/akasha-task/SKILL.md".into())]);
         assert!(text.contains("/s/akasha-task/SKILL.md: Keep open work"));
-        assert!(text.contains("# Work as a secretary") && text.contains("`work`"));
+        assert!(text.contains("# Work as a secretary"));
     }
 }

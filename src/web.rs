@@ -229,7 +229,7 @@ impl Page {
     fn route(&self, parts: &http::request::Parts, body: &[u8]) -> Result<Reply> {
         let config = Config::read(&self.places.config())?;
         let Some(address) = Address::of(&parts.headers, &config) else {
-            let words = "This page does not know the address it was opened under. Set it as `link` below `web` in config.json, such as https://desk.example.ts.net, and restart `akasha serve`.";
+            let words = "This page does not know the address it was opened under. Set it as `link` below `web` in config.toml, such as https://desk.example.ts.net, and restart `akasha serve`.";
             return Ok(Reply::words(StatusCode::MISDIRECTED_REQUEST, words));
         };
         let path = parts.uri.path();
@@ -397,7 +397,7 @@ impl Visit<'_> {
     }
 
     fn gate(&self) -> Result<Gate> {
-        Gate::there().ok_or(Error::Unknown("Gate"))
+        Gate::there(&self.page.places).ok_or(Error::Unknown("Gate"))
     }
 
     fn inbox(&self) -> Result<Inbox> {

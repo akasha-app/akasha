@@ -106,11 +106,6 @@ their commands are installed.
    akasha check
    ```
 
-   Cortex answers with `sharing_error` when it shares through a folder that is
-   closed to the secretary. Name that folder under `folders.write` below. If
-   you keep the documents of Archive elsewhere, set `AKASHA_ARCHIVE` where you
-   start Akasha.
-
 6. Start it and leave it running:
 
    ```sh

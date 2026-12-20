@@ -6,9 +6,9 @@ use super::{Reply, Visit, version};
 use crate::config::Role;
 use crate::crew::{Asked, Crew, Errand, Stage};
 use crate::error::{Error, Result};
+use crate::folders::{self, WITH_REFERENCES};
 use crate::inbox::{Decided, Inbox, Item, State};
 use crate::journal::{Entry, Journal, Kind, shown_words};
-use crate::others::Others;
 use crate::records::{Job, Outcome, Records};
 use crate::status::{self, about, explain, what_waits};
 use crate::triage;
@@ -34,17 +34,15 @@ const PAGES: [(&str, &str); 7] = [
     ("/settings", "Settings"),
 ];
 
-fn document(title: &str, name: &str, nav: Html, main: Html) -> Html {
+fn document(title: &str, nav: Html, main: Html) -> Html {
     html!(
         r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{} · {}</title><link rel="stylesheet" href="/style.css">
+<title>{} · Akasha</title><link rel="stylesheet" href="/style.css">
 <script src="/page.js" defer></script></head>
-<body><header><strong>{}</strong>{}</header>{}</body></html>"#,
+<body><header><strong>Akasha</strong>{}</header>{}</body></html>"#,
         title,
-        name,
-        name,
         nav,
         main
     )
@@ -80,7 +78,7 @@ pub fn login(passkeys: bool, wrong: bool) -> Html {
         wrong,
         passkey
     );
-    document("Login", "Akasha", Html::none(), main)
+    document("Login", Html::none(), main)
 }
 
 pub fn failed(why: &str) -> Html {
@@ -88,7 +86,7 @@ pub fn failed(why: &str) -> Html {
         r#"<main><h1>That did not work</h1><p class="sheet">{}</p><p><a href="/">Back to the Desk</a></p></main>"#,
         why
     );
-    document("Failed", "Akasha", Html::none(), main)
+    document("Failed", Html::none(), main)
 }
 
 /// The page that finds and removes texts, with what an earlier step said.
@@ -275,8 +273,6 @@ impl Visit<'_> {
             false => html!(r#"<a href="{}">{}</a>"#, path, name),
         });
         let nav = html!("<nav>{}</nav>", links.collect::<Html>());
-        let others = Others::read(&self.page.places).ok().flatten();
-        let name = others.map_or_else(|| "Akasha".into(), |others| others.name);
         let main = html!("<h1>{}</h1>{}", title, main).into_string();
         let version = version(&main);
         let main = Html::made(main);
@@ -293,7 +289,7 @@ impl Visit<'_> {
                 main
             ),
         };
-        document(title, &name, nav, main)
+        document(title, nav, main)
     }
 
     fn desk(&self) -> Result<Html> {
@@ -845,13 +841,11 @@ impl Visit<'_> {
             None => "not set".into(),
         };
         let models = models.chain([html!("<li>crew: {}</li>", crew)]);
-        let files = [places.config(), places.sources(), places.others()];
-        let files = files.iter().map(|path| {
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+        let components = WITH_REFERENCES.map(|name| folders::settings(places, name));
+        let files = std::iter::once(places.config()).chain(components);
+        let files = files.map(|path| {
+            let name = path.strip_prefix(places.root()).unwrap_or(&path);
+            let name = name.to_string_lossy().into_owned();
             let text = std::fs::read_to_string(path).unwrap_or_else(|_| "not there".into());
             html!(
                 r#"<details id="{}"><summary>{}</summary><pre>{}</pre></details>"#,

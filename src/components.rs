@@ -2,12 +2,13 @@
 //! recalls.
 
 use crate::error::{Error, Result};
+use crate::folders::Folders;
 use crate::places::Places;
 use crate::program;
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -35,13 +36,13 @@ pub const COMPONENTS: [&str; 4] = ["akasha", "akasha-cortex", "akasha-archive", 
 
 #[derive(Clone)]
 pub struct Components {
-    data: PathBuf,
+    places: Places,
 }
 
 impl Components {
     pub fn new(places: &Places) -> Self {
         Self {
-            data: places.root().to_owned(),
+            places: places.clone(),
         }
     }
 
@@ -57,6 +58,28 @@ impl Components {
             }
         }
         Ok(())
+    }
+
+    /// Has each component make its folders. A run cannot: what is opened to it
+    /// has to exist before, and on Linux what it wrote elsewhere would be lost
+    /// without an error.
+    pub fn make_folders(&self) -> Result<()> {
+        for (name, command) in [("cortex", "inspect"), ("archive", "status")] {
+            let program = format!("akasha-{name}");
+            if program::find(Path::new(&program)).is_ok() && !self.has_folders(name)? {
+                self.ask(&program, &[command], r#"{"limit":1}"#, PATIENCE)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn has_folders(&self, name: &str) -> Result<bool> {
+        let own = self.places.component(name);
+        let mut needed = vec![own.join("cache"), Folders::of(&self.places, name)?.data];
+        if name == "archive" {
+            needed.push(own.join("local"));
+        }
+        Ok(needed.iter().all(|folder| folder.is_dir()))
     }
 
     /// What Cortex recalls for the text, the record it comes from before
@@ -116,7 +139,7 @@ impl Components {
             code: code.into(),
         };
         let child = command
-            .env("AKASHA_DATA", &self.data)
+            .env("AKASHA_DIR", self.places.root())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -184,6 +207,32 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap()
+    }
+
+    #[test]
+    fn a_component_that_only_installed_its_model_has_folders_to_make() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path().join("akasha")).unwrap();
+        let components = Components::new(&places);
+        let has = |name: &str| components.has_folders(name).unwrap();
+        for (name, folders) in [
+            ("cortex", &["cache/models", "data"][..]),
+            ("archive", &["cache/models", "data", "local"]),
+        ] {
+            for folder in folders {
+                assert!(!has(name), "{name} without {folder}");
+                std::fs::create_dir_all(places.component(name).join(folder)).unwrap();
+            }
+            assert!(has(name));
+        }
+        std::fs::remove_dir(places.component("cortex").join("data")).unwrap();
+        let elsewhere = format!(
+            "data = {:?}",
+            dir.path().canonicalize().unwrap().join("shared")
+        );
+        std::fs::create_dir(dir.path().join("shared")).unwrap();
+        std::fs::write(places.component("cortex").join("config.toml"), elsewhere).unwrap();
+        assert!(has("cortex"));
     }
 
     #[test]

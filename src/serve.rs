@@ -6,7 +6,7 @@
 //! moment and started again, it goes on from there.
 
 use crate::components::Components;
-use crate::config::{Config, Role, Runs, Triage};
+use crate::config::{Config, Role, Runs};
 use crate::confine::temporary;
 use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
@@ -24,7 +24,6 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::sync::{Arc, Mutex};
@@ -357,7 +356,8 @@ impl Serve {
             && let Some(conversation) = self.inbox.item(n)?.and_then(|item| item.conversation)
         {
             // The person sees that it was heard before the agent has begun.
-            std::thread::spawn(move || Gate::there().map(|gate| gate.heard(&conversation)));
+            let gate = Gate::there(&self.places);
+            std::thread::spawn(move || gate.map(|gate| gate.heard(&conversation)));
         }
         Ok(())
     }
@@ -490,8 +490,9 @@ impl Serve {
             };
             if let Some(conversation) = item.conversation.clone().filter(|_| item.person) {
                 let key = format!("stuck-{n}");
+                let gate = Gate::there(&self.places);
                 std::thread::spawn(move || {
-                    Gate::there().map(|gate| gate.notify("stuck", &conversation, &key))
+                    gate.map(|gate| gate.notify("stuck", &conversation, &key))
                 });
             }
             // One that is left to a task already needs no second one.
@@ -852,8 +853,9 @@ impl Serve {
         self.telling = true;
         let link = self.config.web.origin();
         let events = self.events.clone();
+        let gate = Gate::there(&self.places);
         std::thread::spawn(move || {
-            let told = Gate::there().is_some_and(|gate| gate.tell_waiting(count, &link).is_ok());
+            let told = gate.is_some_and(|gate| gate.tell_waiting(count, &link).is_ok());
             if !told {
                 std::thread::sleep(AGAIN);
             }
@@ -888,7 +890,7 @@ impl Serve {
 
 fn refusal(id: i64) -> String {
     format!(
-        "Run {id} was refused what no rule of yours allows, and ended without finishing. `akasha log {id}` and the page show what it was. Allow it in Akasha's config.json, or say how to go on."
+        "Run {id} was refused what no rule of yours allows, and ended without finishing. `akasha log {id}` and the page show what it was. Allow it in Akasha's config.toml, or say how to go on."
     )
 }
 
@@ -958,29 +960,13 @@ fn ask_triage(
     let _ = events.blocking_send(Event::Triaged(verdicts, clues.now.timestamp()));
 }
 
-/// The sources as the person set them. What the runs work in is never news.
+/// The sources as the person set them. What Akasha and its runs write is
+/// never news.
 fn sources(places: &Places) -> Result<senses::Config> {
-    let text = match std::fs::read(places.sources()) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            br#"{"version":1,"sources":[]}"#.to_vec()
-        }
-        text => text?,
-    };
-    let mut config = senses::Config::parse(&text)?;
-    let own = places.everything().to_string_lossy().into_owned();
-    config.exclude.paths.get_or_insert_default().push(own);
-    Ok(config)
-}
-
-/// The sources as `sources` gives them, with the time a note is left alone.
-/// Settings that cannot be read, as while they are edited, leave it at
-/// `settle`: another time would have every source read at once.
-fn settling_sources(places: &Places, settle: &Cell<Duration>) -> Result<senses::Config> {
-    if let Ok(config) = Config::read(&places.config()) {
-        settle.set(config.triage.gather / 3);
-    }
-    let mut config = sources(places)?;
-    config.settle = settle.get();
+    let mut config = Config::read(&places.config())?.senses();
+    let own = places.root().to_string_lossy().into_owned();
+    let exclude = &mut config.limits.exclude;
+    exclude.paths.get_or_insert_default().push(own);
     Ok(config)
 }
 
@@ -1030,14 +1016,12 @@ pub(crate) fn keep_at(part: &'static str, events: &Events, mut work: impl FnMut(
 }
 
 fn watch_sources(places: &Places, events: &Events) {
-    let settle = Cell::new(Triage::default().gather / 3);
     keep_at("senses", events, || {
-        let mut engine = engine(places)?;
-        engine.config = settling_sources(places, &settle)?;
+        let engine = engine(places)?;
         let mut watch = Watch {
             engine,
-            own: places.everything(),
-            load: &|| settling_sources(places, &settle),
+            own: places.root().to_owned(),
+            load: &|| sources(places),
             new: &|| events.blocking_send(Event::Changed).is_ok(),
         };
         let _ = events.blocking_send(Event::Works("senses", None));
@@ -1051,7 +1035,7 @@ fn take_arrivals(places: &Places, events: &Events) {
     keep_at("gate", events, || {
         let mut engine = engine(places)?;
         loop {
-            let Some(gate) = Gate::there() else {
+            let Some(gate) = Gate::there(places) else {
                 std::thread::sleep(WAIT);
                 continue;
             };
@@ -1081,7 +1065,7 @@ fn judge_actions(places: &Places, events: &Events) {
     keep_at("gate_model", events, || {
         let mut seen = None;
         loop {
-            let Some(gate) = Gate::there() else {
+            let Some(gate) = Gate::there(places) else {
                 std::thread::sleep(WAIT);
                 continue;
             };
@@ -1146,17 +1130,12 @@ mod tests {
     fn a_note_settles_before_it_is_gathered_for_the_model() {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path().join("data")).unwrap();
-        let settle = Cell::new(Duration::from_secs(20));
-        let settle = || settling_sources(&places, &settle).unwrap().settle;
-        assert_eq!(settle(), Duration::from_secs(20));
-        std::fs::write(
-            places.config(),
-            br#"{"version":1,"models":{"secretary":{"kind":"claude"}},"triage":{"gather":"3m"}}"#,
-        )
-        .unwrap();
-        assert_eq!(settle(), Duration::from_secs(60));
-        std::fs::write(places.config(), b"{").unwrap();
-        assert_eq!(settle(), Duration::from_secs(60), "while it is edited");
+        let config = "models.secretary.kind = \"claude\"\ntriage.gather = \"3m\"";
+        std::fs::write(places.config(), config).unwrap();
+        let sources = sources(&places).unwrap();
+        assert_eq!(sources.settle, Duration::from_secs(60));
+        let own = places.root().to_str().unwrap();
+        assert_eq!(sources.limits.exclude.paths.unwrap(), [own]);
     }
 
     #[test]

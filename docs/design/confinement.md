@@ -330,15 +330,9 @@ instead, as [recommended](#the-agents-own-login).
 
 ### Data outside the root
 
-- **The folder through which Cortex shares.** The person names it under
-  `folders.write`. Akasha does not ask Cortex for it, for the
-  [reason](several-secretaries.md#naming-the-other-record) it asks no
-  component. Without it every command of Cortex ends with `sharing_error`,
-  which `akasha check` shows.
-- **Documents kept elsewhere.** `AKASHA_ARCHIVE` has to be set where Akasha is
-  started. A run does not start when the folder is away, or when Archive has
-  an index here but neither the variable nor the folder `archive` exists.
-  Otherwise a second, empty archive would begin unnoticed.
+Akasha reads where Cortex and Archive keep their data from
+[their settings](../spec/folders.md#data-elsewhere-and-references), so nothing
+has to be named twice. A run does not start when that folder is away.
 
 Connect no real account to Gate before the open points below are settled.
 

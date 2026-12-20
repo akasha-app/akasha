@@ -180,7 +180,7 @@ impl Status {
             if result.refused > 0 {
                 write!(
                     words,
-                    "; {} refused, see `allow` in config.json",
+                    "; {} refused, see `allow` in config.toml",
                     result.refused
                 )
                 .expect("into a string");
@@ -228,7 +228,7 @@ pub(crate) fn explain(why: Why) -> &'static str {
         Why::RetryLater => "the last run moved nothing",
         Why::SignedOut => "the agent is signed out; sign it in with `akasha agent`",
         Why::Consent => "you have to agree on the Desk, since somebody else's words are behind it",
-        Why::NoCrew => "config.json names no crew",
+        Why::NoCrew => "config.toml names no crew",
     }
 }
 
@@ -241,7 +241,7 @@ mod tests {
     fn places() -> (tempfile::TempDir, Places) {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path()).unwrap();
-        let config = r#"{"version":1,"models":{"secretary":{"kind":"claude","per_day":5}}}"#;
+        let config = "models.secretary = { kind = \"claude\", per_day = 5 }";
         std::fs::write(places.config(), config).unwrap();
         (dir, places)
     }
@@ -297,7 +297,7 @@ mod tests {
             "Akasha runs since Jan 01 00:00.\n\
              Today: 0 of 5 runs of the secretary model.\n\
              Waiting: task 7, the limit of runs for today is reached, until Jan 01 00:00\n\
-             Run 1 at Jan 01 00:00: task 3, timed out; 2 refused, see `allow` in config.json"
+             Run 1 at Jan 01 00:00: task 3, timed out; 2 refused, see `allow` in config.toml"
         );
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["waiting"][0]["why"], "daily_limit");

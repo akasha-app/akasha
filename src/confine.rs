@@ -17,7 +17,7 @@ use seatbelt as system;
 use crate::components::COMPONENTS;
 use crate::config::{Agent, AgentKind, Config};
 use crate::error::{Error, Result};
-use crate::others::Others;
+use crate::folders::{self, Folders, WITH_REFERENCES};
 use crate::places::{Places, make_private};
 use crate::process::{self, Process};
 use crate::program;
@@ -32,20 +32,6 @@ use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 pub use bubblewrap::inside;
-
-/// What the components write below the shared root, besides the documents of
-/// Archive.
-const DATA: [&str; 5] = [
-    "task",
-    "cortex",
-    "archive-index",
-    "archive-state",
-    "archive-records",
-];
-
-/// What they only read there. The person installs it, and it is loaded by the
-/// commands they start unconfined.
-const INSTALLED: &str = "archive-models";
 
 /// How the agent reaches the proxy: by a port where it shares this machine's
 /// network, by a socket file where it has a network of its own.
@@ -102,27 +88,46 @@ impl Policy {
 
         let work = work.canonicalize()?;
         let mut write = vec![work.clone(), state.canonicalize()?];
-        let installed = places.root().join(INSTALLED);
-        if installed.is_dir() {
-            read.extend(program::links(&installed));
-            read.push(installed.canonicalize()?);
+        let mut protect = settings(agent.kind, &state);
+        let mut data = vec![places.tasks()];
+        // Inside, `akasha task` could not.
+        make_private(&data[0])?;
+        read.push(places.config());
+        for component in WITH_REFERENCES {
+            let folders = Folders::of(places, component)?;
+            let own = places.component(component);
+            data.extend([folders.data, own.join("cache"), own.join("local")]);
+            // A model that a run could change would be loaded by the next one.
+            let models = own.join("cache/models");
+            if own.join("cache").is_dir() {
+                // One that is missing could not be closed to a run.
+                make_private(&models)?;
+            }
+            for path in [models, folders::settings(places, component)] {
+                if path.exists() {
+                    protect.push(path.clone());
+                    read.push(path);
+                }
+            }
+            for reference in folders.references.values() {
+                // Covered as well, since one can lie inside a folder that is
+                // opened for writing. One on a disk that is away is left out,
+                // as the component does.
+                if let Ok(real) = reference.canonicalize() {
+                    read.extend(program::links(reference));
+                    read.push(real.clone());
+                    protect.push(real);
+                }
+            }
         }
-        let archive = std::env::var_os("AKASHA_ARCHIVE").map(PathBuf::from);
-        for folder in data(places, archive)?.iter().chain(&config.folders.write) {
-            // The person may keep one elsewhere and leave a link here, or
-            // have told a component the way through a link.
+        for folder in data.into_iter().filter(|folder| folder.is_dir()) {
+            read.extend(program::links(&folder));
+            write.push(folder.canonicalize()?);
+        }
+        for folder in &config.folders.write {
+            // A component may have been told the way through a link.
             read.extend(program::links(folder));
             write.push(existing(folder)?);
-        }
-
-        let mut protect = settings(agent.kind, &state);
-        if let Some(others) = Others::read(places)? {
-            // Covered as well, since one can lie inside a folder that is
-            // opened for writing.
-            let others = others.open(places)?;
-            read.push(places.others());
-            read.extend(others.iter().cloned());
-            protect.extend(others);
         }
 
         let policy = Self {
@@ -135,7 +140,7 @@ impl Policy {
             door,
             record,
         };
-        policy.keep_closed(&closed(places))?;
+        policy.keep_closed(&Closed::of(places))?;
         Ok(policy)
     }
 
@@ -163,21 +168,25 @@ impl Policy {
             door,
             record,
         };
-        policy.keep_closed(&closed(places))?;
+        policy.keep_closed(&Closed::of(places))?;
         Ok(policy)
     }
 
     /// Refuses a policy that opens one of `closed`.
-    fn keep_closed(&self, closed: &[PathBuf]) -> Result<()> {
-        let opened = |path: &&PathBuf| closed.iter().any(|closed| closed.starts_with(path));
+    fn keep_closed(&self, closed: &Closed) -> Result<()> {
+        let holds =
+            |path: &Path, closed: &[PathBuf]| closed.iter().any(|one| one.starts_with(path));
         // A link to read opens itself alone and not what it leads to.
-        let read = self.read.iter().filter(|path| !path.is_symlink());
-        match read.chain(&self.write).find(opened) {
-            Some(_) => Err(Error::configuration(
+        let mut read = self.read.iter().filter(|path| !path.is_symlink());
+        let mut write = self.write.iter();
+        if read.any(|path| holds(path, &closed.to_both))
+            || write.any(|path| holds(path, &closed.to_both) || holds(path, &closed.to_writing))
+        {
+            return Err(Error::configuration(
                 "a folder that is opened to the agent holds the home directory, the limits of Akasha or the keys of Gate",
-            )),
-            None => Ok(()),
+            ));
         }
+        Ok(())
     }
 
     /// Writes the program to start in place of the agent: it applies this
@@ -360,45 +369,37 @@ fn settings(kind: AgentKind, state: &Path) -> Vec<PathBuf> {
 }
 
 /// What no folder that is opened may hold.
-fn closed(places: &Places) -> Vec<PathBuf> {
-    let mut closed = vec![places.config(), places.records(), places.runs()];
-    closed.extend(std::env::home_dir());
-    closed.extend(Places::gate());
-    let settled = closed.iter().filter_map(|path| path.canonicalize().ok());
-    let settled: Vec<PathBuf> = settled.collect();
-    closed.extend(settled);
-    closed
+struct Closed {
+    to_both: Vec<PathBuf>,
+    /// What the person set. It says what is opened.
+    to_writing: Vec<PathBuf>,
 }
 
-/// The folders of the components. Those that are missing are created, since a
-/// confined component cannot do it.
-fn data(places: &Places, archive: Option<PathBuf>) -> Result<Vec<PathBuf>> {
-    let root = places.root();
-    let missing = |folder: &Path| folder.symlink_metadata().is_err();
-    let archive = match archive {
-        // It may lie on a disk that is away, so it is never created.
-        Some(folder) => existing(&folder).map(|_| folder)?,
-        None => {
-            let folder = root.join("archive");
-            let known = std::fs::read_dir(root.join("archive-index"));
-            if missing(&folder) && known.is_ok_and(|mut known| known.next().is_some()) {
-                return Err(Error::configuration(
-                    "Archive was used with a folder elsewhere; set AKASHA_ARCHIVE where Akasha is started, or create the folder archive in the data root",
-                ));
-            }
-            folder
+impl Closed {
+    fn of(places: &Places) -> Self {
+        let mut to_both = vec![
+            places.inbox(),
+            places.crew(),
+            places.journal(),
+            places.records(),
+            places.web(),
+            places.runs(),
+            places.component("gate"),
+        ];
+        to_both.extend(std::env::home_dir());
+        to_both.extend(crate::places::home());
+        let mut to_writing = vec![places.config()];
+        to_writing.extend(WITH_REFERENCES.map(|component| folders::settings(places, component)));
+        for closed in [&mut to_both, &mut to_writing] {
+            let settled = closed.iter().filter_map(|path| path.canonicalize().ok());
+            let settled: Vec<PathBuf> = settled.collect();
+            closed.extend(settled);
         }
-    };
-    let mut folders = DATA.map(|name| root.join(name)).to_vec();
-    folders.push(archive);
-    for folder in folders.iter().filter(|folder| missing(folder)) {
-        make_private(folder)?;
+        Self {
+            to_both,
+            to_writing,
+        }
     }
-    // Finds a link whose end is away.
-    for folder in &folders {
-        existing(folder)?;
-    }
-    Ok(folders)
 }
 
 fn existing(folder: &Path) -> Result<PathBuf> {
@@ -436,18 +437,39 @@ mod tests {
 
     #[test]
     fn a_folder_that_holds_something_closed_is_refused() {
-        let closed = [PathBuf::from("/home/me/data/akasha/config.json")];
+        let closed = Closed {
+            to_both: vec!["/home/me/data/inbox".into()],
+            to_writing: vec!["/home/me/data/config.toml".into()],
+        };
         for (read, write) in [
             (vec!["/home/me/data"], vec![]),
             (vec![], vec!["/home"]),
             (vec!["/"], vec![]),
-            (vec![], vec!["/home/me/data/akasha/config.json"]),
+            (vec!["/home/me/data/inbox"], vec![]),
+            (vec![], vec!["/home/me/data/config.toml"]),
         ] {
             let opened = policy(&read, &write).keep_closed(&closed);
             assert!(matches!(opened, Err(Error::Configuration(_))));
         }
-        let beside = policy(&["/home/me/dat"], &["/home/me/data/akasha/work"]);
+        let beside = policy(
+            &["/home/me/dat", "/home/me/data/config.toml"],
+            &["/home/me/data/work"],
+        );
         assert!(beside.keep_closed(&closed).is_ok());
+    }
+
+    /// An errand that could be changed would no longer be what the person
+    /// agreed to.
+    #[test]
+    fn the_person_cannot_open_the_errands_by_mistake() {
+        let (_dir, places, _) = places();
+        std::fs::write(places.crew(), "").unwrap();
+        let errands = places.crew();
+        let errands = errands.to_str().unwrap();
+        for (read, write) in [(vec![errands], vec![]), (vec![], vec![errands])] {
+            let opened = policy(&read, &write).keep_closed(&Closed::of(&places));
+            assert!(matches!(opened, Err(Error::Configuration(_))));
+        }
     }
 
     #[test]
@@ -456,7 +478,10 @@ mod tests {
         let dir = dir.path().canonicalize().unwrap();
         std::fs::create_dir_all(dir.join("real/me")).unwrap();
         std::os::unix::fs::symlink("real", dir.join("home")).unwrap();
-        let closed = [dir.join("home/me"), dir.join("real/me")];
+        let closed = Closed {
+            to_both: vec![dir.join("home/me"), dir.join("real/me")],
+            to_writing: Vec::new(),
+        };
         let opens = |folder: &str| {
             let folder = dir.join(folder);
             policy(&[folder.to_str().unwrap()], &[]).keep_closed(&closed)
@@ -468,25 +493,35 @@ mod tests {
     fn places() -> (tempfile::TempDir, Places, Config) {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path().join("data")).unwrap();
-        let config = Config::parse(
-            br#"{"version":1,"models":{"secretary":{"kind":"claude","program":"/bin/sh"}}}"#,
-        )
-        .unwrap();
+        let config = "models.secretary = { kind = \"claude\", program = \"/bin/sh\" }";
+        std::fs::write(places.config(), config).unwrap();
+        let config = Config::parse(config).unwrap();
         (dir, places, config)
     }
 
     #[test]
     fn a_run_may_change_neither_its_limits_nor_what_a_later_run_loads() {
         let (dir, places, config) = places();
-        for folder in ["data/task", "data/other", "data/cortex", "home"] {
-            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        let root = places.root();
+        for folder in [
+            "data/task",
+            "cortex/cache",
+            "archive/data",
+            "archive/local",
+            "gate/data",
+            "other",
+        ] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
         }
-        let home = dir.path().join("home").canonicalize().unwrap();
-        let others = format!(
-            r#"{{"version":1,"name":"work","read":{{"home":{{"cortex":"{}"}}}}}}"#,
-            home.display()
+        let dir = dir.path().canonicalize().unwrap();
+        for folder in ["shared", "private"] {
+            std::fs::create_dir(dir.join(folder)).unwrap();
+        }
+        let cortex = format!(
+            "data = \"{0}/shared\"\n[references]\nprivate = \"{0}/private\"\naway = \"{0}/away\"",
+            dir.display()
         );
-        std::fs::write(places.others(), others).unwrap();
+        std::fs::write(root.join("cortex/config.toml"), cortex).unwrap();
         let work = places.work().join("items");
         prepare(&places, AgentKind::Claude, &work).unwrap();
         let tmp = tempfile::tempdir().unwrap();
@@ -494,22 +529,46 @@ mod tests {
         let policy =
             Policy::of_run(&places, &config, &work, tmp.path(), None, door, "/r".into()).unwrap();
 
-        let writes = |path: &Path| policy.write.iter().any(|folder| path.starts_with(folder));
-        assert!(writes(&work));
-        assert!(writes(&places.root().join("task")));
-        assert!(!writes(&places.config()));
-        assert!(!writes(&places.sources()));
-        assert!(!writes(&places.inbox()));
-        assert!(!writes(&places.others()));
-        assert!(!writes(&home));
-        assert!(policy.read.contains(&home) && policy.read.contains(&places.others()));
+        let within = |path: &Path, folders: &[PathBuf]| {
+            folders.iter().any(|folder| path.starts_with(folder))
+        };
+        let writes = |path: &Path| within(path, &policy.write) && !within(path, &policy.protect);
+        let reads = |path: &Path| within(path, &policy.read) || within(path, &policy.write);
+        for path in [
+            work.clone(),
+            places.tasks(),
+            dir.join("shared"),
+            root.join("cortex/cache"),
+            root.join("archive/data"),
+            root.join("archive/local"),
+        ] {
+            assert!(writes(&path), "{}", path.display());
+        }
+        for path in [
+            places.config(),
+            root.join("cortex/config.toml"),
+            root.join("cortex/cache/models"),
+            dir.join("private"),
+        ] {
+            assert!(reads(&path) && !writes(&path), "{}", path.display());
+        }
         assert!(
-            policy.protect.contains(&home),
+            policy.protect.contains(&dir.join("private")),
             "also inside a folder to write"
         );
-        assert!(!writes(&places.records()));
-        assert!(!writes(&places.runs()));
-        assert!(!writes(&places.root().join("other")));
+        for path in [
+            places.inbox(),
+            places.crew(),
+            places.journal(),
+            places.records(),
+            places.web(),
+            places.runs(),
+            root.join("gate/data"),
+            root.join("other"),
+            dir.join("away"),
+        ] {
+            assert!(!reads(&path), "{}", path.display());
+        }
         let state = places.agent(AgentKind::Claude);
         assert!(policy.protect.contains(&state.join("settings.json")));
         for path in settings(AgentKind::Claude, &state) {
@@ -518,62 +577,10 @@ mod tests {
     }
 
     #[test]
-    fn a_component_finds_its_folders_before_its_first_start() {
-        use std::os::unix::fs::PermissionsExt;
-        let (_dir, places, _) = places();
-        let root = places.root();
-        let open = data(&places, None).unwrap();
-        for name in [
-            "task",
-            "cortex",
-            "archive",
-            "archive-index",
-            "archive-state",
-            "archive-records",
-        ] {
-            let folder = root.join(name);
-            assert!(open.contains(&folder), "{name}");
-            let mode = folder.metadata().unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o700, "{name}");
-        }
-        assert!(data(&places, None).is_ok(), "also at the next start");
-    }
-
-    #[test]
-    fn no_second_archive_is_begun_where_the_first_is_out_of_sight() {
-        let (dir, places, _) = places();
-        let root = places.root();
-        let begun = || root.join("archive").exists();
-
-        let away = dir.path().join("away");
-        assert!(data(&places, Some(away.clone())).is_err());
-        assert!(!away.exists() && !begun());
-
-        std::fs::create_dir(&away).unwrap();
-        assert!(data(&places, Some(away.clone())).unwrap().contains(&away));
-        assert!(!begun());
-
-        // What Archive leaves here once it was used with the folder above.
-        std::fs::create_dir(root.join("archive-index/of-away")).unwrap();
-        assert!(matches!(data(&places, None), Err(Error::Configuration(_))));
-        assert!(!begun());
-        std::fs::create_dir(root.join("archive")).unwrap();
-        assert!(data(&places, None).is_ok());
-
-        std::fs::remove_dir(root.join("cortex")).unwrap();
-        std::os::unix::fs::symlink(dir.path().join("gone"), root.join("cortex")).unwrap();
-        assert!(
-            data(&places, None).is_err(),
-            "a link to a disk that is away"
-        );
-    }
-
-    #[test]
     fn a_folder_the_person_names_is_also_reached_through_its_link() {
         let (dir, places, mut config) = places();
         let dir = dir.path().canonicalize().unwrap();
         std::fs::create_dir(dir.join("real")).unwrap();
-        std::fs::create_dir_all(places.root().join("archive-models")).unwrap();
         std::os::unix::fs::symlink("real", dir.join("link")).unwrap();
         config.folders.write = vec![dir.join("link")];
         let work = places.work().join("items");
@@ -584,14 +591,13 @@ mod tests {
             Policy::of_run(&places, &config, &work, tmp.path(), None, door, "/r".into()).unwrap();
         assert!(policy.write.contains(&dir.join("real")));
         assert!(policy.read.contains(&dir.join("link")));
-        let models = places.root().join("archive-models");
-        assert!(policy.read.contains(&models) && !policy.write.contains(&models));
+        assert!(places.tasks().is_dir(), "before the first task");
     }
 
     #[test]
     fn a_role_that_only_answers_gets_its_login_alone() {
         let (_dir, places, config) = places();
-        std::fs::create_dir(places.root().join("task")).unwrap();
+        std::fs::create_dir(places.tasks()).unwrap();
         let work = places.work().join("triage");
         prepare(&places, AgentKind::Claude, &work).unwrap();
         let tmp = tempfile::tempdir().unwrap();
@@ -601,7 +607,7 @@ mod tests {
             Policy::of_answer(&places, agent, &work, tmp.path(), door, "/r".into()).unwrap();
         assert_eq!(policy.write, [places.agent(AgentKind::Claude)]);
         let reads = |path: &Path| policy.read.iter().any(|opened| path.starts_with(opened));
-        assert!(reads(&work) && !reads(&places.root().join("task")));
+        assert!(reads(&work) && !reads(&places.tasks()));
     }
 
     #[test]

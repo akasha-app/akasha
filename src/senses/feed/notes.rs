@@ -41,7 +41,7 @@ impl Run<'_> {
             )?
             .into_iter()
             .collect();
-        let places = Places::new(&engine.config.exclude);
+        let places = Places::new(&engine.config.limits.exclude);
         let skip = |resolved: &Path, path: &Path| places.cover(resolved) || places.cover(path);
         let mut seen = HashSet::new();
         let mut complete = true;
@@ -110,7 +110,7 @@ impl Run<'_> {
         text: Vec<u8>,
         previous: Option<Snapshot>,
     ) -> Result<()> {
-        let exclude = &self.engine.config.exclude;
+        let exclude = &self.engine.config.limits.exclude;
         let covers = |text: &[u8]| exclude.covers_text(&json::lossy(text));
         let hash = digest(&text);
         let excluded = covers(&text);
@@ -136,7 +136,7 @@ impl Run<'_> {
         if self.quiet || excluded || started_pending {
             return Ok(());
         }
-        let limit = self.engine.config.max_text_bytes;
+        let limit = self.engine.config.limits.max_text_bytes;
         let change = match previous {
             None => ChangeKind::Created,
             Some(_) => ChangeKind::Updated,

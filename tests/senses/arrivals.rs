@@ -44,7 +44,11 @@ fn excluded_text_is_not_stored_unless_the_person_said_it() {
             .receive(&message("c", "Blue paper", false))
             .unwrap()
     );
-    f.configure(r#"{"version":1,"sources":[],"exclude":{"text":["Blue", "About"]}}"#);
+    f.configure(
+        r#"
+senses.exclude.text = ["Blue", "About"]
+"#,
+    );
     f.sync();
     let left: Vec<String> = f.unread().into_iter().map(|change| change.id).collect();
     assert_eq!(left, ["gate-b"], "also when it is excluded later");
