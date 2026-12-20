@@ -20,6 +20,8 @@ pub enum TaskError {
     NotClosed,
     #[error("the task has no open question")]
     NoQuestion,
+    #[error("no unread report has this name")]
+    UnknownReport,
     #[error("the key was used for a different request")]
     KeyReused,
     #[error("invalid configuration: {0}")]
@@ -43,6 +45,7 @@ impl TaskError {
             Self::Closed => "closed",
             Self::NotClosed => "not_closed",
             Self::NoQuestion => "no_question",
+            Self::UnknownReport => "unknown_report",
             Self::KeyReused => "key_reused",
             Self::Configuration(_) => "invalid_configuration",
             Self::UnsupportedData => "unsupported_data",

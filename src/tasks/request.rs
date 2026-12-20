@@ -33,7 +33,7 @@ const OPERATIONS: &[Operation] = &[
     Operation {
         name: "list",
         arguments: &[],
-        options: &["state", "limit"],
+        options: &["state", "unread", "limit"],
         changes: false,
     },
     Operation {
@@ -90,7 +90,13 @@ const OPERATIONS: &[Operation] = &[
     Operation {
         name: "done",
         arguments: &["task"],
-        options: &["hold"],
+        options: &["hold", "report"],
+        changes: true,
+    },
+    Operation {
+        name: "read",
+        arguments: &["report"],
+        options: &[],
         changes: true,
     },
     Operation {
@@ -116,7 +122,7 @@ enum Kind {
 
 fn kind(field: &str) -> Kind {
     match field {
-        "brief" => Kind::Flag,
+        "brief" | "unread" => Kind::Flag,
         "limit" | "log" => Kind::Number,
         _ => Kind::Text,
     }

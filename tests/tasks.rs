@@ -16,5 +16,7 @@ mod listing;
 mod questions;
 #[path = "tasks/repeating.rs"]
 mod repeating;
+#[path = "tasks/reports.rs"]
+mod reports;
 #[path = "tasks/times.rs"]
 mod times;

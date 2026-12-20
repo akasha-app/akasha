@@ -173,6 +173,74 @@ fn an_answer_reaches_the_task_and_its_words_stay_text() {
 }
 
 #[test]
+fn a_report_stays_on_the_desk_until_the_person_read_it() {
+    let site = Site::new();
+    let token = site.enter();
+    for title in ["Count the <b>paper</b>", "Dust the shelves"] {
+        let add = json!({ "title": title, "why": "y", "next": "z" });
+        site.tasks("add", add);
+    }
+    let report = "Two boxes are left.\n<b>Order</b> on Friday.";
+    site.tasks("done", json!({ "task": "1@1", "report": report }));
+    site.tasks("done", json!({ "task": "2@1", "note": "As always" }));
+    let page = |path: &str| site.get(&token, path).body;
+    let shown = "Two boxes are left.\n&lt;b&gt;Order&lt;/b&gt; on Friday.";
+    for _ in 0..2 {
+        let desk = page("/");
+        assert!(
+            desk.contains(shown) && desk.contains("&lt;b&gt;paper"),
+            "{desk}"
+        );
+        assert!(!desk.contains("Nothing waits") && !desk.contains("Dust the shelves"));
+    }
+
+    let task = site.tasks("show", json!({ "task": "1" }))["task"].clone();
+    let id = task["unread"][0]["id"].as_str().unwrap().to_owned();
+    let form = format!("proof={}&do=read&report={id}", proof(&token));
+    // Another browser may still show one that was read here.
+    for _ in 0..2 {
+        let reply = site.ask(HERE, &token, "/tasks", Some(&form));
+        assert_eq!(reply.to.as_deref(), Some("/"));
+    }
+    let desk = page("/");
+    assert!(desk.contains("Nothing waits") && !desk.contains("Two boxes"));
+    assert!(page("/tasks/1").contains(shown), "it can be read again");
+}
+
+#[test]
+fn the_last_report_can_be_read_again_after_a_long_history() {
+    let site = Site::new();
+    let token = site.enter();
+    let add = json!({ "title": "Count", "brief": true, "at": "now", "every": "day" });
+    site.tasks("add", add);
+    let done = json!({ "task": "1@1", "report": "Two crates." });
+    let task = site.tasks("done", done)["task"].clone();
+    site.tasks("read", json!({ "report": task["unread"][0]["id"] }));
+    for version in 2..=202 {
+        let edit = json!({ "task": format!("1@{version}"), "note": "Looked" });
+        site.tasks("edit", edit);
+    }
+    let page = site.get(&token, "/tasks/1").body;
+    assert!(page.contains("Two crates."));
+    assert_eq!(page.matches("Looked").count(), 200);
+}
+
+#[test]
+fn no_report_is_left_out_however_many_there_are() {
+    let site = Site::new();
+    let token = site.enter();
+    for n in 1..=101 {
+        site.tasks("add", json!({ "title": "Count", "brief": true }));
+        let done = json!({ "task": format!("{n}@1"), "report": format!("Shelf {n}.") });
+        site.tasks("done", done);
+    }
+    let desk = site.get(&token, "/").body;
+    for n in 1..=101 {
+        assert!(desk.contains(&format!("Shelf {n}.")), "{n}");
+    }
+}
+
+#[test]
 fn the_person_decides_on_the_desk_what_the_crew_may_do() {
     use crate::crew::{Choice, Crew, Question, Stage};
     let site = Site::new();

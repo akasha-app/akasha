@@ -423,7 +423,17 @@ impl Visit<'_> {
                 Ok(Reply::go("/"))
             }
             "/tasks" => {
-                let (task, by) = (field("task")?, "person");
+                let by = "person";
+                if field("do")? == "read" {
+                    let request = json!({ "report": field("report")?, "by": by });
+                    match self.task("read", request) {
+                        // It was read in another browser.
+                        Err(Error::Component { code, .. }) if code == "unknown_report" => {}
+                        other => drop(other?),
+                    }
+                    return Ok(Reply::go("/"));
+                }
+                let task = field("task")?;
                 match field("do")? {
                     "answer" => {
                         let answer = field("answer")?;

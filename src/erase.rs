@@ -185,6 +185,7 @@ mod tests {
         let Value::Object(add) = add else {
             unreachable!()
         };
+        let done = json!({ "task": "2@1", "report": SECRET, "key": "r" });
         let order = json!({ "add": { "task": 1, "text": SECRET } });
         let order = serde_json::from_value(order).unwrap();
         let crew = Crew::open(&places).unwrap();
@@ -192,6 +193,13 @@ mod tests {
             .unwrap();
         let mut tasks = Tasks::open(&places.tasks()).unwrap();
         tasks.handle("add", add, Moment::current).unwrap();
+        for (op, request) in [
+            ("add", json!({ "title": "Dust", "brief": true })),
+            ("done", done),
+        ] {
+            let request = request.as_object().unwrap().clone();
+            tasks.handle(op, request, Moment::current).unwrap();
+        }
         (dir, places)
     }
 
@@ -206,6 +214,7 @@ mod tests {
         let found = erase(&places, &json!({ "find": SECRET })).unwrap();
         let expected = [
             "task:1",
+            "task:2",
             "errand:1",
             "run:4",
             "file:agent/claude/projects/x/s-1.jsonl",

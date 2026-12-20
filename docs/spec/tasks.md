@@ -99,6 +99,20 @@ task asks the person about it in the same way.
 The command cannot tell who answers. Recording as an answer what the person did
 not say is a mistake on the caller's side.
 
+## Reporting
+
+Whoever finishes a task can leave a **report**: what came of the work, for the
+person to read. It stays unread until the person says that they read it,
+whatever becomes of the task, and each occurrence of a repeating task leaves
+its own. The history keeps every report. Work that ends without one tells the
+person nothing. Whether they wait for the outcome, and whether they were
+already told, is for the caller to judge.
+
+Reading is no change to the work. It names the report instead of a version of
+the task and gives the task no new version. Only the person can say that they
+read something, so marking a report as read for them is a mistake on the
+caller's side.
+
 ## Repeating
 
 A task can repeat every so many days, weeks, months or years, or on given
@@ -123,7 +137,8 @@ ends a task that repeats. Either can be reopened. Only
 
 ## Changing what someone else may have changed
 
-Every change names the version of the task it is based on. If the task
+Every change but [reading a report](#reporting) names the version of the task
+it is based on. If the task
 changed since, the change is refused and nothing is written. The caller
 reads the task again and decides anew.
 
@@ -153,7 +168,7 @@ akasha task <operation> - < request.json
 | Operation | Arguments | Options |
 | --- | --- | --- |
 | `add` | `title` | `why`, `next`, `waits-for`, `at`, `every`, `zone`, `brief`, and the common ones |
-| `list` | | `state`, `limit` |
+| `list` | | `state`, `unread`, `limit` |
 | `due` | | |
 | `show` | `task` | `log` |
 | `edit` | `task` | `title`, `why`, `next`, `waits-for`, `at`, `every`, `zone`, `hold`, and the common ones |
@@ -161,7 +176,8 @@ akasha task <operation> - < request.json
 | `release` | `task` | `hold`, `next`, `waits-for`, `at`, `zone`, and the common ones |
 | `ask` | `task`, `question` | `hold`, `next`, `waits-for`, `at`, `zone`, and the common ones |
 | `answer` | `task`, `answer` | the common ones |
-| `done` | `task` | `hold`, and the common ones |
+| `done` | `task` | `hold`, `report`, and the common ones |
+| `read` | `report` | the common ones |
 | `drop` | `task` | the common ones |
 | `reopen` | `task` | `next`, `at`, `zone`, and the common ones |
 
@@ -171,11 +187,12 @@ person instead of as JSON.
 
 With `-` in place of the arguments, the request is one JSON object on
 stdin. Its fields are the arguments and options above, spelled with `_` for
-`-`. `brief` is a boolean, `limit` and `log` are numbers and the others are
-strings. A field the operation does not know is refused.
+`-`. `brief` and `unread` are booleans, `limit` and `log` are numbers and the
+others are strings. A field the operation does not know is refused.
 
 A `task` is written as its number, `12`, to read it, and with the version
-read, `12@3`, to change it. Every answer gives the latter as `ref`.
+read, `12@3`, to change it. Every answer gives the latter as `ref`. `read`
+takes the `id` of an unread report, such as `12.5`.
 
 `hold` needs `until`. `release` needs the `hold` it ends; `ask` and `done`
 need it while the task is held. `edit` does not, but refuses one that is
@@ -183,7 +200,8 @@ no longer in force. `hold` with the current `hold` prolongs it
 and returns a new one.
 
 `list` shows open tasks, those that are due first. `state` narrows it to
-one of the states below, or `all`. It returns at most 100 unless `limit`
+one of the states below, or `all`. `unread` leaves only tasks with an unread
+report, in any state unless `state` names one. `list` returns at most 100 unless `limit`
 says otherwise, and `more` tells whether some were left out. `show`
 returns the latest 20 entries of the history, or as many as `log` says, and
 `log_more` in the same way. `due` always returns every due task.
@@ -227,6 +245,7 @@ An operation that changes a task returns `{"task": {...}}`, with
 | `every` | Null, or `rule`, `zone`, `first` and the `next` step each occurrence starts with |
 | `hold` | Null, or `id`, `by` and `until`; also shown after it ran out |
 | `due` | Null, or `id`, `reason` and `since` |
+| `unread` | The reports the person has not read, oldest first, each with `id`, `at` and `text` |
 | `attempts` | Holds since the task last moved |
 | `postponed` | Releases to a later time, or to none, since then without any other movement |
 | `created`, `updated` | Times |
@@ -236,7 +255,7 @@ still to come, and `parked` one without a time. The `reason` is `time`,
 `answered` or `hold_expired`.
 
 A log entry has `at`, `event`, which names the operation, `by`, `hold`
-with the hold the request named, `text` with the question or answer, `note`
+with the hold the request named, `text` with the question, answer or report, `note`
 and `before` with the fields the change replaced and their earlier values.
 
 `due` returns:
@@ -278,6 +297,7 @@ request. With `--text` it goes to stderr instead.
 | `closed` | The task is done or dropped |
 | `not_closed` | The task to reopen is open |
 | `no_question` | The task to answer has no open question |
+| `unknown_report` | The task has no unread report of this name |
 | `key_reused` | The key was used for a different request |
 | `invalid_configuration` | `AKASHA_DIR` or the home directory cannot be used |
 | `unsupported_data` | A newer version wrote the data |

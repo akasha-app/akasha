@@ -57,6 +57,15 @@ impl Tasks {
         })
     }
 
+    /// Every task with a report the person has not read, however many.
+    pub fn unread(&mut self, now: Timestamp) -> Result<Vec<Value>> {
+        self.store.read(|session| {
+            let tasks = session.tasks(true)?.into_iter();
+            let unread = tasks.filter(|task| !task.unread.is_empty());
+            Ok(unread.map(|task| task.to_value(now)).collect())
+        })
+    }
+
     /// Removes a task and its history for good.
     pub fn erase(&mut self, task: i64) -> Result<bool> {
         self.store.write(|session| session.erase(task))
@@ -122,8 +131,15 @@ impl Change<'_> {
         usize::try_from(number.unwrap_or(default)).unwrap_or(usize::MAX)
     }
 
+    fn flag(&self, field: &str) -> bool {
+        self.request.get(field) == Some(&Value::Bool(true))
+    }
+
     fn list(&self, session: &Session) -> Result<Value> {
+        let unread = self.flag("unread");
         let wanted = match self.text("state") {
+            // A report is there to be read whatever became of its task.
+            None if unread => Some(State::ALL.to_vec()),
             None => None,
             Some("all") => Some(State::ALL.to_vec()),
             Some(name) => Some(vec![
@@ -141,6 +157,7 @@ impl Change<'_> {
             .into_iter()
             .map(|task| (task.state(self.now), task))
             .filter(|(state, _)| wanted.as_ref().is_none_or(|states| states.contains(state)))
+            .filter(|(_, task)| !unread || !task.unread.is_empty())
             .collect();
         tasks.sort_by_cached_key(|(state, task)| {
             let since = task.occasion().map(|occasion| occasion.since);
@@ -212,6 +229,9 @@ impl Change<'_> {
     }
 
     fn apply(&self, session: &Session) -> Result<Value> {
+        if self.op == "read" {
+            return self.read(session);
+        }
         let (before, mut task) = if self.op == "add" {
             let title = self.owned("title").unwrap_or_default();
             (None, Task::new(session.create()?, title, self.now))
@@ -245,13 +265,24 @@ impl Change<'_> {
         Ok(json!({ "task": task.to_value(self.now) }))
     }
 
+    /// Takes a report the person read off the task. It names the report, whose
+    /// text never changes, and leaves the version of the task alone: whoever
+    /// works on its next time must not lose it to somebody reading.
+    fn read(&self, session: &Session) -> Result<Value> {
+        let (id, mark) = self
+            .text("report")
+            .and_then(|text| text.split_once('.'))
+            .and_then(|(id, mark)| number(id).zip(number(mark)))
+            .ok_or_else(|| TaskError::malformed("report must be its id, such as 12.5"))?;
+        let mut task = session.find(id)?;
+        let at = task.unread.iter().position(|report| report.mark == mark);
+        task.unread.remove(at.ok_or(TaskError::UnknownReport)?);
+        session.save(&task, &self.entry(None, &task))?;
+        Ok(json!({ "task": task.to_value(self.now) }))
+    }
+
     /// The number the request names, and the version if it names one.
     fn named(&self) -> Result<(i64, Option<i64>)> {
-        let number = |text: &str| -> Option<i64> {
-            text.bytes()
-                .all(|byte| byte.is_ascii_digit())
-                .then(|| text.parse().ok())?
-        };
         let text = self.text("task").unwrap_or_default();
         let named = match text.split_once('@') {
             None => number(text).map(|id| (id, None)),
@@ -382,7 +413,7 @@ impl Change<'_> {
 
     fn add(&self, task: &mut Task) -> Result<()> {
         self.word(task)?;
-        let brief = self.request.get("brief") == Some(&Value::Bool(true));
+        let brief = self.flag("brief");
         if !brief && (task.why.is_none() || task.next.is_none()) {
             return Err(TaskError::malformed(
                 "say why and the next step, so that others can continue, or mark it brief",
@@ -471,6 +502,9 @@ impl Change<'_> {
         task.moved();
         task.question = None;
         task.answer = None;
+        if let Some(report) = self.owned("report") {
+            task.report(report, self.now);
+        }
         if task.repeat(self.now)? {
             task.waits_for = None;
         } else {
@@ -508,16 +542,26 @@ impl Change<'_> {
                 }
             }
         }
+        let text = match self.op {
+            "done" => self.text("report"),
+            _ => self.text("question").or_else(|| self.text("answer")),
+        };
         json!({
             "at": self.now,
             "event": self.op,
             "by": self.text("by"),
             "hold": self.text("hold"),
-            "text": self.text("question").or_else(|| self.text("answer")),
+            "text": text,
             "note": self.text("note"),
             "before": replaced,
         })
     }
+}
+
+fn number(text: &str) -> Option<i64> {
+    text.bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| text.parse().ok())?
 }
 
 /// What the task says to whoever continues it.

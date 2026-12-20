@@ -44,8 +44,9 @@ its run. It does not wait. The errand says all the crew has to know, since the
 crew sees neither the task nor Cortex or Archive.
 
 When the errand is over, however it ended, the task is due. The secretary
-reads the report, checks what it can see itself, and hands out more work, asks
-the person or finishes the task.
+reads what the crew reported, checks what it can see itself, and hands out more
+work, asks the person or finishes the task. What came of it all goes to the
+person as the [report of the task](tasks.md#reporting).
 
 Merging and releasing are part of an errand only when the person asked for
 them. Before a fix becomes public that would tell of a vulnerability, the

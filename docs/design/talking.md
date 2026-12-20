@@ -78,7 +78,8 @@ The [Gate model](gate.md#the-model) compares the action with these words.
 
 The secretary also speaks first, to report finished work or a matter that
 cannot wait. Writing to the person alone needs no consent. Questions go to
-the [Desk](desk.md), not into the chat.
+the [Desk](desk.md), not into the chat, and so does the report of finished work
+that no conversation told.
 
 ## Alternatives
 

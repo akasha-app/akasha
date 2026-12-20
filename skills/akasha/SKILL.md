@@ -115,9 +115,9 @@ When it came up, read `akasha errand show 4`. The report is a claim and not a
 proof: check what you can see yourself, such as whether the pull request is
 there and its checks passed. If something is missing, hand out another errand
 with `"continues": 4`. If it ends with a question, answer it that way, after
-you asked the person where only they can say. When an errand failed, find out why before you hand the
-same out again. Other errands of the task can still be under way: then release
-it again. Report once, when all is done.
+you asked the person where only they can say. When an errand failed, find out
+why before you hand the same out again. Other errands of the task can still be
+under way: then release it again. Report once, when all is done.
 
 Let the crew merge or release only when the person asked for it. Before a fix
 for a vulnerability becomes public, even as a pull request in a public
@@ -152,6 +152,12 @@ Every question interrupts, so before you ask:
 Ask so that it can be answered without looking anything up: what it is
 about, the choices, and the one you recommend. Having found nothing to do
 is a normal end. Leave no message about it.
+
+When work is done whose outcome the person waits for, such as what they asked
+for, end its task with a `--report`. It stands on their Desk until they read
+it. Your last message reaches nobody, and a report is no document for Archive.
+Leave it out for routine work, and when you told them the outcome in a
+conversation already.
 
 ## What to keep
 
