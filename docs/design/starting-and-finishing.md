@@ -33,6 +33,11 @@ stored twice is one item.
 A notice only makes it faster. Senses compares every source when it starts
 and whenever Gate reports that it was away.
 
+A note is saved many times while it is written, and half a note is judged
+wrongly. So a note is read once it was left alone for a third of the time
+`triage.gather` sets, or after fifteen times as long when the writing never
+pauses. Sessions and urgent sources do not wait for this.
+
 What the secretary itself wrote in a folder of the person comes back as a
 change. Senses marks a change that fell into a run with write access to that
 folder, and Triage sees the mark. The pages Archive generates for browsing

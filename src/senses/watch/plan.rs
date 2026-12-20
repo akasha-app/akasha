@@ -1,3 +1,4 @@
+use crate::senses::config::Kind;
 use crate::senses::time;
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,18 @@ impl Pace {
         quiet: Duration::from_secs(2),
         at_most: Duration::from_secs(15),
     };
+
+    /// `settle` is how long a note is left alone before it counts as written.
+    pub fn of(kind: Kind, urgent: bool, settle: Duration) -> Self {
+        match (urgent, kind) {
+            (true, _) => Self::URGENT,
+            (false, Kind::Markdown) => Self {
+                quiet: settle,
+                at_most: settle * 15,
+            },
+            (false, _) => Self::CALM,
+        }
+    }
 }
 
 /// When to read one source next.
@@ -102,11 +115,14 @@ impl Plan {
         let Ok(since) = u64::try_from(now.wall - read).map(Duration::from_millis) else {
             return Duration::ZERO;
         };
-        let mut wait = self.every.saturating_sub(since);
-        if let Some((first, last)) = self.noticed {
-            let gathered = (last + self.pace.quiet).min(first + self.pace.at_most);
-            wait = wait.min(gathered.saturating_duration_since(now.steady));
-        }
+        let wait = match self.noticed {
+            // Not cut short by a comparison that falls due, which would find
+            // a note half written.
+            Some((first, last)) => (last + self.pace.quiet)
+                .min(first + self.pace.at_most)
+                .saturating_duration_since(now.steady),
+            None => self.every.saturating_sub(since),
+        };
         let rest = self.resting_until.unwrap_or(now.steady);
         wait.max(rest.saturating_duration_since(now.steady))
     }
@@ -160,6 +176,33 @@ mod tests {
         plan.notice(later.steady);
         assert_eq!(plan.wait(later), Pace::CALM.quiet);
         assert_eq!(plan.wait(at(later, Pace::CALM.quiet)), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_note_that_is_being_written_is_read_once() {
+        let now = Now::get();
+        let settle = ms(20_000);
+        let mut plan = Plan::new(Pace::of(Kind::Markdown, false, settle));
+        plan.start(now, true);
+        plan.finish(now, now);
+        // The comparison falls due while the note is being written.
+        let mut last = at(now, COMPARE_EVERY - ms(10_000));
+        plan.notice(last.steady);
+        for pause in [3, 6, 2, 12, 5] {
+            last = at(last, ms(pause * 1000));
+            assert!(plan.wait(last) > Duration::ZERO);
+            plan.notice(last.steady);
+        }
+        assert_eq!(plan.wait(last), settle);
+        assert_eq!(plan.wait(at(last, settle)), Duration::ZERO);
+    }
+
+    #[test]
+    fn only_notes_that_are_not_urgent_wait_for_the_writer() {
+        let quiet = |kind, urgent| Pace::of(kind, urgent, ms(20_000)).quiet;
+        assert_eq!(quiet(Kind::Markdown, true), Pace::URGENT.quiet);
+        assert_eq!(quiet(Kind::Claude, false), Pace::CALM.quiet);
+        assert_eq!(quiet(Kind::Codex, false), Pace::CALM.quiet);
     }
 
     #[test]
