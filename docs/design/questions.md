@@ -26,7 +26,7 @@ are the first evidence to start from.
 Gate keeps credentials in a vault that only Gate opens.
 
 - Each secret is a file of its own, encrypted in the
-  [age](https://age-encryption.org/v1) format, outside the shared root.
+  [age](https://age-encryption.org/v1) format, in Gate's own folder.
   The person can recover them without Gate.
 - A secret can be added, replaced and removed, but Gate never shows one
   again, to the secretary or to the person. Records of what was done name
@@ -75,9 +75,18 @@ open no folder that others share.
 
 ## Where components differ from the conventions
 
-Compared with the [conventions](../spec/conventions.md) on 2026-12-20, with
-the changes to Cortex, Archive and Gate that were about to be released: no
+Compared with the [conventions](../spec/conventions.md) on 2026-12-20, with the
+changes to Cortex, Archive and Gate that keep each in a folder of its own: no
 difference is known.
+
+## What does iCloud Drive do to a file that two computers changed?
+
+Cortex and Archive report a second version that lies beside the first. A service
+can also keep it out of sight or replace the first silently, and then nobody
+notices.
+
+**Open.** Try it with two Macs and invented memories before two computers write
+one folder. Until then, let one computer write each.
 
 ## Can the secretary be kept from erasing?
 
@@ -88,18 +97,6 @@ permission for `akasha-cortex erase` and `akasha-archive purge`, but
 whoever can write the folder can delete its files in any case.
 
 **Open.** Whether the backup of the person is enough for the rest.
-
-## May an archived document be split into Cortex?
-
-Cortex can split a Markdown file into memories, and that copies the text.
-[Working together](../spec/working-together.md#from-finished-writing-to-a-memory)
-says that the full text stays in Archive. Splitting lets one question
-reach memories and documents together. The copy goes stale when the person
-edits the document, and moving the file makes Cortex treat it as a new
-one.
-
-**Recommendation.** Keep them apart and ask each component. Revisit this
-if agents miss passages that they would have found in one search.
 
 ## Should Akasha read the archive?
 

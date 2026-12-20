@@ -203,8 +203,8 @@ read-only to a run, so that it cannot leave them to the next one either.
 
 Akasha has the same weakness. It runs outside the confinement and reads
 whatever its settings name, so an agent that could change the sources of
-Senses, or the [other records](several-secretaries.md#naming-the-other-record)
-to open, would have any file read to it. These files are read-only too.
+Senses, or the [folders of Cortex and Archive](../spec/folders.md), would have
+any file read to it. These files are read-only too.
 
 ## Sandboxes inside the sandbox
 
@@ -292,15 +292,14 @@ names. The adapter should refuse links that lead out of the agent's folder.
 1. A wrapper confines every agent: Seatbelt on macOS, bubblewrap on Linux.
    When the confinement cannot be applied, the agent does not start.
 2. Everything is allowed by list. Open are the folder of the piece of work,
-   the agent's own state, the data of Tasks, Cortex and Archive, a temporary
-   folder and what the person names. A setting that would open the home
-   directory, the limits or Gate's folder is refused. Closed even for reading
-   are the Inbox, the Journal and the record of runs. The folders of the
-   components are created before the start, since the agent may not add one to
-   the data root. Archive's model is open for reading alone, because the
-   person's own commands load it.
-3. Records of [other secretaries](several-secretaries.md) are open for reading
-   alone, whatever else is open around them.
+   the agent's own state, a temporary folder, what
+   [the specification lists](../spec/folders.md#what-the-secretary-may-touch)
+   and what the person names. A setting that would open the home directory, the
+   limits or Gate's folder is refused. Closed even for reading are the Inbox,
+   the Journal and the record of runs. The folders of the components are
+   created before the start, since the agent may not add one to the data root.
+3. [References](several-secretaries.md#naming-the-other-record) are open for
+   reading alone, whatever else is open around them.
 4. The agent gets a new, empty home directory and only a few named variables.
 5. The one way to the network is a proxy that lets through the hosts of the
    agent's provider and those the person names. The status shows which others
@@ -310,7 +309,7 @@ names. The adapter should refuse links that lead out of the agent's folder.
 7. `akasha check` tries the ways out on the person's machine, and asks each
    installed component one question from inside. Run it after each update of
    the system, the agent or a component, and after changing where a component
-   keeps or shares its data. An answer that was true for one version says
+   keeps its data. An answer that was true for one version says
    nothing about the next.
 
 `akasha check` found no way out for any of the three agents on either

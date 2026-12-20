@@ -36,68 +36,58 @@ never put where `home` could read it, not because a secretary holds back.
 | Cortex and Archive | Only it writes there |
 | The login of its agent | It belongs to whoever pays for it |
 
-A person who looks at both opens two pages, one for each Akasha. Each shows
-the name of its secretary at the top, in the notices it sends and in the
-Journal, so that an answer is not given to the wrong one. No page joins the
-two, since it would have to hold both.
+A person who looks at both opens two pages, one for each Akasha. No page joins
+the two, since it would have to hold both.
 
-A secretary can live on several computers through the folders with which
-Cortex and Archive share what they hold. Akasha and Gate run on one of them.
-Otherwise two programs would work on the same message.
+Cortex and Archive can keep their data in a folder that a service synchronizes,
+so several computers of the same life write one record. Akasha and Gate do not:
+each computer has its own Inbox, Tasks and Journal, and an account in Gate
+belongs on one of them. Otherwise two programs would work on the same message.
 
 ## Naming the other record
 
-Which records a secretary may read is written once, in `records.json` in the
-[data root](../spec/conventions.md#one-data-root):
+The computer at home keeps its data where the service carries it, and the one at
+work names the same folder as a [reference](../spec/folders.md):
 
-```json
-{
-  "version": 1,
-  "name": "work",
-  "read": {
-    "home": {
-      "cortex": "/home/me/Shared/home/cortex",
-      "archive": "/home/me/Shared/home/archive"
-    }
-  }
-}
+```toml
+# at home: cortex/config.toml
+data = "~/Shared/Akasha/Cortex"
 ```
 
-Cortex names the folder through which `home` shares its memories, Archive
-the folder of its documents. Every command finds the file there, whether
-Akasha started it or the person did.
+```toml
+# at work: cortex/config.toml
+[references]
+private = "~/Shared/Akasha/Cortex"
+```
 
-The confined agent can read the file and never write it. It opens folders
-to the agent, so an agent that could change it would have any folder opened.
-For the same reason Akasha does not ask Cortex or Archive which folders they
-read: the agent can write to what they keep. The folder through which the
-own Cortex shares is therefore named by the person too, under `folders.write`
-in [the settings](../../README.md#settings).
+Cortex and Archive read their own file, so this works without Akasha too.
 
-Akasha opens the named folders for reading alone, also when they lie inside
-a folder the agent may write. It refuses a record that lies inside the data
-root or holds it, since one of the two promises would then be broken.
+The confined agent can read these files and never write them. They open folders
+to the agent, so an agent that could change them would have any folder opened.
+Akasha opens a reference for reading alone, also when it lies inside a folder
+the agent may write.
 
 ## Using it
 
-- **Recalling** asks both records. An answer names the record with
-  everything that comes from the other one, and pinned memories of both hold.
-- **Where they disagree**, its own record wins. What the person decided
-  about work, they told the secretary at work.
-- **Correcting the other record** is not possible from here. The secretary
-  says so, and the person tells the other one.
+The secretary is told nothing about records. Cortex and Archive answer from all
+of them, and what comes from another one carries its name in its ID.
+
+- **Recalling** covers every record, and pinned memories of all of them hold.
+- **Something wrong or outdated in the other record** gets a memory of the
+  secretary's own that corrects it. The original stays. Cortex refuses a change
+  to it and says so.
 - **Something private that comes up at work**, such as an appointment, is
   remembered at work like everything on that computer, or left to the
   person. Nothing carries it home.
-- **Triage** uses both records as clues too.
+- **Triage** uses every record as clues too.
 
 ## Telling others
 
 What `work` reads from `home` is private by its origin, and colleagues are
-around. The secretary always looks, and only then decides whether to say it.
+around. The secretary does not need to know: Akasha asks Cortex itself.
 
-When an action goes out, the [Gate model](gate.md#the-model) gets what both
-records hold about it, with the name of the record. Anything in the text
+When an action goes out, the [Gate model](gate.md#the-model) gets what every
+record holds about it, with the name of the record. Anything in the text
 that rests on another record counts as confidential: it passes only when the
 person's own words ask for exactly this to be told, and otherwise goes to
 the Desk. The same holds for what the own record marks as confidential.
@@ -112,12 +102,12 @@ Reading is allowed only where that is acceptable. What `work` reads from
 - in what `work` concludes from it and records for itself.
 
 When something is [erased](questions.md#what-does-forgetting-promise) in
-`home`, Cortex and Archive at work drop it with the next reading. These
+`home`, Cortex and Archive at work no longer find it. These
 other places are for `work` to erase. A person who does not want their
 private memories with the employer's provider does not add the record.
 
 ## What is missing
 
-Cortex, Archive and Akasha read `records.json` and keep to what stands above.
-None of it was tried with two real computers and a synchronized folder between
-them.
+How iCloud Drive treats these folders was not tried with two real computers:
+what it leaves behind when both change one file apart, and what a command sees of
+a file that was not downloaded.

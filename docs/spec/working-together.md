@@ -75,28 +75,24 @@ again:
 | --- | --- |
 | `akasha:<source>:<entity>` | Akasha, which knows the source by that name |
 | `archive:<reference>` | Archive, by the document's reference |
-| `<record>/<origin>` | The secretary of that [record](conventions.md#reading-another-record), by the origin after the slash |
-| `<record>/cortex:<id>` | Cortex, by the memory's ID in that record |
+| `cortex:<id>` | Cortex, by the memory's ID |
 
-A reader who finds `akasha:studio:px17.md` knows which component to ask, and
-one who finds `home/archive:01k2` knows that Archive finds it in the
-record named `home`. The name of a record contains no slash and no colon.
+A reader who finds `akasha:studio:px17.md` knows which component to ask. An ID
+from a [reference](conventions.md#reading-another-record) stands there as it was
+given, as in `archive:private/01k2`.
 Cortex stores the origin as it was given and does not interpret it. The
 secretary is responsible for its form.
 
-## With another secretary's record
+## With another record
 
-A secretary can be allowed to
-[read another record](conventions.md#reading-another-record), such as the one
-at work reading the private one. What the person decided there counts here
-too, pinned memories included. Where the two disagree, the secretary follows
-its own record.
+What Cortex and Archive return from a
+[reference](conventions.md#reading-another-record) counts like the secretary's
+own: what the person decided there holds here too, pinned memories included.
 
-It does not copy what it finds there. When it records a conclusion that rests
-on such material, it names the other record with the origin.
-
-If the person wants something kept in the other record, they tell the
-secretary that writes it. No secretary passes it on.
+The secretary does not copy it. When something in it is wrong or no longer
+true, it records a memory of its own and links it to the other one as a
+correction. Cortex then gives the correction first, and the other record stays
+as it is.
 
 ## Acting
 
@@ -117,7 +113,7 @@ Before acting, the secretary checks the live source.
 
 Whoever asks, the secretary consults Cortex and Archive. Whether to say what
 it found is decided afterwards. What is marked as confidential, and what
-comes from another secretary's record, reaches others only with the person's
+comes from another record, reaches others only with the person's
 consent to exactly this.
 
 ## Avoiding echoes
@@ -140,5 +136,5 @@ and reports what remains.
   Cortex, in Archive and in Akasha. The secretary cannot do the last. It tells
   the person what to look for.
 - Excluding a source stops future items and recalls nothing already recorded.
-- What lies in another secretary's record is for that secretary to forget.
+- What lies in another record is for whoever writes it to forget.
   What this one concluded from it is its own.

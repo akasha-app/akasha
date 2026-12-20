@@ -19,7 +19,7 @@ sections below say what each component leaves to others.
 | What is allowed | The person |
 
 A component serves one secretary. Cortex and Archive can also
-[read the record of another](conventions.md#reading-another-record).
+[read a record that another writes](conventions.md#reading-another-record).
 
 ## Akasha
 

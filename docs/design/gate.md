@@ -47,8 +47,8 @@ which works as such an agent does.
 
 ## Entrances
 
-Gate listens on Unix sockets in a private directory outside the shared
-root. It opens no network port, since a port on the machine is open to
+Gate listens on Unix sockets in its own folder, which is closed to the
+agent. It opens no network port, since a port on the machine is open to
 every program on it and a confinement cannot always tell ports apart.
 
 **The socket decides the role.** Each system can tell Gate which user and
@@ -351,9 +351,8 @@ Accounts, rules, keys and entrances are recorded when they change. A key
 appears by its name alone. Credentials are removed from error messages
 before these are stored.
 
-Records are only added. They sit in Gate's directory, outside the shared
-root, because the agent can write there and must not rewrite its own
-history. The secretary can read the requests of its own runs, decisions
+Records are only added. They sit in Gate's directory, which is closed to the
+agent, because it must not rewrite its own history. The secretary can read the requests of its own runs, decisions
 included. The content of writes is
 removed after 90 days unless the person sets another period, and the
 rest stays.
@@ -460,8 +459,7 @@ By the person:
 
 ## What follows for other components
 
-- The [conventions](../spec/conventions.md) except Gate twice: it must
-  stay up, and it keeps its data outside the shared root.
+- The [conventions](../spec/conventions.md) except Gate once: it must stay up.
 - Exclusions in Senses bind Senses alone. The secretary can read a service
   through Gate and so see what Senses excludes. What the secretary must not
   read either needs a `never` rule in Gate.

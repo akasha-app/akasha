@@ -22,7 +22,7 @@ flowchart LR
   secretary -->|hands work out| errands
   secretary <--> tasks
   secretary <--> memory[("Cortex, Archive")]
-  other[("Another secretary's<br>Cortex, Archive")] -->|read only| secretary
+  other[("Another record of<br>Cortex, Archive")] -->|read only| secretary
   secretary -.->|what it thought and did| journal
   crew -.->|the same, and its result| journal
   secretary -->|acts outside| gate
