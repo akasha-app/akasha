@@ -446,10 +446,18 @@ impl Visit<'_> {
 
     /// Somebody else's words made the secretary want this done.
     fn consent(&self, errand: &Errand) -> Html {
+        let about = match &errand.wish.about {
+            Some(about) => html!(
+                "<p>The secretary says: <q>{}</q></p>{}<p>The crew is told:</p>",
+                about.as_str(),
+                hidden_characters(about)
+            ),
+            None => Html::none(),
+        };
         html!(
             r#"<form method="post" action="/crew" class="sheet">{}<input type="hidden" name="errand" value="{}">
             <h3>Work for the crew, for <a href="/tasks/{}">task {}</a></h3>
-            <p class="faint">In {}. Somebody else's words are behind it, as <a href="/journal/{}">run {}</a> tells.</p>
+            <p class="faint">In {}. Somebody else's words are behind it, as <a href="/journal/{}">run {}</a> tells.</p>{}
             <pre>{}</pre>{}
             <div class="row"><button class="main" name="do" value="start">Start</button>
             <button name="do" value="drop">Drop</button></div></form>"#,
@@ -460,6 +468,7 @@ impl Visit<'_> {
             errand.wish.folder.as_str(),
             errand.author,
             errand.author,
+            about,
             errand.wish.text.as_str(),
             hidden_characters(&errand.wish.text)
         )

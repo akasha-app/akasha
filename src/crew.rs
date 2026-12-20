@@ -17,7 +17,7 @@ use crate::journal::holds;
 use crate::places::Places;
 use crate::records::{Ended, Outcome};
 use jiff::Timestamp;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS errands(
   stopped INTEGER NOT NULL DEFAULT 0,
   updated INTEGER NOT NULL,
   told INTEGER NOT NULL DEFAULT 0,
+  about TEXT,
   UNIQUE(author,line));
 CREATE TABLE IF NOT EXISTS questions(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -107,6 +108,10 @@ pub struct Wish {
     #[serde(default = "home")]
     pub folder: String,
     pub text: String,
+    /// What it is for, to the person in their language. The crew never gets
+    /// it, so it can differ from what is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     /// The errand whose conversation this goes on with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<i64>,
@@ -117,14 +122,30 @@ fn home() -> String {
 }
 
 impl Wish {
+    /// Whether the crew would be told the same.
+    fn is_same_work(&self, other: &Self) -> bool {
+        let told = |wish: &Self| Self {
+            about: None,
+            ..wish.clone()
+        };
+        told(self) == told(other)
+    }
+
     fn check(&self) -> Result<()> {
         let wrong = |what: &str| Err(Error::Malformed(what.into()));
         let folder = self.folder.as_str();
         if !(folder == "~" || folder.starts_with("~/") || folder.starts_with('/')) {
             return wrong("folder must be absolute, or begin with ~/");
         }
-        match self.text.trim().is_empty() {
-            true => wrong("text says what is to be done"),
+        if self.text.trim().is_empty() {
+            return wrong("text says what is to be done");
+        }
+        match self
+            .about
+            .as_ref()
+            .is_some_and(|about| about.trim().is_empty())
+        {
+            true => wrong("about tells the person what it is for, or is left out"),
             false => Ok(()),
         }
     }
@@ -193,7 +214,7 @@ pub struct Asked {
 
 pub struct Crew(Connection);
 
-const COLUMNS: &str = "id,task,folder,text,continues,state,author,others,created,run,outcome,stopped,updated,error,coalesce(talk,id)";
+const COLUMNS: &str = "id,task,folder,text,continues,state,author,others,created,run,outcome,stopped,updated,error,coalesce(talk,id),about";
 
 impl Crew {
     pub fn open(places: &Places) -> Result<Self> {
@@ -201,6 +222,7 @@ impl Crew {
         connection.busy_timeout(PATIENCE)?;
         connection.pragma_update(None, "secure_delete", true)?;
         create_schema(&connection, SCHEMA)?;
+        add_about(&connection)?;
         Ok(Self(connection))
     }
 
@@ -216,7 +238,11 @@ impl Crew {
                 Order::Add(wish) => wish,
             };
             // An agent that is not sure whether it wrote it writes it again.
-            if orders[..line].contains(order) || wish.check().is_err() {
+            let is_again = |earlier: &Order| match earlier {
+                Order::Add(earlier) => earlier.check().is_ok() && earlier.is_same_work(wish),
+                Order::Stop(_) => false,
+            };
+            if orders[..line].iter().any(is_again) || wish.check().is_err() {
                 continue;
             }
             let state = match others {
@@ -225,8 +251,8 @@ impl Crew {
             };
             let now = now.as_millisecond();
             self.0.execute(
-                "INSERT OR IGNORE INTO errands(author,line,task,folder,text,continues,others,state,created,updated,talk)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,
+                "INSERT OR IGNORE INTO errands(author,line,task,folder,text,continues,others,state,created,updated,about,talk)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,
                         (SELECT coalesce(talk,id) FROM errands WHERE id=?6))",
                 params![
                     author,
@@ -237,7 +263,8 @@ impl Crew {
                     wish.continues,
                     others,
                     state.name(),
-                    now
+                    now,
+                    wish.about
                 ],
             )?;
         }
@@ -411,7 +438,12 @@ impl Crew {
     pub fn find(&self, text: &str) -> Result<Vec<i64>> {
         let mut found = Vec::new();
         for one in self.errands("ORDER BY id", [])? {
-            if one.wish.text.contains(text) || one.wish.folder.contains(text) {
+            let wish = &one.wish;
+            let about = wish.about.as_deref().unwrap_or_default();
+            if [&wish.text, &wish.folder, about]
+                .iter()
+                .any(|words| words.contains(text))
+            {
                 found.push(one.id);
             }
         }
@@ -439,6 +471,23 @@ impl Crew {
         self.0.query_row(truncate, [], |_| Ok(()))?;
         Ok(true)
     }
+}
+
+/// The file of an earlier version has no such column.
+fn add_about(connection: &Connection) -> Result<()> {
+    let is_there = |connection: &Connection| {
+        let sql = "SELECT count(*) FROM pragma_table_info('errands') WHERE name='about'";
+        connection.query_row(sql, [], |row| Ok(row.get::<_, i64>(0)? > 0))
+    };
+    if is_there(connection)? {
+        return Ok(());
+    }
+    // Another process can be about to add it too.
+    let alone = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    if !is_there(&alone)? {
+        alone.execute_batch("ALTER TABLE errands ADD COLUMN about TEXT")?;
+    }
+    Ok(alone.commit()?)
 }
 
 /// What a run left in the file. The agent could write it itself, so it is
@@ -479,6 +528,7 @@ fn errand(row: &Row) -> rusqlite::Result<Errand> {
             task: row.get(1)?,
             folder: row.get(2)?,
             text: row.get(3)?,
+            about: row.get(15)?,
             continues: row.get(4)?,
         },
         state: state.ok_or(rusqlite::Error::InvalidQuery)?,
@@ -519,6 +569,7 @@ mod tests {
             task: 12,
             folder: "~/studio".into(),
             text: text.into(),
+            about: None,
             continues: None,
         }
     }
@@ -551,6 +602,49 @@ mod tests {
         assert_eq!(texts, ["Check the proofs", "Print them"]);
         crew.take(5, false, &orders[..1], NOW).unwrap();
         assert_eq!(crew.open_ones().unwrap().len(), 3, "another run means it");
+    }
+
+    #[test]
+    fn what_an_errand_says_to_the_person_is_kept_and_found() {
+        let (_dir, crew) = crew();
+        let about = Some("Ich lasse die Abzüge prüfen".to_owned());
+        let told = Wish {
+            about: about.clone(),
+            ..wish("Check the proofs")
+        };
+        let blank = Wish {
+            about: Some(" ".into()),
+            ..wish("Print them")
+        };
+        // The second time the agent left it out; it is still the same work.
+        let again = wish("Check the proofs");
+        let mended = wish("Print them");
+        let orders = [told, blank, wish("Burn them"), again, mended].map(Order::Add);
+        crew.take(4, true, &orders, NOW).unwrap();
+        let all = crew.open_ones().unwrap().into_iter();
+        let kept: Vec<_> = all.map(|one| (one.wish.text, one.wish.about)).collect();
+        let expected = [
+            ("Check the proofs".to_owned(), about),
+            ("Burn them".to_owned(), None),
+            ("Print them".to_owned(), None),
+        ];
+        assert_eq!(kept, expected);
+        assert_eq!(crew.find("Abzüge").unwrap(), [1]);
+    }
+
+    #[test]
+    fn errands_of_a_version_that_told_the_person_nothing_are_kept() {
+        let (dir, crew) = crew();
+        crew.take(4, false, &[Order::Add(wish("a"))], NOW).unwrap();
+        crew.0
+            .execute_batch("ALTER TABLE errands DROP COLUMN about")
+            .unwrap();
+        drop(crew);
+        let places = Places::at(dir.path()).unwrap();
+        for _ in 0..2 {
+            let crew = Crew::open(&places).unwrap();
+            assert_eq!(crew.errand(1).unwrap().unwrap().wish, wish("a"));
+        }
     }
 
     #[test]

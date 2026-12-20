@@ -248,8 +248,11 @@ fn the_person_decides_on_the_desk_what_the_crew_may_do() {
     let add = json!({ "title": "Torn pages", "why": "y", "next": "z" });
     site.tasks("add", add);
     let crew = Crew::open(&site.page.places).unwrap();
-    let orders = ["Print <b>all</b>", "Burn all"]
-        .map(|text| serde_json::from_value(json!({ "add": { "task": 1, "text": text } })).unwrap());
+    let orders = [
+        json!({ "task": 1, "text": "Print <b>all</b>", "about": "Alles <i>drucken</i>" }),
+        json!({ "task": 1, "text": "Burn all" }),
+    ]
+    .map(|wish| serde_json::from_value(json!({ "add": wish })).unwrap());
     let now = Timestamp::now();
     crew.take(3, true, &orders, now).unwrap();
     let post = |rest: &str| {
@@ -258,6 +261,8 @@ fn the_person_decides_on_the_desk_what_the_crew_may_do() {
     };
     let desk = || site.get(&token, "/").body;
     assert!(desk().contains("Print &lt;b&gt;all") && desk().contains("Burn all"));
+    let said = desk().matches("The secretary says").count();
+    assert!(desk().contains("Alles &lt;i&gt;drucken") && said == 1);
     assert_eq!(post("do=start&errand=1"), StatusCode::SEE_OTHER);
     assert_eq!(post("do=drop&errand=2"), StatusCode::SEE_OTHER);
     assert_eq!(post("do=start&errand=2"), StatusCode::NOT_FOUND);

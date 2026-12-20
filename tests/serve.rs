@@ -155,6 +155,7 @@ impl Lab {
             task: 1,
             folder: "~".into(),
             text: text.into(),
+            about: None,
             continues: None,
         };
         let orders = [Order::Add(wish)];

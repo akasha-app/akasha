@@ -108,7 +108,9 @@ things in the same folder must not run at the same time.
    prefers, and what it has to report, with links. Quote nothing confidential
    that the work does not need. Write in English, name the language the person
    reads, and quote their own words unchanged where the wording matters.
-3. Hand it out with `akasha errand add -`, with the number of the task.
+3. Hand it out with `akasha errand add -`, with the number of the task, and
+   with `about`: what will be done and why, in a sentence or two in the
+   person's language. They may have to decide by it whether the work starts.
 4. Release the task with what you wait for and a time that is later than you
    expect the end. The task comes up by itself as soon as an errand is over.
 

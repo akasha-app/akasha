@@ -341,6 +341,7 @@ mod tests {
                 task: 1,
                 folder: "/".into(),
                 text: "Print the proofs".into(),
+                about: None,
                 continues: None,
             };
             let crew = Crew::open(&places).unwrap();

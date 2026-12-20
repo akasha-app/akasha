@@ -15,8 +15,10 @@ usage: akasha errand <operation>
   list            the latest errands and where they stand
   show ERRAND     one errand with the last words of who carried it out
   add -           in a run, hand out the work described on stdin as
-                  {\"task\":12,\"folder\":\"~/studio\",\"text\":\"…\"}; with
-                  \"continues\":ERRAND it goes on with that one's conversation
+                  {\"task\":12,\"folder\":\"~/studio\",\"text\":\"…\",
+                  \"about\":\"…\"}, where about tells the person what it is
+                  for; with \"continues\":ERRAND it goes on with that one's
+                  conversation
   stop ERRAND     end it
 
 Whatever a run writes takes effect once the run ended.";
@@ -132,7 +134,7 @@ pub fn command(places: &Places, args: &[&str]) -> Result<Value> {
 fn add(places: &Places, desk: &Path, text: &[u8]) -> Result<Value> {
     let wish: Wish = serde_json::from_slice(text).map_err(|_| {
         Error::Malformed(
-            "stdin must hold an object with task and text, and may have folder and continues"
+            "stdin must hold an object with task and text, and may have folder, about and continues"
                 .into(),
         )
     })?;

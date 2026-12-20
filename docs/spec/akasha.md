@@ -150,12 +150,15 @@ belongs to a task. Errands need `models.crew` in the settings.
 | `akasha errand stop 4` | Ends it, or has it not start |
 
 ```json
-{ "task": 12, "folder": "~/studio/print-queue", "text": "Find out why ..." }
+{ "task": 12, "folder": "~/studio/print-queue", "text": "Find out why ...",
+  "about": "Two prints came out torn. I have somebody look for the cause." }
 ```
 
 `folder` is where to work, absolute or beginning with `~/`, and the person's
-home when it is left out. `"continues": 4` goes on with the conversation of
-errand 4.
+home when it is left out. `about` tells the person, in their language, what is
+to be done and why. They read it beside the `text` when they decide whether the
+errand starts, and the crew does not get it. It can be left out.
+`"continues": 4` goes on with the conversation of errand 4.
 
 - What a run writes takes effect when the run ended, however it ended. The
   same errand written twice in a run counts once.
