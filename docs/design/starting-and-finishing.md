@@ -85,6 +85,21 @@ Rules come first, and what they decide costs nothing:
 | A mention of the secretary where it takes part | now |
 | Another message in a channel where the person wants [only that](../spec/akasha.md#channels) | skipped |
 | A source the person marked as urgent | now |
+| What came of an action, when [work follows from it](../spec/working-together.md#acting) | now, and for the task it was asked for when that is open |
+| What came of any other action asked for in a conversation | kept |
+| What came of any other action | skipped |
+
+Gate has already told the conversation what came of an action, so a run only
+to say it again would cost a run for nothing. Whether the task of an outcome is
+open is asked of Tasks; when Tasks cannot answer, the task counts as open,
+since a needless run costs less than a task that waits for good. A kept item
+starts no run and is not read with what can wait. When something in its
+conversation starts a run, or a run that goes on with its session, the kept
+items there go with it, so that the secretary learns what was sent, and the
+text the person wrote anew. When that run does not end well, they wait as
+before and start no run of their own. A kept item does not end the pause of a
+conversation that failed, and one that no run took is forgotten after the same
+time as finished items.
 
 A channel in which the person named the secretary is
 [attended for a while](talking.md#after-a-mention).

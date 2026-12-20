@@ -92,8 +92,8 @@ pub enum Event {
     Attended(Vec<i64>, HashMap<i64, String>),
     /// How many actions wait for the person.
     Consent(usize),
-    /// The person was told how much waits, or could not be.
-    Told(Option<usize>),
+    /// The person was told how much waits, in which language, or could not be.
+    Told(Option<(usize, Option<String>)>),
     /// The process of a run ended.
     Ended(i64),
 }
@@ -118,7 +118,7 @@ struct Serve {
     /// How many actions wait for the person, and what they were told last.
     /// Unknown until Gate answered once.
     consent: Option<usize>,
-    told: Option<usize>,
+    told: Option<(usize, Option<String>)>,
     telling: bool,
     cleaned: Option<Timestamp>,
     report: Report,
@@ -227,9 +227,9 @@ impl Serve {
                 }
             }
             Event::Consent(count) => self.consent = Some(count),
-            Event::Told(count) => {
+            Event::Told(told) => {
                 self.telling = false;
-                self.told = count.or(self.told);
+                self.told = told.or(self.told.take());
             }
             Event::Ended(id) => {
                 self.exited.insert(id);
@@ -343,11 +343,13 @@ impl Serve {
         let (mut open, mut said) = (Vec::new(), Vec::new());
         let attend = self.config.triage.attend;
         let judges = self.config.models.triage.is_some();
-        for item in self.inbox.in_state(&[State::Unread])? {
+        let unread = self.inbox.in_state(&[State::Unread])?;
+        let open_tasks = self.open_among(unread.iter().filter_map(triage::outcome_task));
+        for item in unread {
             if self.triaging.contains(&item.n) || self.attending.contains(&item.n) {
                 continue;
             }
-            match triage::rule(&item, &self.config.triage.only_mentions) {
+            match triage::rule(&item, &self.config.triage.only_mentions, &open_tasks) {
                 Some(verdict) => {
                     attend::follow(&self.inbox, &item, attend)?;
                     self.decide(item.n, verdict, Timestamp::now())?;
@@ -462,6 +464,25 @@ impl Serve {
             });
         }
         Ok(())
+    }
+
+    /// Which of the tasks are open. One that Tasks cannot tell about counts as
+    /// open: a run for nothing costs less than work that is never woken.
+    fn open_among(&mut self, tasks: impl Iterator<Item = i64>) -> HashSet<i64> {
+        let mut open = HashSet::new();
+        for task in tasks {
+            let shown = self.change_task("show", json!({ "task": task.to_string() }));
+            let is_open = match self.note("tasks", shown) {
+                Some(shown) => shown.is_some_and(|shown| {
+                    !matches!(shown["state"].as_str(), Some("done" | "dropped"))
+                }),
+                None => true,
+            };
+            if is_open {
+                open.insert(task);
+            }
+        }
+        open
     }
 
     fn open_tasks(&mut self) -> Result<Vec<(i64, String)>> {
@@ -1068,19 +1089,23 @@ impl Serve {
         let count = asking + self.consent.unwrap_or(0) + crew;
         let is_known = self.consent.is_some() || count > 0;
         self.report.questions = is_known.then_some(count);
-        if self.telling || self.told == Some(count) {
+        let language = self.config.language().map(String::from);
+        let wanted = (count, language);
+        if self.telling || self.told.as_ref() == Some(&wanted) {
             return;
         }
         self.telling = true;
         let link = self.config.web.origin();
+        let (count, language) = wanted.clone();
         let events = self.events.clone();
         let gate = Gate::there(&self.places);
         std::thread::spawn(move || {
-            let told = gate.is_some_and(|gate| gate.tell_waiting(count, &link).is_ok());
+            let told = gate
+                .is_some_and(|gate| gate.tell_waiting(count, &link, language.as_deref()).is_ok());
             if !told {
                 std::thread::sleep(AGAIN);
             }
-            let _ = events.blocking_send(Event::Told(told.then_some(count)));
+            let _ = events.blocking_send(Event::Told(told.then_some(wanted)));
         });
     }
 

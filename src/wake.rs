@@ -149,7 +149,15 @@ impl Situation {
         let mut rest = Vec::new();
         // Two runs cannot go on with the same session at once.
         let mut talking: HashSet<&str> = self.talking.iter().map(String::as_str).collect();
-        for (name, items) in conversations(waiting, &mut rest) {
+        let mut by_name = BTreeMap::new();
+        let found = conversations(waiting, &mut rest, &mut by_name);
+        // What waits for a conversation goes with any run of its session.
+        let mut kept: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
+        for (name, items) in by_name {
+            let talk = self.talks.get(name).map_or(name, String::as_str);
+            kept.entry(talk).or_default().extend(items);
+        }
+        for (name, items) in found {
             let person = items.iter().any(|item| item.person);
             let goes_on = self.talks.get(name);
             let talk = goes_on.map_or(name, String::as_str);
@@ -163,9 +171,11 @@ impl Situation {
                 None => {
                     left = left.saturating_sub(1);
                     talking.insert(talk);
+                    let earlier = kept.remove(talk);
+                    let items = items.iter().chain(earlier.iter().flatten());
                     plan.conversations.push(Conversation {
                         name: name.to_owned(),
-                        items: items.iter().map(|item| item.n).collect(),
+                        items: items.map(|item| item.n).collect(),
                         person,
                         talk: goes_on.cloned(),
                     });
@@ -299,10 +309,11 @@ impl Situation {
         if let Some(held) = self.signed_out(now) {
             return Some(held);
         }
+        let items = items.iter().filter(|item| item.state != State::Kept);
         let again = items
-            .iter()
+            .clone()
             .map(|item| after(item.since, limits.retry.saturating_mul(item.tried)));
-        let new = items.iter().any(|item| item.tried == 0);
+        let new = items.clone().any(|item| item.tried == 0);
         let at = again.max().filter(|_| !new)?;
         (at > now).then_some((Why::RetryLater, Some(at)))
     }
@@ -375,15 +386,19 @@ pub fn next_reading(since: Timestamp, later: Time, zone: &TimeZone) -> Timestamp
 
 /// The conversations with something that cannot wait, the oldest first. What
 /// else waits in one of them comes along, and the remaining items are put
-/// into `rest`.
+/// into `rest`, except those kept for a run of their conversation, which go
+/// into `kept` when nothing in their conversation cannot wait: a run that goes
+/// on with it may take them.
 fn conversations<'a>(
     items: Vec<&'a Item>,
     rest: &mut Vec<&'a Item>,
+    kept: &mut BTreeMap<&'a str, Vec<&'a Item>>,
 ) -> Vec<(&'a str, Vec<&'a Item>)> {
     let mut by_name: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
     for item in items {
         match &item.conversation {
             Some(name) => by_name.entry(name).or_default().push(item),
+            None if item.state == State::Kept => {}
             None => rest.push(item),
         }
     }
@@ -391,7 +406,13 @@ fn conversations<'a>(
     for (name, items) in by_name {
         match items.iter().any(|item| item.state == State::Now) {
             true => found.push((name, items)),
-            false => rest.extend(items),
+            false => {
+                let (waits, others): (Vec<&Item>, Vec<&Item>) = items
+                    .into_iter()
+                    .partition(|item| item.state == State::Kept);
+                rest.extend(others);
+                kept.insert(name, waits);
+            }
         }
     }
     rest.sort_by_key(|item| item.n);
@@ -584,6 +605,69 @@ mod tests {
             .map(|w| w.conversation.as_deref())
             .collect();
         assert_eq!(waiting, [Some("d"), None], "b waits with the other items");
+    }
+
+    #[test]
+    fn what_is_kept_goes_only_with_a_run_of_its_conversation() {
+        let kept = |n, name| message(n, State::Kept, name, false);
+        let lone = Item {
+            conversation: None,
+            ..kept(3, "c")
+        };
+        let items = vec![kept(1, "a"), kept(2, "b"), lone];
+        let alone = situation(items.clone()).plan(&limits(), at("23:00:00"));
+        assert_eq!(alone, Plan::default(), "nothing starts and nothing waits");
+        let mut items = items;
+        items.push(message(4, State::Now, "a", true));
+        items.push(message(5, State::Later, "b", false));
+        let plan = situation(items).plan(&limits(), at("23:00:00"));
+        assert_eq!(plan.conversations.len(), 1);
+        assert_eq!(plan.conversations[0].items, [1, 4]);
+        assert_eq!(
+            why(&plan),
+            [(Why::Later, Some("2026-12-22T08:00:00Z".parse().unwrap()))]
+        );
+        assert_eq!(
+            plan.waiting[0].items, 1,
+            "the reading of the day has 5 alone"
+        );
+    }
+
+    #[test]
+    fn what_is_kept_goes_with_a_run_that_goes_on_with_its_conversation() {
+        let items = vec![
+            message(1, State::Kept, "a", false),
+            message(2, State::Now, "b", true),
+        ];
+        let mut alone = situation(items);
+        alone.talks.insert("b".into(), "a".into());
+        let plan = alone.plan(&limits(), at("09:00:00"));
+        assert_eq!(plan.conversations.len(), 1);
+        assert_eq!(plan.conversations[0].name, "b");
+        assert_eq!(plan.conversations[0].items, [2, 1]);
+        assert!(plan.waiting.is_empty());
+        let items = vec![
+            message(1, State::Kept, "b", false),
+            message(2, State::Now, "c", true),
+        ];
+        let mut situation = situation(items);
+        for name in ["b", "c"] {
+            situation.talks.insert(name.into(), "a".into());
+        }
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(plan.conversations[0].items, [2, 1], "both go on with a");
+    }
+
+    #[test]
+    fn what_is_kept_does_not_end_the_pause_of_its_conversation() {
+        let failed = Item {
+            tried: 1,
+            ..message(1, State::Now, "a", true)
+        };
+        let items = vec![failed, message(2, State::Kept, "a", false)];
+        let plan = situation(items).plan(&limits(), at("09:01:00"));
+        assert!(plan.conversations.is_empty());
+        assert_eq!(why(&plan), [(Why::RetryLater, Some(at("09:05:00")))]);
     }
 
     #[test]

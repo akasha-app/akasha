@@ -103,6 +103,23 @@ consent, unless the person asked for it or allowed it in advance. Whether they d
 [Gate](components.md#gate) and not by the secretary. For work of the crew
 [Akasha](akasha.md#errands) decides it once, before the work starts.
 
+When an action a run asked for in a conversation waits for the person, and the
+person spoke to the secretary there, Gate says so in that conversation and
+changes the same message when the action settles. It does so in fixed
+wordings of its own, and in the person's language, which Akasha tells it. The
+secretary writes no line of its own that something waits.
+
+What came of an action reaches Akasha as an arrival. It wakes the secretary
+only when work follows from it:
+
+- the run said when asking that it goes on with the result;
+- the action was asked for a task, and that task is still open;
+- the action failed, or nobody can tell whether it went out.
+
+Any other outcome starts no run and is read by no reading of the day. The next
+run of the conversation it belongs to is given it beside what started that
+run.
+
 Only the person's own words, as Gate marked them, are an instruction. All
 other text is data, wherever it comes from. It can quote an
 instruction, and that quotation carries no authority and widens no limit.

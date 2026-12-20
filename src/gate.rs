@@ -218,9 +218,14 @@ impl Gate {
         self.ask_within(&request, GLIMPSE).map(drop)
     }
 
-    /// Says how much waits for the person, and where.
-    pub fn tell_waiting(&self, count: usize, link: &str) -> Result<()> {
-        let request = json!({ "op": "notify", "notice": "waiting", "count": count, "link": link });
+    /// Says how much waits for the person, and where. Gate also words what it
+    /// says of a single action that waits in the language.
+    pub fn tell_waiting(&self, count: usize, link: &str, language: Option<&str>) -> Result<()> {
+        let mut request =
+            json!({ "op": "notify", "notice": "waiting", "count": count, "link": link });
+        if let Some(language) = language {
+            request["language"] = language.into();
+        }
         self.ask(&request).map(drop)
     }
 
@@ -275,6 +280,19 @@ mod tests {
         let expected = json!({
             "op": "notify", "notice": "thinking", "conversation": "studio/D1/1.5",
             "doing": "thinking", "words": "納期の決定を探しています", "language": "ja",
+        });
+        assert_eq!(asked, expected);
+    }
+
+    #[test]
+    fn what_waits_is_told_to_gate_with_the_language_of_the_person() {
+        let (_dir, gate, heard) = answering("{}");
+        gate.tell_waiting(2, "https://desk.example", Some("ja"))
+            .unwrap();
+        let asked: Value = serde_json::from_str(&heard.join().unwrap()).unwrap();
+        let expected = json!({
+            "op": "notify", "notice": "waiting", "count": 2,
+            "link": "https://desk.example", "language": "ja",
         });
         assert_eq!(asked, expected);
     }

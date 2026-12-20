@@ -53,6 +53,10 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// How long an item is kept after it was dealt with.
 const KEEP: i64 = 30 * 24 * 3600;
 
+/// Why an item is `kept`. A run it went along with may end without it, and
+/// then it is told apart from what woke that run by this alone.
+pub const KEPT: &str = "What came of an action waits for its conversation";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
@@ -60,6 +64,8 @@ pub enum State {
     Unread,
     Now,
     Later,
+    /// It waits for the next run of its conversation and starts none itself.
+    Kept,
     Running,
     Skipped,
     Done,
@@ -67,10 +73,11 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Unread,
         Self::Now,
         Self::Later,
+        Self::Kept,
         Self::Running,
         Self::Skipped,
         Self::Done,
@@ -82,6 +89,7 @@ impl State {
             Self::Unread => "unread",
             Self::Now => "now",
             Self::Later => "later",
+            Self::Kept => "kept",
             Self::Running => "running",
             Self::Skipped => "skipped",
             Self::Done => "done",
@@ -382,7 +390,7 @@ impl Inbox {
 
     /// Everything that waits for a run or has one.
     pub fn waiting(&self) -> Result<Vec<Waiting>> {
-        let states = names(&[State::Now, State::Later, State::Running]);
+        let states = names(&[State::Now, State::Later, State::Kept, State::Running]);
         self.rows(
             &format!("SELECT n,source,conversation,person,state,task,tried,updated FROM items WHERE state IN ({states}) ORDER BY n"),
             [],
@@ -485,7 +493,9 @@ impl Inbox {
     pub fn all_wait(&self, items: &[i64]) -> Result<bool> {
         for &n in items {
             let item = self.item(n)?;
-            if !item.is_some_and(|item| matches!(item.state, State::Now | State::Later)) {
+            if !item
+                .is_some_and(|item| matches!(item.state, State::Now | State::Later | State::Kept))
+            {
                 return Ok(false);
             }
         }
@@ -494,7 +504,7 @@ impl Inbox {
 
     /// Gives the items to a run.
     pub fn take(&self, items: &[i64], run: i64, now: Timestamp) -> Result<()> {
-        let states = names(&[State::Now, State::Later, State::GivenUp]);
+        let states = names(&[State::Now, State::Later, State::Kept, State::GivenUp]);
         let sql = format!(
             "UPDATE items SET state='running',run=?,tried=tried+1,updated=? WHERE n=? AND state IN ({states})"
         );
@@ -504,13 +514,20 @@ impl Inbox {
         Ok(())
     }
 
-    /// Ends what a run had.
+    /// Ends what a run had. What was kept and only went along waits again for
+    /// a run of its conversation, and does not start one of its own.
     pub fn settle(&self, run: i64, how: Settled, now: Timestamp) -> Result<()> {
         let (state, tries) = match how {
             Settled::Done => (State::Done, 0),
             Settled::Again => (State::Now, 0),
             Settled::Untried => (State::Now, 1),
         };
+        if how != Settled::Done {
+            self.execute(
+                "UPDATE items SET state='kept',tried=0,updated=? WHERE run=? AND state='running' AND why=?",
+                params![now.as_second(), run, KEPT],
+            )?;
+        }
         self.execute(
             "UPDATE items SET state=?,tried=tried-?,updated=? WHERE run=? AND state='running'",
             params![state.name(), tries, now.as_second(), run],
@@ -519,12 +536,17 @@ impl Inbox {
     }
 
     /// Leaves the items to a task that asks the person about them.
+    /// What was kept and only went along waits again for its conversation.
     pub fn give_up(&self, items: &[i64], task: i64, now: Timestamp) -> Result<()> {
         self.transaction(|| {
             for n in items {
                 self.execute(
-                    "UPDATE items SET state='given_up',task=?,updated=? WHERE n=?",
-                    params![task, now.as_second(), n],
+                    "UPDATE items SET state='kept',tried=0,updated=? WHERE n=? AND why=?",
+                    params![now.as_second(), n, KEPT],
+                )?;
+                self.execute(
+                    "UPDATE items SET state='given_up',task=?,updated=? WHERE n=? AND why IS NOT ?",
+                    params![task, now.as_second(), n, KEPT],
                 )?;
             }
             Ok(())
@@ -594,9 +616,10 @@ impl Inbox {
         })
     }
 
-    /// Removes what was dealt with long ago.
+    /// Removes what was dealt with long ago, and what was kept for a run that
+    /// never came.
     pub fn forget_old(&self, now: Timestamp) -> Result<()> {
-        let closed = names(&[State::Skipped, State::Done, State::GivenUp]);
+        let closed = names(&[State::Kept, State::Skipped, State::Done, State::GivenUp]);
         self.execute(
             &format!("DELETE FROM items WHERE updated<? AND state IN ({closed})"),
             [now.as_second() - KEEP],
@@ -819,6 +842,51 @@ mod tests {
         inbox.forget_old(at(11 + KEEP)).unwrap();
         assert!(inbox.item(old).unwrap().is_none());
         assert!(inbox.item(open).unwrap().is_some());
+    }
+
+    #[test]
+    fn what_is_kept_waits_for_a_run_of_its_conversation_until_it_is_old() {
+        let (_dir, inbox) = inbox();
+        let (taken, left) = (store(&inbox, "a", "x"), store(&inbox, "b", "x"));
+        let kept = Verdict::rule(State::Kept, "x");
+        for n in [taken, left] {
+            inbox.decide(n, &kept, at(10)).unwrap();
+        }
+        let waiting: Vec<_> = inbox.waiting().unwrap().iter().map(|w| w.n).collect();
+        assert_eq!(waiting, [taken, left]);
+        assert!(inbox.all_wait(&[taken, left]).unwrap());
+        inbox.take(&[taken], 1, at(11)).unwrap();
+        assert_eq!(state(&inbox, taken), (State::Running, 1));
+        inbox.forget_old(at(10 + KEEP)).unwrap();
+        assert!(inbox.item(left).unwrap().is_some());
+        inbox.forget_old(at(11 + KEEP)).unwrap();
+        assert!(inbox.item(left).unwrap().is_none());
+        assert!(inbox.item(taken).unwrap().is_some(), "a run has it");
+    }
+
+    #[test]
+    fn what_was_kept_waits_again_when_the_run_it_went_with_did_not_end_well() {
+        let (_dir, inbox) = inbox();
+        let (said, kept) = (store(&inbox, "a", "x"), store(&inbox, "b", "x"));
+        inbox
+            .decide(said, &Verdict::rule(State::Now, "x"), at(10))
+            .unwrap();
+        inbox
+            .decide(kept, &Verdict::rule(State::Kept, KEPT), at(10))
+            .unwrap();
+        for how in [Settled::Again, Settled::Untried] {
+            inbox.take(&[said, kept], 1, at(11)).unwrap();
+            inbox.settle(1, how, at(12)).unwrap();
+            assert_eq!(state(&inbox, said).0, State::Now);
+            assert_eq!(state(&inbox, kept), (State::Kept, 0));
+        }
+        inbox.take(&[said, kept], 2, at(13)).unwrap();
+        inbox.give_up(&[said, kept], 7, at(14)).unwrap();
+        assert_eq!(state(&inbox, said).0, State::GivenUp);
+        assert_eq!(state(&inbox, kept), (State::Kept, 0));
+        inbox.take(&[said, kept], 3, at(15)).unwrap();
+        inbox.settle(3, Settled::Done, at(16)).unwrap();
+        assert_eq!(state(&inbox, kept).0, State::Done);
     }
 
     #[test]

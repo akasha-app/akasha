@@ -506,15 +506,36 @@ fn the_person_is_told_once_gate_is_back() {
         };
         tasks.handle(op, request, Moment::current).unwrap();
     }
+    let config = lab.path("data/config.toml");
+    let settings = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("language = \"ja\"\n{settings}")).unwrap();
     let lab = lab.start();
     lab.until(|status| status["problems"]["gate"] == "not_running");
     let waiting = lab.open_gate();
     let told: Value = waiting.recv_timeout(Duration::from_secs(30)).unwrap();
     assert_eq!(
-        (&told["notice"], &told["count"]),
-        (&json!("waiting"), &json!(1))
+        (&told["notice"], &told["count"], &told["language"]),
+        (&json!("waiting"), &json!(1), &json!("ja"))
     );
     lab.until(|status| status["questions"] == 1);
+}
+
+#[test]
+fn what_came_of_an_action_wakes_the_secretary_only_when_work_follows() {
+    // The system limits the length of a socket's path.
+    let lab = Lab::below(Path::new("/tmp"), 10);
+    let _gate = lab.open_gate();
+    for (id, state, conversation) in [("1", "done", "1.5"), ("2", "failed", "2.5")] {
+        lab.arrivals.lock().unwrap().push(json!({
+            "id": format!("request:{id}:{state}"), "kind": "outcome", "request": id,
+            "subject": format!("conversation:studio/D1/{conversation}"), "state": state,
+            "changed": false, "goes_on": false, "told": true,
+        }));
+    }
+    let lab = lab.start();
+    let status = lab.until(|status| status["inbox"]["given_up"] == 1);
+    assert_eq!(status["inbox"]["kept"], 1);
+    assert_eq!(*runs(&status), 2, "only what failed was tried, twice");
 }
 
 #[test]
