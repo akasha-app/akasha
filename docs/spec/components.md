@@ -11,6 +11,7 @@ sections below say what each component leaves to others.
 | What arrived, and what became of it | Akasha |
 | Work that is open, and when to look at it again | Akasha |
 | What the secretary did in a run | Akasha |
+| Work the secretary handed out, and what came of it | Akasha |
 | What the secretary learned and how it connects | Cortex |
 | Writing someone chose to keep | Archive |
 | Accounts, their keys and what was done with them | Gate |
@@ -36,6 +37,8 @@ the secretary does, and shows the person what waits for them.
 - It limits how often the secretary is started, gives up on work that does
   not move and says so.
 - It starts the secretary confined, or not at all.
+- It starts the [crew](#the-crew) for the secretary, and asks the person first
+  when somebody else's words led to the work.
 - It judges for Gate whether an action follows from what the person said.
 - It does not write to Cortex or Archive.
 
@@ -66,11 +69,11 @@ Cortex remembers about it is a pointer and a summary.
 
 ## Gate
 
-Gate is the only way to outside services. It holds the accounts and their
-keys, applies the limits the person set, performs each action itself, once,
-and records it. No other component and no agent ever receives a key. What
-arrives from a service it keeps until Akasha has taken it, and it marks what
-are the person's own words.
+Gate is the secretary's only way to outside services. It holds the accounts
+and their keys, applies the limits the person set, performs each action
+itself, once, and records it. No other component ever receives a key, and
+neither does the secretary. What arrives from a service it keeps until Akasha
+has taken it, and it marks what are the person's own words.
 
 What neither its rules nor the nature of an action settle, it leaves to the
 judgment Akasha gives it, and without one to the person. No such judgment
@@ -93,8 +96,23 @@ and the work at hand together, so it alone:
 The agent underneath can be exchanged. What makes the secretary the same
 one afterwards is what the components hold, not the session or the model.
 
+It need not do everything itself. Work on a project it hands to the crew, and
+it stays responsible for the result.
+
 Letting it grow is part of Akasha too, but not settled yet; see the
 [open questions](../design/questions.md).
+
+## The crew
+
+The crew carries out what the secretary hands it, one errand at a time. It is
+the agent the person uses themselves, with their settings, their logins and
+the limits they gave it. What it sends out does not go through Gate.
+
+- It knows the errand and nothing else of the secretary's. It has no record of
+  its own and no line to the person but the questions Akasha puts before them.
+- It reports to the secretary alone. What it reports is information, like
+  everything else the secretary did not see itself.
+- Without one the secretary does what it can do confined.
 
 ## Where something belongs
 

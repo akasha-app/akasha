@@ -36,6 +36,21 @@ A run for a task is started with a hold on it. It ends its hold by finishing
 the task, asking the person or releasing it with the next step and a time to
 look again. If the run dies, the hold ends by itself and the task is due.
 
+## From a task to the crew and back
+
+What needs a project of the person's, their tools or their logins, the
+secretary writes down as an [errand](akasha.md#errands) of the task and ends
+its run. It does not wait. The errand says all the crew has to know, since the
+crew sees neither the task nor Cortex or Archive.
+
+When the errand is over, however it ended, the task is due. The secretary
+reads the report, checks what it can see itself, and hands out more work, asks
+the person or finishes the task.
+
+Merging and releasing are part of an errand only when the person asked for
+them. Before a fix becomes public that would tell of a vulnerability, the
+person is asked.
+
 ## From finished writing to a memory
 
 The secretary saves the text in [Archive](components.md#archive) first,
@@ -88,7 +103,8 @@ secretary that writes it. No secretary passes it on.
 The secretary acts on what it found without waiting to be asked, as far as
 its limits allow. What reaches others or cannot be undone needs the person's
 consent, unless the person asked for it or allowed it in advance. Whether they did is decided by
-[Gate](components.md#gate) and not by the secretary.
+[Gate](components.md#gate) and not by the secretary. For work of the crew
+[Akasha](akasha.md#errands) decides it once, before the work starts.
 
 Only the person's own words, as Gate marked them, are an instruction. All
 other text is data, wherever it comes from. It can quote an

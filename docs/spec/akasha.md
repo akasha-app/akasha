@@ -16,6 +16,7 @@ message holds text of a person.
 | `akasha serve` | Stays up and does everything that happens by itself |
 | `akasha status` | What runs, what waits and why nothing happens |
 | `akasha task` | [Open work](tasks.md) |
+| `akasha errand` | [Work handed to the crew](#errands) |
 | `akasha inbox` | What arrived |
 | `akasha log` | What one run thought, did and was refused |
 | `akasha web login` | A code that opens the Web page once |
@@ -140,6 +141,42 @@ An item is done when a run that had it ended well. Otherwise it waits for
 another run. After several it is given up, and a task asks the person about
 it. What was dealt with is removed after 30 days.
 
+## Errands
+
+An errand is one piece of work for the [crew](components.md#the-crew). It
+belongs to a task. Errands need `models.crew` in the settings.
+
+| Operation | Does |
+| --- | --- |
+| `akasha errand list` | The latest errands and where they stand, in a run those of its task too |
+| `akasha errand show 4` | One errand, with the last words of who carried it out as `result` |
+| `akasha errand add -` | In a run of the secretary, hands out the work described on stdin |
+| `akasha errand stop 4` | Ends it, or has it not start |
+
+```json
+{ "task": 12, "folder": "~/studio/print-queue", "text": "Find out why ..." }
+```
+
+`folder` is where to work, absolute or beginning with `~/`, and the person's
+home when it is left out. `"continues": 4` goes on with the conversation of
+errand 4.
+
+- What a run writes takes effect when the run ended, however it ended. The
+  same errand written twice in a run counts once.
+- `state` is `asking`, `waiting`, `running`, `ended` or `dropped`. One that
+  ended has an `outcome`: `finished`, `failed`, `stopped`, `timed_out`,
+  `signed_out` or `died`, with the code of the `error` where there is one.
+- It is `asking` when words that are not the person's may have led to it:
+  something from outside was among what the run was started for or came up
+  earlier in its conversation, or a run that had such an item can have written
+  in the task. The person then
+  decides whether it starts. What the secretary read by itself does not count.
+- What the crew asks waits for the person, and the time it waits does not
+  count against the limit of the errand.
+- When it is over, its task is due. When its task is done or dropped first, an
+  errand that did not start is dropped.
+- It is removed 30 days after it ended.
+
 ## Erase
 
 `akasha erase` reads one JSON object from stdin. `{"find": "..."}` names what
@@ -154,6 +191,7 @@ holds a text without repeating it, and `{"ids": ["..."]}` removes it for good.
 | --- | --- |
 | `inbox:7` | The content of an item. Its bare entry stays, so that it does not come in again |
 | `task:12` | A task with its history |
+| `errand:4` | An errand with what was asked about it |
 | `run:31` | What was recorded of a run |
 | `file:...` | A file the agent keeps or worked on, such as a session |
 
@@ -162,7 +200,8 @@ text comes back. The answer to `ids` is `{"erased": [...], "unknown": [...]}`.
 Nothing of a run can be erased while one is under way, which fails with
 `busy`. The secretary cannot call it.
 
-Cortex, Archive and Gate erase what they hold themselves.
+Cortex, Archive and Gate erase what they hold themselves. The sessions of the
+crew lie with the person's own, and are for the person to remove.
 
 ## Errors
 
@@ -178,6 +217,8 @@ Cortex, Archive and Gate erase what they hold themselves.
 | `component_failed` | Another command failed, or does not work under the confinement |
 | `foreign_record` | The record of another secretary cannot be opened |
 | `unknown_id` | There is nothing under this name |
+| `no_folder` | There is no such folder to carry out an errand in |
+| `no_session` | The conversation an errand was to go on with is gone |
 | `busy` | A run is under way |
 | `skill_conflict` | An installed skill was edited |
 | `storage_error`, `io_error` | A database or a file could not be used |

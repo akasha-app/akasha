@@ -235,9 +235,9 @@ An operation that changes a task returns `{"task": {...}}`, with
 still to come, and `parked` one without a time. The `reason` is `time`,
 `answered` or `hold_expired`.
 
-A log entry has `at`, `event`, which names the operation, `by`, `text`
-with the question or answer, `note` and `before` with the fields the change
-replaced and their earlier values.
+A log entry has `at`, `event`, which names the operation, `by`, `hold`
+with the hold the request named, `text` with the question or answer, `note`
+and `before` with the fields the change replaced and their earlier values.
 
 `due` returns:
 
