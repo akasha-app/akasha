@@ -46,15 +46,16 @@ person's own message.
 ## What it does at the moment
 
 While a run works on a message, Slack's status line of the thread says what it
-does, such as "Looking for the earlier decision about the delivery date". Gate
-takes the line away with the answer.
+does, such as "Looking for the decision on the delivery date". Gate takes the
+line away with the answer.
 
 - **One rule holds everywhere.** Everybody in the conversation sees the line,
   so it says only what anybody may see, in the direct conversation as in a
   channel.
 - **The secretary writes it.** Its instructions ask for such a line at the
   start and at each new step: what it does now and for what, without what it
-  found, whom it concerns or what it read. The line is what it says between
+  found, whom it concerns or what it read, and without the names of components,
+  which mean nothing to who reads it. The line is what it says between
   its commands, so that it takes no further call of a model. Its reasoning is
   never shown, and nothing is taken over from a command, a query or an address.
 - **A phrase stands in until the first line.** It follows from the kind of
