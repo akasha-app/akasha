@@ -19,8 +19,9 @@ const EXCERPT: usize = 1_500;
 const DOUBT: &str = "The model gave no usable verdict";
 
 /// What an item says by itself, if that settles it. In the channels named in
-/// `only_mentions` nothing but the secretary's name wakes it.
-pub fn rule(item: &Item, only_mentions: &[String]) -> Option<Verdict> {
+/// `only_mentions` nothing but the secretary's name wakes it. `open_tasks`
+/// holds at least the open tasks among those that outcomes name.
+pub fn rule(item: &Item, only_mentions: &[String], open_tasks: &HashSet<i64>) -> Option<Verdict> {
     let arrival = item.change.arrival.as_ref();
     let text = |name: &str| arrival.and_then(|arrival| arrival.get(name)?.as_str());
     let is = |name: &str| arrival.is_some_and(|arrival| arrival.get(name) == Some(&json!(true)));
@@ -34,15 +35,7 @@ pub fn rule(item: &Item, only_mentions: &[String]) -> Option<Verdict> {
         return Some(Verdict::rule(State::Skipped, why));
     }
     if text("kind") == Some("outcome") {
-        let task = text("subject").and_then(|subject| subject.strip_prefix("task:")?.parse().ok());
-        let plain = text("state") == Some("done") && !is("changed");
-        return Some(match (task, plain) {
-            (None, true) => Verdict::rule(State::Later, "What was asked for went out as it was"),
-            _ => Verdict {
-                task,
-                ..Verdict::rule(State::Now, "It tells what came of an action")
-            },
-        });
+        return Some(outcome(item, open_tasks));
     }
     if is("mentions") {
         return now("It names the secretary");
@@ -55,6 +48,56 @@ pub fn rule(item: &Item, only_mentions: &[String]) -> Option<Verdict> {
         return now("The person marked its source as urgent");
     }
     None
+}
+
+/// Gate tells the conversation what came of an action itself, so the
+/// secretary is woken only for the work that follows from it.
+fn outcome(item: &Item, open_tasks: &HashSet<i64>) -> Verdict {
+    let arrival = item.change.arrival.as_ref();
+    let field = |name: &str| arrival.and_then(|arrival| arrival.get(name));
+    let task = outcome_task(item).filter(|task| open_tasks.contains(task));
+    let unsettled = matches!(
+        field("state").and_then(Value::as_str),
+        Some("failed" | "unknown")
+    );
+    let goes_on = field("goes_on") == Some(&json!(true));
+    if task.is_some() || unsettled || goes_on {
+        return Verdict {
+            task,
+            ..Verdict::rule(State::Now, "Work follows from what came of an action")
+        };
+    }
+    // A Gate that says nothing of `told` does not tell the conversation, so
+    // the secretary still has to.
+    let plain = field("state").and_then(Value::as_str) == Some("done")
+        && field("changed") != Some(&json!(true));
+    match item.conversation {
+        Some(_) if field("told").is_none() && plain => {
+            Verdict::rule(State::Later, "What was asked for went out as it was")
+        }
+        Some(_) if field("told").is_none() => Verdict::rule(
+            State::Now,
+            "Gate did not tell the conversation what came of an action",
+        ),
+        Some(_) => Verdict::rule(State::Kept, crate::inbox::KEPT),
+        None => Verdict::rule(
+            State::Skipped,
+            "Nothing follows from what came of an action",
+        ),
+    }
+}
+
+/// The task an outcome says its action was asked for.
+pub fn outcome_task(item: &Item) -> Option<i64> {
+    let arrival = item.change.arrival.as_ref()?;
+    if arrival["kind"] != "outcome" {
+        return None;
+    }
+    arrival["subject"]
+        .as_str()?
+        .strip_prefix("task:")?
+        .parse()
+        .ok()
 }
 
 /// Whether something came from one of the channels.
@@ -324,7 +367,7 @@ mod tests {
     }
 
     fn decided(with: Value) -> Option<(State, Option<i64>)> {
-        rule(&item(1, with), &[]).map(|verdict| (verdict.state, verdict.task))
+        rule(&item(1, with), &[], &HashSet::new()).map(|verdict| (verdict.state, verdict.task))
     }
 
     #[test]
@@ -399,7 +442,7 @@ mod tests {
             let more = with.as_object().unwrap().clone();
             arrival.as_object_mut().unwrap().extend(more);
             let item = item(1, json!({ "arrival": arrival }));
-            rule(&item, &[only.to_owned()]).map(|verdict| verdict.state)
+            rule(&item, &[only.to_owned()], &HashSet::new()).map(|verdict| verdict.state)
         };
         for only in ["#proofs", "C1", "studio/#proofs", "studio/C1"] {
             assert_eq!(says(only, json!({})), Some(State::Skipped), "{only}");
@@ -410,29 +453,74 @@ mod tests {
         }
     }
 
+    /// The verdict on what came of an action, while task 12 is open.
+    fn outcome(subject: &str, state: &str, more: Value) -> (State, Option<i64>) {
+        let mut arrival = json!({ "kind": "outcome", "subject": subject, "state": state });
+        let more = more.as_object().unwrap().clone();
+        arrival.as_object_mut().unwrap().extend(more);
+        let conversation = subject.strip_prefix("conversation:");
+        let item = item(
+            1,
+            json!({ "arrival": arrival, "conversation": conversation }),
+        );
+        let verdict = rule(&item, &[], &HashSet::from([12])).unwrap();
+        (verdict.state, verdict.task)
+    }
+
     #[test]
-    fn what_came_of_an_action_goes_to_its_task() {
-        let outcome = |subject: &str, state: &str, changed: bool| {
-            decided(json!({ "arrival": {
-                "kind": "outcome", "subject": subject, "state": state, "changed": changed,
-            } }))
-        };
+    fn what_came_of_an_action_wakes_the_secretary_when_the_run_goes_on_with_it() {
+        let talk = "conversation:a/C/1";
+        let goes_on = json!({ "goes_on": true });
+        assert_eq!(outcome(talk, "done", goes_on.clone()), (State::Now, None));
+        assert_eq!(outcome(talk, "refused", goes_on), (State::Now, None));
+        let goes_on = json!({ "goes_on": false, "changed": true, "told": true });
+        assert_eq!(outcome(talk, "done", goes_on).0, State::Kept);
+    }
+
+    #[test]
+    fn what_came_of_an_action_wakes_the_secretary_when_nobody_knows_it_went_out() {
+        for state in ["failed", "unknown"] {
+            assert_eq!(
+                outcome("conversation:a/C/1", state, json!({})).0,
+                State::Now
+            );
+            assert_eq!(outcome("task:7", state, json!({})), (State::Now, None));
+        }
+    }
+
+    #[test]
+    fn what_came_of_an_action_goes_to_its_task_while_that_is_open() {
         assert_eq!(
-            outcome("task:12", "done", false),
-            Some((State::Now, Some(12)))
+            outcome("task:12", "done", json!({})),
+            (State::Now, Some(12))
         );
         assert_eq!(
-            outcome("conversation:a/C/1", "refused", false),
-            Some((State::Now, None))
+            outcome("task:12", "refused", json!({})),
+            (State::Now, Some(12))
         );
-        assert_eq!(
-            outcome("conversation:a/C/1", "done", true),
-            Some((State::Now, None))
-        );
-        assert_eq!(
-            outcome("conversation:a/C/1", "done", false),
-            Some((State::Later, None))
-        );
+        assert_eq!(outcome("task:7", "done", json!({})).0, State::Skipped);
+    }
+
+    #[test]
+    fn what_came_of_any_other_action_waits_for_its_conversation() {
+        let talk = "conversation:a/C/1";
+        for state in ["done", "refused", "expired", "withdrawn"] {
+            let changed = json!({ "changed": true, "told": false });
+            assert_eq!(
+                outcome(talk, state, changed),
+                (State::Kept, None),
+                "{state}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_came_of_an_action_wakes_the_secretary_when_gate_does_not_tell_the_conversation() {
+        let talk = "conversation:a/C/1";
+        let changed = json!({ "changed": true });
+        assert_eq!(outcome(talk, "done", changed), (State::Now, None));
+        assert_eq!(outcome(talk, "refused", json!({})), (State::Now, None));
+        assert_eq!(outcome(talk, "done", json!({})), (State::Later, None));
     }
 
     #[test]

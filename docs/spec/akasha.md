@@ -163,7 +163,7 @@ root of the source.
 | `conversation` | The conversation it belongs to, as Gate names it |
 | `person` | Whether these are the person's own words to the secretary |
 | `during` | The run that may have caused it |
-| `state` | `unread`, `now`, `later`, `running`, `skipped`, `done` or `given_up` |
+| `state` | `unread`, `now`, `later`, `kept`, `running`, `skipped`, `done` or `given_up` |
 | `why`, `decided` | The reason of the verdict, and whether a `rule`, the `model` or the `person` gave it |
 | `task` | The open task it belongs to |
 | `said` | What the person said about the verdict |
@@ -171,6 +171,11 @@ root of the source.
 An item is done when a run that had it ended well. Otherwise it waits for
 another run. After several it is given up, and a task asks the person about
 it. What was dealt with is removed after 30 days.
+
+An item is `kept` when it tells what came of an action and
+[nothing follows from it](working-together.md#acting). It waits for the next
+run of its conversation and starts none itself. One that no run took is
+removed after 30 days as well.
 
 ## Errands
 

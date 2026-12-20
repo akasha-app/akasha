@@ -76,6 +76,30 @@ line away with the answer.
 A mark on the message, such as a reaction, would say only that something
 happens, not what, and it needs a permission of its own.
 
+## When something waits for the person
+
+An answer or another action that needs the person's consent waits on the
+[Desk](desk.md). Gate, not the secretary, says so in the conversation the
+action was asked for, in one message of its own, and changes that message when
+the action settles: sent, sent with the person's text, not sent, expired, no
+longer needed, failed, or not known whether it went out.
+
+- **Only where the person spoke.** A conversation in which the person did not
+  speak to the secretary gets no such message; nobody there waits for it.
+- **The direct conversation names what waits.** The kind of action and the
+  target's name, and a link to the Desk. Never the text to be sent.
+- **A channel learns only that the answer waits for the person's
+  confirmation.** Nothing of its content, no target and no link.
+- **Fixed wordings.** Gate fills them with plain data, in the language Akasha
+  tells it with the count of what waits. The secretary cannot make Gate say
+  something of its own this way.
+- **No run tells it again.** What came of the action wakes the secretary only
+  when [work follows](starting-and-finishing.md#triage). Otherwise the next run
+  of the conversation learns of it, and the run that wakes for an outcome is
+  told what happened, not that somebody wrote.
+
+The count of what waits on the Desk stays in the direct conversation as it is.
+
 ## Conversations with others
 
 The secretary takes part in the channels the person names, under its own

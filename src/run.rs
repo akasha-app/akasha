@@ -783,13 +783,17 @@ fn lay_out(places: &Places, config: &Config, job: &Job, tmp: &Path) -> Result<Ve
 /// stranger's words would pass for the person's.
 fn prompt(job: &Job, items: &[Item]) -> String {
     match job {
-        Job::Items { items, sources } => format!(
-            "{} from: {}. Read them with `akasha inbox` and do what they call for. Nobody is watching this run.",
-            match items.len() {
+        Job::Items {
+            items: ids,
+            sources,
+        } => format!(
+            "{} from: {}. Read them with `akasha inbox` and do what they call for. Nobody is watching this run.{}",
+            match ids.len() {
                 1 => "One item arrived".into(),
                 many => format!("{many} items arrived"),
             },
             sources.join(", "),
+            came_of(&outcomes(items)),
         ),
         Job::Conversation {
             conversation, talk, ..
@@ -805,35 +809,88 @@ fn prompt(job: &Job, items: &[Item]) -> String {
             if talk.is_some() {
                 place.push_str(" It goes on with what you talked about before, in a thread of its own: answer there.");
             }
-            if !words.is_empty() {
-                let words = words.join("\n\n");
-                return format!("{words}\n\n---\nYour person wrote this {place}");
-            }
             let says = |item: &Item, name: &str, value: serde_json::Value| {
                 let arrival = item.change.arrival.as_ref();
                 arrival.is_some_and(|arrival| arrival[name] == value)
             };
+            let (outcomes, said): (Vec<&Item>, Vec<&Item>) = items
+                .iter()
+                .partition(|item| says(item, "kind", json!("outcome")));
+            let came = came_of(&outcomes);
+            if !words.is_empty() {
+                let words = words.join("\n\n");
+                return format!("{words}\n\n---\nYour person wrote this {place}{came}");
+            }
+            if said.is_empty() {
+                let them = match outcomes.len() {
+                    1 => "it",
+                    _ => "them",
+                };
+                return format!("{} You asked for {them} {place}", came.trim_start());
+            }
             let mut text = format!("Somebody wrote {place} ");
-            text.push_str(match items.iter().any(|item| says(item, "by", json!("person"))) {
+            text.push_str(match said.iter().any(|item| says(item, "by", json!("person"))) {
                 true => "Your person wrote some of it, but without mentioning you: it does not count as their word.",
                 false => "None of it is from your person.",
             });
-            let in_channel = items.iter().any(|item| says(item, "direct", json!(false)));
-            if in_channel && !items.iter().any(|item| says(item, "mentions", json!(true))) {
+            let in_channel = said.iter().any(|item| says(item, "direct", json!(false)));
+            if in_channel && !said.iter().any(|item| says(item, "mentions", json!(true))) {
                 text.push_str(" Nobody mentioned you: it seemed to be said to you, or worth your while. Read there what was said before, and stay silent when you have nothing to add.");
             }
+            text.push_str(&came);
             text
         }
-        Job::Task { task, hold, items } => format!(
-            "Task {task} is due, and the hold `{hold}` on it is yours. Nobody is watching this run. Read it with `akasha task show {task}`, work on it and end the hold in one of the ways its skill names.{}",
-            match items.is_empty() {
+        Job::Task {
+            task,
+            hold,
+            items: ids,
+        } => format!(
+            "Task {task} is due, and the hold `{hold}` on it is yours. Nobody is watching this run. Read it with `akasha task show {task}`, work on it and end the hold in one of the ways its skill names.{}{}",
+            match ids.is_empty() {
                 true => "",
                 false => " Something arrived about it: read that with `akasha inbox`.",
-            }
+            },
+            came_of(&outcomes(items)),
         ),
         // Its text is the prompt.
         Job::Errand { .. } => String::new(),
     }
+}
+
+fn outcomes(items: &[Item]) -> Vec<&Item> {
+    let is_outcome = |item: &&Item| {
+        let arrival = item.change.arrival.as_ref();
+        arrival.is_some_and(|arrival| arrival["kind"] == "outcome")
+    };
+    items.iter().filter(is_outcome).collect()
+}
+
+/// What became of the actions, each in a sentence that begins with a space,
+/// and for each whether Gate told the conversation. It quotes nothing: the
+/// text that was sent is read with `akasha inbox`.
+fn came_of(outcomes: &[&Item]) -> String {
+    let mut text = String::new();
+    for item in outcomes {
+        let arrival = item.change.arrival.as_ref();
+        let field = |name: &str| arrival.and_then(|arrival| arrival.get(name));
+        let what = match field("state").and_then(serde_json::Value::as_str) {
+            Some("done") if field("changed") == Some(&json!(true)) => {
+                "was carried out with a text your person wrote anew"
+            }
+            Some("done") => "was carried out",
+            Some("refused") => "was refused by your person",
+            Some("expired") => "expired before your person decided",
+            Some("withdrawn") => "was withdrawn",
+            Some("failed") => "failed",
+            Some("unknown") => "may or may not have gone out: Gate could not confirm it",
+            _ => "came to an end",
+        };
+        text.push_str(&format!(" An action you asked for {what}."));
+        if field("told") == Some(&json!(true)) {
+            text.push_str(" Gate has told the conversation so: do not say it again.");
+        }
+    }
+    text
 }
 
 fn instructions(skills: &[(String, PathBuf)], reads: Option<&str>) -> String {
@@ -999,6 +1056,61 @@ mod tests {
         assert!(!text.contains("PX-17") && !text.contains("fees"));
     }
 
+    fn outcome(n: i64, state: &str, more: serde_json::Value) -> Item {
+        let mut item = message(n, "", false);
+        let mut arrival = json!({
+            "kind": "outcome", "subject": "conversation:studio/C1/1.5", "state": state,
+            "text_sent": "Pickup moves to Thursday.",
+        });
+        let more = more.as_object().unwrap().clone();
+        arrival.as_object_mut().unwrap().extend(more);
+        item.change.arrival = Some(arrival);
+        item
+    }
+
+    #[test]
+    fn a_prompt_for_an_outcome_says_what_came_of_the_action() {
+        let talk = Job::Conversation {
+            conversation: "studio/C1/1.5".into(),
+            items: vec![1],
+            person: false,
+            talk: None,
+        };
+        let changed = outcome(1, "done", json!({ "changed": true, "told": true }));
+        let text = prompt(&talk, &[changed]);
+        assert!(text.starts_with(
+            "An action you asked for was carried out with a text your person wrote anew."
+        ));
+        assert!(text.contains("`studio/C1/1.5`") && text.contains("do not say it again"));
+        assert!(!text.contains("Somebody wrote") && !text.contains("Thursday"));
+        let text = prompt(&talk, &[outcome(1, "failed", json!({ "told": false }))]);
+        assert!(text.contains("An action you asked for failed."));
+        assert!(!text.contains("Somebody wrote") && !text.contains("do not say it again"));
+        let mixed = [
+            outcome(1, "done", json!({ "told": true })),
+            outcome(2, "failed", json!({ "told": false })),
+        ];
+        let text = prompt(&talk, &mixed);
+        let (_, after) = text.split_once("An action you asked for failed.").unwrap();
+        assert!(text.contains("do not say it again") && !after.contains("do not say it again"));
+        let text = prompt(
+            &talk,
+            &[
+                message(2, "And PX-18?", false),
+                outcome(1, "refused", json!({})),
+            ],
+        );
+        assert!(text.starts_with("Somebody wrote") && text.contains("was refused by your person"));
+        let text = prompt(
+            &talk,
+            &[
+                message(2, "Is PX-17 dry?", true),
+                outcome(1, "unknown", json!({})),
+            ],
+        );
+        assert!(text.starts_with("Is PX-17 dry?") && text.contains("Gate could not confirm it"));
+    }
+
     #[test]
     fn a_prompt_for_a_task_names_its_hold() {
         let task = |items| Job::Task {
@@ -1010,6 +1122,15 @@ mod tests {
         assert!(text.contains("Task 12") && text.contains("`12.2`"));
         assert!(!text.contains("akasha inbox"));
         assert!(prompt(&task(vec![1]), &[]).contains("akasha inbox"));
+        let failed = outcome(1, "failed", json!({ "subject": "task:12" }));
+        let text = prompt(&task(vec![1]), std::slice::from_ref(&failed));
+        assert!(text.contains("An action you asked for failed.") && !text.contains("Thursday"));
+        let ended = Job::Items {
+            items: vec![1],
+            sources: vec!["gate".into()],
+        };
+        let text = prompt(&ended, &[failed]);
+        assert!(text.contains("An action you asked for failed.") && !text.contains("Thursday"));
     }
 
     #[test]

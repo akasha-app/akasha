@@ -79,6 +79,25 @@ Compared with the [conventions](../spec/conventions.md) on 2026-12-20, with the
 changes to Cortex, Archive and Gate that keep each in a folder of its own: no
 difference is known.
 
+## Where Gate differs from what Akasha expects of an action
+
+Akasha expects Gate to [tell the conversation](../spec/working-together.md#acting)
+what waits and what came of it. Until a release of Gate does, Gate on `main`
+differs:
+
+- `act` takes no `goes_on`.
+- `notify` with the notice `waiting` takes no `language`.
+- Gate posts no message of its own for what waits, and changes none, and its
+  outcome says nothing of `told`.
+
+Akasha reads an outcome of a conversation without `told` as before: one that
+went out as it was waits until later, and any other wakes the secretary to
+tell the conversation. No outcome of such a Gate is kept for a run of its
+conversation.
+
+**Open.** Release Gate with these, so that the secretary is woken only when
+work follows.
+
 ## What does iCloud Drive do to a file that two computers changed?
 
 Cortex and Archive report a second version that lies beside the first. A service
