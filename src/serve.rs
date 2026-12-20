@@ -19,7 +19,8 @@ use crate::progress::Line;
 use crate::records::{Ended, Job, Outcome, Records, Run, Standby, talk_subject};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
-use crate::wake::{Due, Situation, Waiting, next_reading, plan_errands};
+use crate::triage::Gathered;
+use crate::wake::{Due, Situation, Waiting, after, next_reading, plan_errands};
 use crate::{ask, attend, judge, run, triage, web};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
@@ -348,9 +349,9 @@ impl Serve {
             }
         }
         self.ask_who_is_meant(said)?;
-        let Some(oldest) = open.iter().map(|item| item.updated).min() else {
+        if open.is_empty() {
             return Ok(None);
-        };
+        }
         if self.config.models.triage.is_none() {
             for item in &open {
                 let verdict = triage::later("No model is set for Triage");
@@ -358,14 +359,13 @@ impl Serve {
             }
             return Ok(None);
         }
-        let ready = after(oldest, self.config.triage.gather);
         if self.triaging {
             return Ok(None);
         }
-        if open.len() < triage::BATCH && ready > Timestamp::now() {
-            return Ok(Some(ready));
-        }
-        open.truncate(triage::BATCH);
+        let open = match triage::gather(open, &self.config.triage, Timestamp::now()) {
+            Gathered::Ask(items) => items,
+            Gathered::Until(ready) => return Ok(Some(ready)),
+        };
         let now = ZonedDateTime::now();
         let next = next_reading(now.timestamp(), self.config.triage.later, now.time_zone());
         let clues = triage::Clues {
@@ -1107,13 +1107,6 @@ fn tomorrow() -> Timestamp {
     let day = ZonedDateTime::now().start_of_day();
     let next = day.and_then(|day| day.tomorrow());
     next.map_or(Timestamp::MAX, |day| day.timestamp())
-}
-
-fn after(from: Timestamp, span: Duration) -> Timestamp {
-    SignedDuration::try_from(span)
-        .ok()
-        .and_then(|span| from.checked_add(span).ok())
-        .unwrap_or(Timestamp::MAX)
 }
 
 /// Replaces the report as a whole, so that no reader sees half of one.

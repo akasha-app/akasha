@@ -212,6 +212,9 @@ pub struct Triage {
     /// How long items are gathered for one question.
     #[serde(with = "span")]
     pub gather: Duration,
+    /// The same for what is said in channels that are not attended.
+    #[serde(with = "span")]
+    pub gather_channels: Duration,
     /// The time of the day at which the secretary reads what could wait.
     #[serde(with = "clock")]
     pub later: Time,
@@ -228,6 +231,7 @@ impl Default for Triage {
     fn default() -> Self {
         Self {
             gather: Duration::from_secs(60),
+            gather_channels: Duration::from_secs(300),
             later: Time::constant(8, 0, 0, 0),
             attend: Duration::from_secs(3600),
             only_mentions: Vec::new(),
@@ -579,6 +583,15 @@ mod tests {
                 "{wrong}"
             );
         }
+    }
+
+    #[test]
+    fn channels_are_gathered_for_five_minutes_whatever_holds_for_the_rest() {
+        let set = with("triage.gather = \"90s\"").unwrap().triage;
+        assert_eq!(set.gather_channels, Duration::from_secs(300));
+        let set = with("triage.gather_channels = \"2m\"").unwrap().triage;
+        assert_eq!(set.gather_channels, Duration::from_secs(120));
+        assert_eq!(set.gather, Duration::from_secs(60));
     }
 
     #[test]

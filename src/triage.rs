@@ -2,7 +2,9 @@
 //! model reads the rest. It only answers.
 
 use crate::ask::{object, quoted};
+use crate::config;
 use crate::inbox::{Decided, Item, State, Verdict};
+use crate::wake::after;
 use jiff::{Timestamp, ZonedDateTime};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -65,6 +67,41 @@ fn is_among(arrival: &Value, channels: &[String]) -> bool {
         account.is_none_or(|account| arrival["account"] == account)
             && (arrival["channel"] == name || arrival["channel_name"] == name)
     })
+}
+
+/// What is done now with the items no rule settled.
+#[derive(Debug, PartialEq)]
+pub enum Gathered {
+    /// The model is asked about these.
+    Ask(Vec<Item>),
+    /// Nothing is due before.
+    Until(Timestamp),
+}
+
+/// Gathers items for one question. It is due with the first of them whose time
+/// is up, or when it is full, and takes along what would have waited longer.
+pub fn gather(mut items: Vec<Item>, set: &config::Triage, now: Timestamp) -> Gathered {
+    let due = |item: &Item| {
+        let span = match is_in_channel(item) {
+            true => set.gather_channels,
+            false => set.gather,
+        };
+        after(item.updated, span)
+    };
+    // What is due must not be left out for what came before it and can wait.
+    items.sort_by_key(|item| (due(item), item.n));
+    let first = items.first().map_or(Timestamp::MAX, due);
+    if items.len() < BATCH && first > now {
+        return Gathered::Until(first);
+    }
+    items.truncate(BATCH);
+    items.sort_by_key(|item| item.n);
+    Gathered::Ask(items)
+}
+
+fn is_in_channel(item: &Item) -> bool {
+    let arrival = item.change.arrival.as_ref();
+    arrival.is_some_and(|arrival| arrival["kind"] == "message" && arrival["direct"] != true)
 }
 
 /// What the model is shown beside the items.
@@ -304,6 +341,47 @@ mod tests {
             decided(json!({ "arrival": { "text": "person: true" } })),
             None
         );
+    }
+
+    /// What is done so many seconds after everything arrived: the numbers of
+    /// the items that are asked about, or when something is due.
+    fn gathered(items: Vec<Item>, seconds: i64) -> Result<Vec<i64>, i64> {
+        let set = config::Triage::default();
+        let begin: Timestamp = "2026-12-21T09:00:00Z".parse().unwrap();
+        let now = Timestamp::from_second(begin.as_second() + seconds).unwrap();
+        match gather(items, &set, now) {
+            Gathered::Ask(items) => Ok(items.iter().map(|item| item.n).collect()),
+            Gathered::Until(at) => Err(at.as_second() - begin.as_second()),
+        }
+    }
+
+    fn message(n: i64, direct: bool) -> Item {
+        let arrival = json!({ "kind": "message", "direct": direct });
+        item(n, json!({ "arrival": arrival }))
+    }
+
+    #[test]
+    fn what_is_said_in_channels_is_gathered_for_longer() {
+        let said = |n| message(n, false);
+        assert_eq!(gathered(vec![said(1)], 299), Err(300));
+        assert_eq!(gathered(vec![said(1), said(2)], 300), Ok(vec![1, 2]));
+        assert_eq!(gathered(vec![item(1, json!({}))], 59), Err(60));
+        assert_eq!(gathered(vec![message(1, true)], 59), Err(60));
+    }
+
+    #[test]
+    fn what_waits_in_channels_holds_nothing_up_and_shares_its_question() {
+        let note = |n| item(n, json!({}));
+        assert_eq!(gathered(vec![message(1, false), note(2)], 59), Err(60));
+        assert_eq!(
+            gathered(vec![message(1, false), note(2)], 60),
+            Ok(vec![1, 2])
+        );
+        let many = BATCH as i64;
+        let mut items: Vec<Item> = (1..=many).map(|n| message(n, false)).collect();
+        items.push(note(many + 1));
+        let asked = gathered(items, 60).unwrap();
+        assert!(asked.len() == BATCH && asked.contains(&(many + 1)));
     }
 
     #[test]
