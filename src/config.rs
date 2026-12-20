@@ -215,6 +215,9 @@ pub struct Triage {
     /// The same for what is said in channels that are not attended.
     #[serde(with = "span")]
     pub gather_channels: Duration,
+    /// The same for what is said in attended channels.
+    #[serde(with = "span")]
+    pub gather_attended: Duration,
     /// The time of the day at which the secretary reads what could wait.
     #[serde(with = "clock")]
     pub later: Time,
@@ -222,6 +225,8 @@ pub struct Triage {
     /// there or spoke itself.
     #[serde(with = "span")]
     pub attend: Duration,
+    /// What people call the secretary besides its name in the service.
+    pub names: Vec<String>,
     /// Channels in which nothing but the secretary's name wakes it, as
     /// `#name` or by their ID, after the account and a slash if it matters.
     pub only_mentions: Vec<String>,
@@ -232,8 +237,10 @@ impl Default for Triage {
         Self {
             gather: Duration::from_secs(60),
             gather_channels: Duration::from_secs(300),
+            gather_attended: Duration::from_secs(10),
             later: Time::constant(8, 0, 0, 0),
             attend: Duration::from_secs(3600),
+            names: Vec::new(),
             only_mentions: Vec::new(),
         }
     }
@@ -365,6 +372,9 @@ impl Config {
         };
         if !self.triage.only_mentions.iter().all(is_channel) {
             return wrong("triage.only_mentions must hold channels such as #proofs or their IDs");
+        }
+        if self.triage.names.iter().any(|name| name.trim().is_empty()) {
+            return wrong("triage.names must hold no empty name");
         }
         let crew = self.models.crew.as_ref();
         if crew.is_some_and(|crew| crew.parallel == 0 || crew.limit < Duration::from_secs(1)) {
@@ -592,6 +602,25 @@ mod tests {
         let set = with("triage.gather_channels = \"2m\"").unwrap().triage;
         assert_eq!(set.gather_channels, Duration::from_secs(120));
         assert_eq!(set.gather, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn attended_channels_are_gathered_for_ten_seconds_or_as_the_person_says() {
+        let set = |rest: &str| with(rest).unwrap().triage.gather_attended;
+        assert_eq!(set("triage.gather = \"90s\""), Duration::from_secs(10));
+        assert_eq!(
+            set("triage.gather_attended = \"3s\""),
+            Duration::from_secs(3)
+        );
+    }
+
+    #[test]
+    fn the_secretary_has_no_empty_name() {
+        assert_eq!(
+            with("triage.names = [\"Haru\"]").unwrap().triage.names,
+            ["Haru"]
+        );
+        assert!(with("triage.names = [\" \"]").is_err());
     }
 
     #[test]

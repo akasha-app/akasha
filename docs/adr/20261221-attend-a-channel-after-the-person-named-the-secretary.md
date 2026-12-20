@@ -14,9 +14,10 @@ each remark people make to each other.
 ## Decision
 
 When the person names the secretary in a channel, that channel is attended for
-a while. Each message somebody types there is judged on its arrival for one
-question alone: whether it is said to the secretary. One that is reaches it
-at once, and being spoken to or answering keeps the channel attended. Such a
+a while. Each message somebody types there is judged within moments for one
+question alone: whether it is said to the secretary. Rules say so where it is
+plain, and the model is asked about the rest together. One that is reaches it
+without waiting longer, and being spoken to or answering keeps the channel attended. Such a
 message still does not count as the person's word, whoever typed it.
 
 ## Alternatives considered
@@ -28,13 +29,20 @@ message still does not count as the person's word, whoever typed it.
 - Count what the person writes there without naming the secretary as their
   word. A model that misjudged one remark to a colleague would turn it into an
   order.
+- Ask the model about each message on its arrival. Most of what a question
+  costs does not depend on how many messages it holds, so a lively hour would
+  cost many times as much for a few seconds.
+- Let rules also say that a message is not for the secretary. What they cannot
+  tell would be lost without anybody noticing.
 - Let anybody's mention begin it. Others would decide how closely the
   secretary follows a channel.
 
 ## Consequences
 
-- While a channel is attended, the model is asked about each message there,
-  those of others included.
+- While a channel is attended, the model reads what people write there, what
+  is meant for others included.
+- A message that a rule takes for the secretary's by mistake costs a run. The
+  secretary is told that it may not be meant and can stay silent.
 - An action that rests on a message without the name needs the consent it
   would need for anybody's message.
 - When the model's calls of a day are used up, only messages that name the

@@ -84,7 +84,7 @@ name. Elsewhere it reads nothing and says nothing.
 | What arrives there | Triage |
 | --- | --- |
 | A mention of the secretary | Wakes it now |
-| A message in a channel that is [attended](#after-a-mention) | The model decides at once whether it is said to the secretary |
+| A message in a channel that is [attended](#after-a-mention) | A rule or the model decides within moments whether it is said to the secretary |
 | Another message | The model decides whether the secretary has something to add |
 
 - **Only the person gives it work.** A colleague's request is information
@@ -106,20 +106,31 @@ When the person names the secretary in a channel, the whole channel is attended
 for a while, an hour unless they set another time. See the
 [decision](../adr/20261221-attend-a-channel-after-the-person-named-the-secretary.md).
 
-- Each message somebody types there goes to the Triage model at once, with the
-  last ones before it, for one question: is it said to the secretary? What
-  arrives while the model answers is asked about together after that.
-- If it is, it starts or continues the conversation of its thread, and the
-  time counts anew, as it does when the secretary is named or writes there
-  itself. If not, it goes to Triage like any other message of a channel.
+- For each message somebody types there the question is one alone: is it said
+  to the secretary? Two things make that plain at once and cost nothing. The
+  message begins with the secretary's name, or it follows directly on something
+  the secretary said and comes from whoever spoke to it by name last. Neither
+  counts when it begins by calling somebody else.
+- These rules only ever say yes. Everything else is gathered for some seconds
+  and goes to the Triage model together, with what was said before it. One
+  question is under way at a time, and what arrives meanwhile is gathered for
+  the next. A question to the model costs nearly the same for one message as
+  for ten.
+- What the secretary is called is read from its own messages. The person adds
+  other names, such as a nickname or the name in another script.
+- What is said to it starts or continues the conversation of its thread, and
+  the time counts anew, as it does when the secretary is named or writes there
+  itself. The rest goes to Triage like any other message of a channel.
 - What programs post is never asked about, nor is an edit.
-- The person's own message without the name is not given to the agent as a
-  prompt. Gate keeps no word of it for a run to rest on. The agent is told who
+- The person's own message that does not mention the secretary is not given to
+  the agent as a prompt. Gate keeps no word of it for a run to rest on. The agent is told who
   wrote it and that it may not be meant at all.
 - Nothing watches the time. Whether a channel is attended follows from when a
   message was written and when the secretary last had to do with the channel,
   which the Inbox keeps. So it survives a restart, and messages that arrive
-  late are judged by the time they were written.
+  late are judged by the time they were written. Only the last time a channel
+  was attended is kept: what arrives after the next one began, but belongs to
+  the one before, is judged like any other message.
 
 ## What the person asked for
 

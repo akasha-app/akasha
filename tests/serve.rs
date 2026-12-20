@@ -676,6 +676,36 @@ fn without_a_model_only_the_name_wakes_the_secretary_in_a_channel() {
 }
 
 #[test]
+fn what_is_plainly_said_to_the_secretary_needs_no_model() {
+    let models = r#"
+        secretary = { kind = "pi", program = "/usr/bin/false" }
+        triage = { kind = "pi", program = "/usr/bin/false" }
+        "#;
+    let lab = Lab::with(&std::env::temp_dir(), models);
+    let named = json!({
+        "person": true, "mentions": true, "by": "person", "user": "UANNA",
+        "text": "Is PX-17 dry?",
+    });
+    let own = json!({
+        "own": "C1/1.5", "by": null, "user": "UBOT", "user_name": "Haru", "thread": "0.5",
+        "text": "It is dry.",
+    });
+    lab.receive_in_channel(0, named);
+    lab.receive_in_channel(1, own);
+    lab.receive_in_channel(
+        2,
+        json!({ "by": "person", "user": "UANNA", "text": "And PX-18?" }),
+    );
+    lab.receive_in_channel(3, json!({ "user": "UMIKA", "text": "Haru, and PX-19?" }));
+    let lab = lab.start();
+    let item = |n: i64| lab.inbox().item(n).unwrap().unwrap();
+    let status = lab.until(|_| item(4).state != State::Unread);
+    assert!(item(3).why.unwrap().contains("the same person"));
+    assert!(item(4).why.unwrap().contains("name"));
+    assert_eq!(status["today"]["triage"]["used"].as_u64().unwrap_or(0), 0);
+}
+
+#[test]
 #[ignore = "needs a machine outside any sandbox"]
 fn what_follows_a_mention_reaches_the_secretary_at_once() {
     let models = format!(
