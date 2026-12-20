@@ -84,6 +84,7 @@ name. Elsewhere it reads nothing and says nothing.
 | What arrives there | Triage |
 | --- | --- |
 | A mention of the secretary | Wakes it now |
+| A message in a channel that is [attended](#after-a-mention) | The model decides at once whether it is said to the secretary |
 | Another message | The model decides whether the secretary has something to add |
 
 - **Only the person gives it work.** A colleague's request is information
@@ -98,6 +99,27 @@ name. Elsewhere it reads nothing and says nothing.
   after the person agreed.
 - **An answer in a channel goes out through Gate** like everything else, and
   the Gate model sees who can read it.
+
+### After a mention
+
+When the person names the secretary in a channel, the whole channel is attended
+for a while, an hour unless they set another time. See the
+[decision](../adr/20261221-attend-a-channel-after-the-person-named-the-secretary.md).
+
+- Each message somebody types there goes to the Triage model at once, with the
+  last ones before it, for one question: is it said to the secretary? What
+  arrives while the model answers is asked about together after that.
+- If it is, it starts or continues the conversation of its thread, and the
+  time counts anew, as it does when the secretary is named or writes there
+  itself. If not, it goes to Triage like any other message.
+- What programs post is never asked about, nor is an edit.
+- The person's own message without the name is not given to the agent as a
+  prompt. Gate keeps no word of it for a run to rest on. The agent is told who
+  wrote it and that it may not be meant at all.
+- Nothing watches the time. Whether a channel is attended follows from when a
+  message was written and when the secretary last had to do with the channel,
+  which the Inbox keeps. So it survives a restart, and messages that arrive
+  late are judged by the time they were written.
 
 ## What the person asked for
 

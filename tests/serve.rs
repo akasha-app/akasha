@@ -224,6 +224,47 @@ impl Lab {
         assert!(self.inbox().store(&new).unwrap());
     }
 
+    /// Puts a message of a channel into the Inbox as Gate hands it over.
+    fn receive_in_channel(&self, time: u32, arrival: Value) {
+        let at = format!("2026-12-21T09:{time:02}:00Z");
+        let mut said = json!({
+            "kind": "message", "account": "studio", "channel": "C1",
+            "ts": format!("{time}.5"), "thread": format!("{time}.5"), "at": at,
+            "direct": false, "mentions": false, "by": "other",
+        });
+        for (name, value) in arrival.as_object().unwrap() {
+            said[name] = value.clone();
+        }
+        let conversation = format!("studio/C1/{time}.5");
+        let person = said["person"] == true;
+        let change = Change {
+            id: format!("gate-{time}"),
+            source: "gate".into(),
+            kind: Kind::Gate,
+            entity: conversation.clone(),
+            change: ChangeKind::Arrived,
+            observed_at: at,
+            location: String::new(),
+            entries: Vec::new(),
+            text: None,
+            diff: String::new(),
+            arrival: Some(said),
+            truncated: false,
+        };
+        let new = New {
+            change: &change,
+            observed: 1,
+            root: "",
+            real: RawText(Vec::new()),
+            rules: "",
+            conversation: Some(&conversation),
+            person,
+            urgent: false,
+            during: None,
+        };
+        assert!(self.inbox().store(&new).unwrap());
+    }
+
     /// What the stand-in for the secretary wrote down about each message.
     fn talks(&self) -> Vec<Value> {
         let talks = std::fs::read_to_string(self.path("data/data/task/talks"));
@@ -617,6 +658,48 @@ fn an_errand_goes_on_across_a_restart_and_can_be_stopped() {
     let errand = lab.until_errand(Stage::Ended);
     assert_eq!(errand.outcome, Some(Outcome::Stopped));
     lab.until(|_| lab.reminders() == 1);
+}
+
+#[test]
+fn without_a_model_only_the_name_wakes_the_secretary_in_a_channel() {
+    let lab = Lab::new(1);
+    lab.receive_in_channel(
+        0,
+        json!({ "person": true, "mentions": true, "by": "person" }),
+    );
+    lab.receive_in_channel(1, json!({ "text": "And PX-18?" }));
+    let lab = lab.start();
+    lab.until(|_| lab.inbox().item(2).unwrap().unwrap().state == State::Later);
+    // The first one fails and is tried again, so more than one may be there.
+    let started = lab.until(|status| status["latest"].to_string().contains("studio/C1/0.5"));
+    assert!(!started.to_string().contains("studio/C1/1.5"));
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn what_follows_a_mention_reaches_the_secretary_at_once() {
+    let models = format!(
+        r#"
+        secretary = {{ kind = "pi", program = "/usr/bin/false" }}
+        triage = {{ kind = "pi", program = {STAND_IN:?}, per_day = 1 }}
+        "#
+    );
+    let lab = Lab::with(&std::env::temp_dir(), &models);
+    let named =
+        json!({ "person": true, "mentions": true, "by": "person", "text": "Is PX-17 dry?" });
+    lab.receive_in_channel(0, named);
+    lab.receive_in_channel(1, json!({ "text": "And PX-18?" }));
+    lab.receive_in_channel(2, json!({ "text": "Lunch?" }));
+    let lab = lab.start();
+    let item = |n: i64| lab.inbox().item(n).unwrap().unwrap();
+    lab.until(|_| item(2).state != State::Unread);
+    assert_eq!(item(2).why.as_deref(), Some("It asks on"));
+    lab.until(|status| status["latest"].to_string().contains("studio/C1/1.5"));
+    // It is asked once for both, and is not asked again about the second.
+    lab.receive_in_channel(3, json!({ "text": "And PX-19?" }));
+    let status = lab.until(|status| status["problems"]["triage"] == "daily_limit");
+    assert_eq!(status["today"]["triage"]["used"], 1);
+    lab.until(|_| !matches!(item(4).state, State::Now | State::Running | State::Done));
 }
 
 #[test]

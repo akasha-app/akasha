@@ -20,7 +20,7 @@ use crate::records::{Ended, Job, Outcome, Records, Run, Standby, talk_subject};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::wake::{Due, Situation, Waiting, next_reading, plan_errands};
-use crate::{ask, judge, run, triage, web};
+use crate::{ask, attend, judge, run, triage, web};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
@@ -86,6 +86,9 @@ pub enum Event {
     Works(&'static str, Option<String>),
     /// What the model judged, and when it was asked.
     Triaged(Vec<(i64, Verdict)>, Timestamp),
+    /// Which of the items that were asked about are said to the secretary,
+    /// and why.
+    Attended(Vec<i64>, HashMap<i64, String>),
     /// How many actions wait for the person.
     Consent(usize),
     /// The person was told how much waits, or could not be.
@@ -105,6 +108,7 @@ struct Serve {
     config: Config,
     events: Events,
     triaging: bool,
+    attending: bool,
     due: Vec<Due>,
     exited: HashSet<i64>,
     /// How many actions wait for the person, and what they were told last.
@@ -140,6 +144,7 @@ pub fn serve(places: &Places) -> Result<()> {
         config,
         events: events.clone(),
         triaging: false,
+        attending: false,
         due: Vec::new(),
         exited: HashSet::new(),
         consent: None,
@@ -204,6 +209,15 @@ impl Serve {
                     // Not the time of the answer: what can wait until the
                     // reading the model was told of must not miss it.
                     self.decide(n, verdict, asked)?;
+                }
+            }
+            Event::Attended(asked, said) => {
+                self.attending = false;
+                let span = self.config.triage.attend;
+                for n in asked {
+                    if let Some(verdict) = attend::answered(&self.inbox, n, said.get(&n), span)? {
+                        self.decide(n, verdict, Timestamp::now())?;
+                    }
                 }
             }
             Event::Consent(count) => self.consent = Some(count),
@@ -320,13 +334,20 @@ impl Serve {
     /// Gives the items that arrived their verdict, by rule at once and by
     /// the model when a few were gathered. Returns when that will be.
     fn triage(&mut self) -> Result<Option<Timestamp>> {
-        let mut open = Vec::new();
+        let (mut open, mut said) = (Vec::new(), Vec::new());
+        let attend = self.config.triage.attend;
+        let judges = self.config.models.triage.is_some();
         for item in self.inbox.in_state(&[State::Unread])? {
             match triage::rule(&item) {
-                Some(verdict) => self.decide(item.n, verdict, Timestamp::now())?,
+                Some(verdict) => {
+                    attend::follow(&self.inbox, &item, attend)?;
+                    self.decide(item.n, verdict, Timestamp::now())?;
+                }
+                None if judges && attend::is_open(&self.inbox, &item, attend)? => said.push(item),
                 None => open.push(item),
             }
         }
+        self.ask_who_is_meant(said)?;
         let Some(oldest) = open.iter().map(|item| item.updated).min() else {
             return Ok(None);
         };
@@ -359,6 +380,29 @@ impl Serve {
         let events = self.events.clone();
         std::thread::spawn(move || ask_triage(&places, &config, &open, clues, &events));
         Ok(None)
+    }
+
+    /// Asks the model at once which messages are said to the secretary. Those
+    /// that arrive meanwhile are asked about together after that.
+    fn ask_who_is_meant(&mut self, mut said: Vec<Item>) -> Result<()> {
+        if self.attending || said.is_empty() {
+            return Ok(());
+        }
+        said.truncate(triage::BATCH);
+        let question = attend::question(&self.inbox, &said)?;
+        let asked: Vec<i64> = said.iter().map(|item| item.n).collect();
+        self.attending = true;
+        let (places, config) = (self.places.clone(), self.config.clone());
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let answer = ask::ask(&places, &config, Role::Triage, &question);
+            let failed = answer.as_ref().err().map(code);
+            // Nobody said that it is meant, so it goes the ordinary way.
+            let said = attend::said_to_secretary(&answer.unwrap_or_default());
+            let _ = events.blocking_send(Event::Works("triage", failed));
+            let _ = events.blocking_send(Event::Attended(asked, said));
+        });
+        Ok(())
     }
 
     /// Writes a verdict down and has the task it names come up.

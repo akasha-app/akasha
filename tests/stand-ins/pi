@@ -2,7 +2,8 @@
 # Speaks as `pi --mode rpc` does. A run of the secretary hands an errand out
 # for task 1 and finishes the task once the errand is over. The crew leaves a
 # file where it works; asked to "wait" it goes on until it is stopped, and
-# asked to "ask" it wants a permission first. The secretary begins once no
+# asked to "ask" it wants a permission first. Asked who is meant in a channel
+# it says that the first message is for the secretary. The secretary begins once no
 # file "wait" lies beside the tasks. Of each message in a conversation it
 # writes down who took it, what was new and where its way to Gate led, and it
 # ends at once when that is "break". It leaves a link to the settings where
@@ -114,6 +115,8 @@ while (my $line = <STDIN>) {
         my $asked = quoted('{"toolCallId":"c-1","toolName":"bash","input":{"command":"print proofs"}}');
         print '{"type":"tool_execution_start","toolCallId":"c-1","toolName":"bash","args":{"command":"print proofs"}}', "\n";
         print "{\"type\":\"extension_ui_request\",\"id\":\"ui-1\",\"method\":\"confirm\",\"title\":\"acp-adapter permission gate\",\"message\":$asked}\n";
+    } elsif ($line =~ /<channels>.*?\\"item\\":(\d+)/) {
+        reply("{\"messages\":[{\"item\":$1,\"to_secretary\":true,\"why\":\"It asks on\"}]}");
     } elsif ($line !~ /"message":"wait"/) {
         reply(carry_out());
     }

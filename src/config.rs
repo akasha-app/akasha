@@ -215,6 +215,10 @@ pub struct Triage {
     /// The time of the day at which the secretary reads what could wait.
     #[serde(with = "clock")]
     pub later: Time,
+    /// How long a channel is attended after the secretary was last spoken to
+    /// there or spoke itself.
+    #[serde(with = "span")]
+    pub attend: Duration,
 }
 
 impl Default for Triage {
@@ -222,6 +226,7 @@ impl Default for Triage {
         Self {
             gather: Duration::from_secs(60),
             later: Time::constant(8, 0, 0, 0),
+            attend: Duration::from_secs(3600),
         }
     }
 }
@@ -560,6 +565,13 @@ mod tests {
                 "{wrong}"
             );
         }
+    }
+
+    #[test]
+    fn a_channel_is_attended_for_an_hour_or_as_the_person_says() {
+        let attend = |rest: &str| with(rest).unwrap().triage.attend;
+        assert_eq!(attend(""), Duration::from_secs(3600));
+        assert_eq!(attend("triage.attend = \"0s\""), Duration::ZERO);
     }
 
     #[test]

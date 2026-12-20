@@ -163,6 +163,7 @@ limit = "4h"
 [triage]
 gather = "60s"
 later = "08:00"
+attend = "60m"
 
 [folders]
 read = ["~/studio-notes"]
@@ -194,6 +195,7 @@ link = "https://desk.example.ts.net"
 | `models.crew` | Your own agent, which the secretary may hand work to. It runs as you would start it, with your settings and logins, and [not confined](docs/design/crew.md). Without it there is no crew. It takes `kind`, `program`, `model` and the limits shown: how many errands on one day, how many at a time, and how long one may work |
 | `triage.gather` | How long items are gathered before the model is asked. A note is first left alone for a third of it, so that it is not read half written |
 | `triage.later` | When the items that could wait are read |
+| `triage.attend` | How long a channel is attended after you named the secretary there. Meanwhile the model is asked about each message people write in it, whether it is said to the secretary, so you need not name it again. `"0s"` turns it off |
 | `folders` | Your folders the secretary may read, or read and write. Everything else of yours is closed |
 | `allow` | Commands by their first words, and kinds of tools, that it may use besides the components and programs that only print. `*` allows all |
 | `runs.attempts` | How often something is tried without moving before you are asked |
