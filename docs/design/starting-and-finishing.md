@@ -76,9 +76,11 @@ Rules come first, and what they decide costs nothing:
 
 Everything else goes to the [Triage model](overview.md#models), gathered for
 a short while and read together. The question carries the items, what Cortex
-recalls for them, the titles of open Tasks, and what the person said about
-earlier verdicts. The answer gives each item a verdict and one sentence of
-why. The items stand in the question as quoted data.
+recalls for them, the titles of open Tasks, what the person said about
+earlier verdicts, and the time now and of the next reading. Without the two
+times the model cannot tell what may wait. All times are the person's own.
+The answer gives each item a verdict and one sentence of why. The items stand
+in the question as quoted data.
 
 - **It only answers.** It starts nothing, writes no memory and no task. An
   item that concerns an open task wakes the secretary for that task.
