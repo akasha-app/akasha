@@ -45,6 +45,13 @@ the person, who may take hours to answer. They can only choose one of the \
 answers you offer. When you need words of theirs, end with the question, and \
 you may be asked to go on once there is an answer.";
 
+fn instructions(reads: Option<&str>) -> String {
+    match reads {
+        Some(reads) => format!("{STANDING}\n\n{reads}"),
+        None => STANDING.into(),
+    }
+}
+
 /// Carries out the errand in this process, with the agent as the person
 /// would start it.
 pub(crate) fn carry_out(
@@ -92,6 +99,7 @@ pub(crate) fn carry_out(
         folder,
         earlier,
         text: wish.text,
+        instructions: instructions(config.reads().as_deref()),
         limit: settings.limit,
         journal: journal.clone(),
     };
@@ -129,6 +137,7 @@ struct Shift<'a> {
     /// The session it goes on with.
     earlier: Option<String>,
     text: String,
+    instructions: String,
     limit: Duration,
     journal: Arc<Mutex<Writer>>,
 }
@@ -210,7 +219,7 @@ impl Shift<'_> {
         cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
             .block_task()
             .await?;
-        let (folder, meta) = (self.folder.clone(), standing(STANDING));
+        let (folder, meta) = (self.folder.clone(), standing(&self.instructions));
         let session = match &self.earlier {
             Some(earlier) => {
                 let request = LoadSessionRequest::new(earlier.clone(), folder).meta(meta);
@@ -372,6 +381,7 @@ mod tests {
                 folder: "/".into(),
                 earlier: None,
                 text: "Print the proofs".into(),
+                instructions: instructions(None),
                 limit,
                 journal: Arc::new(Mutex::new(journal)),
             };
@@ -493,6 +503,13 @@ mod tests {
             });
         });
         assert_eq!(outcome, Outcome::Finished);
+    }
+
+    #[test]
+    fn the_crew_is_told_what_the_person_reads() {
+        let told = instructions(Some("They read `ja`."));
+        assert!(told.starts_with(STANDING) && told.ends_with("They read `ja`."));
+        assert_eq!(instructions(None), STANDING);
     }
 
     #[test]

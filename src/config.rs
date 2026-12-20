@@ -14,6 +14,9 @@ use std::time::Duration;
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub models: Models,
+    /// What the person reads, as a BCP 47 tag.
+    #[serde(default)]
+    language: Option<String>,
     #[serde(default)]
     pub triage: Triage,
     #[serde(default)]
@@ -302,6 +305,14 @@ impl Config {
         Ok(config)
     }
 
+    /// Tells an agent which language the person reads, if they said so.
+    pub(crate) fn reads(&self) -> Option<String> {
+        let tag = self.language.as_ref()?;
+        Some(format!(
+            "The person reads the language with the BCP 47 tag `{tag}`."
+        ))
+    }
+
     /// What Senses reads, and how.
     pub fn senses(&self) -> senses::Config {
         senses::Config {
@@ -313,6 +324,9 @@ impl Config {
 
     fn check(&self) -> Result<()> {
         let wrong = |what: &str| Err(Error::configuration(what));
+        if self.language.as_ref().is_some_and(|tag| !is_tag(tag)) {
+            return wrong("language must be a BCP 47 tag such as ja or pt-BR");
+        }
         if self.runs.attempts == 0 || self.runs.parallel == 0 {
             return wrong("runs.attempts and runs.parallel must be at least 1");
         }
@@ -340,6 +354,19 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// Whether it has the form of a language tag. Which languages there are is
+/// for the agent to know.
+fn is_tag(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('-').collect();
+    let (language, rest) = (parts[0], &parts[1..]);
+    let marked = matches!(language, "i" | "I" | "x" | "X") && !rest.is_empty();
+    (marked || (2..=8).contains(&language.len()))
+        && language.bytes().all(|b| b.is_ascii_alphabetic())
+        && rest.iter().all(|part| {
+            (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
 }
 
 fn paths<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<PathBuf>, D::Error> {
@@ -467,6 +494,32 @@ mod tests {
             r#", program = "bin/codex""#,
         ] {
             assert!(crew(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_language_the_person_reads_is_a_tag() {
+        assert_eq!(with("").unwrap().reads(), None, "theirs is not known");
+        for tag in ["ja", "pt-BR", "zh-Hant-TW", "i-klingon", "x-ours"] {
+            let config = Config::parse(&format!(
+                "language = \"{tag}\"\nmodels.secretary.kind = \"claude\""
+            ));
+            let reads = config.unwrap().reads().unwrap();
+            assert!(reads.contains(&format!("`{tag}`")), "{reads}");
+        }
+        for wrong in [
+            "",
+            "j",
+            "x",
+            "x-",
+            "j-a",
+            "Japanese, please",
+            "ja_JP",
+            "ja-",
+            "12",
+            "ja\\n",
+        ] {
+            assert!(with(&format!("language = \"{wrong}\"")).is_err(), "{wrong}");
         }
     }
 

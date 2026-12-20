@@ -316,7 +316,7 @@ fn work(
         continues: job.continues(),
         kind: agent.kind,
         work: policy.work.clone(),
-        instructions: instructions(&skills),
+        instructions: instructions(&skills, config.reads().as_deref()),
         prompt,
         rules: config.allow.clone(),
         refused: refused.clone(),
@@ -553,8 +553,13 @@ fn prompt(job: &Job, items: &[Item]) -> String {
     }
 }
 
-fn instructions(skills: &[(String, PathBuf)]) -> String {
+fn instructions(skills: &[(String, PathBuf)], reads: Option<&str>) -> String {
     let mut text = skills::secretary().to_owned();
+    if let Some(reads) = reads {
+        text.push_str(&format!(
+            "\n\n## Language\n\n{reads} Write in it what is for them: reports, questions and what an errand is about."
+        ));
+    }
     text.push_str(
         "\n\n## The skills of the components\n\nRead the file of each one you need before you use its command:\n",
     );
@@ -759,7 +764,10 @@ mod tests {
 
     #[test]
     fn the_instructions_lead_to_each_skill() {
-        let text = instructions(&[("Keep open work".into(), "/s/akasha-task/SKILL.md".into())]);
+        let skills = [("Keep open work".into(), "/s/akasha-task/SKILL.md".into())];
+        let told = instructions(&skills, Some("They read `ja`."));
+        let text = instructions(&skills, None);
+        assert!(told.contains("They read `ja`.") && !text.contains("## Language"));
         assert!(text.contains("/s/akasha-task/SKILL.md: Keep open work"));
         assert!(text.contains("# Work as a secretary"));
     }

@@ -176,6 +176,15 @@ errand starts, and the crew does not get it. It can be left out.
   errand that did not start is dropped.
 - It is removed 30 days after it ended.
 
+## Language
+
+`language` in `config.toml` is the language the person reads, as a BCP 47 tag
+such as `ja`. It stands above the first section. Each run of the secretary and
+of the crew is told it, for reports, questions and the `about` of an errand.
+Without it they go by the language the person uses. It changes neither the
+language between the secretary and the crew, which is English, nor the labels
+of the page and the commands.
+
 ## Erase
 
 `akasha erase` reads one JSON object from stdin. `{"find": "..."}` names what
