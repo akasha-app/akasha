@@ -92,7 +92,10 @@ Pi serve every role.
 
 They never share a session. A role that only answers is started without tools,
 in an empty folder, under the same [confinement](confinement.md) as a
-run, with nothing opened but its own login.
+run, with nothing opened but its own login. It is also started without what
+an agent is usually told and no answer needs, such as how to program and
+which skills there are. That was most of what a short question cost. Pi is
+still started with its own instructions.
 
 ## Where to read on
 

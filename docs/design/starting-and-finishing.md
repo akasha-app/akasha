@@ -235,6 +235,10 @@ agent, with a [sign-in of its own](confinement.md#the-agents-settings):
 The roles that only answer use the same adapter with a fresh session, no
 tools and a time limit. Where an agent cannot be started without tools, every
 request for one is refused and the empty folder gives it nothing to find.
+What an agent is told besides the question depends on its version. A setting
+that a version of Codex does not know leaves the question longer and does not
+stop it. Switching off its shell and its connectors is different: where that
+fails, nothing is asked.
 
 Wake starts a second process of the
 same program for each run, and that process contains the adapter and talks
