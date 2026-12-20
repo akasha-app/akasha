@@ -111,7 +111,7 @@ for a while, an hour unless they set another time. See the
   arrives while the model answers is asked about together after that.
 - If it is, it starts or continues the conversation of its thread, and the
   time counts anew, as it does when the secretary is named or writes there
-  itself. If not, it goes to Triage like any other message.
+  itself. If not, it goes to Triage like any other message of a channel.
 - What programs post is never asked about, nor is an edit.
 - The person's own message without the name is not given to the agent as a
   prompt. Gate keeps no word of it for a run to rest on. The agent is told who

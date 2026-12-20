@@ -104,7 +104,7 @@ person chooses how closely:
 
 | What wakes the secretary there | How |
 | --- | --- |
-| What the model finds worth it | Nothing to set |
+| What the model finds worth it | Nothing to set. Outside the time a channel is attended, the model reads what was gathered there for the time `triage.gather_channels` sets, or sooner with other items |
 | Only what names the secretary | Name the channel in `triage.only_mentions`. The rest is skipped without asking a model, also while the secretary talks there |
 | Nothing | A rule in [Gate](https://github.com/akasha-app/akasha-gate) that says `never` for `messages.list` there. Akasha then does not get the messages at all |
 

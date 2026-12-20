@@ -88,7 +88,10 @@ Rules come first, and what they decide costs nothing:
 
 A channel in which the person named the secretary is
 [attended for a while](talking.md#after-a-mention). Everything else goes to the [Triage model](overview.md#models), gathered for
-a short while and read together. The question carries the items, what Cortex
+a short while and read together. What is said in channels that are not attended
+is gathered for longer: people talk there all day, it is seldom for the
+secretary, and what is has its name in it. It holds nothing else up, and goes
+along when the model is asked about something else before. The question carries the items, what Cortex
 recalls for them, the titles of open Tasks, what the person said about
 earlier verdicts, and the time now and of the next reading. Without the two
 times the model cannot tell what may wait. All times are the person's own.

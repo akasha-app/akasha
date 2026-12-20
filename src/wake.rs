@@ -9,6 +9,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Duration;
 
 /// The most items one run reads. The rest waits for the next one.
 const BATCH: usize = 50;
@@ -193,7 +194,7 @@ impl Situation {
             }
             let again = self.tasks_ended.get(&due.task).and_then(|&ended| {
                 // What came up after the run is new and not a failure of it.
-                let at = later(ended, limits.retry, due.attempts.max(1));
+                let at = after(ended, limits.retry.saturating_mul(due.attempts.max(1)));
                 (due.since <= ended && at > now).then_some(at)
             });
             let reason = if let Some(at) = again {
@@ -242,7 +243,7 @@ impl Situation {
         let mut retry: Option<Timestamp> = None;
         let mut oldest: Option<Timestamp> = None;
         for item in items {
-            let again = later(item.since, limits.retry, item.tried);
+            let again = after(item.since, limits.retry.saturating_mul(item.tried));
             if item.tried > 0 && again > now {
                 retry = Some(retry.map_or(again, |at| at.min(again)));
                 continue;
@@ -300,7 +301,7 @@ impl Situation {
         }
         let again = items
             .iter()
-            .map(|item| later(item.since, limits.retry, item.tried));
+            .map(|item| after(item.since, limits.retry.saturating_mul(item.tried)));
         let new = items.iter().any(|item| item.tried == 0);
         let at = again.max().filter(|_| !new)?;
         (at > now).then_some((Why::RetryLater, Some(at)))
@@ -398,8 +399,8 @@ fn conversations<'a>(
     found
 }
 
-fn later(from: Timestamp, span: std::time::Duration, times: u32) -> Timestamp {
-    SignedDuration::try_from(span.saturating_mul(times))
+pub(crate) fn after(from: Timestamp, span: Duration) -> Timestamp {
+    SignedDuration::try_from(span)
         .ok()
         .and_then(|span| from.checked_add(span).ok())
         .unwrap_or(Timestamp::MAX)
