@@ -640,8 +640,19 @@ impl Serve {
 
     fn start(&mut self, job: &Job) -> Result<bool> {
         let now = Timestamp::now();
-        let id = self.records.create(job, now)?;
-        self.inbox.take(job.items(), id, now)?;
+        let id = self.inbox.transaction(|| {
+            // Nothing is started for an item that is gone. What took its
+            // place is judged first.
+            if matches!(job, Job::Items { .. }) && !self.inbox.all_wait(job.items())? {
+                return Ok(None);
+            }
+            let id = self.records.create(job, now)?;
+            self.inbox.take(job.items(), id, now)?;
+            Ok(Some(id))
+        })?;
+        let Some(id) = id else {
+            return Ok(false);
+        };
         let child = temporary().and_then(|outer| {
             let command = run::command(&self.places, &self.config, id, &outer.keep())?;
             Ok(tokio::process::Command::from(command).spawn()?)

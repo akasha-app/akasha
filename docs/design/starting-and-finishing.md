@@ -62,6 +62,17 @@ Nor does it say which items are done: that follows from how the run ended.
 A run that deals with a part only and then fails gets the items again, so
 the identity of an item is the key of every task and memory made from it.
 
+A note that changes again while its last item is unread or waits for later
+stays one item: a new note with all its text, a known one with its edits in
+their order. A new note that is gone before anybody looked at it leaves no
+item, which is also what becomes of the first name of a note that gets its
+title later. The item is judged anew, since it says something else, and by the
+time it is then: what is found able to wait after a reading waits for the next.
+While it is unread, further edits do not prolong its wait for Triage. What is
+said no longer changes once a run has the item, the model thought it worth one
+now, or the person commented on it. Edits stay apart where one item would say
+more than Triage is shown.
+
 Finished items are removed after 30 days.
 
 ## Triage

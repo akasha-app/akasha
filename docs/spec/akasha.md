@@ -125,7 +125,7 @@ root of the source.
 | Field | Holds |
 | --- | --- |
 | `change` | `created`, `updated`, `deleted`, `appended` or `arrived` |
-| `text`, `diff` | A new note, or the lines that differ |
+| `text`, `diff` | A new note, or the lines that differ. Edits made before the item was looked at stand one after the other |
 | `entries` | New entries of a session, each with `role`, `type`, `text`, `time` and `tool`. The role `user` is no proof that a person wrote it |
 | `arrival` | What [Gate](https://github.com/akasha-app/akasha-gate) said about something from outside, in its form |
 | `conversation` | The conversation it belongs to, as Gate names it |

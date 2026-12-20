@@ -287,6 +287,47 @@ impl Inbox {
         Ok(stored > 0)
     }
 
+    /// The latest item about what `change` is about, when nothing was done
+    /// with it yet and the same run or none may have caused both.
+    pub(crate) fn untouched(
+        &self,
+        change: &Change,
+        root: &str,
+        real: &RawText,
+        during: Option<i64>,
+    ) -> Result<Option<Item>> {
+        let latest = self.items(
+            "WHERE source=? AND root=? AND real=? AND json_extract(body,'$.entity')=? ORDER BY n DESC LIMIT 1",
+            params![change.source, root, real, change.entity],
+        )?;
+        Ok(latest.into_iter().next().filter(|item| {
+            matches!(item.state, State::Unread | State::Later)
+                && item.said.is_none()
+                && item.during == during
+        }))
+    }
+
+    /// Stores `new` in the place of `old`. It is another item, so that a
+    /// verdict on `old` that is under way does not count for it.
+    pub(crate) fn replace(&self, old: &Item, new: &New) -> Result<()> {
+        self.remove(old.n)?;
+        self.store(new)?;
+        if old.state == State::Unread {
+            // Counted anew with each edit, the wait for Triage would not end
+            // while the person writes.
+            self.execute(
+                "UPDATE items SET updated=? WHERE id=?",
+                params![old.updated.as_second(), new.change.id],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn remove(&self, n: i64) -> Result<()> {
+        self.execute("DELETE FROM items WHERE n=?", [n])?;
+        Ok(())
+    }
+
     /// The items in one of these states, the oldest first.
     pub fn in_state(&self, states: &[State]) -> Result<Vec<Item>> {
         self.items(
@@ -399,18 +440,28 @@ impl Inbox {
         )
     }
 
+    /// Whether each of the items still waits. Senses may have put another
+    /// in the place of one.
+    pub fn all_wait(&self, items: &[i64]) -> Result<bool> {
+        for &n in items {
+            let item = self.item(n)?;
+            if !item.is_some_and(|item| matches!(item.state, State::Now | State::Later)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Gives the items to a run.
     pub fn take(&self, items: &[i64], run: i64, now: Timestamp) -> Result<()> {
         let states = names(&[State::Now, State::Later, State::GivenUp]);
         let sql = format!(
             "UPDATE items SET state='running',run=?,tried=tried+1,updated=? WHERE n=? AND state IN ({states})"
         );
-        self.transaction(|| {
-            for n in items {
-                self.execute(&sql, params![run, now.as_second(), n])?;
-            }
-            Ok(())
-        })
+        for n in items {
+            self.execute(&sql, params![run, now.as_second(), n])?;
+        }
+        Ok(())
     }
 
     /// Ends what a run had.
@@ -609,6 +660,7 @@ fn unreadable(
 mod tests {
     use super::*;
     use crate::senses::{ChangeKind, Kind};
+    use crate::triage;
 
     fn inbox() -> (tempfile::TempDir, Inbox) {
         let dir = tempfile::tempdir().unwrap();
@@ -675,6 +727,20 @@ mod tests {
         }
         inbox.take(&[n], 4, at(5)).unwrap();
         assert_eq!(state(&inbox, n).0, State::Done, "done is not taken again");
+    }
+
+    #[test]
+    fn an_item_that_is_gone_or_has_a_run_does_not_wait() {
+        let (_dir, inbox) = inbox();
+        let (a, b) = (store(&inbox, "a", "x"), store(&inbox, "b", "x"));
+        for n in [a, b] {
+            inbox.decide(n, &triage::later("x"), at(2)).unwrap();
+        }
+        assert!(inbox.all_wait(&[a, b]).unwrap());
+        inbox.remove(a).unwrap();
+        assert!(!inbox.all_wait(&[a, b]).unwrap());
+        inbox.take(&[b], 1, at(3)).unwrap();
+        assert!(!inbox.all_wait(&[b]).unwrap());
     }
 
     #[test]

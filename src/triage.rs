@@ -138,9 +138,18 @@ pub fn cue(item: &Item) -> String {
         .map(String::from)
         .unwrap_or_else(|| entries.collect::<Vec<_>>().join("\n"));
     if arrival.is_none() {
-        text = format!("{}\n{text}", change.entity);
+        text = named(&change.entity, &text);
     }
     text
+}
+
+fn named(entity: &str, text: &str) -> String {
+    format!("{entity}\n{text}")
+}
+
+/// Whether the model is shown all of what an item says about a note.
+pub(crate) fn shows_all(entity: &str, text: &str) -> bool {
+    named(entity, text).chars().count() <= EXCERPT
 }
 
 fn told(time: &ZonedDateTime) -> String {
