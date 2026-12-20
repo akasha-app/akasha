@@ -55,11 +55,16 @@ Short requests can use options instead: `akasha task edit 12@3 --at +1d`.
    - finished: `akasha task done 12@4 --hold 12.2 --note "..."`
    - not finished: `akasha task release 12@4 --hold 12.2 --next "..." --at +1d`
    - you need the user: `akasha task ask 12@4 "Matte or gloss?" --hold 12.2`
+   - no longer wanted: `akasha task drop 12@4 --note "..."`. It takes no
+     `--hold`, and ends a repeating task for good
 
 If you need longer, hold it again with `--hold` and a new `--until` before
 the time is up. The answer has a new `hold.id`. While you work, write
 progress down so that a crash loses little:
 `akasha task edit 12@4 --hold 12.2 --next "..." --note "..."`.
+A note can be as long as it has to be. Send a long one as JSON, as with `add`.
+`show` gives the latest 20 entries of the history; when `log_more` is true,
+`--log 200` gives more.
 
 `release` without `--at` makes a due task due again at once. Do not
 postpone work only to be rid of it: `postponed` counts how often that

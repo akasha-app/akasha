@@ -79,7 +79,9 @@ When you have not, stay silent.
    are now.
 3. Do it. After each step that would be costly to repeat, write the next
    step and what was done into the task. You can be cut off at any moment,
-   and whoever goes on has only the task.
+   and whoever goes on has only the task. If something finished cannot
+   go where it belongs, such as a text while Archive fails, put the whole of
+   it in a note on the task, and say in the next step where it has to go.
 4. End in one of the ways the `akasha-task` skill names. Done means that the
    person has nothing left to do. Not finished means a new next step and a
    time that fits the matter. Never end your turn with the task still held.
