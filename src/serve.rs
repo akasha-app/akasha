@@ -17,7 +17,7 @@ use crate::process::Process;
 use crate::records::{Ended, Job, Outcome, Records, Run};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
-use crate::wake::{Due, Situation, Waiting};
+use crate::wake::{Due, Situation, Waiting, next_reading};
 use crate::{ask, judge, run, triage, web};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
@@ -67,7 +67,8 @@ pub enum Event {
     Changed,
     /// Whether a part works, by the code of its error.
     Works(&'static str, Option<String>),
-    Triaged(Vec<(i64, Verdict)>),
+    /// What the model judged, and when it was asked.
+    Triaged(Vec<(i64, Verdict)>, Timestamp),
     /// How many actions wait for the person.
     Consent(usize),
     /// The person was told how much waits, or could not be.
@@ -176,10 +177,12 @@ impl Serve {
                     self.report.problems.remove(part);
                 }
             },
-            Event::Triaged(verdicts) => {
+            Event::Triaged(verdicts, asked) => {
                 self.triaging = false;
                 for (n, verdict) in verdicts {
-                    self.decide(n, verdict)?;
+                    // Not the time of the answer: what can wait until the
+                    // reading the model was told of must not miss it.
+                    self.decide(n, verdict, asked)?;
                 }
             }
             Event::Consent(count) => self.consent = count,
@@ -289,7 +292,7 @@ impl Serve {
         let mut open = Vec::new();
         for item in self.inbox.in_state(&[State::Unread])? {
             match triage::rule(&item) {
-                Some(verdict) => self.decide(item.n, verdict)?,
+                Some(verdict) => self.decide(item.n, verdict, Timestamp::now())?,
                 None => open.push(item),
             }
         }
@@ -298,7 +301,8 @@ impl Serve {
         };
         if self.config.models.triage.is_none() {
             for item in &open {
-                self.decide(item.n, triage::later("No model is set for Triage"))?;
+                let verdict = triage::later("No model is set for Triage");
+                self.decide(item.n, verdict, Timestamp::now())?;
             }
             return Ok(None);
         }
@@ -310,7 +314,11 @@ impl Serve {
             return Ok(Some(ready));
         }
         open.truncate(triage::BATCH);
+        let now = ZonedDateTime::now();
+        let next = next_reading(now.timestamp(), self.config.triage.later, now.time_zone());
         let clues = triage::Clues {
+            next: next.to_zoned_datetime(now.time_zone().clone()),
+            now,
             memories: HashMap::new(),
             tasks: self.open_tasks()?,
             comments: self.inbox.commented(10)?,
@@ -323,8 +331,8 @@ impl Serve {
     }
 
     /// Writes a verdict down and has the task it names come up.
-    fn decide(&mut self, n: i64, verdict: Verdict) -> Result<()> {
-        if !self.inbox.decide(n, &verdict, Timestamp::now())? {
+    fn decide(&mut self, n: i64, verdict: Verdict, at: Timestamp) -> Result<()> {
+        if !self.inbox.decide(n, &verdict, at)? {
             return Ok(());
         }
         if verdict.state == State::Now
@@ -779,7 +787,7 @@ fn ask_triage(
         }
     };
     let _ = events.blocking_send(Event::Works("triage", failed));
-    let _ = events.blocking_send(Event::Triaged(verdicts));
+    let _ = events.blocking_send(Event::Triaged(verdicts, clues.now.timestamp()));
 }
 
 /// The sources as the person set them. What the runs work in is never news.

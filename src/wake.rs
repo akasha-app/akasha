@@ -249,7 +249,7 @@ impl Situation {
         if ready.is_empty() {
             return;
         }
-        let at = oldest.map(|oldest| self.next_reading(oldest));
+        let at = oldest.map(|oldest| next_reading(oldest, self.later, &self.zone));
         let reason = if self.reading_items {
             Some((Why::Running, None))
         } else if !urgent && at.is_some_and(|at| at > now) {
@@ -298,19 +298,20 @@ impl Situation {
     fn daily_limit(&self) -> Held {
         (Why::DailyLimit, Some(self.tomorrow))
     }
+}
 
-    /// The first time after `since` at which items that can wait are read.
-    fn next_reading(&self, since: Timestamp) -> Timestamp {
-        let day = since.to_zoned_datetime(self.zone.clone()).date();
-        let at = |date: jiff::civil::Date| {
-            date.to_datetime(self.later)
-                .to_zoned_datetime(self.zone.clone())
-                .map_or(Timestamp::MAX, |at| at.timestamp())
-        };
-        match at(day) {
-            today if today > since => today,
-            _ => day.tomorrow().map_or(Timestamp::MAX, at),
-        }
+/// The first time after `since` at which items that can wait are read, which
+/// is `later` on each day.
+pub fn next_reading(since: Timestamp, later: Time, zone: &TimeZone) -> Timestamp {
+    let day = since.to_zoned_datetime(zone.clone()).date();
+    let at = |date: jiff::civil::Date| {
+        date.to_datetime(later)
+            .to_zoned_datetime(zone.clone())
+            .map_or(Timestamp::MAX, |at| at.timestamp())
+    };
+    match at(day) {
+        today if today > since => today,
+        _ => day.tomorrow().map_or(Timestamp::MAX, at),
     }
 }
 
