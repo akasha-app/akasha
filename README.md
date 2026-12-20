@@ -63,18 +63,14 @@ their commands are installed.
    cargo install --locked --path .
    ```
 
-2. Name the models in `~/.local/share/akasha/akasha/config.json`. The small one
-   decides what is worth waking the secretary for, and may serve `gate` too:
+2. Name the models in `~/.local/share/akasha/config.toml`. The small one decides
+   what is worth waking the secretary for, and may serve `gate` too:
 
-   ```json
-   {
-     "version": 1,
-     "models": {
-       "secretary": { "kind": "claude" },
-       "triage": { "kind": "claude", "model": "haiku" },
-       "gate": { "kind": "claude", "model": "haiku" }
-     }
-   }
+   ```toml
+   [models]
+   secretary = { kind = "claude" }
+   triage = { kind = "claude", model = "haiku" }
+   gate = { kind = "claude", model = "haiku" }
    ```
 
 3. Sign the agent in for its unattended work. It has a login and sessions
@@ -89,19 +85,17 @@ their commands are installed.
 
    Claude Code on macOS keeps its login in the keychain, which stays closed
    to unattended runs. Give it a token instead: set `CLAUDE_CODE_OAUTH_TOKEN`
-   where you start Akasha, and add `"env": ["CLAUDE_CODE_OAUTH_TOKEN"]` to
+   where you start Akasha, and add `env = ["CLAUDE_CODE_OAUTH_TOKEN"]` to
    each role.
 
-4. Tell it what to read, in `~/.local/share/akasha/akasha/sources.json`. See
+4. Tell it what to read, in the same file. See
    [sources](docs/spec/akasha.md#sources) for session logs and exclusions:
 
-   ```json
-   {
-     "version": 1,
-     "sources": [
-       { "id": "studio", "kind": "markdown", "root": "/home/me/studio-notes" }
-     ]
-   }
+   ```toml
+   [[sources]]
+   id = "studio"
+   kind = "markdown"
+   root = "~/studio-notes"
    ```
 
 5. See whether the confinement holds on your machine and the components work
@@ -141,38 +135,55 @@ skills with `akasha install skills "$HOME/.claude/skills"`, or
 
 ### Settings
 
-Only `version` and `models.secretary.kind` are required. Akasha reads the file
+Only `models.secretary.kind` is required. Akasha reads the file
 again before each step, and an unknown name in it is an error. `web.port`
 counts from the next start.
 
-```json
-{
-  "version": 1,
-  "models": {
-    "secretary": {
-      "kind": "claude",
-      "program": "/home/me/bin/claude",
-      "model": "opus",
-      "hosts": ["registry.example.com"],
-      "env": ["CLAUDE_CODE_OAUTH_TOKEN"],
-      "per_day": 40
-    },
-    "triage": { "kind": "codex", "per_day": 300 },
-    "gate": { "kind": "claude", "model": "haiku", "per_day": 300 },
-    "crew": { "kind": "codex", "per_day": 20, "parallel": 2, "limit": "4h" }
-  },
-  "triage": { "gather": "60s", "later": "08:00" },
-  "folders": {
-    "read": ["/home/me/studio-notes"],
-    "write": ["/home/me/studio-schedule"]
-  },
-  "allow": {
-    "commands": ["git status", "git diff"],
-    "kinds": ["fetch"]
-  },
-  "runs": { "attempts": 3, "parallel": 2, "retry": "5m", "limit": "1h" },
-  "web": { "port": 4173, "link": "https://desk.example.ts.net" }
-}
+```toml
+[models.secretary]
+kind = "claude"
+program = "~/bin/claude"
+model = "opus"
+hosts = ["registry.example.com"]
+env = ["CLAUDE_CODE_OAUTH_TOKEN"]
+per_day = 40
+
+[models.triage]
+kind = "codex"
+per_day = 300
+
+[models.gate]
+kind = "claude"
+model = "haiku"
+per_day = 300
+
+[models.crew]
+kind = "codex"
+per_day = 20
+parallel = 2
+limit = "4h"
+
+[triage]
+gather = "60s"
+later = "08:00"
+
+[folders]
+read = ["~/studio-notes"]
+write = ["~/studio-schedule"]
+
+[allow]
+commands = ["git status", "git diff"]
+kinds = ["fetch"]
+
+[runs]
+attempts = 3
+parallel = 2
+retry = "5m"
+limit = "1h"
+
+[web]
+port = 4173
+link = "https://desk.example.ts.net"
 ```
 
 | Name | Meaning |
@@ -184,7 +195,7 @@ counts from the next start.
 | `models.crew` | Your own agent, which the secretary may hand work to. It runs as you would start it, with your settings and logins, and [not confined](docs/design/crew.md). Without it there is no crew. It takes `kind`, `program`, `model` and the limits shown: how many errands on one day, how many at a time, and how long one may work |
 | `triage.gather` | How long items are gathered before the model is asked. A note is first left alone for a third of it, so that it is not read half written |
 | `triage.later` | When the items that could wait are read |
-| `folders` | Your folders the secretary may read, or read and write, such as the one through which Cortex shares. Everything else of yours is closed |
+| `folders` | Your folders the secretary may read, or read and write. Everything else of yours is closed |
 | `allow` | Commands by their first words, and kinds of tools, that it may use besides the components and programs that only print. `*` allows all |
 | `runs.attempts` | How often something is tried without moving before you are asked |
 | `runs.parallel` | How many tasks are worked on at the same time |
@@ -193,6 +204,10 @@ counts from the next start.
 | `web.link` | The address the page is published under, which a passkey belongs to |
 
 The numbers and times shown are the defaults.
+
+Where things lie, and how Cortex and Archive keep their data in a synchronized
+folder or read that of another computer, is in
+[folders and settings](docs/spec/folders.md).
 
 ## Read more
 

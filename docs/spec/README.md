@@ -5,6 +5,7 @@ What Akasha promises across its components, one topic per file:
 - [Components](components.md): responsibilities and boundaries
 - [Working together](working-together.md): how material moves between them
 - [Conventions](conventions.md): what callers can expect of each one
+- [Folders and settings](folders.md): what lies where, and references
 
 and of the component that lives in this repository:
 

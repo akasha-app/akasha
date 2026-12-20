@@ -17,25 +17,12 @@ Gate to hold connections and keys. Whatever uses an outside service needs
 Gate running. Everything local works without it, and tasks can be read and
 changed while Akasha does not run.
 
-## One data root
+## A folder of its own
 
-`AKASHA_DATA` names the root that all components share, as an absolute
-path. Unset, it is `~/.local/share/akasha`. An empty or relative value is
-an error, never a fallback.
-
-Each component keeps its data in places of its own below the root and
-never reads or writes another's. Only [`records.json`](#reading-another-record)
-is there for all of them. Archive also lets the person put the
-documents somewhere else. The root is private to the user, and a
-component does not make it readable to others.
-
-Pointing the variable at an empty directory gives a complete and separate
-Akasha, for a trial or a test.
-
-Gate keeps its data outside this root, in a directory with a setting of its
-own, because the agent can write to the root and must not reach the keys,
-the limits or the record of what was done. A trial that includes Gate sets
-both.
+Each component keeps everything in one folder of its own below `AKASHA_DIR`,
+and never reads or writes another's. What lies where, and how the person puts
+the data of Cortex or Archive elsewhere, is in
+[folders and settings](folders.md).
 
 ## Answers for programs
 
@@ -56,11 +43,11 @@ What can go wrong in any component has the same code in all of them:
 | Code | Meaning |
 | --- | --- |
 | `malformed_request` | The command, an option or a value is missing or wrong |
-| `invalid_configuration` | The data root or another setting cannot be used |
+| `invalid_configuration` | `AKASHA_DIR` or a file of settings cannot be used |
 | `stale_version` | What the change is based on is no longer current |
 | `key_reused` | The key was used for different content |
 | `skill_conflict` | An installed skill was edited |
-| `foreign_record` | The change concerns another secretary's record |
+| `foreign_record` | The change concerns a [reference](#reading-another-record), which is only read |
 | `storage_error` | The component's own data cannot be read or written |
 | `io_error` | Another file or stream cannot be read or written |
 
@@ -88,51 +75,33 @@ component. It grants no access.
 
 ## One trust domain
 
-Whoever can read the root can read everything in it, including what was
-retired. A filter narrows an answer and protects nothing. Material that
-must stay apart needs a separate root. Credentials are not kept there.
+Whoever can read the data of a component can read everything in it, including
+what was retired. A filter narrows an answer and protects nothing. Material
+that must stay apart needs a separate `AKASHA_DIR`. Credentials are kept by
+Gate alone.
 
-The same holds for a folder through which a component shares its data with
-other computers. Each root decides for itself whether it shares anything.
+The same holds for a synchronized folder that the person names as the data of a
+component.
 
 ## Reading another record
 
-A secretary's record is what Cortex and Archive keep for it. Both can also
-read records of other secretaries, which the person adds under a name. None
-is added by default.
+What Cortex and Archive keep for a secretary is its record. Both can also read
+records that another Cortex or Archive writes, which the person names as
+[references](folders.md#data-elsewhere-and-references). None is added by
+default, and the secretary cannot add one.
 
-The person writes them into `records.json` in the data root, and every
-component reads them there:
+- Reading leaves the other record unchanged and works without permission to
+  write there.
+- Whatever comes from it has an ID that begins with its name, as in
+  `private/dry`, and names it in `record`. The ID is used like any other.
+- A change never reaches it. A request for one is refused with
+  `foreign_record`, and the message says what to do instead.
+- If it cannot be read, the answer says so in `unreadable` and still holds what
+  the rest gave. One that is not there is nothing to report.
+- What was [erased](#erasing) in it is no longer returned, and what was
+  computed from it here goes with the next answer that covers it.
 
-```json
-{
-  "version": 1,
-  "name": "work",
-  "read": {
-    "home": {
-      "cortex": "/home/me/Shared/home/cortex",
-      "archive": "/home/me/Shared/home/archive"
-    }
-  }
-}
-```
-
-`name` is the secretary's own. Under each other name stand the folder through
-which Cortex there shares its memories and the folder of the documents of
-Archive there, or one of them. No command changes the file, and the secretary
-cannot.
-
-- Reading leaves the other record unchanged, the folder it arrives through
-  included, and works without permission to write there. What a component
-  needs for it, such as an index, it keeps below its own root.
-- A change never reaches another record. A request for one is refused with
-  `foreign_record`.
-- An answer gives the name of the record, in `record`, with everything that
-  comes from another one.
-- If another record cannot be read, the answer says so and still holds what
-  the rest gave.
-- What was [erased](#erasing) in the other record is no longer returned once
-  the erasure arrived, and no copy of it stays below the own root.
+So an agent needs to know nothing about references to use them.
 
 The Inbox, tasks, the journal and the accounts in Gate belong to one secretary
 and are not read by others.

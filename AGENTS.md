@@ -49,7 +49,7 @@ After changing what the agent may touch, or how it is started, also run
 `just confinement` on macOS and on Linux. It starts programs that try to get
 out and cannot run inside another sandbox, so use a disposable machine.
 
-Set `AKASHA_DATA` to a temporary directory whenever you run the command. The
+Set `AKASHA_DIR` to a temporary directory whenever you run the command. The
 default is the person's own data.
 
 ## Layout

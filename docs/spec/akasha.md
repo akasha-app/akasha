@@ -30,34 +30,30 @@ text.
 
 ## Sources
 
-`akasha/sources.json` below the shared root names what Akasha reads on this
-computer. Without the file it reads nothing. What [Gate](components.md#gate)
-receives needs no entry here.
+`config.toml` in [`AKASHA_DIR`](folders.md) holds the settings of `akasha`.
+Among them it names what Akasha reads on this computer. Without a source it
+reads nothing. What [Gate](components.md#gate) receives needs no entry here.
 
-```json
-{
-  "version": 1,
-  "sources": [
-    {
-      "id": "studio",
-      "kind": "markdown",
-      "root": "/home/me/studio-notes",
-      "urgent": true
-    },
-    {
-      "id": "codex",
-      "kind": "codex",
-      "root": "/home/me/.codex/sessions",
-      "entries": ["message", "tool_call"]
-    }
-  ],
-  "exclude": {
-    "paths": ["/home/me/studio-notes/private"],
-    "text": ["CLIENT-PRIVATE"],
-    "tools": ["Read"]
-  },
-  "max_text_bytes": 65536
-}
+```toml
+[[sources]]
+id = "studio"
+kind = "markdown"
+root = "~/studio-notes"
+urgent = true
+
+[[sources]]
+id = "codex"
+kind = "codex"
+root = "~/.codex/sessions"
+entries = ["message", "tool_call"]
+
+[senses]
+max_text_bytes = 65536
+
+[senses.exclude]
+paths = ["~/studio-notes/private"]
+text = ["CLIENT-PRIVATE"]
+tools = ["Read"]
 ```
 
 | Kind | Reads |
@@ -75,7 +71,7 @@ never read.
   reported, unless the source has `"backfill": true`.
 - An item of an `urgent` source wakes the secretary without asking a model.
 - A longer text than `max_text_bytes` is cut and marked `truncated`.
-- What Akasha and its runs write in Akasha's own folder is never reported.
+- What Akasha and its runs write in `AKASHA_DIR` is never reported.
 
 ### Exclusions
 
@@ -209,13 +205,12 @@ crew lie with the person's own, and are for the person to remove.
 | --- | --- |
 | `malformed_request` | The command or the request is not of the expected form |
 | `invalid_configuration` | A file of settings cannot be used |
-| `already_running` | Another `akasha serve` runs with the same root |
+| `already_running` | Another `akasha serve` runs with the same directory |
 | `signed_out` | The agent needs a login |
 | `agent_failed` | The agent ended with an error |
 | `not_confined` | The confinement could not be applied, so nothing was started |
 | `confinement_leaks` | `akasha check` found a way out |
 | `component_failed` | Another command failed, or does not work under the confinement |
-| `foreign_record` | The record of another secretary cannot be opened |
 | `unknown_id` | There is nothing under this name |
 | `no_folder` | There is no such folder to carry out an errand in |
 | `no_session` | The conversation an errand was to go on with is gone |
