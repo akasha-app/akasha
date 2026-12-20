@@ -16,7 +16,7 @@ use crate::journal::Journal;
 use crate::places::Places;
 use crate::process::Process;
 use crate::progress::Line;
-use crate::records::{Ended, Job, Outcome, Records, Run};
+use crate::records::{Ended, Job, Outcome, Records, Run, Standby, talk_subject};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::wake::{Due, Situation, Waiting, next_reading, plan_errands};
@@ -37,10 +37,15 @@ use tokio::sync::mpsc;
 const LONGEST: Duration = Duration::from_secs(5);
 /// How often a run is looked at that an earlier start of this program began.
 const GLANCE: Duration = Duration::from_secs(1);
+/// The same where the person may have written again meanwhile.
+const SOON: Duration = Duration::from_millis(200);
 /// How long a run may take to write its first record.
 const BEGIN: SignedDuration = SignedDuration::from_secs(30);
 /// How much longer than a run may take its task is held, for the end.
 const MARGIN: Duration = Duration::from_secs(300);
+/// How many agents stay at most for the next message of a conversation. Each
+/// takes a few hundred megabytes of memory.
+const STAYING: usize = 3;
 /// How long the folders of runs that went wrong are kept.
 const KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
 /// How long nothing starts after the agent was found signed out.
@@ -237,6 +242,7 @@ impl Serve {
         let mut wake = Timestamp::MAX;
 
         self.clean()?;
+        let leaving = self.tend()?;
         let running = self.settle()?;
         if let Some(at) = self.triage()? {
             wake = wake.min(at);
@@ -251,7 +257,7 @@ impl Serve {
         }
 
         let now = Timestamp::now();
-        let mut plan = self.situation(&running)?.plan(&limits, now);
+        let mut plan = self.situation(&running, &leaving)?.plan(&limits, now);
         let mut started = false;
         for due in &plan.ask {
             let question = self.tried_enough(due)?;
@@ -269,6 +275,7 @@ impl Serve {
                 conversation: conversation.name,
                 items,
                 person: conversation.person,
+                talk: conversation.talk,
             })?;
         }
         if !plan.items.is_empty() {
@@ -292,8 +299,14 @@ impl Serve {
             write(&self.places, &self.report)?;
             self.written = Some(self.report.clone());
         }
-        if !running.is_empty() || started {
-            wake = wake.min(after(now, GLANCE));
+        if !running.is_empty() || !leaving.is_empty() || started {
+            // The end of a process is heard, but not that of one turn of it.
+            let turns = |job: &Job| matches!(job, Job::Conversation { .. });
+            let soon = match running.iter().any(turns) {
+                true => SOON,
+                false => GLANCE,
+            };
+            wake = wake.min(after(now, soon));
         }
         Ok(wake)
     }
@@ -541,12 +554,96 @@ impl Serve {
             .is_ok_and(|shown| !matches!(shown["task"]["state"].as_str(), Some("done" | "dropped")))
     }
 
-    fn situation(&self, running: &[Job]) -> Result<Situation> {
+    /// Looks after the agents that stay for the next message: has those leave
+    /// that are of no use any more, and clears away after those that are
+    /// gone. Returns what those are about that have not left yet.
+    fn tend(&mut self) -> Result<HashSet<String>> {
+        let stamp = run::stamp(&self.places);
+        let mut leaving = HashSet::new();
+        let mut staying = Vec::new();
+        for one in self.records.standing_by()? {
+            if self.exited.contains(&one.run) || !one.process.runs() {
+                self.clear_away(&one)?;
+            } else if one.leaves || (one.stamp != stamp && self.records.leave(one.run)?) {
+                leaving.insert(one.subject);
+            } else if one.next.is_none() {
+                staying.push(one);
+            }
+        }
+        // Those that were not used for the longest time come first.
+        for one in staying.iter().take(staying.len().saturating_sub(STAYING)) {
+            if self.records.leave(one.run)? {
+                leaving.insert(one.subject.clone());
+            }
+        }
+        Ok(leaving)
+    }
+
+    /// Follows up the end of a process that stayed. A run it was handed and
+    /// did not begin gets a process of its own.
+    fn clear_away(&mut self, one: &Standby) -> Result<()> {
+        let handed = one.next.map(|next| self.records.run(next)).transpose()?;
+        let handed = handed.flatten().filter(|run| run.ended.is_none());
+        let begun = handed.as_ref().is_some_and(|run| run.process.is_some());
+        if let Some(run) = &handed
+            && begun
+        {
+            // First, as what it wants the crew to do lies in the folder of
+            // the process.
+            self.ended(run)?;
+        }
+        run::clean_up(&self.places, one.run)?;
+        self.records.forget_standby(one.run, Timestamp::now())?;
+        self.exited.remove(&one.run);
+        let home = self.records.run(one.run)?.and_then(|run| run.ended);
+        let settled = self
+            .records
+            .unsettled()?
+            .iter()
+            .all(|run| run.id != one.run);
+        if settled && home.is_some_and(|(_, ended)| went_well(&ended)) {
+            let _ = std::fs::remove_dir_all(self.places.run(one.run));
+        }
+        if let Some(run) = handed
+            && !begun
+        {
+            self.start_process(run.id)?;
+        }
+        Ok(())
+    }
+
+    /// The conversation that this one goes on with, if it is another one.
+    /// What the person writes in the direct conversation outside a thread
+    /// belongs to what they talked about just before.
+    fn talk_of(&self, conversation: &str, n: i64) -> Result<Option<String>> {
+        if let Some(talk) = self.records.talk_of(conversation)? {
+            return Ok(Some(talk));
+        }
+        let stay = self.config.runs.stay;
+        let arrival = self.inbox.item(n)?.and_then(|item| item.change.arrival);
+        let outside = |said: &Value| said["direct"] == true && said["ts"] == said["thread"];
+        let Some(said) = arrival.filter(|said| !stay.is_zero() && outside(said)) else {
+            return Ok(None);
+        };
+        let Some((channel, _)) = conversation.rsplit_once('/') else {
+            return Ok(None);
+        };
+        // It can have waited long since then.
+        let written = said["at"].as_str().and_then(|at| at.parse().ok());
+        let written: Timestamp = written.unwrap_or_else(Timestamp::now);
+        let stay = SignedDuration::try_from(stay).unwrap_or(SignedDuration::MAX);
+        let since = written.checked_sub(stay).unwrap_or(Timestamp::MIN);
+        let latest = self.records.latest_talk(channel, since, written)?;
+        Ok(latest.filter(|talk| talk != conversation))
+    }
+
+    fn situation(&self, running: &[Job], leaving: &HashSet<String>) -> Result<Situation> {
         let mut situation = Situation {
             items: self.inbox.waiting()?,
             due: self.due.clone(),
             tasks_ended: HashMap::new(),
             reading_items: false,
+            talks: HashMap::new(),
             talking: HashSet::new(),
             working_on: HashSet::new(),
             today: self.records.created_since(run::midnight())?,
@@ -556,11 +653,24 @@ impl Serve {
             zone: TimeZone::system(),
             signed_out: self.signed_out()?,
         };
+        for item in &situation.items {
+            let Some(conversation) = &item.conversation else {
+                continue;
+            };
+            let talk = self.talk_of(conversation, item.n)?;
+            let goes_on = talk.as_ref().unwrap_or(conversation);
+            if leaving.contains(&talk_subject(goes_on)) {
+                situation.talking.insert(goes_on.clone());
+            }
+            if let Some(talk) = talk {
+                situation.talks.insert(conversation.clone(), talk);
+            }
+        }
         for job in running {
             match job {
                 Job::Items { .. } => situation.reading_items = true,
-                Job::Conversation { conversation, .. } => {
-                    situation.talking.insert(conversation.clone());
+                Job::Conversation { .. } => {
+                    situation.talking.extend(job.talk().map(String::from));
                 }
                 Job::Task { task, .. } => {
                     situation.working_on.insert(*task);
@@ -614,7 +724,8 @@ impl Serve {
             }
             self.records.settle(run.id)?;
             self.exited.remove(&run.id);
-            if ended.outcome == Outcome::Finished && ended.refused == 0 {
+            let stays = self.records.standby(run.id)?.is_some();
+            if went_well(&ended) && !stays {
                 let _ = std::fs::remove_dir_all(self.places.run(run.id));
             }
             let who = match run.job {
@@ -661,7 +772,10 @@ impl Serve {
         if let Job::Errand { errand, .. } = run.job {
             return self.crew.end(errand, run.id, ended, now);
         }
-        run::clean_up(&self.places, run.id)?;
+        // An agent that stays keeps what it was started with.
+        if self.records.standby(run.id)?.is_none() {
+            run::clean_up(&self.places, run.id)?;
+        }
         let orders = run::orders(&self.places, run.id);
         let mut others = self.records.is_by_others(run.id)?;
         let wanted = crew::read_orders(&orders);
@@ -756,10 +870,26 @@ impl Serve {
         let Some(id) = id else {
             return Ok(false);
         };
+        if let Job::Conversation {
+            conversation, talk, ..
+        } = job
+        {
+            if let Some(talk) = talk {
+                self.records.keep_talk(conversation, talk)?;
+            }
+            let stamp = run::stamp(&self.places);
+            if self.records.hand_over(id, &job.subject(), &stamp)? {
+                return Ok(true);
+            }
+        }
+        self.start_process(id)?;
+        Ok(true)
+    }
+
+    fn start_process(&mut self, id: i64) -> Result<()> {
         let command = temporary()
             .and_then(|outer| run::command(&self.places, &self.config, id, &outer.keep()));
-        self.launch(id, command)?;
-        Ok(true)
+        self.launch(id, command)
     }
 
     /// Whether the job hands the secretary words that are neither the
@@ -891,6 +1021,11 @@ impl Serve {
         }
         Ok(())
     }
+}
+
+/// Whether nothing of the run is worth keeping.
+fn went_well(ended: &Ended) -> bool {
+    ended.outcome == Outcome::Finished && ended.refused == 0
 }
 
 fn refusal(id: i64) -> String {

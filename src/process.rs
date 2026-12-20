@@ -31,6 +31,11 @@ impl Process {
         Self::of(self.pid) == Some(self)
     }
 
+    /// Tells a process that stays that there is news for it. It ends any other.
+    pub(crate) fn wake(self) {
+        self.signal(libc::SIGUSR1);
+    }
+
     fn signal(self, signal: i32) {
         if self.runs() {
             // SAFETY: kill only sends a signal to the process it names.

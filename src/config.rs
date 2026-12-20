@@ -268,6 +268,10 @@ pub struct Runs {
     /// How long one run may take.
     #[serde(with = "span")]
     pub limit: Duration,
+    /// How long the agent stays for the next message of a conversation after
+    /// its answer. With zero it ends at once.
+    #[serde(with = "span")]
+    pub stay: Duration,
 }
 
 impl Default for Runs {
@@ -277,6 +281,7 @@ impl Default for Runs {
             parallel: 2,
             retry: Duration::from_secs(300),
             limit: Duration::from_secs(3600),
+            stay: Duration::from_secs(600),
         }
     }
 }
@@ -555,6 +560,13 @@ mod tests {
                 "{wrong}"
             );
         }
+    }
+
+    #[test]
+    fn an_agent_stays_for_ten_minutes_or_as_the_person_says() {
+        let stay = |rest: &str| with(rest).unwrap().runs.stay;
+        assert_eq!(stay(""), Duration::from_secs(600));
+        assert_eq!(stay("runs.stay = \"0s\""), Duration::ZERO);
     }
 
     #[test]

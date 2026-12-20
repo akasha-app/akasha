@@ -4,7 +4,7 @@
 use akasha::crew::{Crew, Errand, Order, Stage, Wish};
 use akasha::inbox::{Inbox, New, State};
 use akasha::places::Places;
-use akasha::records::Outcome;
+use akasha::records::{Outcome, Records, Standby};
 use akasha::senses::{Change, ChangeKind, Kind, RawText};
 use akasha::tasks::{Moment, Tasks};
 use jiff::Timestamp;
@@ -15,7 +15,8 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const AKASHA: &str = env!("CARGO_BIN_EXE_akasha");
 const STAND_IN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-ins/pi");
@@ -24,6 +25,8 @@ struct Lab {
     dir: tempfile::TempDir,
     akasha: PathBuf,
     serve: Option<Child>,
+    /// What the stand-in for Gate hands over next.
+    arrivals: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Lab {
@@ -45,7 +48,8 @@ impl Lab {
             crew = {{ kind = "pi", program = {STAND_IN:?} }}
             "#
         );
-        Self::with(&std::env::temp_dir(), &models)
+        // The system limits the length of a socket's path.
+        Self::with(Path::new("/tmp"), &models)
     }
 
     fn with(folder: &Path, models: &str) -> Self {
@@ -54,13 +58,16 @@ impl Lab {
             dir,
             akasha: AKASHA.into(),
             serve: None,
+            arrivals: Arc::default(),
         };
         std::fs::create_dir(lab.path("data")).unwrap();
         std::fs::create_dir(lab.path("home")).unwrap();
+        // macOS examines a program before its first start and can hold up every
+        // other start for ten seconds meanwhile.
         let config = format!(
             r#"
             web.port = 0
-            runs = {{ retry = "0s", attempts = 2, limit = "10s", parallel = 1 }}
+            runs = {{ retry = "0s", attempts = 2, limit = "30s", parallel = 1 }}
             [models]
             {models}
             "#
@@ -217,32 +224,102 @@ impl Lab {
         assert!(self.inbox().store(&new).unwrap());
     }
 
-    /// Stands in for Gate, where nothing ever arrives. Returns what it is
-    /// asked to show or to say.
+    /// What the stand-in for the secretary wrote down about each message.
+    fn talks(&self) -> Vec<Value> {
+        let talks = std::fs::read_to_string(self.path("data/data/task/talks"));
+        let talks = talks.unwrap_or_default();
+        talks
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// Waits until that many messages were answered and nothing is open.
+    fn until_answered(&self, count: usize) -> Vec<Value> {
+        let open = [State::Unread, State::Now, State::Running];
+        self.until(|_| {
+            self.talks().len() == count && self.inbox().in_state(&open).unwrap().is_empty()
+        });
+        self.talks()
+    }
+
+    fn records(&self) -> Records {
+        Records::open(&Places::at(self.path("data")).unwrap()).unwrap()
+    }
+
+    fn staying(&self) -> Vec<Standby> {
+        self.records().standing_by().unwrap()
+    }
+
+    fn change_config(&self, from: &str, to: &str) {
+        let path = self.path("data/config.toml");
+        let config = std::fs::read_to_string(&path).unwrap();
+        assert!(config.contains(from));
+        std::fs::write(path, config.replace(from, to)).unwrap();
+    }
+
+    /// The person writes in the direct conversation, outside any thread.
+    fn say(&self, time: u32) {
+        self.say_at(time, Timestamp::now(), "SECRET");
+    }
+
+    fn say_at(&self, time: u32, at: Timestamp, text: &str) {
+        let ts = format!("{time}.5");
+        self.arrivals.lock().unwrap().push(json!({
+            "id": ts, "kind": "message", "account": "studio", "channel": "D1",
+            "ts": ts, "thread": ts, "conversation": format!("studio/D1/{ts}"),
+            "at": at, "direct": true, "mentions": false, "person": true,
+            "by": "person", "text": text,
+        }));
+    }
+
+    /// Stands in for Gate. The entrance of a run tells which conversation it
+    /// is for. Returns what Gate is asked to show or to say.
     fn open_gate(&self) -> Receiver<Value> {
         let entrances = self.path("data/gate/local/entrances");
         std::fs::create_dir_all(&entrances).unwrap();
         let gate = UnixListener::bind(entrances.join("akasha.sock")).unwrap();
         let (told, received) = std::sync::mpsc::channel();
+        let arrivals = self.arrivals.clone();
         std::thread::spawn(move || {
             for stream in gate.incoming().flatten() {
-                let told = told.clone();
+                let (told, entrances) = (told.clone(), entrances.clone());
+                let arrivals = arrivals.clone();
                 std::thread::spawn(move || {
                     let mut line = String::new();
                     BufReader::new(&stream).read_line(&mut line).unwrap();
                     let asked: Value = serde_json::from_str(&line).unwrap();
-                    if ["arrivals", "pending"].contains(&asked["op"].as_str().unwrap()) {
-                        // They wait for news, and there is none.
+                    let mut answer = json!({});
+                    if asked["op"] == "pending" {
+                        // It waits for news, and there is none.
                         std::thread::sleep(Duration::from_secs(60));
+                    }
+                    if asked["op"] == "arrivals" {
+                        while arrivals.lock().unwrap().is_empty() {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        answer["arrivals"] = std::mem::take(&mut *arrivals.lock().unwrap()).into();
+                    }
+                    if asked["op"] == "open-run" {
+                        answer["run"] = open_entrance(&entrances, &asked["conversation"]);
+                    }
+                    if asked["op"] == "close-run" {
+                        let run = entrances.join(asked["run"].as_str().unwrap());
+                        std::fs::remove_dir_all(run).unwrap();
                     }
                     if asked["op"] == "notify" {
                         let _ = told.send(asked);
                     }
-                    let _ = (&stream).write_all(b"{}");
+                    let _ = (&stream).write_all(answer.to_string().as_bytes());
                 });
             }
         });
         received
+    }
+
+    fn item_is(&self, n: i64, state: State) -> bool {
+        let item = self.inbox().item(n).unwrap();
+        item.is_some_and(|item| item.state == state)
     }
 
     fn item(&self) -> State {
@@ -254,6 +331,23 @@ impl Drop for Lab {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+fn open_entrance(entrances: &Path, conversation: &Value) -> Value {
+    let entrances = entrances.canonicalize().unwrap();
+    let directory = tempfile::tempdir_in(entrances).unwrap().keep();
+    let socket = directory.join("gate.sock");
+    let entrance = UnixListener::bind(&socket).unwrap();
+    let name = format!("{}\n", conversation.as_str().unwrap_or_default());
+    std::thread::spawn(move || {
+        for stream in entrance.incoming().flatten() {
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            let _ = (&stream).write_all(name.as_bytes());
+        }
+    });
+    let id = directory.file_name().unwrap().to_str();
+    json!({ "id": id, "socket": socket, "directory": directory })
 }
 
 fn runs(status: &Value) -> &Value {
@@ -561,4 +655,128 @@ fn a_run_goes_on_when_its_programs_are_updated() {
     std::fs::remove_file(wait).unwrap();
     let status = lab.until(|_| lab.task("1")["task"]["state"] == "done");
     assert_eq!(*runs(&status), 2, "{status:#}");
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn the_secretary_stays_for_the_next_message_of_a_conversation() {
+    let lab = Lab::with_crew(STAND_IN);
+    let _shown = lab.open_gate();
+    let settings = std::fs::read(lab.path("data/config.toml")).unwrap();
+    lab.say(0);
+    let lab = lab.start();
+    let first = lab.until_answered(1).remove(0);
+    assert_eq!(first["items"], json!([1]));
+    assert_eq!(first["gate"], "studio/D1/0.5");
+    let status = lab.answer(&["status"]);
+    assert_eq!(status["running"], json!([]));
+    let stays = lab.staying().remove(0).process;
+    assert!(stays.runs());
+
+    // Others are worked on as well, though only one run may be under way. The
+    // message was written outside the thread and is answered where it stands.
+    lab.add_task();
+    lab.say(1);
+    let second = lab.until_answered(2).remove(1);
+    assert_eq!(second["agent"], first["agent"]);
+    assert_eq!(second["turn"], 2);
+    assert_eq!(second["conversation"], "studio/D1/1.5");
+    assert_eq!(second["gate"], "studio/D1/1.5");
+    assert_eq!(second["items"], json!([2]));
+    let now = std::fs::read(lab.path("data/config.toml")).unwrap();
+    assert!(now == settings, "the agent had Akasha write for it");
+    let status = lab.answer(&["status"]);
+    for conversation in ["studio/D1/0.5", "studio/D1/1.5"] {
+        let mut latest = status["latest"].as_array().unwrap().iter();
+        let run = latest.find(|run| run["conversation"] == conversation);
+        assert_eq!(run.unwrap()["outcome"], "finished", "{status:#}");
+    }
+
+    lab.until(|_| lab.task("1")["task"]["state"] == "done");
+
+    // With other settings another one has to be started.
+    lab.change_config("parallel = 1", "parallel = 2");
+    lab.say(2);
+    let third = lab.until_answered(3).remove(2);
+    assert_ne!(third["agent"], first["agent"]);
+    assert_eq!(third["items"], json!([3]));
+    assert!(!stays.runs());
+
+    // What is erased has to be gone, though somebody stays who worked on it.
+    let stays = lab.staying().remove(0);
+    let request = json!({ "ids": [format!("run:{}", stays.run)] });
+    std::fs::write(lab.path("request"), request.to_string()).unwrap();
+    let mut erase = lab.command(&["erase"]);
+    erase.stdin(std::fs::File::open(lab.path("request")).unwrap());
+    let answer: Value = serde_json::from_slice(&erase.output().unwrap().stdout).unwrap();
+    assert_eq!(answer["erased"], request["ids"], "{answer}");
+    assert!(!stays.process.runs());
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn a_secretary_that_stays_leaves_in_time_and_its_death_loses_nothing() {
+    let mut lab = Lab::with_crew(STAND_IN);
+    lab.akasha = lab.path("akasha");
+    std::fs::copy(AKASHA, &lab.akasha).unwrap();
+    let _shown = lab.open_gate();
+    lab.say(0);
+    let lab = lab.start();
+    let first = lab.until_answered(1).remove(0);
+    let stays = lab.staying().remove(0).process;
+    let id = stays.pid.to_string();
+    let killed = Command::new("kill").args(["-9", &id]).status().unwrap();
+    assert!(killed.success());
+    lab.say(1);
+    let second = lab.until_answered(2).remove(1);
+    assert_ne!(second["agent"], first["agent"]);
+
+    let program = std::fs::File::open(&lab.akasha).unwrap();
+    program.set_modified(UNIX_EPOCH).unwrap();
+    lab.say(2);
+    let updated = lab.until_answered(3).remove(2);
+    assert_ne!(updated["agent"], second["agent"]);
+
+    lab.change_config("parallel = 1", "stay = \"1s\", parallel = 1");
+    lab.say(3);
+    lab.until_answered(4);
+    let before = lab.records().run(4).unwrap().unwrap();
+    lab.until(|_| lab.staying().is_empty());
+    let folders = || {
+        std::fs::read_dir(lab.path("data/local/runs"))
+            .unwrap()
+            .count()
+    };
+    lab.until(|_| folders() == 0);
+
+    // What was written in time goes on with the talk, however long it waited.
+    let (written, _) = before.ended.unwrap();
+    lab.say_at(5, written, "SECRET");
+    lab.until_answered(5);
+    let next = lab.records().run(5).unwrap().unwrap();
+    assert_eq!(next.job.talk(), before.job.talk());
+
+    lab.change_config("\"1s\"", "\"0s\"");
+    lab.say(4);
+    let fourth = lab.until_answered(6).remove(5);
+    assert_eq!(fourth["gate"], "studio/D1/4.5");
+    assert_eq!(fourth["turn"], 1);
+    assert!(lab.staying().is_empty());
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn what_went_wrong_after_the_secretary_stayed_is_kept_with_its_run() {
+    let lab = Lab::with_crew(STAND_IN);
+    let _shown = lab.open_gate();
+    lab.say(0);
+    let lab = lab.start();
+    lab.until_answered(1);
+    lab.say_at(1, Timestamp::now(), "break");
+    lab.until(|_| lab.item_is(2, State::GivenUp));
+    let status = lab.answer(&["status"]);
+    assert_eq!(status["latest"][0]["outcome"], "failed", "{status:#}");
+    let log = std::fs::read_to_string(lab.path("data/local/runs/2/log"));
+    assert!(log.unwrap().contains("akasha: "));
+    assert!(lab.staying().is_empty());
 }

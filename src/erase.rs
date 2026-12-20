@@ -10,6 +10,10 @@ use crate::records::Records;
 use crate::tasks::Tasks;
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// How long an agent may take to leave.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 /// The login of the agent. Nobody's text is in them, and without them the
 /// agent is signed out.
@@ -75,10 +79,13 @@ fn find(places: &Places, text: &str) -> Result<Value> {
 fn remove(places: &Places, ids: &[&str]) -> Result<Value> {
     let records = Records::open(places)?;
     let in_use = |id: &&str| id.starts_with("run:") || id.starts_with("file:");
-    // A run would write again what is removed under it.
-    let runs = records.open_ended()?;
-    if ids.iter().any(in_use) && runs.iter().any(|run| run.process.is_some_and(|p| p.runs())) {
-        return Err(Error::Busy);
+    if ids.iter().any(in_use) {
+        // A run would write again what is removed under it.
+        let runs = records.open_ended()?;
+        if runs.iter().any(|run| run.process.is_some_and(|p| p.runs())) {
+            return Err(Error::Busy);
+        }
+        send_away(&records)?;
     }
     let inbox = Inbox::open(&places.inbox())?;
     let journal = Journal::open(places)?;
@@ -100,6 +107,22 @@ fn remove(places: &Places, ids: &[&str]) -> Result<Value> {
     }
     inbox.flush()?;
     Ok(json!({ "erased": erased, "unknown": unknown }))
+}
+
+/// Has the agents leave that only stay for the next message.
+fn send_away(records: &Records) -> Result<()> {
+    let staying = records.standing_by()?;
+    for one in &staying {
+        records.leave(one.run)?;
+    }
+    let patience = Instant::now() + PATIENCE;
+    while staying.iter().any(|one| one.process.runs()) {
+        if Instant::now() > patience {
+            return Err(Error::Busy);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
 }
 
 /// What the agent keeps and what it worked on.

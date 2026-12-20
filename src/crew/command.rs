@@ -1,7 +1,7 @@
 use super::{Crew, Errand, Order, Wish};
 use crate::error::{Error, Result};
 use crate::journal::{Journal, Kind};
-use crate::places::Places;
+use crate::places::{Places, write_anew};
 use crate::tasks::{Moment, Tasks};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -60,7 +60,7 @@ pub(crate) fn lay_out(
     }
     let mut copy = shown(places, &errands)?;
     copy["crew"] = there_is_one.into();
-    Ok(std::fs::write(desk.join(COPY), copy.to_string())?)
+    write_anew(&desk.join(COPY), &copy.to_string())
 }
 
 /// The errands, each with what its crew said last.
