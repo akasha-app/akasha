@@ -25,6 +25,9 @@ pub struct Status {
     pub today: BTreeMap<&'static str, Today>,
     pub running: Vec<Shown>,
     pub waiting: Vec<Waiting>,
+    /// How many questions wait for the person on the Desk, or null when
+    /// `akasha serve` does not run to count them.
+    pub questions: Option<usize>,
     /// How many items of the Inbox are in each state.
     pub inbox: BTreeMap<&'static str, u32>,
     /// How many reports of finished work the person has not read.
@@ -94,6 +97,7 @@ pub fn status(places: &Places) -> Result<Status> {
         .into_iter()
         .filter(|run| run.process.is_none_or(|p| p.runs()));
     let counts = Inbox::open(&places.inbox())?.counts()?;
+    let questions = report.as_ref().and_then(|report| report.questions);
     let (serving, problems, waiting) = match report {
         Some(report) => (Some(report.since), report.problems, report.waiting),
         None => Default::default(),
@@ -104,6 +108,7 @@ pub fn status(places: &Places) -> Result<Status> {
         today,
         running: running.map(Shown::from).collect(),
         waiting,
+        questions,
         inbox: counts
             .into_iter()
             .map(|(state, n)| (state.name(), n))
@@ -172,6 +177,11 @@ impl Status {
         if let Some(n) = self.inbox.get(State::Unread.name()) {
             line(format!("{n} unread in the Inbox."));
         }
+        match self.questions {
+            None | Some(0) => {}
+            Some(1) => line("1 question waits for you on the Desk.".into()),
+            Some(n) => line(format!("{n} questions wait for you on the Desk.")),
+        }
         match self.unread_reports {
             0 => {}
             1 => line("1 report to read on the Desk.".into()),
@@ -180,6 +190,7 @@ impl Status {
         if self.serving.is_some()
             && self.running.is_empty()
             && self.waiting.is_empty()
+            && self.questions == Some(0)
             && self.unread_reports == 0
         {
             line("Nothing waits.".into());
@@ -267,19 +278,51 @@ mod tests {
         (dir, places)
     }
 
-    fn report(places: &Places, process: Process) {
-        let report = Report {
+    fn idle(process: Process) -> Report {
+        Report {
             process,
             since: Timestamp::UNIX_EPOCH,
             problems: BTreeMap::new(),
-            waiting: vec![Waiting {
-                task: Some(7),
-                why: Some(Why::DailyLimit),
-                until: Some(Timestamp::UNIX_EPOCH),
-                ..Waiting::default()
-            }],
+            waiting: Vec::new(),
+            questions: None,
+        }
+    }
+
+    fn write(places: &Places, report: &Report) {
+        std::fs::write(places.report(), serde_json::to_vec(report).unwrap()).unwrap();
+    }
+
+    fn report(places: &Places, process: Process) {
+        let waiting = vec![Waiting {
+            task: Some(7),
+            why: Some(Why::DailyLimit),
+            until: Some(Timestamp::UNIX_EPOCH),
+            ..Waiting::default()
+        }];
+        let idle = idle(process);
+        write(places, &Report { waiting, ..idle });
+    }
+
+    #[test]
+    fn nothing_waits_only_when_no_question_waits_for_the_person() {
+        let (_dir, places) = places();
+        let told = |questions| {
+            let idle = idle(Process::current().unwrap());
+            write(&places, &Report { questions, ..idle });
+            status(&places).unwrap().text()
         };
-        std::fs::write(places.report(), serde_json::to_vec(&report).unwrap()).unwrap();
+        assert!(told(Some(0)).contains("Nothing waits."));
+        assert!(!told(None).contains("Nothing waits."));
+        for (n, words) in [
+            (1, "1 question waits for you on the Desk."),
+            (2, "2 questions wait for you on the Desk."),
+        ] {
+            let told = told(Some(n));
+            assert!(
+                told.contains(words) && !told.contains("Nothing waits"),
+                "{told}"
+            );
+        }
     }
 
     #[test]
@@ -290,6 +333,7 @@ mod tests {
         report(&places, process);
         let status = status(&places).unwrap();
         assert!(status.serving.is_none() && status.waiting.is_empty());
+        assert_eq!(status.questions, None, "nobody counted them");
         assert!(status.text().contains("nothing starts"));
     }
 

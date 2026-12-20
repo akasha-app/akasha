@@ -439,6 +439,17 @@ fn a_run_whose_task_was_erased_is_settled() {
 }
 
 #[test]
+fn nobody_is_told_that_nothing_waits_while_gate_was_not_heard() {
+    let without = Lab::new(1).start();
+    without.until(|status| status["questions"] == 0);
+    let lab = Lab::new(1);
+    std::fs::create_dir_all(lab.path("data/gate")).unwrap();
+    let lab = lab.start();
+    let status = lab.until(|status| status["problems"]["gate"] == "not_running");
+    assert_eq!(status["questions"], Value::Null);
+}
+
+#[test]
 fn the_person_is_told_once_gate_is_back() {
     // The system limits the length of a socket's path.
     let lab = Lab::below(Path::new("/tmp"), 1);
@@ -461,6 +472,7 @@ fn the_person_is_told_once_gate_is_back() {
         (&told["notice"], &told["count"]),
         (&json!("waiting"), &json!(1))
     );
+    lab.until(|status| status["questions"] == 1);
 }
 
 #[test]

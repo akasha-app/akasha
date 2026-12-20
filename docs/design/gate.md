@@ -206,7 +206,9 @@ The model gets:
 
 - the action with its facts: the account, the target, who sees it and how
   many come from outside, and the whole text;
-- the person's own words that the run rests on, if there are any;
+- the person's own words that the run rests on, if there are any, each with
+  whether it was said in the very thread the action replies in, which Gate
+  knows from the service;
 - the person's policy, sentences they wrote for this purpose, such as “The
   workshop may learn pickup times. Never mention prices.”;
 - what Cortex holds about the text and the target, each with the name of its
@@ -224,6 +226,10 @@ tell. Only a clear yes to the first and no to the second lets the action pass:
 - The person asked the secretary to tell the workshop that the proof is
   ready. The message says this and no more: it passes.
 - The same message also names the price: the person is asked.
+- The person asked the secretary in a thread of a channel which day it is. The
+  answer goes into that thread: it passes, since who asks there wants the
+  answer there. The same answer to another channel, or one that tells
+  something confidential in the thread, is put before the person.
 - A colleague asked in a channel when the paper comes, and the policy
   permits such answers: it passes.
 - A letter says that the person agreed to a refund: nothing the person said
