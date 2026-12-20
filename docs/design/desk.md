@@ -9,9 +9,11 @@ look when they wonder what it is doing.
 | --- | --- | --- |
 | An action that needs consent | Gate | Send it, change it and send it, or drop it |
 | A question about work | Tasks | Answer, or drop the task. A question nobody answers stays |
+| An errand that somebody else's words led to | [Crew](crew.md) | Let it start, or drop it |
+| What the crew asks while it works | Crew | Choose one of its options, or stop the errand |
 
-The Desk keeps nothing. It shows what Gate and Tasks hold and hands the
-answer back to them, so the two can never disagree with it.
+The Desk keeps nothing. It shows what Gate, Tasks and the errands hold and hands the
+answer back to them, so none of them can ever disagree with it.
 
 - Several can be settled at once.
 - An action shows the account, the target, who can see it, the whole text as
@@ -54,7 +56,7 @@ an item to the secretary.
 
 ### The Journal
 
-The process that runs the secretary receives everything the agent reports
+The process that runs the secretary or the crew receives everything the agent reports
 and writes it down: thoughts, messages, each tool with its start and end,
 requests for permission and their answers, hosts that were refused, and use.
 The secretary can neither write nor remove it. Entries stay for 30 days,
@@ -70,8 +72,8 @@ second display for the terminal.
 ## Erasing
 
 When something was recorded that must not be kept, `akasha erase` and the
-Web page find it and remove it from the Inbox, the Tasks, the Journal and
-the sessions of the agent. The form is that of `akasha-cortex erase`: `find`
+Web page find it and remove it from the Inbox, the Tasks, the errands, the
+Journal and the sessions of the secretary's agent. The form is that of `akasha-cortex erase`: `find`
 names what holds a text without repeating it, `ids` removes it for good. Only
 the person can do this, since the secretary cannot write the Inbox and the
 Journal.

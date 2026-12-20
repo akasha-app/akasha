@@ -6,24 +6,30 @@ listed [below](#what-is-built).
 ```mermaid
 flowchart LR
   out["Outside services"] <--> gate["Gate"]
+  crew(["Crew"]) -->|works as the person's own agent| out
   local["This computer"] --> senses
   gate -->|what arrived| senses
   subgraph akasha["Akasha"]
     senses["Senses"] --> inbox[("Inbox")] --> triage["Triage"] --> wake["Wake"]
     tasks[("Tasks")] -->|due| wake
+    errands[("Errands")] --> wake
     journal[("Journal")]
     desk["Desk"]
   end
   triage <-.->|worth waking for?| small(["Triage model"])
   wake -->|starts a run| secretary(["Secretary"])
+  wake -->|starts an errand| crew
+  secretary -->|hands work out| errands
   secretary <--> tasks
   secretary <--> memory[("Cortex, Archive")]
   other[("Another secretary's<br>Cortex, Archive")] -->|read only| secretary
   secretary -.->|what it thought and did| journal
+  crew -.->|the same, and its result| journal
   secretary -->|acts outside| gate
   gate <-.->|may this go out?| judge(["Gate model"])
   gate <-->|requests, answers| desk
   tasks <-->|questions, answers| desk
+  errands <-->|what the crew asks, answers| desk
   desk <--> person["Person"]
   journal --> person
 ```
@@ -38,11 +44,13 @@ flowchart LR
 | Wake | Decides whether a run may start now: what is running already, how often, how long after a failure |
 | Tasks | Holds open work, and when to look at it again |
 | Secretary | Thinks, acts and asks. An existing agent with its model, confined, started for one run |
+| Errands | Holds the work the secretary hands out, each piece for a task, and what the crew asks about it |
+| [Crew](crew.md) | Carries out one errand each. The person's own agent as they would start it, not confined by Akasha |
 | Journal | Holds what each run thought, did and was refused |
 | Desk | Shows what waits for the person, and takes their answers |
 | Cortex | Keeps and recalls memories |
 | Archive | Keeps finished writing |
-| Gate | The only way to services outside: holds the keys, receives, confirms what goes out, sends it once, records it |
+| Gate | The secretary's only way to services outside: holds the keys, receives, confirms what goes out, sends it once, records it |
 
 ## What runs
 
@@ -50,8 +58,8 @@ flowchart LR
 | --- | --- | --- |
 | `akasha serve` | All the time | Senses, Triage, Wake, the Web page with the Desk |
 | `akasha-gate serve` | All the time, once an outside service is connected | Gate |
-| A run | For one piece of work | A process of `akasha` that starts the secretary confined and writes the Journal |
-| `akasha task`, `akasha-cortex`, `akasha-archive` | When called | One answer each |
+| A run | For one piece of work | A process of `akasha` that starts the secretary confined, or the crew as it is, and writes the Journal |
+| `akasha task`, `akasha errand`, `akasha-cortex`, `akasha-archive` | When called | One answer each |
 
 Inside Akasha the parts are modules of one program, not processes. Triage
 and Wake are functions that are called when something happened and keep
@@ -72,13 +80,13 @@ but a view of memories and documents, in one direction. See
 
 ## Models
 
-Three roles use a model, and the person chooses for each which agent and
-which model serve it. All go through acp-adapter, so Claude Code, Codex and
+The person chooses for each role which agent and which model serve it. All go through acp-adapter, so Claude Code, Codex and
 Pi serve every role.
 
 | Role | Sees | Can do |
 | --- | --- | --- |
 | `secretary` | What its work needs | Use tools, confined |
+| `crew` | The errand, and what the person's own agent sees | What the person's own agent can |
 | `triage` | Items, and what memory and Tasks hold about them | Answer |
 | `gate` | One outgoing action, the person's words and policy, what memory holds about it | Answer |
 
@@ -92,6 +100,7 @@ run, with nothing opened but its own login.
   finished piece of work.
 - [Talking with the person](talking.md): conversations, with others in them
   too.
+- [The crew](crew.md): handing work to the person's own agents.
 - [Desk and Web](desk.md): questions, consent and looking into a run.
 - [Gate](gate.md), [several secretaries](several-secretaries.md) and
   [confinement](confinement.md).
@@ -101,6 +110,7 @@ run, with nothing opened but its own login.
 | Part | State |
 | --- | --- |
 | Senses, Inbox, Triage, Wake, Tasks, Journal, the Gate model, Desk and Web, erasing | Built as `akasha serve`; tried with stand-ins for the models and for Slack, never with a real account |
+| The crew | Built; tried with a stand-in for the agent, never with a real one |
 | Confined runs of Claude Code, Codex and Pi | Built. Claude Code and Codex ran signed in |
 | Gate with Slack | Built for this Akasha; tried against a stand-in for Slack |
 | Cortex, Archive | Released as previews that can read [another record](several-secretaries.md) |

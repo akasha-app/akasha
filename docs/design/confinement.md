@@ -4,6 +4,9 @@ What was found on 2026-12-19 when Claude Code, Codex and Pi were started
 through acp-adapter inside a confinement applied from outside, and how the
 `akasha` command confines them since.
 
+The [crew](crew.md) is not confined by Akasha. This page is about the secretary
+and the roles that only answer.
+
 **In short.** It works, on macOS with Seatbelt and on Linux with bubblewrap.
 One wrapper per system confines all three agents, sessions continue, and
 the vault, Gate's process and the person's socket stay out of reach.

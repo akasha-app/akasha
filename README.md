@@ -22,7 +22,8 @@ The secretary decides what the answers mean and acts within the limits you
 set. Those rest on [confining the agent](docs/design/confinement.md) and on
 [Gate](docs/design/gate.md). You [talk with it](docs/design/talking.md) in a
 chat, and answer its questions and look into its work on
-[one page](docs/design/desk.md). Work and private life can have
+[one page](docs/design/desk.md). Larger work it can hand to
+[a crew](docs/design/crew.md), your own Claude Code or Codex. Work and private life can have
 [a secretary each](docs/design/several-secretaries.md).
 
 ## One change, start to finish
@@ -157,7 +158,8 @@ counts from the next start.
       "per_day": 40
     },
     "triage": { "kind": "codex", "per_day": 300 },
-    "gate": { "kind": "claude", "model": "haiku", "per_day": 300 }
+    "gate": { "kind": "claude", "model": "haiku", "per_day": 300 },
+    "crew": { "kind": "codex", "per_day": 20, "parallel": 2, "limit": "4h" }
   },
   "triage": { "gather": "60s", "later": "08:00" },
   "folders": {
@@ -179,6 +181,7 @@ counts from the next start.
 | `models.*.hosts` | Hosts the agent may reach besides those of its provider. Pi has none of its own, so name its provider's |
 | `models.*.env` | Variables it gets from where Akasha was started |
 | `models.*.per_day` | How often it may be started on one day |
+| `models.crew` | Your own agent, which the secretary may hand work to. It runs as you would start it, with your settings and logins, and [not confined](docs/design/crew.md). Without it there is no crew. It takes `kind`, `program`, `model` and the limits shown: how many errands on one day, how many at a time, and how long one may work |
 | `triage.gather` | How long items are gathered before the model is asked. A note is first left alone for a third of it, so that it is not read half written |
 | `triage.later` | When the items that could wait are read |
 | `folders` | Your folders the secretary may read, or read and write, such as the one through which Cortex shares. Everything else of yours is closed |

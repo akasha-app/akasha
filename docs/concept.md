@@ -39,6 +39,9 @@ one's memories. Nothing goes the other way.
   does it, within the freedom the person gave.
 - **It finishes.** Work it took on stays its own until it is done. If it
   is blocked, it asks a question the person can answer.
+- **It delegates.** Work on a project, such as mending a program, it hands
+  to its crew: agents like those the person uses for this already. It says
+  what is to be done, checks the result and answers for it.
 - **It grows.** It looks back on what it did and how the person responded,
   and does better next time.
 
@@ -54,7 +57,8 @@ Akasha also supports starting and finishing. Growth is among the
   given in advance. Only what neither covers is asked about.
 - **The limits are not the agent's to move.** What the secretary may do is
   enforced outside the secretary. It can ask for more freedom. It can never
-  grant it to itself, however much it has grown.
+  grant it to itself, however much it has grown. The crew has the limits of
+  the person's own agents, and works only on what the person wants done.
 - **Speak only when it is worth an interruption.** Finding nothing to say
   is a normal result.
 - **Asking is easy to answer.** Everything that waits for the person waits in
