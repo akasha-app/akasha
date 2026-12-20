@@ -30,7 +30,9 @@ const STANDING: &str = "\
 You carry out one errand for a person. Their secretary, another AI, wrote it \
 down, and nobody watches you work. The secretary reads your last message and \
 nothing else, so end with what you did, what came of it, with links, and what \
-is left. Say plainly what you did not do or could not check.
+is left. Say plainly what you did not do or could not check. Write that \
+message in English, what you ask the person in the language they read, and \
+what you make in the language of the place it is for.
 
 Change a repository only in a workspace or worktree of your own, made the way \
 the person's instructions say if they do, and leave their checkout as it was: \
