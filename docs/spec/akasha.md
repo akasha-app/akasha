@@ -99,6 +99,19 @@ so does having no such model.
 
 A message that does not name the secretary never counts as the person's words.
 
+Akasha reads only channels its app in the service was invited to. For each the
+person chooses how closely:
+
+| What wakes the secretary there | How |
+| --- | --- |
+| What the model finds worth it | Nothing to set |
+| Only what names the secretary | Name the channel in `triage.only_mentions`. The rest is skipped without asking a model, also while the secretary talks there |
+| Nothing | A rule in [Gate](https://github.com/akasha-app/akasha-gate) that says `never` for `messages.list` there. Akasha then does not get the messages at all |
+
+A channel is named by its ID or by its name with `#`, as Gate hands them over.
+The name stops working when the channel gets another one, or when Gate cannot
+find it out; the ID does not.
+
 ## Items
 
 Everything that arrived is an item of the Inbox. In a run, `akasha inbox`

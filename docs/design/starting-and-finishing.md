@@ -83,6 +83,7 @@ Rules come first, and what they decide costs nothing:
 | --- | --- |
 | The person's own words to the secretary | now |
 | A mention of the secretary where it takes part | now |
+| Another message in a channel where the person wants [only that](../spec/akasha.md#channels) | skipped |
 | A source the person marked as urgent | now |
 
 A channel in which the person named the secretary is

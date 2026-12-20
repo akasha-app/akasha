@@ -338,7 +338,7 @@ impl Serve {
         let attend = self.config.triage.attend;
         let judges = self.config.models.triage.is_some();
         for item in self.inbox.in_state(&[State::Unread])? {
-            match triage::rule(&item) {
+            match triage::rule(&item, &self.config.triage.only_mentions) {
                 Some(verdict) => {
                     attend::follow(&self.inbox, &item, attend)?;
                     self.decide(item.n, verdict, Timestamp::now())?;

@@ -164,6 +164,7 @@ limit = "4h"
 gather = "60s"
 later = "08:00"
 attend = "60m"
+only_mentions = ["#announcements"]
 
 [folders]
 read = ["~/studio-notes"]
@@ -196,6 +197,7 @@ link = "https://desk.example.ts.net"
 | `triage.gather` | How long items are gathered before the model is asked. A note is first left alone for a third of it, so that it is not read half written |
 | `triage.later` | When the items that could wait are read |
 | `triage.attend` | How long a channel is attended after you named the secretary there. Meanwhile the model is asked about each message people write in it, whether it is said to the secretary, so you need not name it again. `"0s"` turns it off |
+| `triage.only_mentions` | Channels in which only a message that names the secretary counts, by `#name` or ID, as `studio/#announcements` where several accounts have one. None without it. To keep a channel from Akasha altogether, [forbid it in Gate](docs/spec/akasha.md#channels) |
 | `folders` | Your folders the secretary may read, or read and write. Everything else of yours is closed |
 | `allow` | Commands by their first words, and kinds of tools, that it may use besides the components and programs that only print. `*` allows all |
 | `runs.attempts` | How often something is tried without moving before you are asked |
