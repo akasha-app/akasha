@@ -106,7 +106,8 @@ things in the same folder must not run at the same time.
 2. Write down all the crew has to know. It sees neither the task nor your
    memory: what is wanted and why, where, what must not happen, what the person
    prefers, and what it has to report, with links. Quote nothing confidential
-   that the work does not need.
+   that the work does not need. Write in English, name the language the person
+   reads, and quote their own words unchanged where the wording matters.
 3. Hand it out with `akasha errand add -`, with the number of the task.
 4. Release the task with what you wait for and a time that is later than you
    expect the end. The task comes up by itself as soon as an errand is over.
