@@ -36,9 +36,42 @@ person's own message.
   message in the thread continues it.
 - **No message is lost or answered twice.** Gate keeps a message until it
   is in the Inbox, and the Inbox recognizes one that comes again.
-- **The person sees that it was heard** before the agent has started.
+- **The person sees that it was heard** before the agent has started, and
+  [what it does](#what-it-does-at-the-moment) until the answer.
 - **Conversation does not wait for work.** Work that takes long becomes a
   task with a session of its own, and the thread stays free.
+
+## What it does at the moment
+
+While a run works on a message, Slack's status line of the thread says what it
+does, such as "Looking for the earlier decision about the delivery date". Gate
+takes the line away with the answer.
+
+- **One rule holds everywhere.** Everybody in the conversation sees the line,
+  so it says only what anybody may see, in the direct conversation as in a
+  channel.
+- **The secretary writes it.** Its instructions ask for such a line at the
+  start and at each new step: what it does now and for what, without what it
+  found, whom it concerns or what it read. The line is what it says between
+  its commands, so that it takes no further call of a model. Its reasoning is
+  never shown, and nothing is taken over from a command, a query or an address.
+- **A phrase stands in until the first line.** It follows from the kind of
+  command, such as "is looking into its memory".
+- **What it says rests on an instruction, not on a check.** Gate keeps to one
+  short line of plain text without mentions or links, and shows nothing where a
+  rule forbids posting. Whether the words give something away nobody judges
+  before they stand there. A secretary that errs, or that a text it read
+  misled, can tell others something this way, though not answer them. Fixed
+  phrases alone would rule that out, but tell hardly more than that something
+  happens.
+- **The confined agent has no command to set it.** The process around it takes
+  the line from what the agent says and hands it to Gate through the entrance
+  of Akasha, for the conversation of the run alone.
+- **It is worth no delay.** A line that cannot be shown is dropped. The run
+  neither waits for it nor fails with it.
+
+A mark on the message, such as a reaction, would say only that something
+happens, not what, and it needs a permission of its own.
 
 ## Conversations with others
 

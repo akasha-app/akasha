@@ -16,6 +16,7 @@ use crate::permission::Rules;
 use crate::places::{HOME, Places, home, make_private};
 use crate::process::{self, Process};
 use crate::program;
+use crate::progress::Progress;
 use crate::proxy::{Hosts, Proxy};
 use crate::records::{Ended, Job, Outcome, Records};
 use crate::skills;
@@ -237,6 +238,18 @@ fn enter_gate(places: &Places, job: &Job, dir: &Path) -> Option<gate::Entrance> 
     }
 }
 
+/// Shows what the run does where somebody waits for an answer.
+fn show_progress(places: &Places, config: &Config, job: &Job) -> Option<Progress> {
+    let Job::Conversation { conversation, .. } = job else {
+        return None;
+    };
+    let (gate, conversation) = (Gate::there(places)?, conversation.clone());
+    let language = config.language().map(String::from);
+    Some(Progress::new(move |line| {
+        let _ = gate.show(&conversation, language.as_deref(), line);
+    }))
+}
+
 type Notes = Arc<Mutex<Writer>>;
 
 fn work(
@@ -322,6 +335,7 @@ fn work(
         refused: refused.clone(),
         limit: config.runs.limit,
         journal: journal.clone(),
+        progress: show_progress(places, &config, job),
     };
     let spoken = runtime.block_on(async {
         tokio::spawn(note_processes(record));
@@ -363,13 +377,15 @@ struct Work<'a> {
     refused: Arc<AtomicU32>,
     limit: Duration,
     journal: Notes,
+    progress: Option<Progress>,
 }
 
 impl Talk for Work<'_> {
     type Answer = Outcome;
 
     /// Gives the agent its job and waits until it ended its turn.
-    async fn with(self, agent: impl ConnectTo<Client> + 'static) -> acp::Result<Outcome> {
+    async fn with(mut self, agent: impl ConnectTo<Client> + 'static) -> acp::Result<Outcome> {
+        let mut progress = self.progress.take();
         let rules = self.rules.clone();
         let refused = self.refused.clone();
         let asked = Arc::new(Mutex::new(HashSet::new()));
@@ -394,6 +410,9 @@ impl Talk for Work<'_> {
             .on_receive_notification(
                 async move |notification: SessionNotification, _cx| {
                     if hears.load(Ordering::Relaxed) {
+                        if let Some(progress) = &mut progress {
+                            progress.update(&notification.update);
+                        }
                         heard.lock().unwrap().update(notification.update);
                     }
                     Ok(())
@@ -557,7 +576,7 @@ fn instructions(skills: &[(String, PathBuf)], reads: Option<&str>) -> String {
     let mut text = skills::secretary().to_owned();
     if let Some(reads) = reads {
         text.push_str(&format!(
-            "\n\n## Language\n\n{reads} Write in it what is for them: reports, questions and what an errand is about."
+            "\n\n## Language\n\n{reads} Write in it what is for them: reports, questions, what an errand is about and the lines that say what you do."
         ));
     }
     text.push_str(

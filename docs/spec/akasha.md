@@ -181,6 +181,9 @@ errand starts, and the crew does not get it. It can be left out.
 `language` in `config.toml` is the language the person reads, as a BCP 47 tag
 such as `ja`. It stands above the first section. Each run of the secretary and
 of the crew is told it, for reports, questions and the `about` of an errand.
+So is the line that tells in a chat what the secretary does. The phrases that
+stand in for it follow the language where Gate has them, and are English
+otherwise.
 Without it they go by the language the person uses. It changes neither the
 language between the secretary and the crew, which is English, nor the labels
 of the page and the commands.

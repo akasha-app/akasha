@@ -305,6 +305,11 @@ impl Config {
         Ok(config)
     }
 
+    /// What the person reads, if they said so.
+    pub(crate) fn language(&self) -> Option<&str> {
+        self.language.as_deref()
+    }
+
     /// Tells an agent which language the person reads, if they said so.
     pub(crate) fn reads(&self) -> Option<String> {
         let tag = self.language.as_ref()?;

@@ -23,6 +23,7 @@ pub mod permission;
 pub mod places;
 pub mod process;
 pub mod program;
+pub mod progress;
 pub mod proxy;
 pub mod records;
 pub mod run;

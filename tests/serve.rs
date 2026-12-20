@@ -14,6 +14,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 const AKASHA: &str = env!("CARGO_BIN_EXE_akasha");
@@ -216,6 +217,34 @@ impl Lab {
         assert!(self.inbox().store(&new).unwrap());
     }
 
+    /// Stands in for Gate, where nothing ever arrives. Returns what it is
+    /// asked to show or to say.
+    fn open_gate(&self) -> Receiver<Value> {
+        let entrances = self.path("data/gate/local/entrances");
+        std::fs::create_dir_all(&entrances).unwrap();
+        let gate = UnixListener::bind(entrances.join("akasha.sock")).unwrap();
+        let (told, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in gate.incoming().flatten() {
+                let told = told.clone();
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    BufReader::new(&stream).read_line(&mut line).unwrap();
+                    let asked: Value = serde_json::from_str(&line).unwrap();
+                    if ["arrivals", "pending"].contains(&asked["op"].as_str().unwrap()) {
+                        // They wait for news, and there is none.
+                        std::thread::sleep(Duration::from_secs(60));
+                    }
+                    if asked["op"] == "notify" {
+                        let _ = told.send(asked);
+                    }
+                    let _ = (&stream).write_all(b"{}");
+                });
+            }
+        });
+        received
+    }
+
     fn item(&self) -> State {
         self.inbox().item(1).unwrap().unwrap().state
     }
@@ -319,8 +348,7 @@ fn a_run_whose_task_was_erased_is_settled() {
 fn the_person_is_told_once_gate_is_back() {
     // The system limits the length of a socket's path.
     let lab = Lab::below(Path::new("/tmp"), 1);
-    let entrances = lab.path("data/gate/local/entrances");
-    std::fs::create_dir_all(&entrances).unwrap();
+    std::fs::create_dir_all(lab.path("data/gate")).unwrap();
     let mut tasks = Tasks::open(&lab.path("data/data/task")).unwrap();
     for (op, request) in [
         ("add", json!({ "title": "x", "why": "x", "next": "y" })),
@@ -333,29 +361,31 @@ fn the_person_is_told_once_gate_is_back() {
     }
     let lab = lab.start();
     lab.until(|status| status["problems"]["gate"] == "not_running");
-    let gate = UnixListener::bind(entrances.join("akasha.sock")).unwrap();
-    let (told, waiting) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for stream in gate.incoming().flatten() {
-            let told = told.clone();
-            std::thread::spawn(move || {
-                let mut line = String::new();
-                BufReader::new(&stream).read_line(&mut line).unwrap();
-                let asked: Value = serde_json::from_str(&line).unwrap();
-                if asked["op"] != "notify" {
-                    // The others wait for news, and there is none.
-                    std::thread::sleep(Duration::from_secs(60));
-                }
-                let _ = told.send(asked);
-                let _ = (&stream).write_all(b"{}");
-            });
-        }
-    });
+    let waiting = lab.open_gate();
     let told: Value = waiting.recv_timeout(Duration::from_secs(30)).unwrap();
     assert_eq!(
         (&told["notice"], &told["count"]),
         (&json!("waiting"), &json!(1))
     );
+}
+
+#[test]
+fn the_person_sees_at_once_that_their_words_are_worked_on() {
+    let lab = Lab::below(Path::new("/tmp"), 1);
+    let config = lab.path("data/config.toml");
+    let settings = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("language = \"ja\"\n{settings}")).unwrap();
+    let shown = lab.open_gate();
+    lab.receive(true);
+    let _lab = lab.start();
+    let patience = Duration::from_secs(30);
+    let first = std::iter::from_fn(|| shown.recv_timeout(patience).ok())
+        .find(|asked| asked["notice"] == "thinking");
+    let expected = json!({
+        "op": "notify", "notice": "thinking", "conversation": "chat/D1/1",
+        "doing": "thinking", "language": "ja",
+    });
+    assert_eq!(first.unwrap(), expected);
 }
 
 #[test]

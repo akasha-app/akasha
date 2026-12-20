@@ -60,7 +60,7 @@ whatever arrives on a socket as coming from the role that socket is for.
 | Entrance | May | May not |
 | --- | --- | --- |
 | Person | Connect and remove accounts, replace keys, change rules and the policy, answer requests, read every record | See a key |
-| Akasha | Take what arrived, read from connected accounts, open and close entrances for runs, judge and answer requests, add the rule that goes with an answer, read the record, have a fixed notice posted to the person | Connect accounts, replace keys, act on a service otherwise |
+| Akasha | Take what arrived, read from connected accounts, open and close entrances for runs, judge and answer requests, add the rule that goes with an answer, read the record, have a fixed notice posted to the person, [show what a run does](talking.md#what-it-does-at-the-moment), in words of the secretary that nobody judges | Connect accounts, replace keys, act on a service otherwise |
 | Run of the secretary | Read, ask to act, follow, withdraw and look up its own requests, pass its words on to a task | Judge, answer, change rules, see the person's words for another run |
 
 **Every run has an entrance of its own.** Before Akasha starts an agent, it
