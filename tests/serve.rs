@@ -10,7 +10,7 @@ use akasha::tasks::{Moment, Tasks};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -21,6 +21,7 @@ const STAND_IN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-ins/pi"
 
 struct Lab {
     dir: tempfile::TempDir,
+    akasha: PathBuf,
     serve: Option<Child>,
 }
 
@@ -48,7 +49,11 @@ impl Lab {
 
     fn with(folder: &Path, models: &str) -> Self {
         let dir = tempfile::tempdir_in(folder).unwrap();
-        let lab = Self { dir, serve: None };
+        let lab = Self {
+            dir,
+            akasha: AKASHA.into(),
+            serve: None,
+        };
         std::fs::create_dir(lab.path("data")).unwrap();
         std::fs::create_dir(lab.path("home")).unwrap();
         let config = format!(
@@ -67,15 +72,25 @@ impl Lab {
         self.dir.path().join(name)
     }
 
+    /// Puts the version of the programs in place as Nix does, which keeps all
+    /// of them behind one link.
+    fn install(&self, version: &str) {
+        symlink(format!("profiles/{version}"), self.path("new")).unwrap();
+        std::fs::rename(self.path("new"), self.path("profile")).unwrap();
+    }
+
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(AKASHA);
+        let mut command = Command::new(&self.akasha);
         command
             .args(args)
             .env("AKASHA_DIR", self.path("data"))
             .env("HOME", self.path("home"))
             .env(
                 "PATH",
-                format!("{}:/usr/bin:/bin", self.dir.path().display()),
+                format!(
+                    "{0}:{0}/profile/bin:/usr/bin:/bin",
+                    self.dir.path().display()
+                ),
             )
             .stdin(Stdio::null())
             .stderr(Stdio::null());
@@ -489,4 +504,30 @@ fn work_that_rests_on_a_message_from_somebody_else_is_asked_about() {
     let errand = lab.until_errand(Stage::Asking);
     assert!(errand.others);
     assert!(!lab.path("home/carried-out").exists());
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn a_run_goes_on_when_its_programs_are_updated() {
+    let mut lab = Lab::with_crew("pi");
+    std::fs::create_dir(lab.path("profiles")).unwrap();
+    for version in ["1", "2"] {
+        let programs = lab.path("store").join(version).join("bin");
+        std::fs::create_dir_all(&programs).unwrap();
+        symlink(AKASHA, programs.join("akasha")).unwrap();
+        symlink(STAND_IN, programs.join("pi")).unwrap();
+        let profile = lab.path("profiles").join(version);
+        symlink(Path::new("../store").join(version), profile).unwrap();
+    }
+    lab.install("1");
+    lab.akasha = lab.path("profile/bin/akasha");
+    lab.add_task();
+    let wait = lab.path("data/data/task/wait");
+    std::fs::write(&wait, "").unwrap();
+    let lab = lab.start();
+    lab.until(|_| lab.path("data/data/task/begun").exists());
+    lab.install("2");
+    std::fs::remove_file(wait).unwrap();
+    let status = lab.until(|_| lab.task("1")["task"]["state"] == "done");
+    assert_eq!(*runs(&status), 2, "{status:#}");
 }

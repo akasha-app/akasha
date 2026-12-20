@@ -201,7 +201,7 @@ impl Policy {
         // acp-adapter takes one program without arguments.
         let text = format!(
             "#!/bin/sh\nexec {} __confine {} {} \"$@\"\n",
-            quoted(&std::env::current_exe()?)?,
+            quoted(&program::own()?.path)?,
             quoted(&policy)?,
             quoted(agent)?,
         );

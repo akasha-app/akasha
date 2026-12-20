@@ -19,6 +19,37 @@ pub fn own() -> Result<Program> {
     find(&std::env::current_exe()?)
 }
 
+/// Has this process, and what it starts, keep the versions of the programs it
+/// began with: `PATH` and `SHELL` name the folders where they really lie, so
+/// an update that moves a link to them changes nothing. `akasha` itself is
+/// found first on `PATH` from here on.
+///
+/// # Safety
+///
+/// Nothing else may run in this process yet.
+pub unsafe fn settle() -> Result<()> {
+    let set = settled_environment(&own()?.path, |name| std::env::var_os(name));
+    for (name, value) in set {
+        // SAFETY: the caller says so.
+        unsafe { std::env::set_var(name, value) };
+    }
+    Ok(())
+}
+
+fn settled_environment(
+    own: &Path,
+    now: impl Fn(&str) -> Option<OsString>,
+) -> Vec<(&'static str, OsString)> {
+    let search = now("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&search).map(|dir| dir.canonicalize().unwrap_or(dir));
+    let dirs = own.parent().map(Path::to_owned).into_iter().chain(dirs);
+    let path = std::env::join_paths(dirs).ok();
+    let shell = now("SHELL").and_then(|shell| settled(Path::new(&shell)).ok());
+    let path = path.map(|path| ("PATH", path));
+    let shell = shell.map(|shell| ("SHELL", shell.into()));
+    path.into_iter().chain(shell).collect()
+}
+
 fn find_in(program: &Path, search: &std::ffi::OsStr) -> Result<Program> {
     let path = if program.components().count() > 1 {
         Some(program.to_owned()).filter(|path| runs(path))
@@ -32,19 +63,32 @@ fn find_in(program: &Path, search: &std::ffi::OsStr) -> Result<Program> {
     let path = path.ok_or_else(|| {
         Error::configuration(format!("there is no program {}", program.display()))
     })?;
+    let path = settled(&path)?;
     let mut reads = links(&path);
     let real = path.canonicalize()?;
     reads.push(package(&real));
     // A script needs the program that reads it.
     if let Some(interpreter) = interpreter(&real)
         && interpreter != program
-        && let Ok(interpreter) = find_in(&interpreter, search)
+        && let Ok(found) = find_in(&interpreter, search)
     {
-        reads.extend(interpreter.reads);
+        reads.extend(found.reads);
+        if interpreter.is_absolute() {
+            // The system follows it as the script names it.
+            reads.extend(links(&interpreter));
+        }
     }
     reads.sort();
     reads.dedup();
     Ok(Program { path, reads })
+}
+
+/// The program in the folder where it really lies. It keeps its name, since
+/// some programs go by the name they are started with.
+fn settled(path: &Path) -> Result<PathBuf> {
+    let name = path.file_name().unwrap_or_default();
+    let dir = path.parent().unwrap_or(Path::new("/"));
+    Ok(dir.canonicalize()?.join(name))
 }
 
 fn runs(path: &Path) -> bool {
@@ -159,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn a_program_in_a_linked_folder_needs_each_link_on_the_way() {
+    fn a_program_in_a_linked_folder_is_named_where_it_really_lies() {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path().canonicalize().unwrap();
         write(&dir.join("store/agent/bin/agent"), "\x7fELF");
@@ -174,17 +218,59 @@ mod tests {
         symlink("1", dir.join("profiles/current")).unwrap();
         symlink(dir.join("profiles/current"), dir.join("mine")).unwrap();
         let found = find_in(Path::new("agent"), dir.join("mine/bin").as_os_str()).unwrap();
-        assert_eq!(found.path, dir.join("mine/bin/agent"));
+        assert_eq!(found.path, dir.join("store/profile/bin/agent"));
         assert_eq!(
             found.reads,
             [
-                dir.join("mine"),
-                dir.join("profiles/1"),
-                dir.join("profiles/current"),
                 dir.join("store/agent/bin/agent"),
                 dir.join("store/profile/bin/agent"),
             ]
         );
+    }
+
+    #[test]
+    fn the_links_to_an_interpreter_are_needed_as_the_script_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        write(&dir.join("store/node"), "\x7fELF");
+        symlink("store", dir.join("profile")).unwrap();
+        let interpreter = dir.join("profile/node");
+        write(
+            &dir.join("agent"),
+            &format!("#!{}\n", interpreter.display()),
+        );
+        let found = find(&dir.join("agent")).unwrap();
+        assert_eq!(
+            found.reads,
+            [
+                dir.join("agent"),
+                dir.join("profile"),
+                dir.join("store/node")
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_started_finds_the_programs_where_they_really_lie() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        write(&dir.join("store/bin/zsh-5"), "\x7fELF");
+        symlink("zsh-5", dir.join("store/bin/zsh")).unwrap();
+        symlink("store", dir.join("profile")).unwrap();
+        let at = dir.display();
+        let now = |name: &str| match name {
+            "PATH" => Some(format!("{at}/profile/bin:{at}/away").into()),
+            "SHELL" => Some(format!("{at}/profile/bin/zsh").into()),
+            _ => None,
+        };
+        let set = settled_environment(&dir.join("own/akasha"), now);
+        let expected = [
+            ("PATH", format!("{at}/own:{at}/store/bin:{at}/away").into()),
+            ("SHELL", format!("{at}/store/bin/zsh").into()),
+        ];
+        assert_eq!(set, expected);
+        let without = settled_environment(&dir.join("own/akasha"), |_| None);
+        assert!(without.iter().all(|(name, _)| *name != "SHELL"));
     }
 
     #[test]

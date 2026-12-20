@@ -37,16 +37,16 @@ fn an_agent_runs_confined_from_a_linked_folder() {
     std::fs::copy(AKASHA, dir.join("store/agent")).unwrap();
     symlink("../agent", dir.join("store/bin/agent")).unwrap();
     symlink("store", dir.join("profile")).unwrap();
-    let agent = dir.join("profile/bin/agent");
+    let agent = find(&dir.join("profile/bin/agent")).unwrap();
 
     let (file, _) = policy(&dir);
     let mut policy: Policy = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    policy.read.extend(find(&agent).unwrap().reads);
+    policy.read.extend(agent.reads);
     std::fs::write(&file, serde_json::to_vec(&policy).unwrap()).unwrap();
     let out = Command::new(AKASHA)
         .arg("__confine")
         .arg(&file)
-        .arg(&agent)
+        .arg(&agent.path)
         .arg("--version")
         .output()
         .unwrap();
