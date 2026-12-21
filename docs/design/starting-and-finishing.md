@@ -152,25 +152,28 @@ it arrives, and the Triage model gets what it left.
 - **It reads only messages in channels** that are not mentions and that no
   rule settled. Notes, sessions, direct messages and outcomes go the way they
   went before. A message longer than the thousand characters it is shown goes
-  to the Triage model unread, since what it would not see could be what
-  matters.
+  unread with what is gathered for longer, since what it would not see could
+  be what matters.
 - **It only skips.** It answers two fixed questions, each with the probability
-  that it holds: whether the last message is said to the secretary, and whether
-  it carries anything about work that somebody should know or act on. Below
+  that it holds: whether the last message is said to the secretary, and, when
+  that is below its cut, whether it carries anything about work that somebody
+  should know or act on. Below
   the cut of both it is skipped, `decided` by `prefilter`, with a reason that
   says so. It never says now or later. What may be said to the secretary goes
   to the Triage model within seconds, what may only be of use with what is
   gathered for longer.
 - **It sees the message as a member of the channel would:** the channel's
-  name, the four messages before it there, what the secretary is called, and
-  who the person is when one of the fifty messages before it was theirs. What
-  is not known is left out rather than guessed.
+  name, the four messages before it there, or in its thread when it replies
+  in one, what the secretary is called, and who the person is when one of the
+  fifty messages before it was theirs. What is not known is left out rather
+  than guessed.
 - **A failure skips nothing.** A server that cannot be reached, answers with
   an error, gives no probability between 0 and 1, or takes more than a few
-  seconds leaves the message to the Triage model and shows as the problem
-  `prefilter` in the status. The rest of the batch then goes to the Triage
-  model without asking the server, so a server that hangs costs one wait,
-  not one a message. It is asked again with the next batch.
+  seconds leaves the message to go with what is gathered for longer and shows
+  as the problem `prefilter` in the status. The rest of what arrived with it
+  then goes the same way without asking the server, so a server that hangs
+  costs one wait, not one a message. It is asked again about what arrives
+  next.
 - **No question is left.** When it skipped a whole batch, the Triage model is
   not asked at all.
 - **Without it, only a mention reaches the secretary at once.** What is typed

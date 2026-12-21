@@ -11,10 +11,10 @@ use crate::confine::temporary;
 use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
 use crate::gate::Gate;
-use crate::inbox::{Decided, Inbox, Item, Settled, State, Verdict};
+use crate::inbox::{Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
 use crate::places::Places;
-use crate::prefilter::{self, Decide, Server};
+use crate::prefilter::{self, Server};
 use crate::process::Process;
 use crate::progress::Line;
 use crate::records::{Ended, Job, Outcome, Records, Run, Standby, talk_subject};
@@ -22,7 +22,7 @@ use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
 use crate::wake::{Due, Situation, Waiting, after, next_reading, plan_errands};
-use crate::{ask, attend, judge, run, triage, web};
+use crate::{ask, judge, run, said, triage, web};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,9 @@ const SIGNED_OUT: Duration = Duration::from_secs(3600);
 /// How long after the person could not be told that something waits it is
 /// tried again.
 const AGAIN: Duration = Duration::from_secs(5);
+/// How many messages the local model reads in one batch. At tens of
+/// milliseconds a question, a batch takes about a second.
+const PREFILTERED_AT_ONCE: usize = 16;
 /// How much of a task's history tells whose words are behind it.
 const LOG: u32 = 1000;
 
@@ -88,9 +91,11 @@ pub enum Event {
     Works(&'static str, Option<String>),
     /// What the model judged, and when it was asked.
     Triaged(Vec<(i64, Verdict)>, Timestamp),
+    /// What the local model made of the messages it was asked about.
+    Prefiltered(Vec<(i64, prefilter::Way)>),
     /// Which of the items that were asked about are said to the secretary,
     /// and why.
-    Attended(Vec<i64>, HashMap<i64, String>),
+    Meant(Vec<i64>, HashMap<i64, String>),
     /// How many actions wait for the person.
     Consent(usize),
     /// The person was told how much waits, in which language, or could not be.
@@ -113,7 +118,12 @@ struct Serve {
     /// them may meanwhile look as if the other question were the right one,
     /// and the first of two answers would win.
     triaging: HashSet<i64>,
-    attending: HashSet<i64>,
+    meant: HashSet<i64>,
+    prefiltering: HashSet<i64>,
+    /// Which way the local model sent the messages it did not skip. Kept
+    /// only while they are unread, and lost with a restart, which has them
+    /// asked again.
+    ways: HashMap<i64, prefilter::Way>,
     due: Vec<Due>,
     exited: HashSet<i64>,
     /// How many actions wait for the person, and what they were told last.
@@ -149,7 +159,9 @@ pub fn serve(places: &Places) -> Result<()> {
         config,
         events: events.clone(),
         triaging: HashSet::new(),
-        attending: HashSet::new(),
+        meant: HashSet::new(),
+        prefiltering: HashSet::new(),
+        ways: HashMap::new(),
         due: Vec::new(),
         exited: HashSet::new(),
         consent: None,
@@ -216,13 +228,24 @@ impl Serve {
                     self.decide(n, verdict, asked)?;
                 }
             }
-            Event::Attended(asked, said) => {
-                self.attending.clear();
-                let span = self.config.triage.attend;
+            Event::Prefiltered(ways) => {
+                self.prefiltering.clear();
+                for (n, way) in ways {
+                    match way {
+                        prefilter::Way::Skipped(verdict) => {
+                            self.decide(n, verdict, Timestamp::now())?;
+                        }
+                        way => {
+                            self.ways.insert(n, way);
+                        }
+                    }
+                }
+            }
+            Event::Meant(asked, meant) => {
+                self.meant.clear();
                 for n in asked {
-                    let why = said.get(&n).map(String::as_str);
-                    let verdict = attend::answered(&self.inbox, n, why, Decided::Model, span)?;
-                    if let Some(verdict) = verdict {
+                    let why = meant.get(&n).map(String::as_str);
+                    if let Some(verdict) = said::answered(&self.inbox, n, why)? {
                         self.decide(n, verdict, Timestamp::now())?;
                     }
                 }
@@ -339,41 +362,81 @@ impl Serve {
     }
 
     /// Gives the items that arrived their verdict, by rule at once and by
-    /// the model when a few were gathered. Returns when that will be.
+    /// the models when a few were gathered. Returns when that will be.
     fn triage(&mut self) -> Result<Option<Timestamp>> {
-        let (mut open, mut said) = (Vec::new(), Vec::new());
-        let attend = self.config.triage.attend;
+        let (mut open, mut said, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
         let judges = self.config.models.triage.is_some();
+        let prefilters = self.config.triage.prefilter.is_some();
         let unread = self.inbox.in_state(&[State::Unread])?;
         let open_tasks = self.open_among(unread.iter().filter_map(triage::outcome_task));
+        let unread_numbers: HashSet<i64> = unread.iter().map(|item| item.n).collect();
+        self.ways.retain(|n, _| unread_numbers.contains(n));
         for item in unread {
-            if self.triaging.contains(&item.n) || self.attending.contains(&item.n) {
+            let n = item.n;
+            if [&self.triaging, &self.meant, &self.prefiltering]
+                .iter()
+                .any(|asked| asked.contains(&n))
+            {
                 continue;
             }
             match triage::rule(&item, &self.config.triage.only_mentions, &open_tasks) {
                 Some(verdict) => {
-                    attend::follow(&self.inbox, &item, attend)?;
-                    self.decide(item.n, verdict, Timestamp::now())?;
+                    said::learn(&self.inbox, &item)?;
+                    self.decide(n, verdict, Timestamp::now())?;
                 }
-                None if judges && attend::is_open(&self.inbox, &item, attend)? => {
-                    let why = attend::plainly(&self.inbox, &item, &self.config.triage.names)?;
-                    let verdict = match why {
-                        Some(_) => {
-                            attend::answered(&self.inbox, item.n, why, Decided::Rule, attend)?
-                        }
-                        None => None,
-                    };
-                    match verdict {
-                        Some(verdict) => self.decide(item.n, verdict, Timestamp::now())?,
-                        None => said.push(item),
+                None if judges && prefilters && said::is_open(&self.inbox, &item)? => {
+                    match self.ways.get(&n) {
+                        Some(prefilter::Way::Said) => said.push(item),
+                        Some(_) => open.push(item),
+                        None => unknown.push(item),
                     }
                 }
                 None => open.push(item),
             }
         }
+        let asked = self.prefilter(unknown)?;
+        open.extend(asked);
         let meant = self.ask_who_is_meant(said)?;
         let worth = self.ask_what_it_is_worth(open)?;
         Ok(meant.into_iter().chain(worth).min())
+    }
+
+    /// Has the local model read the messages, in a thread of its own, unless it
+    /// reads others at the moment. Returns those it cannot be shown, which go
+    /// on as if there were no local model.
+    fn prefilter(&mut self, messages: Vec<Item>) -> Result<Vec<Item>> {
+        let Some(set) = self.config.triage.prefilter.clone() else {
+            return Ok(messages);
+        };
+        if messages.is_empty() || !self.prefiltering.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (mut shown, mut unread) = (Vec::new(), Vec::new());
+        for item in messages {
+            // The rest waits for the next batch, so that what may be said to
+            // the secretary is not held behind a backlog.
+            if shown.len() == PREFILTERED_AT_ONCE {
+                break;
+            }
+            match prefilter::shown(&self.inbox, &item, &self.config.triage.names)? {
+                Some(one) => shown.push((item.n, one)),
+                None => unread.push(item),
+            }
+        }
+        if shown.is_empty() {
+            return Ok(unread);
+        }
+        self.prefiltering = shown.iter().map(|(n, _)| *n).collect();
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let mut server = Server::new(&set);
+            let prefiltered = prefilter::prefilter(shown, &mut server, &set);
+            if let Some(failed) = prefiltered.works {
+                let _ = events.blocking_send(Event::Works("prefilter", failed));
+            }
+            let _ = events.blocking_send(Event::Prefiltered(prefiltered.ways));
+        });
+        Ok(unread)
     }
 
     /// Asks the model about what was gathered, and returns when that is due.
@@ -404,26 +467,15 @@ impl Serve {
             tasks: self.open_tasks()?,
             comments: self.inbox.commented(10)?,
         };
-        let states = self.prefilter_states(&open)?;
         self.triaging = open.iter().map(|item| item.n).collect();
         let (places, config) = (self.places.clone(), self.config.clone());
         let events = self.events.clone();
-        std::thread::spawn(move || ask_triage(&places, &config, open, clues, states, &events));
+        std::thread::spawn(move || {
+            let asked = clues.now.timestamp();
+            let verdicts = ask_hosted(&places, &config, &open, clues, &events);
+            let _ = events.blocking_send(Event::Triaged(verdicts, asked));
+        });
         Ok(None)
-    }
-
-    /// What the local model is shown of each item it prefilters, when one is set.
-    fn prefilter_states(&self, items: &[Item]) -> Result<Option<HashMap<i64, String>>> {
-        if self.config.triage.prefilter.is_none() {
-            return Ok(None);
-        }
-        let mut states = HashMap::new();
-        for item in items {
-            if let Some(state) = prefilter::state(&self.inbox, item, &self.config.triage.names)? {
-                states.insert(item.n, state);
-            }
-        }
-        Ok(Some(states))
     }
 
     /// Asks the model which messages are said to the secretary when a few were
@@ -433,26 +485,26 @@ impl Serve {
         let Some(oldest) = said.iter().map(|item| item.updated).min() else {
             return Ok(None);
         };
-        if !self.attending.is_empty() {
+        if !self.meant.is_empty() {
             return Ok(None);
         }
-        let ready = after(oldest, self.config.triage.gather_attended);
+        let ready = after(oldest, self.config.triage.gather_said);
         if said.len() < triage::BATCH && ready > Timestamp::now() {
             return Ok(Some(ready));
         }
         said.truncate(triage::BATCH);
-        let question = attend::question(&self.inbox, &said)?;
+        let question = said::question(&self.inbox, &said, &self.config.triage.names)?;
         let asked: Vec<i64> = said.iter().map(|item| item.n).collect();
-        self.attending = asked.iter().copied().collect();
+        self.meant = asked.iter().copied().collect();
         let (places, config) = (self.places.clone(), self.config.clone());
         let events = self.events.clone();
         std::thread::spawn(move || {
             let answer = ask::ask(&places, &config, Role::Triage, &question);
             let failed = answer.as_ref().err().map(code);
             // Nobody said that it is meant, so it goes the ordinary way.
-            let said = attend::said_to_secretary(&answer.unwrap_or_default());
+            let meant = said::said_to_secretary(&answer.unwrap_or_default());
             let _ = events.blocking_send(Event::Works("triage", failed));
-            let _ = events.blocking_send(Event::Attended(asked, said));
+            let _ = events.blocking_send(Event::Meant(asked, meant));
         });
         Ok(None)
     }
@@ -1191,33 +1243,6 @@ fn write(places: &Places, report: &Report) -> Result<()> {
     Ok(std::fs::rename(new, places.report())?)
 }
 
-/// Has the local model prefilter the items, when one is set, and asks the Triage
-/// model about the rest. Whatever goes wrong, each of them gets a verdict.
-fn ask_triage(
-    places: &Places,
-    config: &Config,
-    items: Vec<Item>,
-    clues: triage::Clues,
-    states: Option<HashMap<i64, String>>,
-    events: &Events,
-) {
-    let asked = clues.now.timestamp();
-    let set = config.triage.prefilter.as_ref();
-    let mut server = set.map(Server::new);
-    let prefiltering = match (&mut server, set, &states) {
-        (Some(server), Some(set), Some(states)) => {
-            Some((server as &mut dyn Decide, states, set.cut))
-        }
-        _ => None,
-    };
-    let hosted = |rest: &[Item]| ask_hosted(places, config, rest, clues, events);
-    let (verdicts, works) = prefilter::then_ask(items, prefiltering, hosted);
-    if let Some(failed) = works {
-        let _ = events.blocking_send(Event::Works("prefilter", failed));
-    }
-    let _ = events.blocking_send(Event::Triaged(verdicts, asked));
-}
-
 fn ask_hosted(
     places: &Places,
     config: &Config,
@@ -1422,6 +1447,224 @@ mod tests {
         assert_eq!(sources.settle, Duration::from_secs(60));
         let own = places.root().to_str().unwrap();
         assert_eq!(sources.limits.exclude.paths.unwrap(), [own]);
+    }
+
+    use crate::inbox::{Decided, New};
+    use crate::senses::{Change, ChangeKind, Kind, RawText};
+    use std::io::Write;
+    use std::os::unix::net::UnixListener;
+
+    /// `akasha serve` with no Triage model that can be asked, and, when
+    /// `prefilter` holds, a local model that finds a message about PX said to
+    /// the secretary, one about the press about work, and nothing else in
+    /// anything. It is a fake of the server on a socket.
+    struct Lab {
+        _dir: tempfile::TempDir,
+        serve: Serve,
+        events: mpsc::Receiver<Event>,
+    }
+
+    impl Lab {
+        fn new(prefilter: bool, triage: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let places = Places::at(dir.path().join("data")).unwrap();
+            let socket = dir.path().join("d.sock");
+            let mut config = format!(
+                "models.secretary.kind = \"claude\"\nmodels.triage = {{ kind = \"pi\", program = \"/usr/bin/false\", per_day = 0 }}\n[triage]\n{triage}\n"
+            );
+            if prefilter {
+                fake_prefilter(UnixListener::bind(&socket).unwrap());
+                let url = format!("unix:{}", socket.display());
+                config.push_str(&format!(
+                    "prefilter = {{ url = {url:?}, model = \"d1\" }}\n"
+                ));
+            }
+            std::fs::write(places.config(), &config).unwrap();
+            let (sender, events) = mpsc::channel(64);
+            let serve = Serve {
+                records: Records::open(&places).unwrap(),
+                inbox: Inbox::open(&places.inbox()).unwrap(),
+                tasks: Tasks::open(&places.tasks()).unwrap(),
+                crew: Crew::open(&places).unwrap(),
+                config: Config::parse(&config).unwrap(),
+                places,
+                events: sender,
+                triaging: HashSet::new(),
+                meant: HashSet::new(),
+                prefiltering: HashSet::new(),
+                ways: HashMap::new(),
+                due: Vec::new(),
+                exited: HashSet::new(),
+                consent: None,
+                told: None,
+                telling: false,
+                cleaned: None,
+                report: Report {
+                    process: Process::current().unwrap(),
+                    since: Timestamp::now(),
+                    problems: BTreeMap::new(),
+                    waiting: Vec::new(),
+                    questions: None,
+                },
+                written: None,
+            };
+            Self {
+                _dir: dir,
+                serve,
+                events,
+            }
+        }
+
+        /// A message somebody typed in a channel just now. Returns its number.
+        fn says(&self, text: &str, with: Value) -> i64 {
+            let at = Timestamp::now();
+            let mut arrival = json!({
+                "kind": "message", "account": "studio", "channel": "C1",
+                "channel_name": "#proofs", "ts": "1.5", "thread": "1.5", "at": at,
+                "by": "other", "user": "UMIKA", "user_name": "Mika", "mentions": false,
+                "direct": false, "text": text,
+            });
+            for (name, value) in with.as_object().unwrap() {
+                arrival[name] = value.clone();
+            }
+            let change = Change {
+                id: format!("gate-{text}"),
+                source: "gate".into(),
+                kind: Kind::Gate,
+                entity: "studio/C1/1.5".into(),
+                change: ChangeKind::Arrived,
+                observed_at: at.to_string(),
+                location: String::new(),
+                entries: Vec::new(),
+                text: None,
+                diff: String::new(),
+                arrival: Some(arrival),
+                truncated: false,
+            };
+            let new = New {
+                change: &change,
+                observed: at.as_second(),
+                root: "",
+                real: RawText(Vec::new()),
+                rules: "",
+                conversation: Some("studio/C1/1.5"),
+                person: false,
+                urgent: false,
+                during: None,
+            };
+            assert!(self.serve.inbox.store(&new).unwrap());
+            self.serve.inbox.latest(None, None, 1).unwrap()[0].n
+        }
+
+        /// Triages what is unread, takes in what the models answer, and
+        /// returns how long from when the item arrived until the next look.
+        fn triage(&mut self, n: i64) -> Option<SignedDuration> {
+            let mut wake = self.serve.triage().unwrap();
+            while !self.serve.prefiltering.is_empty() || !self.serve.meant.is_empty() {
+                let event = self.events.blocking_recv().unwrap();
+                self.serve.take(event).unwrap();
+                wake = self.serve.triage().unwrap();
+            }
+            let arrived = self.item(n).updated;
+            wake.map(|wake| wake.duration_since(arrived))
+        }
+
+        fn item(&self, n: i64) -> Item {
+            self.serve.inbox.item(n).unwrap().unwrap()
+        }
+    }
+
+    fn fake_prefilter(listener: UnixListener) {
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let (_, asked) = prefilter::request(&mut stream);
+                let state = asked["state"].as_str().unwrap();
+                let last = state.rsplit("LAST message:").next().unwrap();
+                let question = asked["questions"]["q"]["instructions"].as_str().unwrap();
+                let about = match question.starts_with("Is the LAST message addressed") {
+                    true => "PX",
+                    false => "press",
+                };
+                let noul = if last.contains(about) { 0.9 } else { 0.0 };
+                let body = json!({ "answers": { "q": { "noul": noul } } }).to_string();
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+    }
+
+    const SECONDS: fn(i64) -> SignedDuration = SignedDuration::from_secs;
+
+    #[test]
+    fn what_may_be_said_to_the_secretary_is_asked_about_within_seconds() {
+        let mut lab = Lab::new(true, "");
+        let n = lab.says("And PX-18?", json!({}));
+        assert_eq!(lab.triage(n), Some(SECONDS(10)));
+        assert_eq!(lab.item(n).state, State::Unread);
+    }
+
+    #[test]
+    fn what_may_only_be_of_use_waits_with_what_is_gathered_for_longer() {
+        let mut lab = Lab::new(true, "");
+        let n = lab.says("The press is down", json!({}));
+        assert_eq!(lab.triage(n), Some(SECONDS(300)));
+    }
+
+    #[test]
+    fn what_is_neither_is_skipped_by_the_local_model() {
+        let mut lab = Lab::new(true, "");
+        let n = lab.says("Lunch?", json!({}));
+        assert_eq!(lab.triage(n), None);
+        let item = lab.item(n);
+        assert_eq!(
+            (item.state, item.decided),
+            (State::Skipped, Some(Decided::Prefilter))
+        );
+    }
+
+    #[test]
+    fn a_backlog_is_read_by_the_local_model_a_few_at_a_time() {
+        let mut lab = Lab::new(true, "");
+        let numbers: Vec<i64> = (0..PREFILTERED_AT_ONCE + 3)
+            .map(|i| lab.says(&format!("Lunch {i}?"), json!({})))
+            .collect();
+        lab.serve.triage().unwrap();
+        assert_eq!(lab.serve.prefiltering.len(), PREFILTERED_AT_ONCE);
+        lab.triage(*numbers.last().unwrap());
+        for n in numbers {
+            assert_eq!(lab.item(n).state, State::Skipped);
+        }
+    }
+
+    #[test]
+    fn without_a_local_model_only_a_mention_reaches_the_secretary_at_once() {
+        let mut lab = Lab::new(false, "");
+        let n = lab.says("And PX-18?", json!({}));
+        assert_eq!(lab.triage(n), Some(SECONDS(300)));
+        let named = lab.says("Is PX-17 dry?", json!({ "mentions": true }));
+        lab.triage(named);
+        assert_eq!(lab.item(named).state, State::Now);
+    }
+
+    #[test]
+    fn what_the_triage_model_did_not_find_said_to_the_secretary_waits_with_the_rest() {
+        let mut lab = Lab::new(true, "gather_said = \"0s\"");
+        let n = lab.says("And PX-18?", json!({}));
+        assert_eq!(lab.triage(n), Some(SECONDS(300)));
+        assert_eq!(lab.item(n).state, State::Unread);
+        assert!(lab.serve.inbox.is_overheard(n).unwrap());
+    }
+
+    #[test]
+    fn a_channel_the_person_restricted_takes_mentions_alone() {
+        let mut lab = Lab::new(true, "only_mentions = [\"#proofs\"]");
+        let n = lab.says("And PX-18?", json!({}));
+        assert_eq!(lab.triage(n), None);
+        assert_eq!(lab.item(n).state, State::Skipped);
     }
 
     #[test]

@@ -1,19 +1,20 @@
 //! The prefiltering of what is said in channels. A small decision model on
-//! this computer, in a server the person runs, reads each message that no rule
-//! settled and skips those that carry nothing about work. What it does not
-//! skip, and everything else, goes to the Triage model as before. It never
-//! wakes the secretary, so a mistake of its own can only cost a question to the
-//! Triage model.
+//! this computer, in a server the person runs, reads each message somebody
+//! typed in a channel that no rule settled, and skips those that are neither
+//! said to the secretary nor carry anything about work. What it does not skip
+//! goes to the Triage model: within seconds what may be said to the
+//! secretary, with what is gathered for longer what may only be of use. It
+//! never wakes the secretary, so a mistake of its own can only cost a question
+//! to the Triage model.
 
 mod wire;
 
-use crate::attend;
 use crate::config;
 use crate::error::{Error, Result};
 use crate::inbox::{Decided, Inbox, Item, State, Verdict};
+use crate::said;
 use crate::triage::is_in_channel;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -22,18 +23,25 @@ use std::time::Duration;
 /// the probability that it holds.
 pub const QUESTION: &str = "Does the LAST message carry anything about work that somebody should know or act on: a question, a request, a decision, a problem, a failure, a change of plan, a deadline, an absence, a new fact? Small talk, greetings, thanks, acknowledgements and automatic reports that all is well carry nothing.";
 
-/// Below this probability that the message carries something, it is skipped,
-/// unless the settings name another. It was fixed on a training split for
-/// LiquidAI d1-2B in MLX with `QUESTION` and the shape of `state`. It belongs
-/// to that model, the server that runs it and that wording: another of any of
-/// them needs it measured anew.
+/// Below this probability that the message carries something, it may be
+/// skipped, unless the settings name another. It was fixed on a training split
+/// for LiquidAI d1-2B in MLX with `QUESTION` and the shape of `state`. It
+/// belongs to that model, the server that runs it and that wording: another of
+/// any of them needs it measured anew.
 pub const CUT: f64 = 0.278;
+
+/// The same for the question whether the message is said to the secretary,
+/// as `said_question` words it. It was chosen for d1-2B Q8_0 in llama-server,
+/// where what was said to the secretary and what was not overlap widely, so it
+/// lies low and leaves the judging to the Triage model.
+pub const SAID: f64 = 0.1;
 
 /// How long the server may take to take a message or answer it. d1-2B answers
 /// in tens of milliseconds, and a server that hangs must not hold Triage.
 const WAIT: Duration = Duration::from_secs(5);
 
-const NOTHING: &str = "The local model found nothing in it about work";
+const NOTHING: &str =
+    "The local model found it neither said to the secretary nor about anything of work";
 
 /// How many earlier messages of the channel the model is shown.
 const EARLIER: usize = 4;
@@ -47,25 +55,53 @@ pub trait Decide {
     fn probability(&mut self, state: &str, question: &str) -> Result<f64>;
 }
 
+/// The question whether the last message of a state is said to the
+/// secretary, under the name the state gives it. This wording was measured.
+pub fn said_question(name: Option<&str>) -> String {
+    let (addressed, name) = match name {
+        Some(name) => (format!("{name}, the AI secretary"), name),
+        None => ("the AI secretary".to_owned(), "the secretary"),
+    };
+    format!(
+        "Is the LAST message addressed to {addressed}? It is when it asks {name} something, asks {name} to do something, or replies to what {name} just said. It is not when its writer talks to another person in the channel or to nobody in particular."
+    )
+}
+
+/// What the model is shown about a message said in a channel, and the
+/// question whether it is said to the secretary under the name it is shown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub state: String,
+    pub said: String,
+}
+
 /// What the model is shown about a message said in a channel; nothing for any
 /// other item. `names` are what people call the secretary besides its name in
 /// the service.
-pub fn state(inbox: &Inbox, item: &Item, names: &[String]) -> Result<Option<String>> {
+pub fn shown(inbox: &Inbox, item: &Item, names: &[String]) -> Result<Option<Shown>> {
     let Some(arrival) = item.change.arrival.as_ref().filter(|_| is_in_channel(item)) else {
         return Ok(None);
     };
     // What the model does not see could be what matters, and a skip is final.
-    let said = arrival["text"].as_str().unwrap_or_default();
-    if said.chars().nth(EXCERPT).is_some() {
+    let text = arrival["text"].as_str().unwrap_or_default();
+    if text.chars().nth(EXCERPT).is_some() {
         return Ok(None);
     }
     let text = |arrival: &Value, name: &str| arrival[name].as_str().map(String::from);
     let (account, channel) = (text(arrival, "account"), text(arrival, "channel"));
-    let before = match (&account, &channel) {
+    // A reply in a thread answers what was said there, which other talk in
+    // the channel can push out of the few lines shown.
+    let thread = text(arrival, "thread").filter(|thread| arrival["ts"] != thread.as_str());
+    let said_before = |thread: Option<&str>| match (&account, &channel) {
         (Some(account), Some(channel)) => {
-            inbox.said_before(account, channel, None, item.n, KNOWN)?
+            inbox.said_before(account, channel, thread, item.n, KNOWN)
         }
-        _ => Vec::new(),
+        _ => Ok(Vec::new()),
+    };
+    let before = said_before(None)?;
+    let in_thread = match thread.as_deref() {
+        Some(thread) => Some(said_before(Some(thread))?),
+        None => None,
     };
     let before: Vec<&Value> = before
         .iter()
@@ -78,14 +114,26 @@ pub fn state(inbox: &Inbox, item: &Item, names: &[String]) -> Result<Option<Stri
         .rev()
         .filter(|said| said["by"] == "person")
         .find_map(|said| text(said, "user_name"));
-    let secretary = attend::secretary_names(inbox, item, names)?
-        .into_iter()
-        .next();
+    let (secretary, also) = {
+        let mut called = said::secretary_names(inbox, item, names)?.into_iter();
+        let first = called.next();
+        let mut also: Vec<String> = Vec::new();
+        for name in called {
+            if Some(&name) != first.as_ref() && !also.contains(&name) {
+                also.push(name);
+            }
+        }
+        (first, also)
+    };
     // Gate hands over Slack alone and does not name the service.
     let mut about = String::from("Several people share a Slack channel.");
-    match secretary {
-        Some(name) => about.push_str(&format!(" {name} is an AI secretary in it.")),
-        None => about.push_str(" An AI secretary is in it."),
+    match (&secretary, also.is_empty()) {
+        (Some(name), true) => about.push_str(&format!(" {name} is an AI secretary in it.")),
+        (Some(name), false) => about.push_str(&format!(
+            " {name} is an AI secretary in it, also called {}.",
+            also.join(" or ")
+        )),
+        (None, _) => about.push_str(" An AI secretary is in it."),
     }
     if let Some(person) = person {
         about.push_str(&format!(" {person} is the person the secretary works for."));
@@ -93,7 +141,14 @@ pub fn state(inbox: &Inbox, item: &Item, names: &[String]) -> Result<Option<Stri
     let name = text(arrival, "channel_name")
         .or(channel)
         .unwrap_or_default();
-    let earlier: Vec<String> = before[before.len().saturating_sub(EARLIER)..]
+    let shown: Vec<&Value> = match &in_thread {
+        Some(items) => items
+            .iter()
+            .filter_map(|item| item.change.arrival.as_ref())
+            .collect(),
+        None => before.clone(),
+    };
+    let earlier: Vec<String> = shown[shown.len().saturating_sub(EARLIER)..]
         .iter()
         .map(|said| line(said))
         .collect();
@@ -101,11 +156,15 @@ pub fn state(inbox: &Inbox, item: &Item, names: &[String]) -> Result<Option<Stri
         true => "(none)".to_owned(),
         false => earlier.join("\n"),
     };
-    Ok(Some(format!(
+    let state = format!(
         "{about}\n\nChannel: #{}\nEarlier messages:\n{earlier}\n\nLAST message:\n{}",
         name.trim_start_matches('#'),
         line(arrival)
-    )))
+    );
+    Ok(Some(Shown {
+        state,
+        said: said_question(secretary.as_deref()),
+    }))
 }
 
 fn line(said: &Value) -> String {
@@ -114,83 +173,72 @@ fn line(said: &Value) -> String {
     format!("{who}: {}", text.chars().take(EXCERPT).collect::<String>())
 }
 
+/// Which way a message goes after the prefiltering.
+#[derive(Debug, PartialEq)]
+pub enum Way {
+    Skipped(Verdict),
+    /// It may be said to the secretary.
+    Said,
+    /// It may only be of use, or the model could not tell.
+    Rest,
+}
+
 /// What the prefiltering made of a batch.
 #[derive(Debug, PartialEq)]
 pub struct Prefiltered {
-    pub skipped: Vec<(i64, Verdict)>,
-    /// What the Triage model is asked about, in the order it came.
-    pub rest: Vec<Item>,
+    /// Each message in the order it came.
+    pub ways: Vec<(i64, Way)>,
     /// Whether the model worked, by the code of its error; nothing when it
     /// was not asked.
     pub works: Option<Option<String>>,
 }
 
-/// Prefilters the items that have a state, skipping those below `cut`. An item
-/// the model fails on is left for the Triage model, and so is the rest of the
-/// batch, so that a server that hangs costs one wait and not one a message.
+/// Prefilters the messages: one below both cuts is skipped. Whether it is said
+/// to the secretary is asked first, as what may be needs no more. A message the
+/// model fails on goes on as if there were no model, and so does the rest of
+/// the batch, so that a server that hangs costs one wait and not one a message.
 pub fn prefilter(
-    items: Vec<Item>,
-    states: &HashMap<i64, String>,
+    messages: Vec<(i64, Shown)>,
     model: &mut dyn Decide,
-    cut: f64,
+    set: &config::Prefilter,
 ) -> Prefiltered {
     let mut prefiltered = Prefiltered {
-        skipped: Vec::new(),
-        rest: Vec::new(),
+        ways: Vec::new(),
         works: None,
     };
-    for item in items {
-        let state = states.get(&item.n);
-        let Some(state) = state.filter(|_| !matches!(prefiltered.works, Some(Some(_)))) else {
-            prefiltered.rest.push(item);
+    for (n, shown) in messages {
+        if matches!(prefiltered.works, Some(Some(_))) {
+            prefiltered.ways.push((n, Way::Rest));
             continue;
-        };
-        match model.probability(state, QUESTION) {
-            Ok(probability) if probability < cut => {
-                let verdict = Verdict {
-                    by: Decided::Prefilter,
-                    ..Verdict::rule(State::Skipped, NOTHING)
-                };
-                prefiltered.skipped.push((item.n, verdict));
-                prefiltered.works.get_or_insert(None);
-            }
-            Ok(_) => {
-                prefiltered.rest.push(item);
+        }
+        let way = model
+            .probability(&shown.state, &shown.said)
+            .and_then(|said| match said < set.said {
+                true => {
+                    model
+                        .probability(&shown.state, QUESTION)
+                        .map(|work| match work < set.cut {
+                            true => Way::Skipped(Verdict {
+                                by: Decided::Prefilter,
+                                ..Verdict::rule(State::Skipped, NOTHING)
+                            }),
+                            false => Way::Rest,
+                        })
+                }
+                false => Ok(Way::Said),
+            });
+        match way {
+            Ok(way) => {
+                prefiltered.ways.push((n, way));
                 prefiltered.works.get_or_insert(None);
             }
             Err(error) => {
-                prefiltered.rest.push(item);
+                prefiltered.ways.push((n, Way::Rest));
                 prefiltered.works = Some(Some(error.code().into()));
             }
         }
     }
     prefiltered
-}
-
-/// The verdicts on a batch: those of the prefiltering, when there is one, and
-/// those `ask` gives what is left. `ask` is not called when nothing is.
-/// Beside them, whether the local model worked, if it was asked.
-pub fn then_ask(
-    items: Vec<Item>,
-    prefiltering: Option<(&mut dyn Decide, &HashMap<i64, String>, f64)>,
-    ask: impl FnOnce(&[Item]) -> Vec<(i64, Verdict)>,
-) -> (Vec<(i64, Verdict)>, Option<Option<String>>) {
-    let Prefiltered {
-        mut skipped,
-        rest,
-        works,
-    } = match prefiltering {
-        Some((model, states, cut)) => prefilter(items, states, model, cut),
-        None => Prefiltered {
-            skipped: Vec::new(),
-            rest: items,
-            works: None,
-        },
-    };
-    if !rest.is_empty() {
-        skipped.extend(ask(&rest));
-    }
-    (skipped, works)
 }
 
 /// Where the server that runs the model listens: a Unix socket, which opens
@@ -243,6 +291,31 @@ impl Decide for Server {
     }
 }
 
+/// Reads one request as a decision-model server would: its head and its body.
+#[cfg(test)]
+pub(crate) fn request(stream: &mut std::os::unix::net::UnixStream) -> (String, Value) {
+    use std::io::Read;
+    let mut got = Vec::new();
+    let mut part = [0; 4096];
+    loop {
+        let n = stream.read(&mut part).unwrap();
+        got.extend_from_slice(&part[..n]);
+        let text = String::from_utf8_lossy(&got).into_owned();
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            continue;
+        };
+        let length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("Content-Length: "))
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        if body.len() >= length {
+            return (head.to_owned(), serde_json::from_str(body).unwrap());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,30 +326,39 @@ mod tests {
     use std::os::unix::net::UnixListener;
     use std::sync::{Arc, Mutex, mpsc};
 
-    /// A model that gives each state the probability of the first word of
-    /// its last message, and fails on "broken".
+    /// Which question a model was asked.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Asked {
+        Said,
+        Work,
+    }
+
+    /// A model that reads its answers off the last message of the state: the
+    /// probability that it is said to the secretary, then that it is about
+    /// work. It fails on "broken".
     struct Fixed {
-        asked: Arc<Mutex<Vec<String>>>,
+        asked: Arc<Mutex<Vec<(i64, Asked)>>>,
     }
 
     impl Decide for Fixed {
         fn probability(&mut self, state: &str, question: &str) -> Result<f64> {
-            assert_eq!(question, QUESTION);
-            self.asked.lock().unwrap().push(state.to_owned());
-            let last = state.rsplit(": ").next().unwrap_or_default();
-            match last {
+            let asked = match question {
+                QUESTION => Asked::Work,
+                _ if question.starts_with("Is the LAST message addressed to") => Asked::Said,
+                other => panic!("{other}"),
+            };
+            let (n, last) = state.split_once(": ").unwrap();
+            self.asked.lock().unwrap().push((n.parse().unwrap(), asked));
+            let mut answers = last.split(' ');
+            let answer = match asked {
+                Asked::Said => answers.next(),
+                Asked::Work => answers.nth(1),
+            };
+            match answer.unwrap_or_default() {
                 "broken" => Err(Error::Prefilter("failed on a message")),
-                last => Ok(last.parse().unwrap_or(1.0)),
+                answer => Ok(answer.parse().unwrap()),
             }
         }
-    }
-
-    fn fixed() -> (Fixed, Arc<Mutex<Vec<String>>>) {
-        let asked = Arc::default();
-        let model = Fixed {
-            asked: Arc::clone(&asked),
-        };
-        (model, asked)
     }
 
     fn item(n: i64, arrival: Value) -> Item {
@@ -288,134 +370,144 @@ mod tests {
         .unwrap()
     }
 
-    /// The items with a state that ends with the text, prefiltered at `cut`.
-    fn prefilter_at(cut: f64, said: &[(i64, &str)], others: &[i64]) -> (Prefiltered, Vec<String>) {
-        let mut items: Vec<Item> = said.iter().map(|(n, _)| item(*n, json!({}))).collect();
-        items.extend(others.iter().map(|n| item(*n, json!({}))));
-        let states = said
+    fn set(cut: f64, said: f64) -> config::Prefilter {
+        config::Prefilter {
+            url: Endpoint::Socket("/run/d.sock".into()),
+            model: "d1-2B".into(),
+            cut,
+            said,
+        }
+    }
+
+    /// The messages, each with the answers of the model to both questions,
+    /// prefiltered with these cuts. Beside it, what the model was asked.
+    fn prefilter_with(
+        set: &config::Prefilter,
+        said: &[(i64, &str)],
+    ) -> (Prefiltered, Vec<(i64, Asked)>) {
+        let messages = said
             .iter()
-            .map(|(n, text)| (*n, format!("LAST message:\nMika: {text}")))
+            .map(|(n, answers)| {
+                let shown = Shown {
+                    state: format!("{n}: {answers}"),
+                    said: said_question(Some("Haru")),
+                };
+                (*n, shown)
+            })
             .collect();
-        let (mut model, asked) = fixed();
-        let prefiltered = prefilter(items, &states, &mut model, cut);
+        let asked = Arc::default();
+        let mut model = Fixed {
+            asked: Arc::clone(&asked),
+        };
+        let prefiltered = prefilter(messages, &mut model, set);
         let asked = asked.lock().unwrap().clone();
         (prefiltered, asked)
     }
 
-    fn prefilter_of(said: &[(i64, &str)], others: &[i64]) -> (Prefiltered, Vec<String>) {
-        prefilter_at(CUT, said, others)
+    fn prefilter_of(said: &[(i64, &str)]) -> (Prefiltered, Vec<(i64, Asked)>) {
+        prefilter_with(&set(CUT, SAID), said)
     }
 
-    fn numbers(items: &[Item]) -> Vec<i64> {
-        items.iter().map(|item| item.n).collect()
+    fn skip() -> Way {
+        Way::Skipped(Verdict {
+            by: Decided::Prefilter,
+            ..Verdict::rule(State::Skipped, NOTHING)
+        })
     }
 
     fn skipped(prefiltered: &Prefiltered) -> Vec<i64> {
-        prefiltered.skipped.iter().map(|(n, _)| *n).collect()
+        let ways = prefiltered.ways.iter();
+        let skipped = ways.filter(|(_, way)| matches!(way, Way::Skipped(_)));
+        skipped.map(|(n, _)| *n).collect()
     }
 
     #[test]
-    fn what_carries_nothing_about_work_is_skipped_by_the_local_model() {
-        let (prefiltered, _) = prefilter_of(&[(1, "0.1"), (2, "0.9")], &[]);
-        let skip = Verdict {
-            by: Decided::Prefilter,
-            ..Verdict::rule(State::Skipped, NOTHING)
-        };
-        assert_eq!(prefiltered.skipped, [(1, skip)]);
-        assert_eq!(numbers(&prefiltered.rest), [2]);
+    fn what_is_neither_said_to_the_secretary_nor_about_work_is_skipped() {
+        let (prefiltered, _) = prefilter_of(&[(1, "0.05 0.1"), (2, "0.05 0.9"), (3, "0.5 0.1")]);
+        assert_eq!(
+            prefiltered.ways,
+            [(1, skip()), (2, Way::Rest), (3, Way::Said)]
+        );
         assert_eq!(prefiltered.works, Some(None));
     }
 
     #[test]
-    fn the_cut_lies_where_it_was_measured() {
-        let (prefiltered, _) = prefilter_of(&[(1, "0.277"), (2, "0.278"), (3, "0.279")], &[]);
-        assert_eq!(skipped(&prefiltered), [1]);
-        assert_eq!(numbers(&prefiltered.rest), [2, 3]);
-    }
-
-    #[test]
-    fn a_cut_measured_for_another_server_is_used_instead() {
-        let (prefiltered, _) = prefilter_at(0.5, &[(1, "0.278"), (2, "0.49"), (3, "0.5")], &[]);
-        assert_eq!(skipped(&prefiltered), [1, 2]);
-        assert_eq!(numbers(&prefiltered.rest), [3]);
-    }
-
-    #[test]
-    fn what_has_no_state_is_left_to_the_triage_model_unasked() {
-        let (prefiltered, asked) = prefilter_of(&[(2, "0.0")], &[1, 3]);
-        assert_eq!(asked.len(), 1);
-        assert_eq!(numbers(&prefiltered.rest), [1, 3]);
-        let (nothing, asked) = prefilter_of(&[], &[1]);
-        assert!(asked.is_empty() && nothing.works.is_none());
-    }
-
-    #[test]
-    fn what_the_local_model_fails_on_is_left_to_the_triage_model() {
-        let (prefiltered, _) = prefilter_of(&[(1, "0.0"), (2, "broken")], &[]);
-        assert_eq!(skipped(&prefiltered), [1]);
-        assert_eq!(numbers(&prefiltered.rest), [2]);
-        assert_eq!(prefiltered.works, Some(Some("prefilter_failed".into())));
-    }
-
-    #[test]
-    fn after_a_failure_the_rest_of_the_batch_goes_to_the_triage_model_unasked() {
-        let (prefiltered, asked) = prefilter_of(&[(1, "broken"), (2, "0.0"), (3, "0.9")], &[]);
-        assert_eq!(asked.len(), 1);
-        assert!(prefiltered.skipped.is_empty());
-        assert_eq!(numbers(&prefiltered.rest), [1, 2, 3]);
-    }
-
-    /// What the Triage model was asked about, if it was, and what came of
-    /// the whole batch. It finds everything worth it now.
-    fn asked_after(
-        prefiltering: bool,
-        said: &[(i64, &str)],
-        others: &[i64],
-    ) -> (Option<Vec<i64>>, Vec<(i64, State)>) {
-        let mut items: Vec<Item> = said.iter().map(|(n, _)| item(*n, json!({}))).collect();
-        items.extend(others.iter().map(|n| item(*n, json!({}))));
-        let states: HashMap<i64, String> = said
-            .iter()
-            .map(|(n, text)| (*n, format!("LAST message:\nMika: {text}")))
-            .collect();
-        let (mut model, _) = fixed();
-        let mut hosted = None;
-        let prefiltering = prefiltering.then_some((&mut model as &mut dyn Decide, &states, CUT));
-        let (verdicts, _) = then_ask(items, prefiltering, |rest| {
-            hosted = Some(numbers(rest));
-            let now = |item: &Item| (item.n, Verdict::rule(State::Now, "x"));
-            rest.iter().map(now).collect()
-        });
-        let verdicts = verdicts.into_iter().map(|(n, verdict)| (n, verdict.state));
-        (hosted, verdicts.collect())
-    }
-
-    #[test]
-    fn the_triage_model_is_asked_about_what_the_local_model_left() {
-        let (hosted, verdicts) = asked_after(true, &[(1, "0.0"), (2, "0.9")], &[3]);
-        assert_eq!(hosted, Some(vec![2, 3]));
+    fn what_may_be_said_to_the_secretary_needs_no_question_about_work() {
+        let (_, asked) = prefilter_of(&[(1, "0.5 0.1"), (2, "0.05 0.9")]);
         assert_eq!(
-            verdicts,
-            [(1, State::Skipped), (2, State::Now), (3, State::Now)]
+            asked,
+            [(1, Asked::Said), (2, Asked::Said), (2, Asked::Work)]
         );
     }
 
     #[test]
-    fn nothing_is_asked_of_the_triage_model_when_the_local_model_skipped_it_all() {
-        let (hosted, verdicts) = asked_after(true, &[(1, "0.0"), (2, "0.1")], &[]);
-        assert_eq!(hosted, None);
-        assert_eq!(verdicts, [(1, State::Skipped), (2, State::Skipped)]);
+    fn the_cuts_lie_where_they_were_measured() {
+        let (prefiltered, _) = prefilter_of(&[
+            (1, "0.099 0.277"),
+            (2, "0.1 0.277"),
+            (3, "0.099 0.278"),
+            (4, "0.101 0.0"),
+        ]);
+        assert_eq!(
+            prefiltered.ways,
+            [(1, skip()), (2, Way::Said), (3, Way::Rest), (4, Way::Said)]
+        );
     }
 
     #[test]
-    fn without_a_local_model_the_triage_model_is_asked_about_everything() {
-        let (hosted, _) = asked_after(false, &[(1, "0.0")], &[2]);
-        assert_eq!(hosted, Some(vec![1, 2]));
+    fn cuts_measured_for_another_server_are_used_instead() {
+        let (prefiltered, _) = prefilter_with(
+            &set(0.5, 0.3),
+            &[(1, "0.2 0.4"), (2, "0.3 0.4"), (3, "0.2 0.5")],
+        );
+        assert_eq!(
+            prefiltered.ways,
+            [(1, skip()), (2, Way::Said), (3, Way::Rest)]
+        );
     }
 
-    /// A decision-model server on a socket in a folder of its own. It reads
-    /// one request, hands it over and gives `answer`, or holds the connection
-    /// without a word while `answer` is `None`.
+    #[test]
+    fn nothing_is_asked_about_no_message() {
+        let (nothing, asked) = prefilter_of(&[]);
+        assert!(asked.is_empty() && nothing.works.is_none() && nothing.ways.is_empty());
+    }
+
+    #[test]
+    fn a_message_the_local_model_fails_on_is_skipped_by_neither_question() {
+        for failing in ["broken 0.0", "0.0 broken"] {
+            let (prefiltered, _) = prefilter_of(&[(1, "0.0 0.0"), (2, failing)]);
+            assert_eq!(prefiltered.ways, [(1, skip()), (2, Way::Rest)], "{failing}");
+            assert_eq!(prefiltered.works, Some(Some("prefilter_failed".into())));
+        }
+    }
+
+    #[test]
+    fn after_a_failure_the_rest_of_the_batch_goes_on_unasked() {
+        let (prefiltered, asked) =
+            prefilter_of(&[(1, "broken 0.0"), (2, "0.0 0.0"), (3, "0.9 0.9")]);
+        assert_eq!(asked, [(1, Asked::Said)]);
+        assert!(skipped(&prefiltered).is_empty());
+        assert_eq!(
+            prefiltered.ways,
+            [(1, Way::Rest), (2, Way::Rest), (3, Way::Rest)]
+        );
+    }
+
+    #[test]
+    fn the_question_whether_it_is_said_to_the_secretary_names_it_as_measured() {
+        assert_eq!(
+            said_question(Some("Haru")),
+            "Is the LAST message addressed to Haru, the AI secretary? It is when it asks Haru something, asks Haru to do something, or replies to what Haru just said. It is not when its writer talks to another person in the channel or to nobody in particular."
+        );
+        assert_eq!(
+            said_question(None),
+            "Is the LAST message addressed to the AI secretary? It is when it asks the secretary something, asks the secretary to do something, or replies to what the secretary just said. It is not when its writer talks to another person in the channel or to nobody in particular."
+        );
+    }
+
+    /// A decision-model server on a socket in a folder of its own. Of each
+    /// connection it reads one request, hands it over and gives `answer`, or
+    /// holds it without a word while `answer` is `None`.
     struct Fake {
         dir: tempfile::TempDir,
         request: mpsc::Receiver<(String, Value)>,
@@ -427,31 +519,8 @@ mod tests {
             let listener = UnixListener::bind(dir.path().join("decide.sock")).unwrap();
             let (hand, request) = mpsc::channel();
             std::thread::spawn(move || {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut got = Vec::new();
-                let mut part = [0; 4096];
-                let (head, body) = loop {
-                    let n = stream.read(&mut part).unwrap();
-                    got.extend_from_slice(&part[..n]);
-                    let text = String::from_utf8_lossy(&got).into_owned();
-                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
-                        continue;
-                    };
-                    let length = head
-                        .lines()
-                        .find_map(|line| line.strip_prefix("Content-Length: "))
-                        .unwrap()
-                        .parse::<usize>()
-                        .unwrap();
-                    if body.len() >= length {
-                        break (head.to_owned(), body.to_owned());
-                    }
-                };
-                let _ = hand.send((head, serde_json::from_str(&body).unwrap()));
-                match answer {
-                    Some(answer) => stream.write_all(answer.as_bytes()).unwrap(),
-                    // Until the client gives up and closes.
-                    None => while stream.read(&mut part).is_ok_and(|n| n > 0) {},
+                for stream in listener.incoming() {
+                    answer_one(stream.unwrap(), answer, &hand);
                 }
             });
             Self { dir, request }
@@ -468,13 +537,25 @@ mod tests {
         fn server(&self) -> Server {
             let set = config::Prefilter {
                 url: Endpoint::Socket(self.dir.path().join("decide.sock")),
-                model: "d1-2B".into(),
-                cut: CUT,
+                ..set(CUT, SAID)
             };
             Server {
                 wait: Duration::from_millis(300),
                 ..Server::new(&set)
             }
+        }
+    }
+
+    fn answer_one(
+        mut stream: std::os::unix::net::UnixStream,
+        answer: Option<&str>,
+        hand: &mpsc::Sender<(String, Value)>,
+    ) {
+        let _ = hand.send(request(&mut stream));
+        match answer {
+            Some(answer) => stream.write_all(answer.as_bytes()).unwrap(),
+            // Until the client gives up and closes.
+            None => while stream.read(&mut [0; 4096]).is_ok_and(|n| n > 0) {},
         }
     }
 
@@ -501,16 +582,32 @@ mod tests {
 
     #[test]
     fn a_message_below_the_cut_at_the_server_is_skipped_and_one_above_is_kept() {
-        let states = HashMap::from([(1, "LAST message:\nMika: Lunch?".to_owned())]);
+        let lunch = || {
+            let shown = Shown {
+                state: "LAST message:\nMika: Lunch?".into(),
+                said: said_question(Some("Haru")),
+            };
+            vec![(1, shown)]
+        };
         let below = Fake::ok(r#"{"answers":{"q":{"noul":0.05}}}"#);
-        let prefiltered = prefilter(vec![item(1, json!({}))], &states, &mut below.server(), CUT);
+        let prefiltered = prefilter(lunch(), &mut below.server(), &set(CUT, SAID));
         assert_eq!(
             (skipped(&prefiltered), prefiltered.works),
             (vec![1], Some(None))
         );
+        let questions: Vec<Value> = below
+            .request
+            .try_iter()
+            .map(|(_, body)| body["questions"]["q"]["instructions"].clone())
+            .collect();
+        assert_eq!(
+            questions,
+            [json!(said_question(Some("Haru"))), json!(QUESTION)],
+            "one connection a question"
+        );
         let above = Fake::ok(r#"{"answers":{"q":{"noul":0.95}}}"#);
-        let prefiltered = prefilter(vec![item(1, json!({}))], &states, &mut above.server(), CUT);
-        assert_eq!(numbers(&prefiltered.rest), [1]);
+        let prefiltered = prefilter(lunch(), &mut above.server(), &set(CUT, SAID));
+        assert_eq!(prefiltered.ways, [(1, Way::Said)]);
     }
 
     #[test]
@@ -554,8 +651,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let set = config::Prefilter {
             url: Endpoint::Socket(dir.path().join("none.sock")),
-            model: "d1-2B".into(),
-            cut: CUT,
+            ..set(CUT, SAID)
         };
         assert_eq!(fails(&mut Server::new(&set)), "cannot be reached");
         let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -635,9 +731,13 @@ mod tests {
             self.inbox.latest(None, None, 1).unwrap().remove(0)
         }
 
-        fn state(&self, item: &Item, names: &[&str]) -> Option<String> {
+        fn shown(&self, item: &Item, names: &[&str]) -> Option<Shown> {
             let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
-            state(&self.inbox, item, &names).unwrap()
+            shown(&self.inbox, item, &names).unwrap()
+        }
+
+        fn state(&self, item: &Item, names: &[&str]) -> Option<String> {
+            self.shown(item, names).map(|shown| shown.state)
         }
     }
 
@@ -675,11 +775,49 @@ mod tests {
         let channel = Channel::new();
         let own = json!({ "own": "C1/0.5", "by": null, "user_name": "Akasha" });
         let posted = channel.says(0, "Done", own);
-        attend::follow(&channel.inbox, &posted, std::time::Duration::ZERO).unwrap();
+        said::learn(&channel.inbox, &posted).unwrap();
         let next = channel.says(1, "Thanks", json!({}));
-        let state = channel.state(&next, &["Haru"]).unwrap();
+        let Shown { state, said } = channel.shown(&next, &["Haru"]).unwrap();
+        assert_eq!(said, said_question(Some("Akasha")));
         assert!(state.contains("Akasha is an AI secretary"), "{state}");
         assert!(state.contains("Akasha: Done"), "{state}");
+    }
+
+    #[test]
+    fn a_reply_in_a_thread_is_shown_with_what_was_said_before_in_that_thread() {
+        let channel = Channel::new();
+        let own = json!({ "own": "C1/0.5", "by": null, "user_name": "Akasha" });
+        channel.says(0, "Shall I book the press for Friday?", own);
+        for minute in 1..6 {
+            channel.says(minute, &format!("Elsewhere {minute}"), json!({}));
+        }
+        let reply = channel.says(6, "Yes", json!({ "thread": "0.5" }));
+        let state = channel.state(&reply, &[]).unwrap();
+        assert!(
+            state.contains(
+                "Earlier messages:\nAkasha: Shall I book the press for Friday?\n\nLAST message:\nMika: Yes"
+            ),
+            "{state}"
+        );
+    }
+
+    #[test]
+    fn the_model_is_told_every_other_name_the_secretary_goes_by() {
+        let channel = Channel::new();
+        let own = json!({ "own": "C1/0.5", "by": null, "user_name": "Akasha" });
+        let posted = channel.says(0, "Done", own);
+        said::learn(&channel.inbox, &posted).unwrap();
+        let next = channel.says(1, "Haru-san, and the next one?", json!({}));
+        let Shown { state, .. } = channel.shown(&next, &["Haru", "Secretary"]).unwrap();
+        assert!(
+            state.contains("Akasha is an AI secretary in it, also called Haru or Secretary."),
+            "{state}"
+        );
+        let alone = channel.shown(&next, &[]).unwrap().state;
+        assert!(
+            alone.contains("Akasha is an AI secretary in it."),
+            "{alone}"
+        );
     }
 
     #[test]
@@ -703,8 +841,7 @@ mod tests {
         let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let set = config::Prefilter {
             url: Endpoint::Socket(socket),
-            model: "d1-2B".into(),
-            cut: CUT,
+            ..set(CUT, SAID)
         };
         let (done, finished) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -731,7 +868,7 @@ mod tests {
         assert_eq!(channel.state(&direct, &[]), None);
         assert_eq!(channel.state(&outcome, &[]), None);
         let note = item(3, Value::Null);
-        assert_eq!(state(&channel.inbox, &note, &[]).unwrap(), None);
+        assert_eq!(shown(&channel.inbox, &note, &[]).unwrap(), None);
     }
 
     /// Run with `AKASHA_PREFILTER_URL` and `AKASHA_PREFILTER_MODEL` naming a running
@@ -748,20 +885,43 @@ mod tests {
             "models.secretary.kind = \"claude\"\ntriage.prefilter = {{ url = {url:?}, model = {model:?} }}"
         ))
         .unwrap();
-        let mut model = Server::new(set.triage.prefilter.as_ref().unwrap());
+        let set = set.triage.prefilter.unwrap();
+        let mut model = Server::new(&set);
         let channel = Channel::new();
-        let say = |n, text| {
-            let said = channel.says(n, text, json!({}));
-            channel.state(&said, &["Haru"]).unwrap()
+        let say = |n, text, with| {
+            let said = channel.says(n, text, with);
+            (said.n, channel.shown(&said, &["Haru"]).unwrap())
         };
-        let small_talk = say(0, "今日のランチ美味しかったですね");
+        let small_talk = say(0, "今日のランチ美味しかったですね", json!({}));
         let problem = say(
             1,
             "決済 API が 502 を返していて、注文が通りません。誰か見られますか",
+            json!({}),
         );
-        let small = model.probability(&small_talk, QUESTION).unwrap();
-        let work = model.probability(&problem, QUESTION).unwrap();
-        assert!(small < CUT, "{small}");
-        assert!(work >= CUT, "{work}");
+        let anna = || json!({ "channel": "C2", "by": "person", "user_name": "Anna" });
+        let mut asks = anna();
+        asks["mentions"] = true.into();
+        say(
+            2,
+            "Haru、印刷所に PX-17 の納期を問い合わせてもらえますか",
+            asks,
+        );
+        let own = json!({ "channel": "C2", "own": "C2/3.5", "by": null, "user_name": "Haru" });
+        say(3, "印刷所から返信が届きました。", own);
+        let follow_up = say(4, "何て言ってました？", anna());
+        let numbers = [small_talk.0, problem.0, follow_up.0];
+        let prefiltered = prefilter(vec![small_talk, problem, follow_up], &mut model, &set);
+        assert_eq!(prefiltered.works, Some(None));
+        let way = |n| {
+            &prefiltered
+                .ways
+                .iter()
+                .find(|(one, _)| *one == n)
+                .unwrap()
+                .1
+        };
+        assert!(matches!(way(numbers[0]), Way::Skipped(_)), "small talk");
+        assert!(!matches!(way(numbers[1]), Way::Skipped(_)), "a problem");
+        assert_eq!(*way(numbers[2]), Way::Said, "a question to the secretary");
     }
 }

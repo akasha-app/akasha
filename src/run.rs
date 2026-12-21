@@ -835,7 +835,7 @@ fn prompt(job: &Job, items: &[Item]) -> String {
             });
             let in_channel = said.iter().any(|item| says(item, "direct", json!(false)));
             if in_channel && !said.iter().any(|item| says(item, "mentions", json!(true))) {
-                text.push_str(" Nobody mentioned you: it seemed to be said to you, or worth your while. Read there what was said before, and stay silent when you have nothing to add.");
+                text.push_str(" You were not named: from what was said before, it seemed said to you, or worth your while. Read what was said before it there, and stay silent when it was meant for somebody else or you have nothing to add.");
             }
             text.push_str(&came);
             text
@@ -1038,9 +1038,11 @@ mod tests {
         }));
         let text = prompt(&talk, &[unnamed.clone()]);
         assert!(!text.contains("PX-18") && text.contains("does not count as their word"));
-        assert!(text.contains("Nobody mentioned you"));
+        let unnamed_said = "You were not named: from what was said before, it seemed said to you, or worth your while.";
+        assert!(text.contains(unnamed_said), "{text}");
+        assert!(text.contains("stay silent when it was meant for somebody else"));
         unnamed.change.arrival.as_mut().unwrap()["mentions"] = true.into();
-        assert!(!prompt(&talk, &[unnamed]).contains("Nobody mentioned you"));
+        assert!(!prompt(&talk, &[unnamed]).contains("You were not named"));
         let mut goes_on = talk.clone();
         assert!(!prompt(&goes_on, &items).contains("thread of its own"));
         if let Job::Conversation { talk, .. } = &mut goes_on {

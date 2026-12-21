@@ -271,12 +271,8 @@ Nothing of a run can be erased while one is under way, which fails with
 `busy`. An agent that only [stays for the next message](#conversations) is
 ended first. The secretary cannot call it.
 
-`find` also asks Cortex, Archive and Gate, each through its own erasing, and
-their IDs come back with the component's name before them, such as
-`cortex:dry`. `ids` removes them there in the same way. A component that
-cannot be asked is named in `unreachable`, and what it holds stays. The
-sessions of the crew lie with the person's own, and are for the person to
-remove.
+Cortex, Archive and Gate erase what they hold themselves. The sessions of the
+crew lie with the person's own, and are for the person to remove.
 
 ## Errors
 
