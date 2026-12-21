@@ -152,6 +152,13 @@ impl Lab {
         self.answer(&["task", "show", id])
     }
 
+    fn dreams(&self) -> Vec<Value> {
+        let listed = self.answer(&["task", "list", "--state", "all"]);
+        let tasks = listed["tasks"].as_array().unwrap().iter();
+        let dreams = tasks.filter(|task| task["title"] == "Dream");
+        dreams.cloned().collect()
+    }
+
     fn crew(&self) -> Crew {
         Crew::open(&Places::at(self.path("data")).unwrap()).unwrap()
     }
@@ -872,6 +879,7 @@ fn a_clerk_stays_for_the_next_message_of_its_flow() {
     // A task is worked on as well, though only one may be under way: clerks
     // are counted apart. The message was written outside the thread as the
     // first was, so it is of the flow the clerk holds.
+    lab.until(|_| !lab.dreams().is_empty());
     lab.add_task();
     lab.say(1);
     let second = lab.until_answered(2).remove(1);
@@ -889,7 +897,7 @@ fn a_clerk_stays_for_the_next_message_of_its_flow() {
         assert_eq!(run.unwrap()["outcome"], "finished", "{status:#}");
     }
 
-    lab.until(|_| lab.task("1")["task"]["state"] == "done");
+    lab.until(|_| lab.task("2")["task"]["state"] == "done");
 
     // With other settings another one has to be started.
     lab.change_config("parallel = 1", "parallel = 2");
@@ -974,14 +982,8 @@ fn what_went_wrong_after_a_clerk_stayed_is_kept_with_its_run() {
 #[test]
 fn akasha_adds_its_dream_once_and_leaves_it_ended_when_the_person_ended_it() {
     let mut lab = Lab::new(10).start();
-    let dreams = |lab: &Lab| {
-        let listed = lab.answer(&["task", "list", "--state", "all"]);
-        let tasks = listed["tasks"].as_array().unwrap().iter();
-        let dreams = tasks.filter(|task| task["title"] == "Dream");
-        dreams.cloned().collect::<Vec<Value>>()
-    };
-    lab.until(|_| !dreams(&lab).is_empty());
-    let dream = dreams(&lab).remove(0);
+    lab.until(|_| !lab.dreams().is_empty());
+    let dream = lab.dreams().remove(0);
     assert_eq!(dream["every"]["rule"], "day");
     assert!(dream["next"].as_str().unwrap().contains("When you dream"));
     let at: Timestamp = dream["at"].as_str().unwrap().parse().unwrap();
@@ -994,7 +996,7 @@ fn akasha_adds_its_dream_once_and_leaves_it_ended_when_the_person_ended_it() {
     let lab = lab.start();
     lab.until(|status| status["serving"] != Value::Null);
     std::thread::sleep(Duration::from_secs(1));
-    let dreams = dreams(&lab);
+    let dreams = lab.dreams();
     assert_eq!(dreams.len(), 1);
     assert_eq!(dreams[0]["state"], "dropped");
 }
