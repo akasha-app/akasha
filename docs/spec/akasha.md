@@ -137,7 +137,9 @@ find it out; the ID does not.
 ## Items
 
 Everything that arrived is an item of the Inbox. In a run, `akasha inbox`
-returns the items the run was started for. Outside, it returns the latest.
+returns the items the run was started for. A clerk also finds under `before`
+the last items that came earlier in the flows of those items, the oldest first.
+Outside, it returns the latest.
 
 ```json
 {
@@ -260,7 +262,7 @@ What arrives is taken by clerks, and a task is carried out by a worker. In
   own outcome and limits.
 - A clerk that waits counts as no run and reaches nobody through Gate.
 - A task added in a clerk's turn comes from the flow of the item its key
-  `akasha:<n>` names, or else from the one conversation the turn is about. When
+  `akasha:<id>` names, or else from the one conversation the turn is about. When
   it ends with a report, the clerk that holds that flow gets a turn in the
   conversation the flow was last spoken in, or tells it in its next turn there,
   and marks it [told](tasks.md#reporting). The report stays on the Desk until

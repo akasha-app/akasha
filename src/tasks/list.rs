@@ -285,15 +285,24 @@ impl Change<'_> {
     }
 
     /// Takes the reports off the task that its clerk told in the flow it came
-    /// from. As with reading, the version stays: the worker of its next time
-    /// must not lose it to a clerk.
+    /// from: all of them, or those up to the report named. As with reading,
+    /// the version stays: the worker of its next time must not lose it to a
+    /// clerk.
     fn told(&self, session: &Session) -> Result<Value> {
-        let (id, _) = self.named()?;
+        let text = self.text("task").unwrap_or_default();
+        let (id, last) = match text.split_once('.') {
+            None => number(text).map(|id| (id, i64::MAX)),
+            Some((id, mark)) => number(id).zip(number(mark)),
+        }
+        .ok_or_else(|| {
+            TaskError::malformed("task must be a number or a report, such as 12 or 12.5")
+        })?;
         let mut task = session.find(id)?;
-        if task.untold.is_empty() {
+        let before = task.untold.len();
+        task.untold.retain(|report| report.mark > last);
+        if task.untold.len() == before {
             return Err(TaskError::UnknownReport);
         }
-        task.untold.clear();
         session.save(&task, &self.entry(None, &task))?;
         Ok(json!({ "task": task.to_value(self.now) }))
     }

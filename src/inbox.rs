@@ -12,6 +12,7 @@ use rusqlite::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -54,6 +55,9 @@ const PATIENCE: Duration = Duration::from_secs(60);
 
 /// How long an item is kept after it was dealt with.
 const KEEP: i64 = 30 * 24 * 3600;
+
+/// How many earlier items of its flows a clerk finds.
+const BEFORE: u32 = 20;
 
 /// Why an item is `kept`. A run it went along with may end without it, and
 /// then it is told apart from what woke that run by this alone.
@@ -491,6 +495,34 @@ impl Inbox {
         let mut items = self.items(
             "WHERE n<?1 AND json_extract(body,'$.arrival.kind')='message' AND json_extract(body,'$.arrival.account')=?2 AND json_extract(body,'$.arrival.channel')=?3 AND (?5 IS NULL OR json_extract(body,'$.arrival.thread')=?5) ORDER BY n DESC LIMIT ?4",
             params![n, account, channel, limit, thread],
+        )?;
+        items.reverse();
+        Ok(items)
+    }
+
+    /// What a clerk finds came before the items of its turn in their flows,
+    /// the oldest first. A clerk new to a flow has no session that saw it.
+    pub fn before(&self, items: &[Item]) -> Result<Vec<Item>> {
+        let mut first: BTreeMap<&str, i64> = BTreeMap::new();
+        for item in items {
+            let n = first.entry(item.flow.as_str()).or_insert(item.n);
+            *n = (*n).min(item.n);
+        }
+        let mut found = Vec::new();
+        for (flow, n) in first {
+            found.extend(self.earlier(flow, n, BEFORE)?);
+        }
+        found.sort_by_key(|item| item.n);
+        let over = found.len().saturating_sub(BEFORE as usize);
+        found.drain(..over);
+        Ok(found)
+    }
+
+    /// The last items of the flow before `n`, the oldest first.
+    pub fn earlier(&self, flow: &str, n: i64, limit: u32) -> Result<Vec<Item>> {
+        let mut items = self.items(
+            "WHERE n<?1 AND flow=?2 ORDER BY n DESC LIMIT ?3",
+            params![n, flow, limit],
         )?;
         items.reverse();
         Ok(items)
@@ -955,6 +987,56 @@ mod tests {
             arrived(&inbox, "c", Some("studio/C1/4.5"), in_channel),
             "studio/C1"
         );
+    }
+
+    #[test]
+    fn what_came_before_in_a_flow_is_found_without_the_other_flows() {
+        let (_dir, inbox) = inbox();
+        let thread = Some("studio/C1/1.5");
+        arrived(&inbox, "a", thread, message("2.0", "1.5", "C1"));
+        arrived(
+            &inbox,
+            "x",
+            Some("studio/D1/2.5"),
+            message("2.5", "2.5", "D1"),
+        );
+        arrived(&inbox, "b", thread, message("3.5", "1.5", "C1"));
+        arrived(&inbox, "c", thread, message("4.5", "1.5", "C1"));
+        let last = inbox.latest(None, None, 1).unwrap()[0].n;
+        let ids = |items: Vec<Item>| -> Vec<String> {
+            items.into_iter().map(|item| item.change.id).collect()
+        };
+        assert_eq!(
+            ids(inbox.earlier("studio/C1/1.5", last, 10).unwrap()),
+            ["a", "b"]
+        );
+        assert_eq!(ids(inbox.earlier("studio/C1/1.5", last, 1).unwrap()), ["b"]);
+        assert!(inbox.earlier("studio/D9", last, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn what_came_before_is_found_in_each_flow_up_to_its_own_item() {
+        let (_dir, inbox) = inbox();
+        let said = |id: &str, thread: &str, ts: &str| {
+            let conversation = format!("studio/C1/{thread}");
+            arrived(&inbox, id, Some(&conversation), message(ts, thread, "C1"));
+            inbox.latest(None, None, 1).unwrap()[0].n
+        };
+        let b1 = said("b1", "1.5", "1.6");
+        let a = said("a", "2.5", "2.6");
+        let b2 = said("b2", "1.5", "2.7");
+        let b = said("b3", "1.5", "2.8");
+        let turn: Vec<Item> = [a, b]
+            .iter()
+            .map(|&n| inbox.item(n).unwrap().unwrap())
+            .collect();
+        let found: Vec<i64> = inbox
+            .before(&turn)
+            .unwrap()
+            .iter()
+            .map(|item| item.n)
+            .collect();
+        assert_eq!(found, [b1, b2]);
     }
 
     #[test]

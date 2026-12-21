@@ -354,7 +354,7 @@ fn in_a_turn(data: &Path, items: Value, args: &[&str]) -> Value {
 }
 
 fn said(n: i64, flow: &str) -> Value {
-    json!({ "n": n, "conversation": format!("{flow}/9.1"), "flow": flow })
+    json!({ "n": n, "id": format!("gate-{n}"), "conversation": format!("{flow}/9.1"), "flow": flow })
 }
 
 #[test]
@@ -369,10 +369,10 @@ fn a_task_added_for_an_item_comes_from_the_flow_of_that_item() {
         "--next",
         "Book it",
     ];
-    let keyed = [&add[..], &["--key", "akasha:5"]].concat();
+    let keyed = [&add[..], &["--key", "akasha:gate-5"]].concat();
     let added = in_a_turn(dir.path(), items.clone(), &keyed);
     assert_eq!(added["task"]["flow"], "slack:C2");
-    let chosen = [&add[..], &["--key", "akasha:4", "--flow", "mail:7"]].concat();
+    let chosen = [&add[..], &["--key", "akasha:gate-4", "--flow", "mail:7"]].concat();
     let added = in_a_turn(dir.path(), items, &chosen);
     assert_eq!(added["task"]["flow"], "mail:7");
 }
@@ -413,8 +413,9 @@ fn what_needs_no_answer_and_what_came_of_a_task_give_a_task_no_flow() {
         in_a_turn(dir.path(), note, &add)["task"]["flow"],
         Value::Null
     );
-    let outcome = json!([{ "n": 5, "conversation": "slack:C1/9.1", "flow": "task:3" }]);
-    let keyed = [&add[..], &["--key", "akasha:5"]].concat();
+    let outcome =
+        json!([{ "n": 5, "id": "gate-5", "conversation": "slack:C1/9.1", "flow": "task:3" }]);
+    let keyed = [&add[..], &["--key", "akasha:gate-5"]].concat();
     assert_eq!(
         in_a_turn(dir.path(), outcome, &keyed)["task"]["flow"],
         Value::Null

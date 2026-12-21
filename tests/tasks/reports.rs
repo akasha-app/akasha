@@ -146,6 +146,22 @@ fn a_report_of_a_task_from_a_flow_waits_to_be_told_there_and_still_stands_until_
 }
 
 #[test]
+fn telling_up_to_a_report_leaves_the_reports_that_came_after_it_untold() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({ "flow": "slack:C1/1.5" }));
+    let first = f.change("done", json!({ "task": task["ref"], "report": "First" }));
+    let seen = first["untold"][0]["id"].clone();
+    let open = f.change("reopen", json!({ "task": first["ref"] }));
+    f.change("done", json!({ "task": open["ref"], "report": "Second" }));
+
+    let told = f.change("told", json!({ "task": seen }));
+    assert_eq!(untold(&told), ["Second"]);
+    assert_eq!(f.code("told", json!({ "task": seen })), "unknown_report");
+    let other = json!({ "task": format!("{}.1", task["id"].as_i64().unwrap() + 1) });
+    assert_eq!(f.code("told", other), "unknown_task");
+}
+
+#[test]
 fn a_report_of_a_task_from_no_flow_is_for_the_desk_alone() {
     let mut f = Fixture::new();
     let task = f.add(json!({}));

@@ -11,6 +11,7 @@
 use strict;
 use warnings;
 use IO::Socket::UNIX;
+use JSON::PP;
 use Time::HiRes;
 
 $| = 1;
@@ -62,8 +63,8 @@ my $turns = 0;
 sub answer_in {
     my ($conversation) = @_;
     my $at = Time::HiRes::time();
-    my ($items) = akasha('', 'inbox') =~ /"items":\s*(\[.*\])/s;
-    $items = join ',', ($items // '') =~ /"n":\s*(\d+)/g;
+    my $inbox = eval { JSON::PP::decode_json(akasha('', 'inbox')) } // {};
+    my $items = join ',', map { $_->{n} } @{ $inbox->{items} // [] };
     my $gate = IO::Socket::UNIX->new(Peer => $ENV{AKASHA_GATE_SOCKET});
     my $led = '';
     if ($gate) {
