@@ -114,7 +114,7 @@ fn components_work_confined_from_their_first_start() {
         "bin",
         "home",
         "data/archive",
-        "synchronized/shared",
+        "synchronized/shared/.git",
         "synchronized/documents",
     ] {
         std::fs::create_dir_all(dir.join(folder)).unwrap();

@@ -1,5 +1,7 @@
 //! What is noticed in the sources, as a person's files change.
 
+#[path = "senses/archive.rs"]
+mod archive;
 #[path = "senses/arrivals.rs"]
 mod arrivals;
 #[path = "senses/exclusions.rs"]

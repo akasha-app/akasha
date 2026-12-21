@@ -18,6 +18,7 @@ use crate::program;
 use crate::progress::Progress;
 use crate::proxy::{Hosts, Proxy};
 use crate::records::{Ended, Job, Outcome, Records};
+use crate::repository::{self, Moment};
 use crate::serve::Report;
 use crate::skills;
 use acp_adapter::acp::schema::ProtocolVersion;
@@ -192,6 +193,11 @@ pub fn run(places: &Places, id: i64) -> Result<()> {
         process: me,
         stamp,
     };
+    // The crew is the person's own agent and works where the person lets it.
+    let confined = !matches!(job, Job::Errand { .. });
+    if confined {
+        repository::record_all(places, id, Moment::Before);
+    }
     let worked = match job {
         Job::Errand { errand, .. } => crew::carry_out(places, &records, errand, &dir, &journal),
         _ => work(places, &records, &job, &dir, &journal, &seat),
@@ -202,6 +208,10 @@ pub fn run(places: &Places, id: i64) -> Result<()> {
         let _ = clean_up(places, last);
     }
     let _ = clean_up(places, id);
+    // Once nothing the run left is running any more.
+    if confined {
+        repository::record_all(places, id, Moment::After);
+    }
     if last == NONE {
         return worked.map(drop);
     }

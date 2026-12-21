@@ -128,11 +128,14 @@ pub fn erase(visit: &Visit, answer: Option<&Value>) -> Html {
             html!("<h2>{}</h2><ul>{}</ul>", title, names.collect::<Html>())
         }
     };
+    let unreached = answer.and_then(|answer| answer["unreached"].as_object());
+    let unreached = unreached.into_iter().flatten();
+    let unreached = unreached.map(|(name, code)| format!("{name}: {}", word(code)).into());
     let main = html!(
-        r#"<p>This removes for good what must not be kept, from the Inbox, the Tasks, the Journal and what the agent left. Cortex, Archive and Gate have an <code>erase</code> of their own.</p>
+        r#"<p>This removes for good what must not be kept, from the Inbox, the Tasks, the errands, the Journal and what the agent left, and has Cortex and Gate erase it from what they hold.</p>
         <form method="post" action="/erase" class="sheet">{}<label for="text">Text to find</label>
         <input type="text" id="text" name="text" autocomplete="off" required>
-        <p><button name="do" value="find">Find</button></p></form>{}{}{}{}"#,
+        <p><button name="do" value="find">Find</button></p></form>{}{}{}{}{}"#,
         visit.hidden(),
         found,
         lines("Removed", list("erased")),
@@ -140,6 +143,10 @@ pub fn erase(visit: &Visit, answer: Option<&Value>) -> Html {
         lines(
             "These sources still say it. Change them first",
             list("still_in")
+        ),
+        lines(
+            "Not reached. What they hold stays there",
+            unreached.collect()
         ),
     );
     visit.frame("Erase", "/settings", Kept::Still, main)

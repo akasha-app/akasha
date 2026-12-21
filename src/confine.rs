@@ -22,6 +22,7 @@ use crate::places::{Places, make_private};
 use crate::process::{self, Process};
 use crate::program;
 use crate::proxy::Proxy;
+use crate::repository;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::io::Write;
@@ -124,6 +125,7 @@ impl Policy {
             read.extend(program::links(&folder));
             write.push(folder.canonicalize()?);
         }
+        repository::check(&config.folders.write)?;
         for folder in &config.folders.write {
             // A component may have been told the way through a link.
             read.extend(program::links(folder));
@@ -580,7 +582,7 @@ mod tests {
     fn a_folder_the_person_names_is_also_reached_through_its_link() {
         let (dir, places, mut config) = places();
         let dir = dir.path().canonicalize().unwrap();
-        std::fs::create_dir(dir.join("real")).unwrap();
+        std::fs::create_dir_all(dir.join("real/.git")).unwrap();
         std::os::unix::fs::symlink("real", dir.join("link")).unwrap();
         config.folders.write = vec![dir.join("link")];
         let work = places.work().join("items");
@@ -592,6 +594,20 @@ mod tests {
         assert!(policy.write.contains(&dir.join("real")));
         assert!(policy.read.contains(&dir.join("link")));
         assert!(places.tasks().is_dir(), "before the first task");
+    }
+
+    #[test]
+    fn a_folder_to_write_in_that_no_repository_keeps_is_refused() {
+        let (dir, places, mut config) = places();
+        let plain = dir.path().canonicalize().unwrap().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        config.folders.write = vec![plain];
+        let work = places.work().join("items");
+        prepare(&places, AgentKind::Claude, &work).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let door = Door::Port(1);
+        let refused = Policy::of_run(&places, &config, &work, tmp.path(), None, door, "/r".into());
+        assert!(matches!(refused, Err(Error::Configuration(_))));
     }
 
     #[test]

@@ -144,6 +144,7 @@ impl Engine {
             match source.kind {
                 Kind::Claude | Kind::Codex => run.sessions()?,
                 Kind::Markdown => run.notes()?,
+                Kind::Archive => run.archive()?,
                 Kind::Gate => {}
             }
             Ok((run.count, run.problem))
@@ -273,7 +274,8 @@ impl Run<'_> {
         // A name that is no text is kept with this mark, and then two files
         // can look the same.
         let named = !change.entity.contains(char::REPLACEMENT_CHARACTER);
-        let earlier = match named && self.source.kind == Kind::Markdown {
+        let joins = matches!(self.source.kind, Kind::Markdown | Kind::Archive);
+        let earlier = match named && joins {
             true => inbox.untouched(&change, root, &real, during)?,
             false => None,
         };

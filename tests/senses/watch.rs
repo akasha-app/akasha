@@ -1,3 +1,4 @@
+use super::archive::{entry, report};
 use super::fixture::{Fixture, config as parsed, one};
 use akasha::senses::Watch;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,10 +41,11 @@ impl Watching {
         let listening = Arc::new(AtomicBool::new(true));
         let ((tell, news), (end, ended)) = (channel(), channel());
         let own = f.path("data");
+        let archive = f.path("archive");
         let (shared, heard) = (config.clone(), listening.clone());
         std::thread::spawn(move || {
             let load = || {
-                let mut config = parsed(&shared.lock().unwrap())?;
+                let mut config = parsed(&shared.lock().unwrap())?.with_archive(&archive);
                 config.settle = SETTLE;
                 Ok(config)
             };
@@ -83,6 +85,26 @@ impl Drop for Watching {
     fn drop(&mut self) {
         self.listening.store(false, Ordering::Relaxed);
     }
+}
+
+#[test]
+fn an_edit_in_the_archive_has_archive_refresh_it_and_what_archive_writes_does_not() {
+    let urgent = "[[sources]]\nid = \"archive\"\nkind = \"archive\"\nurgent = true\n";
+    let f = Fixture::new(urgent);
+    f.mkdir("archive/Browse");
+    let watching = Watching::settled(&f, urgent);
+    let asked = f.archive_asked().len();
+
+    f.write("archive/Browse/Index.md", "- [First frost](../frost.md)\n");
+    f.write("archive/.akasha/rules.json", "{}");
+    assert!(watching.is_silent());
+    assert_eq!(f.archive_asked().len(), asked);
+
+    f.archive_reports(report("added", &[entry("frost.md", "01a")]));
+    f.archive_holds("01a", "First frost.\n");
+    f.write("archive/frost.md", "First frost.\n");
+    watching.tells();
+    assert_eq!(one(f.unread()).text.as_deref(), Some("First frost.\n"));
 }
 
 #[test]

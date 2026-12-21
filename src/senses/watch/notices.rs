@@ -3,6 +3,7 @@ use crate::senses::paths;
 use notify::event::{EventKind, ModifyKind};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -50,15 +51,27 @@ impl Notices {
 
     pub fn renew(&mut self, source: &Source, at: usize, own: &Path, sender: &Sender<Notice>) {
         let ending = match source.kind {
-            Kind::Markdown => ".md",
+            Kind::Markdown | Kind::Archive => ".md",
             Kind::Claude | Kind::Codex => ".jsonl",
             Kind::Gate => return,
         };
         if self.active.is_none() || self.are_outdated(source) {
-            let (own, sender) = (own.to_owned(), sender.clone());
+            let sender = sender.clone();
+            // Archive keeps its folder inside Akasha's unless the person
+            // named another, and writes nothing there that is news.
+            let quiet: Box<dyn Fn(&Path) -> bool + Send> = match source.kind {
+                Kind::Archive => {
+                    let root = paths::resolve_existing(source.root());
+                    Box::new(move |path| of_archive(path, &root))
+                }
+                _ => {
+                    let own = own.to_owned();
+                    Box::new(move |path| paths::is_within(path, &own))
+                }
+            };
             self.active = None;
             self.active = watch(source.root(), move |path| {
-                let matters = path.is_none_or(|path| matters(path, ending, &own));
+                let matters = path.is_none_or(|path| matters(path, ending, &*quiet));
                 if matters {
                     let _ = sender.send(Notice {
                         source: at,
@@ -117,15 +130,58 @@ fn ends(event: &Event, root: &PathBuf) -> bool {
     ) && event.paths.contains(root)
 }
 
-fn matters(path: &Path, ending: &str, own: &Path) -> bool {
+fn matters(path: &Path, ending: &str, quiet: &dyn Fn(&Path) -> bool) -> bool {
     let is_other_file = || {
         !paths::bytes(path).ends_with(ending.as_bytes())
             && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
     };
-    !paths::is_within(path, own) && !is_other_file()
+    !quiet(path) && !is_other_file()
 }
+
+/// What Archive writes in the archive for itself: the pages it generates for
+/// browsing, and what it keeps hidden.
+fn of_archive(path: &Path, root: &Path) -> bool {
+    let Ok(inside) = path.strip_prefix(root) else {
+        return false;
+    };
+    let mut parts = inside.components().map(|part| part.as_os_str().as_bytes());
+    let first = parts.next();
+    first == Some(BROWSE)
+        || first
+            .into_iter()
+            .chain(parts)
+            .any(|part| part.starts_with(b"."))
+}
+
+/// The folder of the pages Archive generates for browsing.
+const BROWSE: &[u8] = b"Browse";
 
 fn identity(root: &Path) -> Option<(u64, u64)> {
     let metadata = fs::metadata(root).ok()?;
     Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_archive_writes_for_itself_is_no_notice() {
+        let root = Path::new("/documents");
+        for own in [
+            "/documents/Browse/Index.md",
+            "/documents/Browse/Topics/frost.md",
+            "/documents/.akasha/rules.json",
+            "/documents/winter/.akasha-write-1a2b",
+        ] {
+            assert!(of_archive(Path::new(own), root), "{own}");
+        }
+        for news in [
+            "/documents/winter/frost.md",
+            "/documents/Browsing.md",
+            "/elsewhere/.a",
+        ] {
+            assert!(!of_archive(Path::new(news), root), "{news}");
+        }
+    }
 }

@@ -113,7 +113,8 @@ impl Watch<'_> {
         notices.renew(source, at, &self.own, sender);
         // An agent may keep its session open while it writes, which macOS
         // announces only when the file is closed.
-        let announced = notices.are_complete() && source.kind == Kind::Markdown;
+        let announced =
+            notices.are_complete() && matches!(source.kind, Kind::Markdown | Kind::Archive);
         let started = Now::get();
         plan.start(started, announced);
         let results = self.engine.sync_these(&[source])?;

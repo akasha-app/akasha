@@ -83,7 +83,9 @@ second display for the terminal.
 
 When something was recorded that must not be kept, `akasha erase` and the
 Web page find it and remove it from the Inbox, the Tasks, the errands, the
-Journal and the sessions of the secretary's agent. The form is that of `akasha-cortex erase`: `find`
+Journal and the sessions of the secretary's agent, and have Cortex and Gate
+do the same through their own `erase`. Archive erases no text, only whole
+documents, and is named as not reached. The form is that of `akasha-cortex erase`: `find`
 names what holds a text without repeating it, `ids` removes it for good. Only
 the person can do this, since the secretary cannot write the Inbox and the
 Journal.

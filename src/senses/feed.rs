@@ -1,6 +1,7 @@
 //! Compares the sources with what was seen of them last and puts what
 //! differs into the Inbox.
 
+mod archive;
 mod change;
 mod exclusion;
 mod notes;
@@ -14,7 +15,7 @@ pub use sync::*;
 
 use super::config::Config;
 use crate::inbox::Inbox;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const UNREADABLE: &str = "unreadable";
 const TOO_LARGE: &str = "too_large";
@@ -34,4 +35,6 @@ pub struct Engine {
     /// Whether the session file with this name tells what the crew did, which
     /// is the secretary's own work and no news.
     pub of_crew: Box<dyn Fn(&str) -> bool + Send>,
+    /// The program of Archive, whose refresh tells what changed in the archive.
+    pub archive: PathBuf,
 }

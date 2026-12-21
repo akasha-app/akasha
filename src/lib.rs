@@ -28,6 +28,7 @@ pub mod program;
 pub mod progress;
 pub mod proxy;
 pub mod records;
+pub mod repository;
 pub mod run;
 pub mod said;
 pub mod senses;

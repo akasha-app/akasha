@@ -163,7 +163,7 @@ impl Run<'_> {
 
     /// Removes recorded changes of a note that now matches an exclusion; even
     /// lines that do not contain the excluded text belong to that note.
-    fn withdraw(&self, entity: &RawText) -> Result<()> {
+    pub(super) fn withdraw(&self, entity: &RawText) -> Result<()> {
         self.engine.inbox.execute(
             "DELETE FROM items WHERE source=? AND json_extract(body,'$.entity')=?",
             params![self.source.id, json::lossy(&entity.0)],

@@ -102,7 +102,13 @@ impl Components {
         items.into_iter().flatten().filter_map(memory).collect()
     }
 
-    fn ask(&self, name: &str, args: &[&str], stdin: &str, patience: Duration) -> Result<Value> {
+    pub(crate) fn ask(
+        &self,
+        name: &str,
+        args: &[&str],
+        stdin: &str,
+        patience: Duration,
+    ) -> Result<Value> {
         let mut command = Command::new(name);
         command.args(args);
         self.answered(command, &format!("{name} {}", args[0]), stdin, patience)

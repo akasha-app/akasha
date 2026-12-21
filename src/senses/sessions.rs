@@ -49,7 +49,7 @@ pub fn decode(kind: Kind, line: &[u8], calls: &mut Calls) -> Line {
     match kind {
         Kind::Claude => claude(&line, calls),
         Kind::Codex => codex(&line, calls),
-        Kind::Markdown | Kind::Gate => Ok(Line::default()),
+        Kind::Markdown | Kind::Archive | Kind::Gate => Ok(Line::default()),
     }
     .unwrap_or_default()
 }
