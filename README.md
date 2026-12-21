@@ -163,9 +163,8 @@ limit = "4h"
 [triage]
 gather = "60s"
 gather_channels = "5m"
-gather_attended = "10s"
+gather_said = "10s"
 later = "08:00"
-attend = "60m"
 names = ["Haru"]
 only_mentions = ["#announcements"]
 
@@ -198,14 +197,13 @@ link = "https://desk.example.ts.net"
 | `models.*.per_day` | How often it may be started on one day |
 | `models.crew` | Your own agent, which the secretary may hand work to. It runs as you would start it, with your settings and logins, and [not confined](docs/design/crew.md). Without it there is no crew. It takes `kind`, `program`, `model` and the limits shown: how many errands on one day, how many at a time, and how long one may work |
 | `triage.gather` | How long items are gathered before the model is asked. A note is first left alone for a third of it, so that it is not read half written |
-| `triage.gather_channels` | The same for messages in channels that are not attended. They go along earlier when the model is asked about something else |
+| `triage.gather_channels` | The same for messages in channels that may only be of use. They go along earlier when the model is asked about something else |
 | `triage.later` | When the items that could wait are read |
-| `triage.attend` | How long a channel is attended after you named the secretary there. Meanwhile what people write in it reaches the secretary when it is said to it, so you need not name it again. `"0s"` turns it off |
-| `triage.gather_attended` | How long messages there are gathered before the model is asked which of them are said to the secretary. [Where that is plain](docs/spec/akasha.md#channels), nothing waits |
-| `triage.names` | What people call the secretary besides its name in the service. None without it |
+| `triage.gather_said` | How long messages in channels that may be said to the secretary are gathered before the model is asked which of them are. Once you named it, people go on without its name, and it [follows what was said before](docs/spec/akasha.md#channels) |
+| `triage.names` | What people call the secretary besides its name in the service. The models are told them. None without it |
 | `triage.only_mentions` | Channels in which only a message that names the secretary counts, by `#name` or ID, as `studio/#announcements` where several accounts have one. None without it. To keep a channel from Akasha altogether, [forbid it in Gate](docs/spec/akasha.md#channels) |
-| `triage.prefilter` | `{ url = "unix:~/run/decide.sock", model = "d1-2B" }`: a decision-model server you run on this computer, such as `llama-server --host ~/run/decide.sock -m d1-2B-Q8_0.gguf --alias d1-2B`, that reads messages in channels before the Triage model and skips what carries nothing about work. `url` is `unix:` and the path of its socket, or `http://127.0.0.1:` and its port; nothing else is accepted, so the messages stay on this computer. `model` is the name the server knows it by. `cut`, 0.278 without it, is the probability below which a message is skipped; it was measured for LiquidAI d1-2B, and another model needs its own measured. `akasha install llama-server` and `akasha install model --accept-license` fetch the build and the model it was measured with into `local/prefilter` and print their paths; read the model's license first, as it limits commercial use. [How it works](docs/design/starting-and-finishing.md#prefiltering-on-this-computer-first). None without it |
-| `folders` | Your folders the secretary may read, or read and write. Everything else of yours is closed |
+| `triage.prefilter` | `{ url = "unix:~/run/decide.sock", model = "d1-2B" }`: a decision-model server you run on this computer, such as `llama-server --host ~/run/decide.sock -m d1-2B-Q8_0.gguf --alias d1-2B`, that reads messages in channels before the Triage model and skips what is neither said to the secretary nor carries anything about work. Without it only a mention reaches the secretary at once. `url` is `unix:` and the path of its socket, or `http://127.0.0.1:` and its port; nothing else is accepted, so the messages stay on this computer. `model` is the name the server knows it by. `cut`, 0.278 without it, is the probability that a message carries something about work below which it may be skipped, and `said` the same for being said to the secretary; a message is skipped below both. They were measured for LiquidAI d1-2B, and another model needs its own measured. `akasha install llama-server` and `akasha install model --accept-license` fetch the build and the model it was measured with into `local/prefilter` and print their paths; read the model's license first, as it limits commercial use. [How it works](docs/design/starting-and-finishing.md#prefiltering-on-this-computer-first). None without it |
+| `folders` | Your folders the secretary may read, or read and write. A folder in `write` has to be a [jj](https://jj-vcs.github.io/jj/) repository, or a Git one. Akasha records it before and after each run, also what nobody committed, so that what the secretary overwrites can be brought back: jj in its operation log, Git under `refs/akasha/`. Everything else of yours is closed |
 | `allow` | Commands by their first words, and kinds of tools, that it may use besides the components and programs that only print. `*` allows all |
 | `runs.attempts` | How often something is tried without moving before you are asked |
 | `runs.parallel` | How many tasks are worked on at the same time |
@@ -233,8 +231,7 @@ folder or read that of another computer, is in
   what you, the secretary and other programs can rely on.
 - [Conventions](docs/spec/conventions.md): what callers can expect of
   every component.
-- [Decisions](docs/adr/README.md) and
-  [open questions](docs/design/questions.md).
+- [Decisions](docs/adr/README.md).
 
 ## Develop
 

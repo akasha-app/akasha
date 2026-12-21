@@ -301,7 +301,15 @@ names. The adapter should refuse links that lead out of the agent's folder.
    the agent's own state, a temporary folder, what
    [the specification lists](../spec/folders.md#what-the-secretary-may-touch)
    and what the person names. A setting that would open the home directory, the
-   limits or Gate's folder is refused. Closed even for reading are the Inbox,
+   limits or Gate's folder is refused, and so is a folder to write in that is
+   neither a jj nor a Git repository: what the secretary overwrites there could
+   not be brought back, and no approval stands in between, since Gate sees only
+   what goes outside. Before and after each run Akasha records such a folder,
+   also what nobody committed: jj in its operation log, Git under a ref of
+   Akasha's own that no branch moves. jj comes first, as it records the
+   working copy by itself; a copy of the folder before each run would depend
+   on what each file system can do cheaply.
+   Closed even for reading are the Inbox,
    the Journal and the record of runs. The folders of the components are
    created before the start, since the agent may not add one to the data root.
 3. [References](several-secretaries.md#naming-the-other-record) are open for
@@ -340,15 +348,26 @@ Akasha reads where Cortex and Archive keep their data from
 [their settings](../spec/folders.md#data-elsewhere-and-references), so nothing
 has to be named twice. A run does not start when that folder is away.
 
-Connect no real account to Gate before the open points below are settled.
-
 ## Still open
 
+Before an agent, a system or a processor is used that was not tried:
+
 - A real token in `CLAUDE_CODE_OAUTH_TOKEN`, which the recommendation for
-  macOS rests on.
-- That Codex cannot reach a connected app once apps are switched off, by
-  trying to call one.
+  macOS rests on, before Claude Code takes a role.
 - Signed-in agents on Linux, and Pi with a real provider.
 - Ubuntu and other systems that restrict user namespaces, and Intel Macs.
+
+Accepted without a trial:
+
+- That Codex might still reach an app connected to the person's account
+  although apps are switched off. The person's everyday agents reach the same
+  apps.
 - The agents' built-in tools for files. They run in the confined process,
-  but only commands were tried.
+  which the system confines as a whole, but only commands were tried.
+
+Accepted: the secretary can erase from Cortex and Archive. Their skills tell
+it to ask first, and the run refuses permission for `akasha-cortex erase` and
+`akasha-archive purge`, but Codex does not always ask, and whoever can write
+the folder can delete its files. The person's own backup brings back the
+rest. Recording the folders as those to write in are recorded would keep
+what an erasure has to remove.

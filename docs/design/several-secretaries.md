@@ -90,7 +90,8 @@ When an action goes out, the [Gate model](gate.md#the-model) gets what every
 record holds about it, with the name of the record. Anything in the text
 that rests on another record counts as confidential: it passes only when the
 person's own words ask for exactly this to be told, and otherwise goes to
-the Desk. The same holds for what the own record marks as confidential.
+the Desk. What comes from the own record is told as far as its
+[level](talking.md#what-it-may-tell) allows.
 
 ## Where reading carries material
 
@@ -101,7 +102,7 @@ Reading is allowed only where that is acceptable. What `work` reads from
 - in the Journal and in the sessions of the agent on that computer,
 - in what `work` concludes from it and records for itself.
 
-When something is [erased](questions.md#what-does-forgetting-promise) in
+When something is [erased](../spec/conventions.md#erasing) in
 `home`, Cortex and Archive at work no longer find it. These
 other places are for `work` to erase. A person who does not want their
 private memories with the employer's provider does not add the record.

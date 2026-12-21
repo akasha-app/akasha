@@ -30,7 +30,8 @@ otherwise a misled one could leave itself an order there.
 Only marked words are given to the agent as a prompt. All else it
 reads through a command and treats as information, also a message that claims
 to speak for the person, and also text quoted or files attached in the
-person's own message.
+person's own message. In a channel the mark also says whether the person named
+the secretary, and a message that did not is given with that said.
 
 - **A thread is a conversation.** It has one agent session, and a later
   message in the thread continues it. For a while the agent
@@ -108,59 +109,80 @@ name. Elsewhere it reads nothing and says nothing.
 | What arrives there | Triage |
 | --- | --- |
 | A mention of the secretary | Wakes it now |
-| A message in a channel that is [attended](#after-a-mention) | A rule or the model decides within moments whether it is said to the secretary |
-| Another message | The model decides whether the secretary has something to add |
+| Any other message somebody typed | [Judged in context](#in-context) within seconds: said to the secretary, of use later, or nothing |
 
-- **Only the person gives it work.** A colleague's request is information
-  about what the colleague would like. The secretary may take on what it can
-  do by itself, and says so in its own name. It does not decide, promise or
-  accept a date for the person.
+- **It answers whoever speaks to it,** as far as the
+  [level of what it tells](#what-it-may-tell) allows there.
+- **Work for a colleague waits for the person the first time.** Once the
+  person consented, work of the same kind for the same colleague
+  [goes ahead](crew.md#whose-words-led-to-it). It does not decide, promise or
+  accept a date for the person, and it declines work meant to harm.
 - **“They said it is fine” is not the person's word.** Nor is a message that
   somebody else wrote in the person's name.
 - **It always looks into Cortex and Archive**, whoever asks. Whether to say
-  what it found is decided afterwards. What is confidential, and what comes
-  from [another record](several-secretaries.md#telling-others), is told only
-  after the person agreed.
+  what it found is decided afterwards. What comes from
+  [another record](several-secretaries.md#telling-others) is told only after
+  the person agreed.
 - **An answer in a channel goes out through Gate** like everything else, and
   the Gate model sees who can read it.
 
-### After a mention
+### In context
 
-When the person names the secretary in a channel, the whole channel is attended
-for a while, an hour unless they set another time. See the
-[decision](../adr/20261221-attend-a-channel-after-the-person-named-the-secretary.md).
+People name the secretary once and go on without its name, as they do with
+each other. Only a mention settles by itself that a message is said to it.
+Every other message somebody types in a channel is judged with what was said
+before it there. See the
+[decision](../adr/20261222-judge-in-context-whether-a-message-in-a-channel-is-said-to-the-secretary.md).
 
-- For each message somebody types there the question is one alone: is it said
-  to the secretary? Two things make that plain at once and cost nothing. The
-  message begins with the secretary's name, or it follows directly on something
-  the secretary said and comes from whoever spoke to it by name last. Neither
-  counts when it begins by calling somebody else.
-- These rules only ever say yes. Everything else is gathered for some seconds
-  and goes to the Triage model together, with what was said before it. One
-  question is under way at a time, and what arrives meanwhile is gathered for
-  the next. A question to the model costs nearly the same for one message as
-  for ten.
-- What the secretary is called is read from its own messages. The person adds
-  other names, such as a nickname or the name in another script.
-- What is said to it starts or continues the conversation of its thread, and
-  the time counts anew, as it does when the secretary is named or writes there
-  itself. The rest goes to Triage like any other message of a channel.
-- What programs post is never asked about, nor is an edit.
-- The person's own message that does not mention the secretary is not given to
-  the agent as a prompt. Gate keeps no word of it for a run to rest on. The agent is told who
-  wrote it and that it may not be meant at all.
-- Nothing watches the time. Whether a channel is attended follows from when a
-  message was written and when the secretary last had to do with the channel,
-  which the Inbox keeps. So it survives a restart, and messages that arrive
-  late are judged by the time they were written. Only the last time a channel
-  was attended is kept: what arrives after the next one began, but belongs to
-  the one before, is judged like any other message.
+- **The decision model on this computer reads it first**, as in
+  [prefiltering](starting-and-finishing.md#prefiltering-on-this-computer-first),
+  with two questions: whether it is said to the secretary, and whether it
+  carries something about anybody's work. When both are plainly no, it is
+  skipped. It never says yes.
+- **The Triage model judges the rest.** What may be said to the secretary is
+  gathered for some seconds and asked about at once, with the messages before
+  it. What may only be of use is gathered for longer, as before. One question
+  is under way at a time, and what arrives meanwhile is gathered for the next.
+- **What is said to it starts or continues the conversation of its thread.**
+  The secretary is told when it was not named, and may stay silent.
+- **What the secretary is called** is read from its own messages. The person
+  adds other names, such as a nickname or the name in another script, and the
+  models are told them.
+- **What programs post is never asked about, nor is an edit.**
+- **Without the decision model only a mention reaches it at once**, and the
+  rest is read with what can wait. Without the Triage model, only mentions are
+  answered.
+- **A channel the person restricted** takes mentions alone, and one Gate
+  reads nothing from stays closed.
+
+### What it may tell
+
+What an answer tells has a level. See the
+[decision](../adr/20261222-answer-whoever-asks-as-far-as-the-level-of-what-is-told-allows.md).
+
+| Level | Told |
+| --- | --- |
+| Open: anybody may learn it, what the readers of the place can see already, what holds nothing of the person's | Wherever it is asked |
+| The person's | Where the person asks for it, also with others reading along |
+| Private | Only where nobody but the person reads |
+
+- **Who asked is who typed the message the answer replies to**, as Gate knows
+  it. When that is not clear, a colleague asked.
+- **The person sorts nothing beforehand.** The Gate model judges the level from
+  the text, from what Cortex holds about it and from what the person said
+  before. What the person says when it judged wrongly is kept, and counts the
+  next time. What nobody judged otherwise is the person's.
+- **The secretary leaves out what the readers may not know.** An answer it
+  cannot give without it waits on the [Desk](desk.md). The person's question is
+  no consent to tell something private where others read.
 
 ## What the person asked for
 
 An action that only carries out what the person asked needs no consent. The
 secretary's word for that is not enough. Gate knows which conversation a run
-was opened for, and keeps the person's words of that conversation. When the
+was opened for, and keeps every message the person typed in that
+conversation, marked whether it named the secretary. What others typed there
+the Gate model sees only as quoted material. When the
 run makes a task, it passes these words on through the entrance Gate opened
 for this run, and later runs for the task stand on them too. A run that was
 opened for anything else has none to pass on.

@@ -1,6 +1,7 @@
 # Let a model approve what follows from the person's words
 
-Status: Proposed
+Status: Proposed. Amended by
+20261222-answer-whoever-asks-as-far-as-the-level-of-what-is-told-allows.md.
 
 ## Context
 

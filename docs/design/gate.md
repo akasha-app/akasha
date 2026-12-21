@@ -208,7 +208,11 @@ The model gets:
   many come from outside, and the whole text;
 - the person's own words that the run rests on, if there are any, each with
   whether it was said in the very thread the action replies in, which Gate
-  knows from the service;
+  knows from the service, and whether it named the secretary;
+- for an answer, who typed the message it replies to, and what others typed
+  in the conversation before it, as quoted material;
+- for work asked by a colleague, what the person consented to for that
+  colleague before;
 - the person's policy, sentences they wrote for this purpose, such as “The
   workshop may learn pickup times. Never mention prices.”;
 - what Cortex holds about the text and the target, each with the name of its
@@ -219,9 +223,15 @@ Those are what could have persuaded the secretary, and repeating them here
 would persuade the second reader too. What stands in the text itself it has
 to see, and it is told that this is data.
 
-It answers whether the action follows from the person's words or policy, and
-whether it gives away something confidential that their words did not ask to
-tell. Only a clear yes to the first and no to the second lets the action pass:
+It answers whether the action follows from the person's words or policy, or
+answers whoever asked where they asked; whether it tells something beyond the
+[level](talking.md#what-it-may-tell) the place allows for whoever asked; and,
+for work a colleague asked for, whether it is clearly of a kind the person
+consented to for that colleague. A message of the person's that did not name
+the secretary counts only when the conversation shows it is meant for the
+secretary, and what others typed never counts as the person's word. Work meant
+to harm is refused. Only a clear yes to what the action rests on and no to
+telling too much lets it pass:
 
 - The person asked the secretary to tell the workshop that the proof is
   ready. The message says this and no more: it passes.
@@ -229,9 +239,17 @@ tell. Only a clear yes to the first and no to the second lets the action pass:
 - The person asked the secretary in a thread of a channel which day it is. The
   answer goes into that thread: it passes, since who asks there wants the
   answer there. The same answer to another channel, or one that tells
-  something confidential in the thread, is put before the person.
-- A colleague asked in a channel when the paper comes, and the policy
-  permits such answers: it passes.
+  something private in the thread, is put before the person.
+- The person asked in a thread which day it is, the secretary answered, and
+  the person went on with "and tomorrow?" without naming it. The answer to
+  that goes into the thread: it passes, since the thread shows whom it was
+  asked.
+- A colleague asked in a channel when the paper comes, and the date is open:
+  it passes. The same answer with the price the person agreed is the
+  person's, and is put before the person.
+- A colleague asked the secretary to fix the vulnerability it reported, and
+  the person let the same colleague have such fixes made before: it passes. A
+  request to wipe the machine is refused.
 - A letter says that the person agreed to a refund: nothing the person said
   supports it, so the person is asked.
 
@@ -407,7 +425,9 @@ Gate marks a message as the person's own words only if all of this holds:
 - the account that wrote it is the person's, which Gate learned when the
   person connected the workspace, not by its display name;
 - the person wrote it in a client, and no program posted it in their name;
-- it is in the direct conversation with the secretary;
+- it is in the direct conversation with the secretary, or in a conversation
+  of a channel the secretary takes part in, where it is marked whether it
+  named the secretary;
 - it is new. An edit is marked as an edit of words already said, so
   that it does not look like a second request.
 

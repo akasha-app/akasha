@@ -22,6 +22,7 @@ for it.
 | Source | How a change is noticed |
 | --- | --- |
 | Files and session logs on this computer | A notice from the file system, then a comparison with the state kept from last time |
+| The archive | A notice from the file system, then Archive's refresh, which reports what was changed without its commands |
 | Services outside | Gate reports what arrived. Senses stores it in the Inbox and then confirms it to Gate |
 
 Senses knows the person's sources and exclusions, which apply before
@@ -42,6 +43,12 @@ What the secretary itself wrote in a folder of the person comes back as a
 change. Senses marks a change that fell into a run with write access to that
 folder, and Triage sees the mark. The pages Archive generates for browsing
 are never items.
+
+The archive is read through Archive and not as files: a document that an
+agent saved or revised through Archive is no news, and one the person
+corrected in an editor is, since the secretary would otherwise go on from
+the text it remembers. Archive's refresh tells the two apart, and Senses
+takes only what it reports as changed, added or removed.
 
 ## Inbox
 
@@ -101,14 +108,16 @@ before and start no run of their own. A kept item does not end the pause of a
 conversation that failed, and one that no run took is forgotten after the same
 time as finished items.
 
-A channel in which the person named the secretary is
-[attended for a while](talking.md#after-a-mention).
+Whether a message in a channel is said to the secretary is
+[judged in context](talking.md#in-context).
 
 Everything else goes to the [Triage model](overview.md#models), gathered for a
-short while and read together. What is said in channels that are not attended
-is gathered for longer: people talk there all day, it is seldom for the
-secretary, and what is has its name in it. It holds nothing else up, and goes
-along when the model is asked about something else before.
+short while and read together. What is said in channels and may only be of
+use is gathered for longer: people talk there all day, and little of it is
+for anybody's work. It holds nothing else up, and goes along when the model is
+asked about something else before. What may be said to the secretary is
+gathered for seconds only, and the question about it also asks whether it is
+said to the secretary.
 
 The question carries the items, what Cortex
 recalls for them, the titles of open Tasks, what the person said about
@@ -132,24 +141,26 @@ with the reason.
 
 ### Prefiltering on this computer first
 
-Most of what is said in channels that are not attended carries nothing for
-anybody's work: greetings, thanks, small talk, reports that all is well.
-Each of them still costs a share of a question to the Triage model. When the
-person names one in `triage.prefilter`, a small decision model on this computer
-reads those messages first, once the batch is gathered, and the Triage model
-gets what it left.
+Most of what is said in channels is neither said to the secretary nor of use
+to anybody's work: greetings, thanks, small talk, reports that all is well,
+remarks people make to each other. Each of them would still cost a share of a
+question to the Triage model, and a question within seconds where it may be
+said to the secretary. When the person names one in `triage.prefilter`, a
+small decision model on this computer reads each message typed in a channel as
+it arrives, and the Triage model gets what it left.
 
-- **It reads only messages in channels** that no rule settled. Notes,
-  sessions, direct messages and outcomes go the way they went before, and so
-  does the question whether a message in an attended channel is said to the
-  secretary; only what is found not to be comes to it. A message longer than
-  the thousand characters it is shown goes to the Triage model unread, since
-  what it would not see could be what matters.
-- **It only skips.** It answers one fixed question, whether the last message
-  carries anything about work that somebody should know or act on, with the
-  probability that it does. Below a cut it is skipped, `decided` by `prefilter`,
-  with a reason that says so. It never says now or later: what it does not
-  skip goes to the Triage model unchanged.
+- **It reads only messages in channels** that are not mentions and that no
+  rule settled. Notes, sessions, direct messages and outcomes go the way they
+  went before. A message longer than the thousand characters it is shown goes
+  to the Triage model unread, since what it would not see could be what
+  matters.
+- **It only skips.** It answers two fixed questions, each with the probability
+  that it holds: whether the last message is said to the secretary, and whether
+  it carries anything about work that somebody should know or act on. Below
+  the cut of both it is skipped, `decided` by `prefilter`, with a reason that
+  says so. It never says now or later. What may be said to the secretary goes
+  to the Triage model within seconds, what may only be of use with what is
+  gathered for longer.
 - **It sees the message as a member of the channel would:** the channel's
   name, the four messages before it there, what the secretary is called, and
   who the person is when one of the fifty messages before it was theirs. What
@@ -162,13 +173,16 @@ gets what it left.
   not one a message. It is asked again with the next batch.
 - **No question is left.** When it skipped a whole batch, the Triage model is
   not asked at all.
+- **Without it, only a mention reaches the secretary at once.** What is typed
+  in channels then goes to the Triage model with what is gathered for longer,
+  so that a lively channel does not cost a question every few seconds.
 
 The model runs in a server the person starts beside `akasha serve`, such as
 llama-server. Akasha asks it `POST /v1/systemone`, the request that
 decision-model servers share (mlx-decision, Ollaya, llama-server): the
 model's name, the message as `state` writes it, and the question as one
 `noul` question, whose answer is the probability that it holds. One
-connection carries one message. `triage.prefilter.url` names where the server
+connection carries one message and one question. `triage.prefilter.url` names where the server
 listens: a Unix socket, which opens no port, where the server offers one, or
 a port on loopback. Any other address is refused when the settings are read,
 since what is said in channels must not leave this computer; so is a name
@@ -179,11 +193,11 @@ MLX, Metal kernels and cmake into every build, tied it to Apple silicon, and
 held about 2.5 GB in `akasha serve`. Any backend that speaks the request can
 serve, and every build can prefilter.
 
-The cut belongs to the model, the server that runs it, and the wording of
-the question and of the message: another of any of them needs it measured
-anew, and `triage.prefilter.cut` sets the one measured. Without it the cut is
-the one fixed on a training split for LiquidAI d1-2B in MLX with 8-bit
-weights. It is careful rather than eager: small talk and a thumbs-up are
+Each cut belongs to the model, the server that runs it, and the wording of
+its question and of the message: another of any of them needs it measured
+anew, and `triage.prefilter.cut` and `triage.prefilter.said` set the ones
+measured. Without them the cuts are those fixed for LiquidAI d1-2B. The cut
+for work was fixed on a training split in MLX with 8-bit weights. It is careful rather than eager: small talk and a thumbs-up are
 skipped, while a greeting or thanks often goes on to the Triage model.
 
 Measured on 147 fictional channel messages, 65 of which needed the
@@ -199,6 +213,30 @@ The same messages through the release b13559 of llama.cpp and d1-2B Q8_0
 from LiquidAI/d1-2B-GGUF, as `akasha install` fetches them, on a quieter
 machine later that day: 0 of 65 and 47 of 82, 31 ms median and 34 ms at the
 95th percentile. The verdicts did not move; the time did with the load.
+
+The question whether a message is said to the secretary asks whether it is
+addressed to the secretary by its name: whether it asks the secretary
+something, asks it to do something, or replies to what it just said, and not
+whether its writer talks to another person or to nobody in particular. Its cut,
+0.1, was chosen on 42 fictional conversations in Japanese, 20 of them said to
+the secretary without naming it, and checked on 30 others, 15 of them said to
+it (2026-12-22, llama-server b13559, d1-2B Q8_0, 30 ms median):
+
+| Skipped when below | Said to it, chosen on | Not said, chosen on | Said to it, checked on | Not said, checked on |
+| --- | --- | --- | --- | --- |
+| the cut for work alone | 2 of 20 | 5 of 22 | 2 of 15 | 4 of 15 |
+| both cuts | 0 of 20 | 0 of 22 | 0 of 15 | 1 of 15 |
+
+The cut for work alone skipped a follow-up such as "what did they say?" after
+the secretary's report, which is the message this question is there for.
+The question tells the two apart only roughly: the probabilities of what was
+said to the secretary and what was not overlap between about 0.08 and 0.43,
+so the cut sits low and keeps most of what people say to each other in
+answer to a question. It is a net under the skip, not a judge of whom a
+message is for; that stays with the Triage model. The cost is that a
+conversation among people next to the secretary is skipped far less often
+than by the cut for work alone; how much of a real channel that is should be
+measured on one.
 
 llama-server is the one to start: one program, built for macOS on Apple
 silicon and for Linux, and it listens on a socket with `--host <path>.sock`.
@@ -251,6 +289,12 @@ again. It reads no content and uses no model:
   something that no rule allows, since trying again would end the same way.
 - Runs have a number per day. The person's own words are exempt, and the
   person sees on the page when the number is reached.
+- Runs also hold back when the agent's subscription is used up to a share
+  the person sets, half unless they set another, in any of the windows its
+  provider counts, as the adapter reads them. Then only the person's own
+  words start a run, until the window turns. A number of runs says nothing of
+  how much one spends: a few heavy ones use up a window that the person needs
+  later in the day.
 - [Errands](crew.md) have a number per day and at a time of their own, so
   that long work leaves the secretary free.
 

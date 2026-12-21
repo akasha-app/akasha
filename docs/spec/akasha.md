@@ -91,31 +91,31 @@ rules.
 ## Channels
 
 What Gate hands over from a channel wakes the secretary at once when it
-mentions the secretary. After the person did so, the channel with its threads
-is attended for the time `triage.attend` sets. Each message that is said to the
-secretary, and each it writes there, makes the time count anew. `"0s"` turns
-this off, and so does having no model of the role `triage`.
+mentions the secretary. Whether anything else somebody typed there is said to
+the secretary is judged from the messages before it in the channel, or in its
+thread:
 
-In an attended channel, what somebody types wakes the secretary at once when it
+- With `triage.prefilter`, the decision model first asks of each message
+  whether it is said to the secretary and whether it carries something about
+  work, and skips it when both lie below their cuts.
+- What may be said to the secretary is gathered for the time
+  `triage.gather_said` sets, and wakes the secretary when the Triage model
+  finds that it is said to it. The secretary is told that it was not named.
+- What may only be of use is gathered for the time `triage.gather_channels`
+  sets, or sooner with other items.
+- Without `triage.prefilter`, everything but a mention is gathered for the
+  time `triage.gather_channels` sets. Without a model of the role `triage`,
+  only mentions wake the secretary.
 
-- begins with the name the secretary has in the service, or with one of
-  `triage.names`, or
-- comes directly after a message of the secretary, from whoever spoke to it by
-  name last, and begins with nobody else's name.
-
-In a thread, only the messages of that thread count for this. Everything else
-typed there is gathered for the time `triage.gather_attended` sets, and wakes
-the secretary when the model finds that it is said to it.
-
-A message that does not mention the secretary never counts as the person's
-words, also when it begins with the secretary's name.
+What the person typed in a conversation counts as their words, marked whether
+it mentioned the secretary.
 
 Akasha reads only channels its app in the service was invited to. For each the
 person chooses how closely:
 
 | What wakes the secretary there | How |
 | --- | --- |
-| What the model finds worth it | Nothing to set. Outside the time a channel is attended, the model reads what was gathered there for the time `triage.gather_channels` sets, or sooner with other items. With `triage.prefilter`, a decision model in a server on this computer, asked over a Unix socket or loopback, skips first what carries nothing about work |
+| What the models find said to it or worth it | Nothing to set. With `triage.prefilter`, a decision model in a server on this computer, asked over a Unix socket or loopback, skips first what is neither |
 | Only what mentions the secretary | Name the channel in `triage.only_mentions`. The rest is skipped without asking a model, also while the secretary talks there |
 | Nothing | A rule in [Gate](https://github.com/akasha-app/akasha-gate) that says `never` for `messages.list` there. Akasha then does not get the messages at all |
 
@@ -271,8 +271,12 @@ Nothing of a run can be erased while one is under way, which fails with
 `busy`. An agent that only [stays for the next message](#conversations) is
 ended first. The secretary cannot call it.
 
-Cortex, Archive and Gate erase what they hold themselves. The sessions of the
-crew lie with the person's own, and are for the person to remove.
+`find` also asks Cortex, Archive and Gate, each through its own erasing, and
+their IDs come back with the component's name before them, such as
+`cortex:dry`. `ids` removes them there in the same way. A component that
+cannot be asked is named in `unreachable`, and what it holds stays. The
+sessions of the crew lie with the person's own, and are for the person to
+remove.
 
 ## Errors
 

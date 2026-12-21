@@ -1,6 +1,7 @@
 # Attend a channel after the person named the secretary
 
-Status: Proposed
+Status: Superseded by
+20261222-judge-in-context-whether-a-message-in-a-channel-is-said-to-the-secretary.md.
 
 ## Context
 

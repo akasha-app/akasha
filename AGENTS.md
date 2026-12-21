@@ -20,7 +20,7 @@ and nowhere else.
 | `docs/concept.md` | what Akasha is, for whom, and the principles |
 | `docs/spec/` | what the components promise together |
 | `docs/adr/` | one decision that binds more than one component, and why |
-| `docs/design/` | how the `akasha` command is designed and why, open questions, and where components differ from the spec |
+| `docs/design/` | how the `akasha` command is designed and why |
 | Tests | the details that pin the behaviour of the command down |
 | Comments | why something is not done another way |
 | A component's repository | everything that concerns that component alone |
@@ -30,8 +30,8 @@ and nowhere else.
 - Before describing what a component does, check its current `main`, in its
   code as well as its documents. When they disagree, follow the code and
   report the difference.
-- Changing a promise here does not change a component. List the gap in
-  `docs/design/questions.md` and fix it in the component's repository.
+- Changing a promise here does not change a component. Fix the gap in the
+  component's repository.
 - Examples are fictional. Never use real notes, logs or names.
 - Dependencies are current. Before adding or bumping one, look up its latest
   release in the registry.
@@ -82,7 +82,7 @@ within 72 characters. The body explains why.
 
 | Scope | Covers |
 | --- | --- |
-| `docs` | README, concept, open questions and writing conventions |
+| `docs` | README, concept and writing conventions |
 | `spec` | `docs/spec/` |
 | `adr` | `docs/adr/` |
 | `confine` | what the agent may touch, the proxy and `akasha check` |
