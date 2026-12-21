@@ -1,10 +1,12 @@
 use crate::error::{Error, Result};
 use crate::permission::Rules;
 use crate::places;
+use crate::prefilter::Endpoint;
 use crate::senses;
 use jiff::civil::Time;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -230,6 +232,29 @@ pub struct Triage {
     /// Channels in which nothing but the secretary's name wakes it, as
     /// `#name` or by their ID, after the account and a slash if it matters.
     pub only_mentions: Vec<String>,
+    /// The decision model on this computer that prefilters what is said in
+    /// channels before the Triage model is asked.
+    pub prefilter: Option<Prefilter>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Prefilter {
+    /// Where the server that runs the model listens. Only this computer, as
+    /// what is said in channels must not leave it.
+    #[serde(deserialize_with = "endpoint")]
+    pub url: Endpoint,
+    /// The model as the server names it.
+    pub model: String,
+    /// Below this probability that a message carries something, it is skipped.
+    #[serde(default = "Prefilter::cut")]
+    pub cut: f64,
+}
+
+impl Prefilter {
+    fn cut() -> f64 {
+        crate::prefilter::CUT
+    }
 }
 
 impl Default for Triage {
@@ -242,6 +267,7 @@ impl Default for Triage {
             attend: Duration::from_secs(3600),
             names: Vec::new(),
             only_mentions: Vec::new(),
+            prefilter: None,
         }
     }
 }
@@ -376,6 +402,14 @@ impl Config {
         if self.triage.names.iter().any(|name| name.trim().is_empty()) {
             return wrong("triage.names must hold no empty name");
         }
+        if let Some(prefilter) = &self.triage.prefilter {
+            if prefilter.model.trim().is_empty() {
+                return wrong("triage.prefilter.model must name the model as the server knows it");
+            }
+            if !(prefilter.cut > 0.0 && prefilter.cut < 1.0) {
+                return wrong("triage.prefilter.cut must lie between 0 and 1");
+            }
+        }
         let crew = self.models.crew.as_ref();
         if crew.is_some_and(|crew| crew.parallel == 0 || crew.limit < Duration::from_secs(1)) {
             return wrong("models.crew.parallel must be at least 1 and its limit at least 1s");
@@ -415,6 +449,26 @@ fn is_tag(text: &str) -> bool {
 fn paths<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<PathBuf>, D::Error> {
     let written = Vec::<String>::deserialize(from)?.into_iter();
     written.map(path).collect()
+}
+
+/// `unix:` and a path, or `http://` and a loopback address with its port. A
+/// name such as `localhost` is refused, as what it resolves to is not
+/// written here.
+fn endpoint<'de, D: Deserializer<'de>>(from: D) -> Result<Endpoint, D::Error> {
+    let written = String::deserialize(from)?;
+    if let Some(socket) = written.strip_prefix("unix:") {
+        return path(socket.to_owned()).map(Endpoint::Socket);
+    }
+    let address = written
+        .strip_prefix("http://")
+        .map(|rest| rest.strip_suffix('/').unwrap_or(rest));
+    let address = address.and_then(|address| address.parse::<SocketAddr>().ok());
+    address
+        .filter(|address| address.ip().is_loopback() && address.port() != 0)
+        .map(Endpoint::Loopback)
+        .ok_or_else(|| {
+            serde::de::Error::custom("not unix: and a path, or http://127.0.0.1 and a port")
+        })
 }
 
 /// A bare name is looked up on `PATH`.
@@ -621,6 +675,85 @@ mod tests {
             ["Haru"]
         );
         assert!(with("triage.names = [\" \"]").is_err());
+    }
+
+    #[test]
+    fn nothing_is_prefiltered_locally_unless_a_server_and_its_model_are_named() {
+        assert!(with("").unwrap().triage.prefilter.is_none());
+        for wrong in [
+            r#"triage.prefilter = { url = "unix:/run/d.sock" }"#,
+            r#"triage.prefilter = { model = "d1-2B" }"#,
+            r#"triage.prefilter = { url = "unix:/run/d.sock", model = "d1-2B", cache = "1g" }"#,
+            r#"triage.prefilter = {}"#,
+        ] {
+            assert!(with(wrong).is_err(), "{wrong}");
+        }
+        let empty = with(r#"triage.prefilter = { url = "unix:/run/d.sock", model = " " }"#);
+        let message = empty.unwrap_err().to_string();
+        assert!(message.contains("triage.prefilter.model"), "{message}");
+    }
+
+    fn prefilter(url: &str) -> Result<Prefilter> {
+        let set = with(&format!(
+            "triage.prefilter = {{ url = \"{url}\", model = \"d1-2B\" }}"
+        ))?;
+        Ok(set.triage.prefilter.unwrap())
+    }
+
+    #[test]
+    fn the_prefiltering_server_is_reached_over_a_socket_or_on_loopback() {
+        let home = places::home().unwrap();
+        let at = |url: &str| prefilter(url).unwrap().url;
+        assert_eq!(
+            at("unix:~/run/decide.sock"),
+            Endpoint::Socket(home.join("run/decide.sock"))
+        );
+        assert_eq!(
+            at("unix:/run/decide.sock"),
+            Endpoint::Socket("/run/decide.sock".into())
+        );
+        let loopback = |address: &str| Endpoint::Loopback(address.parse().unwrap());
+        assert_eq!(at("http://127.0.0.1:8000"), loopback("127.0.0.1:8000"));
+        assert_eq!(at("http://[::1]:8000/"), loopback("[::1]:8000"));
+        assert_eq!(prefilter("unix:/run/d.sock").unwrap().model, "d1-2B");
+    }
+
+    #[test]
+    fn a_prefiltering_server_off_this_computer_is_refused() {
+        for wrong in [
+            "http://192.168.1.20:8000",
+            "http://0.0.0.0:8000",
+            "http://decide.example:8000",
+            "http://localhost:8000",
+            "https://127.0.0.1:8000",
+            "http://127.0.0.1",
+            "http://127.0.0.1:8000/v1",
+            "unix:run/decide.sock",
+            "/run/decide.sock",
+        ] {
+            assert!(prefilter(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_cut_is_the_measured_one_unless_the_person_measured_another() {
+        assert_eq!(
+            prefilter("unix:/run/d.sock").unwrap().cut,
+            crate::prefilter::CUT
+        );
+        let cut = |cut: &str| {
+            with(&format!(
+                "triage.prefilter = {{ url = \"unix:/run/d.sock\", model = \"d1\", cut = {cut} }}"
+            ))
+        };
+        assert_eq!(cut("0.4").unwrap().triage.prefilter.unwrap().cut, 0.4);
+        for wrong in ["0", "1", "-0.1", "1.5", "nan"] {
+            let message = cut(wrong).unwrap_err().to_string();
+            assert!(
+                message.contains("triage.prefilter.cut"),
+                "{wrong}: {message}"
+            );
+        }
     }
 
     #[test]

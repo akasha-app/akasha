@@ -24,6 +24,7 @@ message holds text of a person.
 | `akasha agent` | Signing the agent of a role in |
 | `akasha check` | Trying the ways out of the confinement, and whether the components work in it |
 | `akasha install skills` | The skills of a secretary |
+| `akasha install llama-server`, `akasha install model` | What `triage.prefilter` was measured with: a build of llama-server and d1-2B, the latter once its license is accepted with `--accept-license` |
 
 `status`, `task` and `inbox` take `--text` for a person. `log` always prints
 text.
@@ -114,7 +115,7 @@ person chooses how closely:
 
 | What wakes the secretary there | How |
 | --- | --- |
-| What the model finds worth it | Nothing to set. Outside the time a channel is attended, the model reads what was gathered there for the time `triage.gather_channels` sets, or sooner with other items |
+| What the model finds worth it | Nothing to set. Outside the time a channel is attended, the model reads what was gathered there for the time `triage.gather_channels` sets, or sooner with other items. With `triage.prefilter`, a decision model in a server on this computer, asked over a Unix socket or loopback, skips first what carries nothing about work |
 | Only what mentions the secretary | Name the channel in `triage.only_mentions`. The rest is skipped without asking a model, also while the secretary talks there |
 | Nothing | A rule in [Gate](https://github.com/akasha-app/akasha-gate) that says `never` for `messages.list` there. Akasha then does not get the messages at all |
 
@@ -164,7 +165,7 @@ root of the source.
 | `person` | Whether these are the person's own words to the secretary |
 | `during` | The run that may have caused it |
 | `state` | `unread`, `now`, `later`, `kept`, `running`, `skipped`, `done` or `given_up` |
-| `why`, `decided` | The reason of the verdict, and whether a `rule`, the `model` or the `person` gave it |
+| `why`, `decided` | The reason of the verdict, and whether a `rule`, the `model`, the `prefilter` on this computer or the `person` gave it |
 | `task` | The open task it belongs to |
 | `said` | What the person said about the verdict |
 

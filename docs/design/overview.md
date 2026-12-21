@@ -90,6 +90,10 @@ Pi serve every role.
 | `triage` | Items, and what memory and Tasks hold about them | Answer |
 | `gate` | One outgoing action, the person's words and policy, what memory holds about it | Answer |
 
+Besides them, a small decision model on this computer can
+[prefilter what is said in channels](starting-and-finishing.md#prefiltering-on-this-computer-first)
+before the Triage model. It only skips, and is not an agent.
+
 They never share a session. A role that only answers is started without tools,
 in an empty folder, under the same [confinement](confinement.md) as a
 run, with nothing opened but its own login. It is also started without what

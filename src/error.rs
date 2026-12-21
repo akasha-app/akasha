@@ -21,6 +21,14 @@ pub enum Error {
     Agent(String),
     #[error("the agent is signed out")]
     SignedOut,
+    #[error("the local model {0}")]
+    Prefilter(&'static str),
+    #[error("cannot install: {0}")]
+    Install(&'static str),
+    #[error(
+        "the model is under the LFM Open License v1.0 ({0}); read it, and run again with --accept-license to accept it"
+    )]
+    LicenseNotAccepted(&'static str),
     #[error("{command} failed ({code})")]
     Component { command: String, code: String },
     #[error(
@@ -50,6 +58,9 @@ impl Error {
             Self::Leaks => "confinement_leaks",
             Self::Agent(_) => "agent_failed",
             Self::SignedOut => "signed_out",
+            Self::Prefilter(_) => "prefilter_failed",
+            Self::Install(_) => "install_failed",
+            Self::LicenseNotAccepted(_) => "license_not_accepted",
             Self::Component { .. } | Self::Unusable(_) => "component_failed",
             Self::ForeignRecord(_) => "foreign_record",
             Self::Busy => "busy",
