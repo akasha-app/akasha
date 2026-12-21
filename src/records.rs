@@ -26,7 +26,7 @@ pub enum Job {
     Conversation {
         conversation: String,
         items: Vec<i64>,
-        /// Whether the person themselves wrote in it.
+        /// Whether the person said something in it to the secretary.
         person: bool,
         /// The tasks with reports to tell there.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -196,15 +196,24 @@ impl Lab {
         Inbox::open(&self.path("data/data/inbox.sqlite3")).unwrap()
     }
 
-    /// Puts an item into the Inbox as Senses does.
+    /// Puts an item into the Inbox as Senses does: the person's words, in
+    /// the direct conversation, when `person` is true.
     fn receive(&self, person: bool) {
         self.receive_by(person, None);
     }
 
     fn receive_by(&self, person: bool, arrival: Option<Value>) {
+        self.receive_as("a1", person, arrival);
+    }
+
+    /// The same under the identity `id`. What `arrival` holds comes from a
+    /// source the person marked as urgent.
+    fn receive_as(&self, id: &str, person: bool, arrival: Option<Value>) {
         let urgent = arrival.is_some();
+        let said = json!({ "kind": "message", "person": true, "direct": true, "by": "person" });
+        let arrival = arrival.or_else(|| person.then_some(said));
         let change = Change {
-            id: "a1".into(),
+            id: id.into(),
             source: "chat".into(),
             kind: Kind::Markdown,
             entity: "talk".into(),
@@ -432,6 +441,30 @@ fn what_no_run_could_handle_becomes_a_question_and_starts_no_more_runs() {
     assert!(!task.to_string().contains("SECRET"));
     std::thread::sleep(Duration::from_secs(6));
     assert_eq!(*runs(&lab.answer(&["status"])), 2);
+}
+
+#[test]
+fn only_the_person_s_words_to_the_secretary_are_told_that_no_run_could_handle_them() {
+    let lab = Lab::below(Path::new("/tmp"), 10);
+    let shown = lab.open_gate();
+    let unnamed = json!({
+        "kind": "message", "person": true, "by": "person", "direct": false, "mentions": false,
+    });
+    lab.receive_as("a1", true, Some(unnamed));
+    lab.receive_as("a2", true, None);
+    let lab = lab.start();
+    lab.until(|status| status["inbox"]["given_up"] == 2);
+    let patience = Duration::from_secs(30);
+    let mut stuck = Vec::new();
+    for asked in std::iter::from_fn(|| shown.recv_timeout(patience).ok()) {
+        if asked["notice"] == "stuck" {
+            stuck.push(asked["key"].clone());
+        }
+        if asked["key"] == "stuck-2" {
+            break;
+        }
+    }
+    assert_eq!(stuck, ["stuck-2"]);
 }
 
 #[test]

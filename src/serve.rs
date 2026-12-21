@@ -670,7 +670,9 @@ impl Serve {
             let Some(item) = self.inbox.item(n)? else {
                 continue;
             };
-            if let Some(conversation) = item.conversation.clone().filter(|_| item.person) {
+            // Only who spoke to the secretary waits for its answer.
+            let told = item.said_to_secretary();
+            if let Some(conversation) = item.conversation.clone().filter(|_| told) {
                 let key = format!("stuck-{n}");
                 let gate = Gate::there(&self.places);
                 std::thread::spawn(move || {

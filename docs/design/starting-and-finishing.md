@@ -129,7 +129,7 @@ Rules come first, and what they decide costs nothing:
 
 | Item | Verdict |
 | --- | --- |
-| The person's own words to the secretary | now |
+| The person's own words to the secretary, in the direct conversation or naming it | now |
 | A mention of the secretary where it takes part | now |
 | Another message in a channel where the person wants [only that](../spec/akasha.md#channels) | skipped |
 | A source the person marked as urgent | now |
@@ -347,20 +347,20 @@ content and uses no model:
   in its next turn, also while it is busy. Others go to a free clerk.
   [Clerks](#clerks) and workers are counted apart, so that work never keeps a
   clerk from the person.
-- The person's words go first.
+- The person's words to the secretary go first.
 - Wake holds a task before it hands it to a worker, and tells the worker the
   hold. A turn that dies before its first command then counts as an attempt.
 - The same work is tried a limited number of times, with a growing pause.
   Then the person is asked. They are asked at once when the run was refused
   something that no rule allows, since trying again would end the same way.
-- Turns have a number per day. The person's own words are exempt, and the
-  person sees on the page when the number is reached.
+- Turns have a number per day. The person's words to the secretary are
+  exempt, and the person sees on the page when the number is reached.
 - Turns also hold back when the agent's subscription is used up to a share
   the person sets, half unless they set another, in any of the windows its
   provider counts, as the adapter reads them. Then only a flow with the
-  person's own words gets a turn, until the window turns. A number of turns
-  says nothing of how much one spends: a few heavy ones use up a window that
-  the person needs later in the day.
+  person's words to the secretary gets a turn, until the window turns. A
+  number of turns says nothing of how much one spends: a few heavy ones use
+  up a window that the person needs later in the day.
 - [Errands](crew.md) have a number per day and at a time of their own, so
   that long work leaves the workers free.
 
@@ -501,7 +501,8 @@ allows.
 - **It is an ordinary task.** The person moves its time or ends it with
   `akasha task`, and Akasha does not put it back once it is there or was ended.
 - **It waits for quiet.** It is held back while a flow with the person's words
-  waits, and it counts under the usage share like the rest of the work.
+  to the secretary waits, and it counts under the usage share like the rest
+  of the work.
 - **Clerks wake to it.** A clerk begins its new session of the day after the
   dream ended, so that it starts from the memories and skills the dream left.
 
@@ -512,10 +513,10 @@ seen better across a day than within one turn.
 ## The prompt
 
 A run starts with a short note that says what waits. It quotes nothing but
-[the person's own words](talking.md#talking-over-slack). A message from a
-stranger in the prompt would stand where an agent expects its person to
-speak. Read through a command, it arrives as the result of a tool, which
-agents are taught to treat as information.
+[the person's own words](talking.md#talking-over-slack) to the secretary. A
+message from a stranger in the prompt would stand where an agent expects its
+person to speak. Read through a command, it arrives as the result of a tool,
+which agents are taught to treat as information.
 
 ## Starting any agent
 
@@ -537,13 +538,13 @@ agent, with a [sign-in of its own](confinement.md#the-agents-settings):
 
 Each run records the latest reading in the record of turns, the share spent
 and the time each window turns. Wake compares it with `runs.share`. While a
-window is spent past it, only a flow with the person's own words gets a turn,
-until the window turns; a window that does not say when it turns holds back
-for an hour after the reading, and the person's next turn reads it again. The
-adapter could also read the limits without a session, but that starts the
-agent's own program outside any confinement, which no agent of Akasha's may
-be. A reading therefore comes only from a turn. Errands do not count: the crew
-is the person's own agent.
+window is spent past it, only a flow with the person's words to the secretary
+gets a turn, until the window turns; a window that does not say when it turns
+holds back for an hour after the reading, and the person's next turn reads it
+again. The adapter could also read the limits without a session, but that
+starts the agent's own program outside any confinement, which no agent of
+Akasha's may be. A reading therefore comes only from a turn. Errands do not
+count: the crew is the person's own agent.
 
 The roles that only answer use the same adapter with a fresh session, no
 tools and a time limit. Where an agent cannot be started without tools, every

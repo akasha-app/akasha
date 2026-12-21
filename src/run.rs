@@ -924,11 +924,13 @@ fn what_waits(job: &Job, items: &[Item]) -> String {
     }
 }
 
-/// What was said in the conversation, quoting the person alone.
+/// What was said in the conversation, quoting the person alone, and only
+/// what they said to the secretary: their other words count only where the
+/// conversation shows that they are meant for it, which the agent reads there.
 fn said_in(conversation: &str, items: &[Item]) -> String {
     let words: Vec<&str> = items
         .iter()
-        .filter(|item| item.person)
+        .filter(|item| item.said_to_secretary())
         .filter_map(|item| item.change.arrival.as_ref()?["text"].as_str())
         .collect();
     let place = format!(
@@ -1126,11 +1128,14 @@ pub fn serve_permissions(address: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// A message in the direct conversation, by the person when `person` is
+    /// true.
     fn message(n: i64, text: &str, person: bool) -> Item {
         serde_json::from_value(json!({
             "n": n, "id": "x", "source": "gate", "kind": "gate", "entity": "a/C/1",
             "change": "arrived", "observed_at": "2026-12-21T09:00:00Z",
-            "arrival": { "text": text }, "person": person, "state": "now",
+            "arrival": { "text": text, "person": person, "direct": true },
+            "person": person, "state": "now",
             "updated": "2026-12-21T09:00:00Z",
         }))
         .unwrap()
@@ -1181,14 +1186,18 @@ mod tests {
 
     #[test]
     fn what_the_person_wrote_without_naming_the_secretary_counts_only_where_it_is_meant_for_it() {
-        let mut unnamed = message(1, "And PX-18?", false);
-        unnamed.change.arrival = Some(json!({
-            "text": "And PX-18?", "by": "person", "direct": false, "mentions": false,
-        }));
-        let text = prompt(&conversation(false), &[unnamed], LIMIT);
         let counts = "Your person wrote some of it, but without mentioning you: it counts as their word only where what was said before shows it is meant for you.";
-        assert!(text.contains(counts), "{text}");
-        assert!(!text.contains("does not count as their word"));
+        for marked in [false, true] {
+            let mut unnamed = message(1, "And PX-18?", marked);
+            unnamed.change.arrival = Some(json!({
+                "text": "And PX-18?", "by": "person", "person": marked,
+                "direct": false, "mentions": false,
+            }));
+            let text = prompt(&conversation(false), &[unnamed], LIMIT);
+            assert!(text.contains(counts), "{text}");
+            assert!(!text.contains("PX-18"), "not quoted as said to it: {text}");
+            assert!(!text.contains("does not count as their word"));
+        }
     }
 
     #[test]

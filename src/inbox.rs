@@ -11,6 +11,7 @@ use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -148,7 +149,25 @@ impl Item {
         let arrival = self.change.arrival.as_ref();
         !self.person && arrival.is_some_and(|arrival| arrival["kind"] != "outcome")
     }
+
+    /// Whether these are the person's words said to the secretary.
+    pub fn said_to_secretary(&self) -> bool {
+        self.person && self.change.arrival.as_ref().is_some_and(is_to_secretary)
+    }
 }
+
+/// Whether Gate handed over the person's words said to the secretary: in the
+/// direct conversation, or naming it. Gate marks as the person's also what
+/// they wrote in a channel to anybody; whom that is said to only the
+/// conversation tells. An older Gate marked these alone, each with `direct`
+/// or `mentions`, so its marks keep their meaning.
+pub fn is_to_secretary(arrival: &Value) -> bool {
+    let is = |name: &str| arrival.get(name) == Some(&Value::Bool(true));
+    is("person") && (is("direct") || is("mentions"))
+}
+
+/// The same for what Inbox holds, as SQL over the body of an item.
+pub(crate) const SAID_TO_SECRETARY: &str = "person AND (json_extract(body,'$.arrival.direct') IS 1 OR json_extract(body,'$.arrival.mentions') IS 1)";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
@@ -161,7 +180,8 @@ pub struct Item {
     /// What it follows on, which one clerk takes with what came before it.
     #[serde(default)]
     pub flow: String,
-    /// Whether these are the person's own words to the secretary.
+    /// Whether these are the person's own words, said to the secretary or
+    /// not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub person: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -209,7 +229,9 @@ pub struct Waiting {
     pub source: String,
     pub conversation: Option<String>,
     pub flow: String,
-    pub person: bool,
+    /// Whether these are the person's words said to the secretary, which
+    /// wait for its answer.
+    pub said_to_secretary: bool,
     pub state: State,
     pub tried: u32,
     /// When it got the state it has.
@@ -427,14 +449,14 @@ impl Inbox {
     pub fn waiting(&self) -> Result<Vec<Waiting>> {
         let states = names(&[State::Now, State::Later, State::Kept, State::Running]);
         self.rows(
-            &format!("SELECT n,source,conversation,person,state,tried,updated,flow FROM items WHERE state IN ({states}) ORDER BY n"),
+            &format!("SELECT n,source,conversation,{SAID_TO_SECRETARY},state,tried,updated,flow FROM items WHERE state IN ({states}) ORDER BY n"),
             [],
             |row| {
                 Ok(Waiting {
                     n: row.get(0)?,
                     source: row.get(1)?,
                     conversation: row.get(2)?,
-                    person: row.get(3)?,
+                    said_to_secretary: row.get(3)?,
                     state: state(row, 4)?,
                     tried: row.get(5)?,
                     since: time(row, 6)?,
@@ -871,6 +893,7 @@ mod tests {
 
     /// Stores what Gate handed over and returns its flow.
     fn arrived(inbox: &Inbox, id: &str, conversation: Option<&str>, arrival: Value) -> String {
+        let person = arrival["person"] == true;
         let change = Change {
             id: id.into(),
             source: "gate".into(),
@@ -892,7 +915,7 @@ mod tests {
             real: RawText(Vec::new()),
             rules: "",
             conversation,
-            person: false,
+            person,
             urgent: false,
             during: None,
         };
@@ -1102,6 +1125,52 @@ mod tests {
         inbox.forget_old(at(11 + KEEP)).unwrap();
         assert!(inbox.item(left).unwrap().is_none());
         assert!(inbox.item(taken).unwrap().is_some(), "a run has it");
+    }
+
+    #[test]
+    fn the_person_s_words_are_said_to_the_secretary_only_directly_or_naming_it() {
+        let (_dir, inbox) = inbox();
+        let said = |id: &str, with: Value| {
+            let mut arrival = message("1.5", "1.5", "C1");
+            arrival
+                .as_object_mut()
+                .unwrap()
+                .extend(with.as_object().unwrap().clone());
+            arrived(&inbox, id, Some("studio/C1/1.5"), arrival);
+            let n = inbox.latest(None, None, 1).unwrap()[0].n;
+            inbox
+                .decide(n, &Verdict::rule(State::Now, "x"), at(10))
+                .unwrap();
+            inbox.item(n).unwrap().unwrap()
+        };
+        let direct = said(
+            "a",
+            json!({ "person": true, "direct": true, "mentions": false }),
+        );
+        let named = said(
+            "b",
+            json!({ "person": true, "direct": false, "mentions": true }),
+        );
+        let unnamed = said(
+            "c",
+            json!({ "person": true, "direct": false, "mentions": false }),
+        );
+        let others = said(
+            "d",
+            json!({ "person": false, "direct": false, "mentions": true }),
+        );
+        let to_secretary = |item: &Item| item.said_to_secretary();
+        assert!(to_secretary(&direct) && to_secretary(&named));
+        assert!(!to_secretary(&unnamed) && !to_secretary(&others));
+        assert!(!unnamed.is_by_others(), "the person's words stay theirs");
+        assert!(others.is_by_others());
+        let waiting: Vec<_> = inbox.waiting().unwrap();
+        let waiting: Vec<_> = waiting.iter().map(|w| (w.n, w.said_to_secretary)).collect();
+        let expected = [direct.n, named.n].map(|n| (n, true));
+        let expected = expected
+            .into_iter()
+            .chain([unnamed.n, others.n].map(|n| (n, false)));
+        assert_eq!(waiting, expected.collect::<Vec<_>>());
     }
 
     #[test]
