@@ -12,11 +12,11 @@ sequenceDiagram
   participant P as Person
   participant G as Gate
   participant A as Akasha
-  participant S as Secretary
+  participant S as Clerk
   P->>G: message in Slack
   G->>A: the message, marked as the person's own words
   A->>A: Senses stores it in the Inbox, then confirms to Gate
-  A->>S: Triage needs no model, Wake continues the thread's session
+  A->>S: Triage needs no model, Wake hands it to the clerk of the thread
   S->>G: reply
   G->>P: answer in the same thread
 ```
@@ -24,8 +24,8 @@ sequenceDiagram
 Everything takes the same way through the Inbox. What tells the person's
 words from other material is a mark that Gate sets, because it holds the
 connection and can check the workspace and the account that wrote. Senses
-copies the mark and never sets it. The secretary cannot write the Inbox;
-otherwise a misled one could leave itself an order there.
+copies the mark and never sets it. No agent can write the Inbox; otherwise a
+misled one could leave itself an order there.
 
 Only marked words are given to the agent as a prompt. All else it
 reads through a command and treats as information, also a message that claims
@@ -33,16 +33,17 @@ to speak for the person, and also text quoted or files attached in the
 person's own message. In a channel the mark also says whether the person named
 the secretary, and a message that did not is given with that said.
 
-- **A thread is a conversation.** It has one agent session, and a later
-  message in the thread continues it. For a while the agent
-  [stays](starting-and-finishing.md#staying-for-the-next-message) to answer at
-  once, and takes what the person writes beside the thread as the same talk.
+- **A thread is a flow.** One [clerk](starting-and-finishing.md#clerks) holds
+  it, and a later message in the thread goes to the same clerk and continues
+  its session. What the person writes in the direct conversation outside a
+  thread is one flow too.
 - **No message is lost or answered twice.** Gate keeps a message until it
   is in the Inbox, and the Inbox recognizes one that comes again.
 - **The person sees that it was heard** before the agent has started, and
   [what it does](#what-it-does-at-the-moment) until the answer.
 - **Conversation does not wait for work.** Work that takes long becomes a
-  task with a session of its own, and the thread stays free.
+  task for a [worker](starting-and-finishing.md#workers), and the thread stays
+  with its clerk. The clerk tells there what the worker reports.
 
 ## What it does at the moment
 

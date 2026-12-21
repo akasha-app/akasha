@@ -181,7 +181,12 @@ attempts = 3
 parallel = 2
 retry = "5m"
 limit = "1h"
-stay = "10m"
+
+[clerks]
+min = 2
+max = 5
+idle = "10m"
+limit = "5m"
 
 [web]
 port = 4173
@@ -209,7 +214,9 @@ link = "https://desk.example.ts.net"
 | `runs.parallel` | How many tasks are worked on at the same time |
 | `runs.retry` | The wait before the next attempt, longer after each |
 | `runs.limit` | How long one run may take |
-| `runs.stay` | How long the agent stays after an answer, so that your next message is taken at once. It uses no model meanwhile, only memory. What you write in the direct conversation within that time goes on with the same talk, also outside its thread. `"0s"` turns it off |
+| `clerks.min`, `clerks.max` | How many clerks wait for what arrives, and how many work at once. They take your messages and everything else that arrives, beside the tasks. One that waits uses no model, only memory |
+| `clerks.idle` | How long a clerk above `clerks.min` waits before it leaves |
+| `clerks.limit` | How long one turn of a clerk may take. What is left then becomes a task |
 | `web.link` | The address the page is published under, which a passkey belongs to |
 
 The numbers and times shown are the defaults.

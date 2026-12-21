@@ -6,16 +6,39 @@ until it is done. What of it exists is listed in the
 
 ## From a change to a run
 
-1. **Senses** notices that something differs and puts it into the Inbox.
-2. **Triage** decides what the item is worth.
-3. **Wake** starts a run when nothing speaks against it.
-4. The **secretary** reads the items, acts, and leaves what is not finished
-   in the Tasks.
-5. When the run ended well, its items are done. Otherwise they wait again.
+1. **Senses** notices that something differs, names the flow it belongs to and
+   puts it into the Inbox.
+2. **Triage** decides what the item is worth: now, later or nothing.
+3. **Alarm** works out when somebody is to be woken, from the Inbox and the
+   Tasks.
+4. **Wake** hands the turn to a [clerk](#clerks) or a [worker](#workers) when
+   nothing speaks against it.
+5. A **clerk** reads the items of a flow, answers there, records, and makes or
+   changes tasks. A **worker** carries out one task.
+6. When the turn ended well, its items are done. Otherwise they wait again.
+
+```mermaid
+flowchart LR
+  GT["Gate"] --> SE["Senses"]
+  SE -->|puts| IB[("Inbox")]
+  IB --> TR["Triage"]
+  TR -->|tells| AL["Alarm"]
+  AL -.->|watches| TL[("Tasks")]
+  AL --> WK["Wake"]
+  WK --> CL["Clerks"]
+  WK --> WR["Workers"]
+  CL -.->|reads| IB
+  CL <-.->|reads, writes| TL
+  CL -->|answers| GT
+  WR <-.->|reads, writes| TL
+  WR -->|acts| GT
+  WR --> CR["Crew"]
+  CR -->|results| TL
+```
 
 An open piece of work needs neither Senses nor Triage. When its time comes,
-the person answered it or the run that had it died, Wake starts the next run
-for it.
+the person answered it or the turn that had it died, Alarm has Wake hand it to
+a worker.
 
 ## Senses
 
@@ -30,6 +53,22 @@ anything is stored, and the state of each source. It does not judge, and it
 keeps no change itself: what it noticed is in the Inbox. It gives every item
 an identity that names the thing and not the delivery, so that the same one
 stored twice is one item.
+
+Each item also belongs to a flow: what follows from the same thing and is
+read best together.
+
+| Source | Flow |
+| --- | --- |
+| A thread in a chat | The thread |
+| A direct conversation outside a thread | The conversation: people seldom open a thread for "and tomorrow?" |
+| A channel outside a thread | The channel |
+| Mail | The exchange its references name |
+| A note, a document | The file |
+| A session log | The session |
+| What came of an action | The task it was asked for, or else the conversation it was asked in |
+
+What the secretary wrote itself and the service hands back is no news and is
+not stored.
 
 A notice only makes it faster. Senses compares every source when it starts
 and whenever Gate reports that it was away.
@@ -57,17 +96,19 @@ Each item has its source, its content, when it arrived, and one state:
 | State | Meaning |
 | --- | --- |
 | unread | Triage has not seen it |
-| now, later | It waits for a run, with the reason Triage gave |
-| running | A run has it |
-| skipped | Not worth a run, with the reason |
-| done | The run that had it ended well |
+| now, later | It waits for a clerk, with the reason Triage gave |
+| kept | It waits for the next turn of its flow and starts none itself |
+| running | A clerk's turn has it |
+| skipped | Not worth a turn, with the reason |
+| done | The turn that had it ended well |
 | given up | It was tried several times, and the person was asked |
 
-The secretary cannot write here. It reads the items its run was started for
-with `akasha inbox`, from a copy that Akasha puts into the folder of the run.
-Nor does it say which items are done: that follows from how the run ended.
-A run that deals with a part only and then fails gets the items again, so
-the identity of an item is the key of every task and memory made from it.
+Senses puts items here, Triage gives its verdict and Wake writes what became
+of them. No agent writes here. A clerk reads the items of its turn with `akasha inbox`, from a copy that
+Akasha puts into the folder of the turn, and nor does it say which items are
+done: that follows from how the turn ended. A turn that deals with a part only
+and then fails gets the items again, so the identity of an item is the key of
+every task and memory made from it.
 
 A note that changes again while its last item is unread or waits for later
 stays one item: a new note with all its text, a known one with its edits in
@@ -92,21 +133,21 @@ Rules come first, and what they decide costs nothing:
 | A mention of the secretary where it takes part | now |
 | Another message in a channel where the person wants [only that](../spec/akasha.md#channels) | skipped |
 | A source the person marked as urgent | now |
-| What came of an action, when [work follows from it](../spec/working-together.md#acting) | now, and for the task it was asked for when that is open |
+| What came of an action, when [work follows from it](../spec/working-together.md#acting) | now |
 | What came of any other action asked for in a conversation | kept |
 | What came of any other action | skipped |
 
-Gate has already told the conversation what came of an action, so a run only
-to say it again would cost a run for nothing. Whether the task of an outcome is
+Gate has already told the conversation what came of an action, so a turn only
+to say it again would cost a turn for nothing. Whether the task of an outcome is
 open is asked of Tasks; when Tasks cannot answer, the task counts as open,
-since a needless run costs less than a task that waits for good. A kept item
-starts no run and is not read with what can wait. When something in its
-conversation starts a run, or a run that goes on with its session, the kept
-items there go with it, so that the secretary learns what was sent, and the
-text the person wrote anew. When that run does not end well, they wait as
-before and start no run of their own. A kept item does not end the pause of a
-conversation that failed, and one that no run took is forgotten after the same
-time as finished items.
+since a needless turn costs less than a task that waits for good. A clerk
+takes what came of an action like anything else that arrived, and writes into
+the task what became of it. A kept item starts no turn and is not read with
+what can wait. When its flow has a turn, the kept items go with it, so that
+the clerk learns what was sent, and the text the person wrote anew. When that
+turn does not end well, they wait as before and start no turn of their own. A
+kept item does not end the pause of a flow that failed, and one that no turn
+took is forgotten after the same time as finished items.
 
 Whether a message in a channel is said to the secretary is
 [judged in context](talking.md#in-context).
@@ -126,14 +167,15 @@ times the model cannot tell what may wait. All times are the person's own.
 The answer gives each item a verdict and one sentence of why. The items stand
 in the question as quoted data.
 
-- **It only answers.** It starts nothing, writes no memory and no task. An
-  item that concerns an open task wakes the secretary for that task.
+- **It only answers.** It starts nothing, writes no memory and no task, and
+  says nothing of who is to deal with an item: everything it lets through goes
+  to a clerk.
 - **In doubt, later.** So does an answer that cannot be read, and an item
   the answer left out.
 - **Without a model nothing is lost.** When it cannot be reached or its
   number of calls for the day is used up, items become “later”.
-- **Later** means that the items are read by one run at a time that the
-  person sets, or with the next run for items, whichever comes first.
+- **Later** means that the items are read at a time that the person sets, or
+  with the next turn of their flow, whichever comes first.
 
 Skipping is the only verdict that can do harm, because the secretary never
 learns of the item. The person sees it on the [Web page](desk.md#looking-into-a-run)
@@ -275,111 +317,176 @@ in the arrival. Without a model for Triage the prefiltering does not run, as
 nothing is gathered then. Akasha does not start the server or watch it; a
 server that is down is seen only as the problem `prefilter`.
 
+## Alarm
+
+Alarm knows when somebody is to be woken. It keeps nothing of its own and
+works the time out from those who own it:
+
+- the items that wait now or later in the Inbox, and the time of the next
+  reading,
+- the tasks that are due, their next times, and the reports of tasks that
+  nobody has told yet,
+- the pauses before another attempt, and the start of the next day when the
+  number of the day is reached, from the record of turns.
+
+Triage tells it when it put an item into the Inbox, and it watches the Tasks,
+which the person also edits while Akasha is not running. Whatever is due at
+once goes to Wake as soon as it is told: "now" is a time like any other. It
+sets no times itself and reads no content.
+
 ## Wake
 
-A function that is called when an item got its verdict, a task became due, a
-run ended, or the time came that it named itself. It looks at the Inbox, the
-Tasks and the record of runs, and answers what to start and when to be called
-again. It reads no content and uses no model:
+Wake is called by Alarm, and when a turn ended. It decides who is given a turn
+now, and reads the Inbox, the Tasks and the record of turns for it. It reads no
+content and uses no model:
 
 - Nothing waits, nothing starts. An idle Akasha uses no model.
-- Items are read by one run at a time, except that each conversation has its
-  own. Tasks run beside them, up to a number the person sets.
-- Wake holds a task before it starts a run for it, and tells the run the
-  hold. A run that dies before its first command then counts as an attempt.
+- The items of a flow go to the clerk that holds it, and that clerk takes them
+  in its next turn, also while it is busy. Others go to a free clerk.
+  [Clerks](#clerks) and workers are counted apart, so that work never keeps a
+  clerk from the person.
+- The person's words go first.
+- Wake holds a task before it hands it to a worker, and tells the worker the
+  hold. A turn that dies before its first command then counts as an attempt.
 - The same work is tried a limited number of times, with a growing pause.
   Then the person is asked. They are asked at once when the run was refused
   something that no rule allows, since trying again would end the same way.
-- Runs have a number per day. The person's own words are exempt, and the
+- Turns have a number per day. The person's own words are exempt, and the
   person sees on the page when the number is reached.
-- Runs also hold back when the agent's subscription is used up to a share
+- Turns also hold back when the agent's subscription is used up to a share
   the person sets, half unless they set another, in any of the windows its
-  provider counts, as the adapter reads them. Then only the person's own
-  words start a run, until the window turns. A number of runs says nothing of
-  how much one spends: a few heavy ones use up a window that the person needs
-  later in the day.
+  provider counts, as the adapter reads them. Then only a flow with the
+  person's own words gets a turn, until the window turns. A number of turns
+  says nothing of how much one spends: a few heavy ones use up a window that
+  the person needs later in the day.
 - [Errands](crew.md) have a number per day and at a time of their own, so
-  that long work leaves the secretary free.
+  that long work leaves the workers free.
 
 ## Tasks
 
 Open work: what it is and why, the next step, what it waits for, when to look
-again and whether it repeats. A schedule is a task with a time. Appointments
-belong to the person's calendar.
+again and whether it repeats, and the flow it came from. A schedule is a task
+with a time. Appointments belong to the person's calendar.
 
 `akasha task` works on the list directly, also when Akasha is not running.
-An edit names the version it read, so two runs cannot overwrite each other.
-The resident program notices the edit and looks at the list again. Wake
+An edit names the version it read, so two turns cannot overwrite each other.
+The resident program notices the edit and looks at the list again. Alarm
 asks the same list for the next due time and needs nobody to report it.
+
+A task that ended, or that waits for the person, has a report that nobody has
+told yet. The clerk of the flow it came from is given a turn to tell it there,
+and marks it told. A task that came from no flow, such as one that repeats,
+reports on the [Desk](desk.md).
 
 A time missed while the machine was off counts once, not once per missed
 occurrence.
 
-## One session per piece of work
+## Clerks
 
-Each task and each conversation keeps its own agent session and continues
-it. Items are read in a fresh session. A single endless session would make every small event
-pay for rereading everything before it, and would tie the secretary to one
-agent. What must be known across sessions belongs in Cortex.
+A clerk takes what arrives. It reads the items of a flow, answers in the
+conversation they came from, records what is worth knowing, and makes or
+changes a task for anything longer. See the
+[decision](../adr/20261222-let-clerks-take-what-arrives-and-workers-carry-out-tasks.md).
 
-A session can be lost or its agent exchanged. The task therefore always
-says enough to continue without it.
-
-## Staying for the next message
-
-Who talks writes again soon. Starting an agent anew for each message costs the
-start, and with a fresh session also the reading of its skills and memories.
-After an answer the agent of a conversation therefore stays for a while, with
-its session open, and takes the next message as a further turn.
-
-- **A run is still one answer.** The process ends the run as if it had ended
-  itself: the Journal, the outcome and the items are settled, and the place
-  among the runs under way is free. It notes that it stays, and `akasha serve`
-  hands it the next run of the conversation instead of starting a process.
-  Nobody but Wake decides what is worked on, and when.
-- **Nothing is lost with it.** What it was handed and did not begin is given to
-  a new process when it is gone, and what it had begun counts as a run that
-  died. The next message continues the session from what the agent kept.
-- **Each turn has its own entrance to Gate.** Gate opens an entrance for one
-  conversation, and the confinement holds one place for it. The process
-  listens at that place and passes everything on to the entrance of the run
-  under way. Gate needs no change for this, and no entrance is open for more
-  than one conversation.
-- **What an agent left running goes on.** Between two runs it reaches nobody
-  through Gate, and in the next one it can do what the agent can. It can still
-  write a task while the agent stays. Where the agent heard somebody else, that
-  counts as [possibly theirs](crew.md#whose-words-led-to-it), as it does during
-  a run.
-- **The direct conversation is one talk.** People seldom open a thread for "and
-  tomorrow?". What the person writes there outside a thread goes on with the
-  session of the last talk while its agent would stay, and is answered in its
-  own thread.
-- **It is started anew rather than changed.** An agent keeps the settings and
+- **It does three things there.** It records, it changes tasks, and it
+  answers in the flow of its turn. Every other action, however small, is a
+  task.
+- **One clerk holds a flow.** The next message of the flow goes to the same
+  clerk and continues its session, also when the clerk is still busy with the
+  one before. A flow that nobody holds goes to a free clerk, which reads what
+  was said before in the flow with `akasha inbox`.
+- **A turn is about one conversation at most.** Gate opens an entrance for one
+  conversation, and only a clerk's turn about it opens one. Items that need no
+  answer, such as mails and notes, are read together, several flows in one
+  turn.
+- **The person's words pass on.** When the person adds to what they asked for,
+  the clerk passes their words on to the task, so that the worker's action
+  rests on them.
+- **A turn has a limit.** When it comes near, the clerk makes a task of what is
+  left and ends. A turn the limit cut off counts as an attempt, and its items
+  wait again at the head of their flow.
+- **What it answered once, it does not answer again.** An item that arrives
+  after a later one of the same flow is read with what was said since.
+- **There are several.** At least as many as the person sets wait for the next
+  turn, two unless they set another, and up to as many as they set work at
+  once, five unless they set another. Another is started when every clerk is
+  busy and another flow waits, and one above the least leaves when it has been
+  idle for a while. Waiting asks no model and does not keep the machine awake.
+- **Its session is begun anew.** A clerk continues its session, so that it
+  reads its skills and memories once. It begins a new one after the
+  [dream](#dreaming) of each day, when its session grew past a length, and when
+  a text it read was erased.
+- **It is started anew rather than changed.** A clerk keeps the settings and
   the confinement it was started with, and leaves once `akasha` or its settings
   changed. A new version of the agent or of a component is taken with the next
   start.
-- **It costs memory.** Only a few stay, and the one that was used last stays
-  longest. Waiting asks no model and does not keep the machine awake.
+- **Nothing is lost with it.** What it was handed and did not begin is given to
+  another clerk when it is gone, and what it had begun counts as a turn that
+  died.
+- **What an agent left running goes on.** Between two turns it reaches nobody
+  through Gate, and in the next one it can do what the agent can. Where the
+  agent heard somebody else, that counts as
+  [possibly theirs](crew.md#whose-words-led-to-it), as it does during a turn.
 
-What the person agreed to does not pass from one thread to another, though the
-agent remembers it: Gate knows only the words of the conversation it opened the
+What the person agreed to does not pass from one flow to another, though the
+clerk remembers it: Gate knows only the words of the conversation it opened the
 entrance for. "Yes, send it" written outside the thread may therefore still
 lead to a question on the Desk.
 
-Measured on 2026-12-20 in a Debian 13 virtual machine, with stand-ins for Gate
-and for the confined agent, over twelve conversations of two messages. From the moment Gate had the message to the agent's first
-command:
+Measured on 2026-12-22 on macOS with Codex 0.175.0 and gpt-6.2-sol, stand-ins
+for the commands and fictional mails, three runs each. The cost counts uncached
+input once, cached input a tenth and output eight times, as the provider
+prices them:
 
-| Message | Time |
-| --- | --- |
-| The first of a conversation | 17 to 25 ms |
-| One that came while the agent stayed | 4 to 14 ms |
+| Item | A fresh session | Continued just after the last turn |
+| --- | --- | --- |
+| A newsletter | 18.5k to 26.7k, 13 to 14 s | 10.4k to 14.4k, 8 to 11 s |
+| An invoice | 46.1k to 51.9k, 35 to 43 s | 31.3k to 34.0k, 30 to 32 s |
 
-The stand-in starts at once and reads nothing, so this shows only that handing
-over adds nothing. The gain is what is left out: the start of a real agent,
-about a second in [the first trial](#the-first-trial), and with a fresh session
-the turns in which it reads its skills and memories. No real agent or model was
-measured with it.
+A session continued after the provider's cache expired pays for its history
+once more in its first request, which comes to about the cost of a fresh one;
+the records of real runs kept the cache after 403 s and had lost it after
+6205 s. Handing a turn to an agent that waits took 4 to 14 ms, measured on
+2026-12-20 in a Debian 13 virtual machine with stand-ins for Gate and the
+agent.
+
+## Workers
+
+A worker carries out one task. Each task keeps its own session and continues
+it. A session can be lost or its agent exchanged, so the task always says
+enough to continue without it; what must be known across sessions belongs in
+Cortex.
+
+- **It knows the world from its task.** It reads the task and what Crew wrote
+  into it, and no item. What came of its action reaches it through a clerk,
+  which writes it into the task.
+- **It talks with nobody.** It acts through Gate and hands errands to the
+  [crew](crew.md). What it found or needs it writes into the task: the clerk of
+  the flow the task came from tells it there, and a question for the person
+  goes to the [Desk](desk.md).
+- **Work never holds up a conversation.** While a worker is busy, the flow its
+  task came from stays with its clerk.
+
+## Dreaming
+
+Akasha puts one repeating task of its own into Tasks the first time it
+serves: to dream, every night. A worker carries it out like any other task.
+It reorganizes Cortex in the [dream](../spec/components.md#cortex) Cortex
+describes, and reads the day's Journal for what the person corrected, undid or
+ignored, to change its skills and habits as the
+[decision](../adr/20261222-let-the-secretary-change-how-it-works-and-propose-changes-to-its-limits.md)
+allows.
+
+- **It is an ordinary task.** The person moves its time or ends it with
+  `akasha task`, and Akasha does not put it back once it is there or was ended.
+- **It waits for quiet.** It is held back while a flow with the person's words
+  waits, and it counts under the usage share like the rest of the work.
+- **Clerks wake to it.** A clerk begins its new session of the day after the
+  dream ended, so that it starts from the memories and skills the dream left.
+
+A dream at a set hour rather than one after every turn: a turn that reorganized
+memories would make the person wait for it, and links between memories are
+seen better across a day than within one turn.
 
 ## The prompt
 
@@ -463,9 +570,8 @@ which the run has to [switch off](confinement.md#what-comes-with-the-account).
   messages or unfinished work, and nobody limits runs or retries.
 - **Keep one agent running and let it wait for all work.** It answers fastest,
   but an agent that waits by itself pays for it with turns of its model, and
-  one session for everything grows without end. For conversations alone the
-  agent [stays](#staying-for-the-next-message), and the process around it
-  waits.
+  one session for everything grows without end. A
+  [clerk](#clerks) waits in the process around it instead.
 - **Put the skills and the pinned memories into the first prompt.** It would
   save a fresh conversation some of its first turns. But it would copy texts
   the components own into every start, also where they are not needed, and a
@@ -500,8 +606,7 @@ Starting Claude Code confined takes less than a second of this. The gathering,
 which Senses and Reflex each do, takes most of the rest. With a real model
 its answers will take longer than everything else together. Nothing here was a
 reason to keep an agent running or to put changes into the prompt. People who
-talk with it later were, and it now
-[stays for them](#staying-for-the-next-message).
+talk with it later were, and a [clerk](#clerks) now waits for them.
 
 Not tried: a real account, a whole day, sleep and waking of the machine,
 and Cortex and Archive on Linux.
