@@ -236,7 +236,7 @@ What arrives is taken by clerks, and a task is carried out by a worker. In
 
 | Setting | Default | Is |
 | --- | --- | --- |
-| `clerks.min` | `2` | How many clerks wait for the next turn |
+| `clerks.min` | `2` | How many clerks, once started, keep waiting for the next turn |
 | `clerks.max` | `5` | How many work at the same time, beside the tasks of `runs.parallel` |
 | `clerks.idle` | `"10m"` | How long one above `clerks.min` waits before it leaves |
 | `clerks.limit` | `"5m"` | How long one turn of a clerk may take |
@@ -248,8 +248,11 @@ What arrives is taken by clerks, and a task is carried out by a worker. In
 - Each turn is a run of its own in `akasha status` and `akasha log`, with its
   own outcome and limits.
 - A clerk that waits counts as no run and reaches nobody through Gate.
-- A clerk begins a new session after each dream, and when an erased text was
-  in its session.
+- A clerk is started when a flow waits that no clerk holds and none is free.
+- A clerk begins a new session each day, after a set number of turns, and
+  when an erased text was in its session.
+- It leaves when `akasha` or `config.toml` changed, or when `akasha serve` has
+  been gone for half a minute.
 
 ## Dreaming
 
@@ -257,8 +260,6 @@ The first time it serves, Akasha adds a task of its own that repeats every
 night at 03:00: to review Cortex in a dream, and to read the day's Journal for
 what the person corrected. A worker carries it out. The person can move or end
 it like any task, and Akasha does not add it again.
-- It leaves when `akasha` or `config.toml` changed, or when `akasha serve` has
-  been gone for half a minute.
 
 ## Erase
 

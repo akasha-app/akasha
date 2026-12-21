@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS items(
   rules TEXT NOT NULL,
   body TEXT NOT NULL,
   conversation TEXT,
+  flow TEXT,
   person INTEGER NOT NULL DEFAULT 0,
   urgent INTEGER NOT NULL DEFAULT 0,
   during INTEGER,
@@ -128,8 +129,6 @@ pub struct Verdict {
     pub state: State,
     pub why: String,
     pub by: Decided,
-    /// The open task it belongs to.
-    pub task: Option<i64>,
 }
 
 impl Verdict {
@@ -138,7 +137,6 @@ impl Verdict {
             state,
             why: why.into(),
             by: Decided::Rule,
-            task: None,
         }
     }
 }
@@ -160,6 +158,9 @@ pub struct Item {
     /// The conversation it belongs to, as Gate names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    /// What it follows on, which one clerk takes with what came before it.
+    #[serde(default)]
+    pub flow: String,
     /// Whether these are the person's own words to the secretary.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub person: bool,
@@ -173,7 +174,8 @@ pub struct Item {
     pub why: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided: Option<Decided>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The task that asks the person about it, once it was given up.
+    #[serde(default, skip_serializing)]
     pub task: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<i64>,
@@ -206,9 +208,9 @@ pub struct Waiting {
     pub n: i64,
     pub source: String,
     pub conversation: Option<String>,
+    pub flow: String,
     pub person: bool,
     pub state: State,
-    pub task: Option<i64>,
     pub tried: u32,
     /// When it got the state it has.
     pub since: Timestamp,
@@ -228,7 +230,7 @@ pub struct Inbox {
 }
 
 const COLUMNS: &str =
-    "n,body,conversation,person,urgent,during,state,why,decided,task,run,tried,updated,said";
+    "n,body,conversation,person,urgent,during,state,why,decided,task,run,tried,updated,said,flow";
 
 impl Inbox {
     pub fn open(path: &Path) -> Result<Self> {
@@ -240,6 +242,7 @@ impl Inbox {
         // What is removed must not stay readable in the file.
         connection.pragma_update(None, "secure_delete", true)?;
         create_schema(&connection, SCHEMA)?;
+        add_flow(&connection)?;
         Ok(Self { connection })
     }
 
@@ -288,7 +291,7 @@ impl Inbox {
     /// answer says so.
     pub fn store(&self, new: &New) -> Result<bool> {
         let stored = self.execute(
-            "INSERT OR IGNORE INTO items(id,source,observed,root,real,rules,body,conversation,person,urgent,during,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO items(id,source,observed,root,real,rules,body,conversation,person,urgent,during,updated,flow) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             params![
                 new.change.id,
                 new.change.source,
@@ -302,9 +305,28 @@ impl Inbox {
                 new.urgent,
                 new.during,
                 new.observed,
+                self.flow(new)?,
             ],
         )?;
         Ok(stored > 0)
+    }
+
+    /// The flow of a new item. What came of an action asked for in a
+    /// conversation follows on whatever the conversation followed on.
+    fn flow(&self, new: &New) -> Result<String> {
+        let asked_in = new.conversation.filter(|_| is_outcome(new.change));
+        let Some(conversation) = asked_in.filter(|_| outcome_task(new.change).is_none()) else {
+            return Ok(flow(new.change, new.conversation));
+        };
+        let earlier = self.rows(
+            "SELECT flow FROM items WHERE conversation=? AND flow IS NOT NULL ORDER BY n DESC LIMIT 1",
+            [conversation],
+            |row| row.get(0),
+        )?;
+        Ok(earlier
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| conversation.to_owned()))
     }
 
     /// The latest item about what `change` is about, when nothing was done
@@ -394,7 +416,7 @@ impl Inbox {
     pub fn waiting(&self) -> Result<Vec<Waiting>> {
         let states = names(&[State::Now, State::Later, State::Kept, State::Running]);
         self.rows(
-            &format!("SELECT n,source,conversation,person,state,task,tried,updated FROM items WHERE state IN ({states}) ORDER BY n"),
+            &format!("SELECT n,source,conversation,person,state,tried,updated,flow FROM items WHERE state IN ({states}) ORDER BY n"),
             [],
             |row| {
                 Ok(Waiting {
@@ -403,9 +425,9 @@ impl Inbox {
                     conversation: row.get(2)?,
                     person: row.get(3)?,
                     state: state(row, 4)?,
-                    task: row.get(5)?,
-                    tried: row.get(6)?,
-                    since: time(row, 7)?,
+                    tried: row.get(5)?,
+                    since: time(row, 6)?,
+                    flow: row.get(7)?,
                 })
             },
         )
@@ -454,12 +476,11 @@ impl Inbox {
     /// the meantime is left alone.
     pub fn decide(&self, n: i64, verdict: &Verdict, now: Timestamp) -> Result<bool> {
         let changed = self.execute(
-            "UPDATE items SET state=?,why=?,decided=?,task=?,updated=? WHERE n=? AND state='unread'",
+            "UPDATE items SET state=?,why=?,decided=?,updated=? WHERE n=? AND state='unread'",
             params![
                 verdict.state.name(),
                 verdict.why,
                 json(&verdict.by),
-                verdict.task,
                 now.as_second(),
                 n,
             ],
@@ -673,6 +694,70 @@ pub(crate) fn create_schema(connection: &Connection, schema: &str) -> Result<()>
     }
 }
 
+/// What an item follows on: the task an outcome was asked for, the thread of
+/// a message, the conversation outside a thread, where people seldom open
+/// one for "and tomorrow?", or else the thing it is about, such as a note or
+/// a session.
+pub(crate) fn flow(change: &Change, conversation: Option<&str>) -> String {
+    if let Some(task) = outcome_task(change) {
+        return format!("task:{task}");
+    }
+    let Some(conversation) = conversation else {
+        return format!("{}:{}", change.source, change.entity);
+    };
+    let arrival = change.arrival.as_ref();
+    let outside = arrival.is_some_and(|said| {
+        said["kind"] == "message" && said["thread"].is_string() && said["ts"] == said["thread"]
+    });
+    match conversation.rsplit_once('/') {
+        Some((place, _)) if outside => place.to_owned(),
+        _ => conversation.to_owned(),
+    }
+}
+
+fn is_outcome(change: &Change) -> bool {
+    let arrival = change.arrival.as_ref();
+    arrival.is_some_and(|arrival| arrival["kind"] == "outcome")
+}
+
+/// The task an outcome says its action was asked for.
+pub fn outcome_task(change: &Change) -> Option<i64> {
+    if !is_outcome(change) {
+        return None;
+    }
+    let arrival = change.arrival.as_ref()?;
+    let subject = arrival["subject"].as_str()?;
+    subject.strip_prefix("task:")?.parse().ok()
+}
+
+/// The file of an earlier version has no flows. Its items get those they
+/// would have got, though an outcome then follows on the conversation itself.
+fn add_flow(connection: &Connection) -> Result<()> {
+    let is_there = |connection: &Connection| {
+        let sql = "SELECT count(*) FROM pragma_table_info('items') WHERE name='flow'";
+        connection.query_row(sql, [], |row| Ok(row.get::<_, i64>(0)? > 0))
+    };
+    if is_there(connection)? {
+        return Ok(());
+    }
+    // Another process can be about to add it too.
+    let alone = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    if !is_there(&alone)? {
+        alone.execute_batch("ALTER TABLE items ADD COLUMN flow TEXT")?;
+        let items: Vec<(i64, Change, Option<String>)> = {
+            let mut statement = alone.prepare("SELECT n,body,conversation FROM items")?;
+            let rows =
+                statement.query_map([], |row| Ok((row.get(0)?, parsed(row, 1)?, row.get(2)?)));
+            rows?.collect::<rusqlite::Result<_>>()?
+        };
+        for (n, change, conversation) in items {
+            let flow = flow(&change, conversation.as_deref());
+            alone.execute("UPDATE items SET flow=? WHERE n=?", params![flow, n])?;
+        }
+    }
+    Ok(alone.commit()?)
+}
+
 fn names(states: &[State]) -> String {
     let quoted: Vec<String> = states.iter().map(|s| format!("'{}'", s.name())).collect();
     quoted.join(",")
@@ -697,6 +782,7 @@ fn item(row: &Row) -> rusqlite::Result<Item> {
         tried: row.get(11)?,
         updated: time(row, 12)?,
         said: row.get(13)?,
+        flow: row.get(14)?,
     })
 }
 
@@ -730,6 +816,7 @@ mod tests {
     use super::*;
     use crate::senses::{ChangeKind, Kind};
     use crate::triage;
+    use serde_json::{Value, json};
 
     fn inbox() -> (tempfile::TempDir, Inbox) {
         let dir = tempfile::tempdir().unwrap();
@@ -769,6 +856,116 @@ mod tests {
         };
         inbox.store(&new).unwrap();
         inbox.latest(None, None, 1).unwrap()[0].n
+    }
+
+    /// Stores what Gate handed over and returns its flow.
+    fn arrived(inbox: &Inbox, id: &str, conversation: Option<&str>, arrival: Value) -> String {
+        let change = Change {
+            id: id.into(),
+            source: "gate".into(),
+            kind: Kind::Gate,
+            entity: conversation.unwrap_or(id).into(),
+            change: ChangeKind::Arrived,
+            observed_at: "2026-12-21T09:00:00Z".into(),
+            location: String::new(),
+            entries: Vec::new(),
+            text: None,
+            diff: String::new(),
+            arrival: Some(arrival),
+            truncated: false,
+        };
+        let new = New {
+            change: &change,
+            observed: 1,
+            root: "",
+            real: RawText(Vec::new()),
+            rules: "",
+            conversation,
+            person: false,
+            urgent: false,
+            during: None,
+        };
+        inbox.store(&new).unwrap();
+        inbox.latest(None, None, 1).unwrap()[0].flow.clone()
+    }
+
+    fn message(ts: &str, thread: &str, channel: &str) -> Value {
+        json!({ "kind": "message", "account": "studio", "channel": channel, "ts": ts, "thread": thread })
+    }
+
+    #[test]
+    fn a_note_follows_on_its_file() {
+        let (_dir, inbox) = inbox();
+        let n = store(&inbox, "px17", "x");
+        let item = inbox.item(n).unwrap().unwrap();
+        assert_eq!(item.flow, "notes:px17.md");
+        let shown = serde_json::to_value(&item).unwrap();
+        assert_eq!(shown["flow"], "notes:px17.md");
+    }
+
+    #[test]
+    fn a_message_follows_on_its_thread_or_outside_one_on_its_conversation() {
+        let (_dir, inbox) = inbox();
+        let reply = message("2.5", "1.5", "C1");
+        assert_eq!(
+            arrived(&inbox, "a", Some("studio/C1/1.5"), reply),
+            "studio/C1/1.5"
+        );
+        let outside = message("3.5", "3.5", "D1");
+        assert_eq!(
+            arrived(&inbox, "b", Some("studio/D1/3.5"), outside),
+            "studio/D1"
+        );
+        let in_channel = message("4.5", "4.5", "C1");
+        assert_eq!(
+            arrived(&inbox, "c", Some("studio/C1/4.5"), in_channel),
+            "studio/C1"
+        );
+    }
+
+    #[test]
+    fn what_came_of_an_action_follows_on_its_task_or_on_where_it_was_asked() {
+        let (_dir, inbox) = inbox();
+        let outcome = |subject: &str| json!({ "kind": "outcome", "subject": subject });
+        assert_eq!(
+            arrived(&inbox, "a", Some("studio/D1/1.5"), outcome("task:12")),
+            "task:12"
+        );
+        let outside = message("3.5", "3.5", "D1");
+        arrived(&inbox, "b", Some("studio/D1/3.5"), outside);
+        let asked = outcome("conversation:studio/D1/3.5");
+        assert_eq!(
+            arrived(&inbox, "c", Some("studio/D1/3.5"), asked),
+            "studio/D1"
+        );
+        let unheard = outcome("conversation:studio/C1/9.5");
+        assert_eq!(
+            arrived(&inbox, "d", Some("studio/C1/9.5"), unheard),
+            "studio/C1/9.5"
+        );
+    }
+
+    #[test]
+    fn an_inbox_of_an_earlier_version_gets_the_flows_of_its_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("inbox.sqlite3");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(&SCHEMA.replace("  flow TEXT,\n", ""))
+            .unwrap();
+        let body = json!({
+            "id": "a", "source": "notes", "kind": "markdown", "entity": "px17.md",
+            "change": "updated", "observed_at": "2026-12-21T09:00:00Z",
+        });
+        old.execute(
+            "INSERT INTO items(id,source,observed,root,real,rules,body,state,updated) VALUES('a','notes',1,'','','',?,'later',1)",
+            [body.to_string()],
+        )
+        .unwrap();
+        drop(old);
+        let inbox = Inbox::open(&path).unwrap();
+        assert_eq!(inbox.waiting().unwrap()[0].flow, "notes:px17.md");
+        drop(inbox);
+        Inbox::open(&path).unwrap();
     }
 
     fn state(inbox: &Inbox, n: i64) -> (State, u32) {

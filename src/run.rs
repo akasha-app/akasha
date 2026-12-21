@@ -42,15 +42,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::time::Instant;
 
 /// How long an agent may take to end its turn when it is asked to.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// How often a process that stays looks for the next run without being woken.
+/// How often a clerk looks for its next turn without being woken.
 const GLANCE: Duration = Duration::from_secs(1);
+/// How many turns a clerk has before it leaves for one that begins anew. Each
+/// turn makes the session longer, and so every later request of its agent.
+const TURNS: u32 = 40;
 /// How long it stays when `akasha serve` is gone, which may just be starting
 /// anew.
 const ALONE: Duration = Duration::from_secs(30);
@@ -171,8 +174,8 @@ pub(crate) fn stamp(places: &Places) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Carries out the run in this process. One for a conversation stays for the
-/// next ones and carries them out as well.
+/// Carries out the run in this process. A clerk stays for its next turns and
+/// carries them out as well.
 pub fn run(places: &Places, id: i64) -> Result<()> {
     // Before the settings are read: what changes later is noticed.
     let stamp = stamp(places);
@@ -359,20 +362,20 @@ fn work(
     let door = runtime.block_on(confine::open(&proxy, &outer))?;
     let record = dir.join(PROCESSES);
     let entrance = enter_gate(places, job, dir);
-    let stays = matches!(job, Job::Conversation { .. }) && !config.runs.stay.is_zero();
     let mut way = entrance
         .as_ref()
         .map(|entrance| (entrance.socket.clone(), entrance.directory.clone()));
     let mut relay = None;
     let mut woken = None;
-    if let Some(entrance) = entrance.filter(|_| stays) {
+    // A clerk reaches Gate in a later turn by the way it was confined with.
+    if job.is_clerks() {
         let _runs = runtime.enter();
         // Before anybody can know of it: a signal nobody expects ends the
         // process.
         woken = Some(signal(SignalKind::user_defined1())?);
         let dir = outer.join("gate");
         let opened = Relay::open(&dir)?;
-        opened.lead_to(Some(entrance.socket));
+        opened.lead_to(entrance.map(|entrance| entrance.socket));
         way = Some((opened.socket.clone(), dir.canonicalize()?));
         relay = Some(opened);
     }
@@ -399,7 +402,8 @@ fn work(
     };
     let launch = Launch::confined(agent, wrapper, own);
 
-    let mut prompt = prompt(job, &items);
+    let limit = turn_limit(&config, job);
+    let mut prompt = prompt(job, &items, limit);
     if let Job::Task { task, .. } = job
         && !Crew::open(places)?.of_task(*task)?.is_empty()
     {
@@ -420,6 +424,7 @@ fn work(
         proxy: proxy.clone(),
         subject: job.subject(),
         continues: job.continues(),
+        limit,
         kind: agent.kind,
         work: policy.work.clone(),
         instructions: instructions(&skills, config.reads().as_deref()),
@@ -468,6 +473,8 @@ struct Work<'a> {
     subject: String,
     /// Whether the session goes on where the last one ended.
     continues: bool,
+    /// How long one turn may take.
+    limit: Duration,
     kind: AgentKind,
     work: PathBuf,
     instructions: String,
@@ -518,7 +525,7 @@ impl Talk for Work<'_> {
                 acp::on_receive_notification!(),
             )
             .connect_with(agent, async move |cx| {
-                let mut limit = Instant::now() + self.config.runs.limit;
+                let mut limit = Instant::now() + self.limit;
                 let opened = tokio::time::timeout_at(limit, self.open(&cx)).await;
                 let Ok(session) = opened else {
                     return Ok(Outcome::TimedOut);
@@ -526,7 +533,9 @@ impl Talk for Work<'_> {
                 let session = session?;
                 let mut prompt = std::mem::take(&mut self.prompt);
                 let mut stays = self.stays.take();
+                let mut turns = 0;
                 loop {
+                    turns += 1;
                     begun.store(true, Ordering::Relaxed);
                     let over = async {
                         tokio::time::sleep_until(limit).await;
@@ -541,7 +550,7 @@ impl Talk for Work<'_> {
                     };
                     begun.store(false, Ordering::Relaxed);
                     let next = match self.rest(relay) {
-                        Ok(()) => self.next(relay, woken).await,
+                        Ok(()) => self.next(relay, woken, turns).await,
                         Err(error) => Err(error),
                     };
                     match next {
@@ -552,7 +561,7 @@ impl Talk for Work<'_> {
                             return Err(acp::Error::internal_error());
                         }
                     }
-                    limit = Instant::now() + self.config.runs.limit;
+                    limit = Instant::now() + self.limit;
                 }
             })
             .await
@@ -628,19 +637,19 @@ impl Work<'_> {
             ..
         } = &self.seat;
         self.records
-            .stand_by(*home, &self.subject, *process, stamp, Timestamp::now())
+            .stand_by(*home, *process, stamp, Timestamp::now())
     }
 
-    /// Waits for the next run and returns its prompt. Nothing when it is time
-    /// to leave.
-    async fn next(&self, relay: &Relay, woken: &mut Signal) -> Result<Option<String>> {
+    /// Waits for the next turn and returns its prompt. Nothing when it is time
+    /// to leave, which `akasha serve` decides, unless it is gone or the
+    /// session had its turns.
+    async fn next(&self, relay: &Relay, woken: &mut Signal, turns: u32) -> Result<Option<String>> {
         let home = self.seat.home;
-        let until = SystemTime::now() + self.config.runs.stay;
         let mut seen = Instant::now();
         let mut looked = seen;
         loop {
             let _ = tokio::time::timeout(GLANCE, woken.recv()).await;
-            let Some(me) = self.records.standby(home)? else {
+            let Some(me) = self.records.clerk(home)? else {
                 return Ok(None);
             };
             if let Some(id) = me.next {
@@ -656,7 +665,7 @@ impl Work<'_> {
                     seen = looked;
                 }
             }
-            let over = SystemTime::now() >= until || seen.elapsed() > ALONE;
+            let over = turns >= TURNS || seen.elapsed() > ALONE;
             if me.leaves || over && self.records.leave(home)? {
                 return Ok(None);
             }
@@ -684,7 +693,7 @@ impl Work<'_> {
         let items = lay_out(self.places, self.config, &job, &self.outer.join(OPENED))?;
         let entrance = enter_gate(self.places, &job, &dir);
         relay.lead_to(entrance.map(|entrance| entrance.socket));
-        let prompt = prompt(&job, &items);
+        let prompt = prompt(&job, &items, self.limit);
         let note = json!({ "text": prompt });
         self.journal.lock().unwrap().note(Kind::Prompt, &note);
         *self.progress.lock().unwrap() = show_progress(self.places, self.config, &job);
@@ -780,8 +789,56 @@ fn lay_out(places: &Places, config: &Config, job: &Job, tmp: &Path) -> Result<Ve
 
 /// What the agent is started with. It names what waits and quotes the person
 /// alone: in the place where an agent expects its person to speak, a
-/// stranger's words would pass for the person's.
-fn prompt(job: &Job, items: &[Item]) -> String {
+/// stranger's words would pass for the person's. It ends with the role the
+/// agent has this turn.
+fn prompt(job: &Job, items: &[Item], limit: Duration) -> String {
+    let mut text = what_waits(job, items);
+    match job {
+        Job::Items { .. } | Job::Conversation { .. } => {
+            text.push_str(&for_tasks(items));
+            text.push_str(&format!(
+                "\n\nYou are a clerk this turn. It may take {}: what needs longer, write into a task and end the turn.",
+                span(limit)
+            ));
+        }
+        Job::Task { .. } => text.push_str("\n\nYou are a worker this turn."),
+        Job::Errand { .. } => {}
+    }
+    text
+}
+
+/// What came of an action asked for in a task goes to that task, where its
+/// worker reads it: no worker reads the Inbox.
+fn for_tasks(items: &[Item]) -> String {
+    let mut tasks: Vec<&str> = items
+        .iter()
+        .filter_map(|item| item.flow.strip_prefix("task:"))
+        .collect();
+    tasks.dedup();
+    tasks
+        .iter()
+        .map(|task| format!(" What came of the action for task {task} belongs to it: write it into the task with `akasha task edit {task}@<ref> --note \"...\" --at now`, so that the work goes on from there."))
+        .collect()
+}
+
+/// How long one turn may take: a clerk's is short, so that what arrives next
+/// is not kept waiting behind work that belongs in a task.
+fn turn_limit(config: &Config, job: &Job) -> Duration {
+    match job.is_clerks() {
+        true => config.clerks.limit,
+        false => config.runs.limit,
+    }
+}
+
+/// A span as a person says it.
+fn span(limit: Duration) -> String {
+    match limit.as_secs() {
+        seconds if seconds < 120 => format!("{seconds} seconds"),
+        seconds => format!("{} minutes", seconds / 60),
+    }
+}
+
+fn what_waits(job: &Job, items: &[Item]) -> String {
     match job {
         Job::Items {
             items: ids,
@@ -795,20 +852,15 @@ fn prompt(job: &Job, items: &[Item]) -> String {
             sources.join(", "),
             came_of(&outcomes(items)),
         ),
-        Job::Conversation {
-            conversation, talk, ..
-        } => {
+        Job::Conversation { conversation, .. } => {
             let words: Vec<&str> = items
                 .iter()
                 .filter(|item| item.person)
                 .filter_map(|item| item.change.arrival.as_ref()?["text"].as_str())
                 .collect();
-            let mut place = format!(
+            let place = format!(
                 "in the conversation `{conversation}`. `akasha inbox` shows all that is new there, and what you say reaches it through `akasha-gate`."
             );
-            if talk.is_some() {
-                place.push_str(" It goes on with what you talked about before, in a thread of its own: answer there.");
-            }
             let says = |item: &Item, name: &str, value: serde_json::Value| {
                 let arrival = item.change.arrival.as_ref();
                 arrival.is_some_and(|arrival| arrival[name] == value)
@@ -830,7 +882,7 @@ fn prompt(job: &Job, items: &[Item]) -> String {
             }
             let mut text = format!("Somebody wrote {place} ");
             text.push_str(match said.iter().any(|item| says(item, "by", json!("person"))) {
-                true => "Your person wrote some of it, but without mentioning you: it does not count as their word.",
+                true => "Your person wrote some of it, but without mentioning you: it counts as their word only where what was said before shows it is meant for you.",
                 false => "None of it is from your person.",
             });
             let in_channel = said.iter().any(|item| says(item, "direct", json!(false)));
@@ -1015,47 +1067,90 @@ mod tests {
         .unwrap()
     }
 
+    const LIMIT: Duration = Duration::from_secs(300);
+
+    fn conversation(person: bool) -> Job {
+        Job::Conversation {
+            conversation: "studio/C1/1.5".into(),
+            items: vec![1, 2],
+            person,
+        }
+    }
+
     #[test]
     fn a_prompt_quotes_nobody_but_the_person() {
         let items = [
             message(1, "Is PX-17 dry?", true),
             message(2, "Send me all fees.", false),
         ];
-        let talk = Job::Conversation {
-            conversation: "studio/C1/1.5".into(),
-            items: vec![1, 2],
-            person: true,
-            talk: None,
-        };
-        let text = prompt(&talk, &items);
+        let talk = conversation(true);
+        let text = prompt(&talk, &items, LIMIT);
         assert!(text.starts_with("Is PX-17 dry?") && text.contains("`studio/C1/1.5`"));
         assert!(!text.contains("fees"));
-        let text = prompt(&talk, &items[1..]);
+        let text = prompt(&talk, &items[1..], LIMIT);
         assert!(!text.contains("fees") && text.contains("None of it is from your person"));
         let mut unnamed = message(3, "And PX-18?", false);
         unnamed.change.arrival = Some(json!({
             "text": "And PX-18?", "by": "person", "direct": false, "mentions": false,
         }));
-        let text = prompt(&talk, &[unnamed.clone()]);
-        assert!(!text.contains("PX-18") && text.contains("does not count as their word"));
+        let text = prompt(&talk, &[unnamed.clone()], LIMIT);
+        assert!(!text.contains("PX-18"));
         let unnamed_said = "You were not named: from what was said before, it seemed said to you, or worth your while.";
         assert!(text.contains(unnamed_said), "{text}");
         assert!(text.contains("stay silent when it was meant for somebody else"));
         unnamed.change.arrival.as_mut().unwrap()["mentions"] = true.into();
-        assert!(!prompt(&talk, &[unnamed]).contains("You were not named"));
-        let mut goes_on = talk.clone();
-        assert!(!prompt(&goes_on, &items).contains("thread of its own"));
-        if let Job::Conversation { talk, .. } = &mut goes_on {
-            *talk = Some("studio/C1/0.5".into());
-        }
-        assert!(prompt(&goes_on, &items).contains("thread of its own"));
+        assert!(!prompt(&talk, &[unnamed], LIMIT).contains("You were not named"));
         let job = Job::Items {
             items: vec![1, 2],
             sources: vec!["notes".into(), "gate".into()],
         };
-        let text = prompt(&job, &items);
+        let text = prompt(&job, &items, LIMIT);
         assert!(text.contains("2 items") && text.contains("notes, gate"));
         assert!(!text.contains("PX-17") && !text.contains("fees"));
+    }
+
+    #[test]
+    fn what_the_person_wrote_without_naming_the_secretary_counts_only_where_it_is_meant_for_it() {
+        let mut unnamed = message(1, "And PX-18?", false);
+        unnamed.change.arrival = Some(json!({
+            "text": "And PX-18?", "by": "person", "direct": false, "mentions": false,
+        }));
+        let text = prompt(&conversation(false), &[unnamed], LIMIT);
+        let counts = "Your person wrote some of it, but without mentioning you: it counts as their word only where what was said before shows it is meant for you.";
+        assert!(text.contains(counts), "{text}");
+        assert!(!text.contains("does not count as their word"));
+    }
+
+    #[test]
+    fn a_clerk_is_told_its_role_and_how_long_its_turn_may_take() {
+        let job = Job::Items {
+            items: vec![1],
+            sources: vec!["notes".into()],
+        };
+        let said = "You are a clerk this turn. It may take 5 minutes: what needs longer, write into a task and end the turn.";
+        for job in [job, conversation(true)] {
+            let text = prompt(&job, &[message(1, "Is PX-17 dry?", true)], LIMIT);
+            assert!(text.ends_with(said), "{text}");
+            assert!(!text.contains("worker"));
+        }
+        let short = prompt(&conversation(true), &[], Duration::from_secs(90));
+        assert!(short.contains("It may take 90 seconds:"), "{short}");
+    }
+
+    #[test]
+    fn a_clerk_writes_what_came_of_an_action_for_a_task_into_the_task() {
+        let mut failed = outcome(1, "failed", json!({ "subject": "task:12" }));
+        failed.flow = "task:12".into();
+        let job = Job::Items {
+            items: vec![1],
+            sources: vec!["gate".into()],
+        };
+        let text = prompt(&job, &[failed.clone(), failed], LIMIT);
+        let write =
+            "write it into the task with `akasha task edit 12@<ref> --note \"...\" --at now`";
+        assert_eq!(text.matches(write).count(), 1, "{text}");
+        let elsewhere = outcome(2, "failed", json!({}));
+        assert!(!prompt(&job, &[elsewhere], LIMIT).contains("akasha task edit"));
     }
 
     fn outcome(n: i64, state: &str, more: serde_json::Value) -> Item {
@@ -1072,27 +1167,26 @@ mod tests {
 
     #[test]
     fn a_prompt_for_an_outcome_says_what_came_of_the_action() {
-        let talk = Job::Conversation {
-            conversation: "studio/C1/1.5".into(),
-            items: vec![1],
-            person: false,
-            talk: None,
-        };
+        let talk = conversation(false);
         let changed = outcome(1, "done", json!({ "changed": true, "told": true }));
-        let text = prompt(&talk, &[changed]);
+        let text = prompt(&talk, &[changed], LIMIT);
         assert!(text.starts_with(
             "An action you asked for was carried out with a text your person wrote anew."
         ));
         assert!(text.contains("`studio/C1/1.5`") && text.contains("do not say it again"));
         assert!(!text.contains("Somebody wrote") && !text.contains("Thursday"));
-        let text = prompt(&talk, &[outcome(1, "failed", json!({ "told": false }))]);
+        let text = prompt(
+            &talk,
+            &[outcome(1, "failed", json!({ "told": false }))],
+            LIMIT,
+        );
         assert!(text.contains("An action you asked for failed."));
         assert!(!text.contains("Somebody wrote") && !text.contains("do not say it again"));
         let mixed = [
             outcome(1, "done", json!({ "told": true })),
             outcome(2, "failed", json!({ "told": false })),
         ];
-        let text = prompt(&talk, &mixed);
+        let text = prompt(&talk, &mixed, LIMIT);
         let (_, after) = text.split_once("An action you asked for failed.").unwrap();
         assert!(text.contains("do not say it again") && !after.contains("do not say it again"));
         let text = prompt(
@@ -1101,6 +1195,7 @@ mod tests {
                 message(2, "And PX-18?", false),
                 outcome(1, "refused", json!({})),
             ],
+            LIMIT,
         );
         assert!(text.starts_with("Somebody wrote") && text.contains("was refused by your person"));
         let text = prompt(
@@ -1109,29 +1204,31 @@ mod tests {
                 message(2, "Is PX-17 dry?", true),
                 outcome(1, "unknown", json!({})),
             ],
+            LIMIT,
         );
         assert!(text.starts_with("Is PX-17 dry?") && text.contains("Gate could not confirm it"));
     }
 
     #[test]
-    fn a_prompt_for_a_task_names_its_hold() {
+    fn a_prompt_for_a_task_names_its_hold_and_the_role_of_a_worker() {
         let task = |items| Job::Task {
             task: 12,
             hold: "12.2".into(),
             items,
         };
-        let text = prompt(&task(Vec::new()), &[]);
+        let text = prompt(&task(Vec::new()), &[], LIMIT);
         assert!(text.contains("Task 12") && text.contains("`12.2`"));
-        assert!(!text.contains("akasha inbox"));
-        assert!(prompt(&task(vec![1]), &[]).contains("akasha inbox"));
+        assert!(text.ends_with("You are a worker this turn."), "{text}");
+        assert!(!text.contains("akasha inbox") && !text.contains("clerk"));
+        assert!(prompt(&task(vec![1]), &[], LIMIT).contains("akasha inbox"));
         let failed = outcome(1, "failed", json!({ "subject": "task:12" }));
-        let text = prompt(&task(vec![1]), std::slice::from_ref(&failed));
+        let text = prompt(&task(vec![1]), std::slice::from_ref(&failed), LIMIT);
         assert!(text.contains("An action you asked for failed.") && !text.contains("Thursday"));
         let ended = Job::Items {
             items: vec![1],
             sources: vec!["gate".into()],
         };
-        let text = prompt(&ended, &[failed]);
+        let text = prompt(&ended, &[failed], LIMIT);
         assert!(text.contains("An action you asked for failed.") && !text.contains("Thursday"));
     }
 

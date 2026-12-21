@@ -28,6 +28,8 @@ pub struct Config {
     #[serde(default)]
     pub runs: Runs,
     #[serde(default)]
+    pub clerks: Clerks,
+    #[serde(default)]
     pub web: Web,
     #[serde(default)]
     sources: Vec<senses::Source>,
@@ -309,19 +311,15 @@ impl Web {
 pub struct Runs {
     /// How often something is tried without moving before the person is asked.
     pub attempts: u32,
-    /// How many tasks are worked on at the same time.
+    /// How many tasks are worked on at the same time, each by a worker.
     pub parallel: usize,
     /// How long to wait before something that did not move is tried again,
     /// times the attempts so far.
     #[serde(with = "span")]
     pub retry: Duration,
-    /// How long one run may take.
+    /// How long one run of a worker may take.
     #[serde(with = "span")]
     pub limit: Duration,
-    /// How long the agent stays for the next message of a conversation after
-    /// its answer. With zero it ends at once.
-    #[serde(with = "span")]
-    pub stay: Duration,
 }
 
 impl Default for Runs {
@@ -331,7 +329,34 @@ impl Default for Runs {
             parallel: 2,
             retry: Duration::from_secs(300),
             limit: Duration::from_secs(3600),
-            stay: Duration::from_secs(600),
+        }
+    }
+}
+
+/// The agents that take what arrives. Each waits between its turns in a
+/// process of its own, which holds a few hundred megabytes of memory.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Clerks {
+    /// How many stay however long nothing arrives.
+    pub min: usize,
+    /// How many take turns at the same time, apart from the workers.
+    pub max: usize,
+    /// How long one above `min` waits for a turn before it leaves.
+    #[serde(with = "span")]
+    pub idle: Duration,
+    /// How long one turn may take.
+    #[serde(with = "span")]
+    pub limit: Duration,
+}
+
+impl Default for Clerks {
+    fn default() -> Self {
+        Self {
+            min: 2,
+            max: 5,
+            idle: Duration::from_secs(600),
+            limit: Duration::from_secs(300),
         }
     }
 }
@@ -396,6 +421,12 @@ impl Config {
         if self.runs.limit < Duration::from_secs(1) {
             return wrong("runs.limit must be at least 1s");
         }
+        if self.clerks.max == 0 || self.clerks.min > self.clerks.max {
+            return wrong("clerks.max must be at least 1, and clerks.min no more than it");
+        }
+        if self.clerks.limit < Duration::from_secs(1) {
+            return wrong("clerks.limit must be at least 1s");
+        }
         let is_channel = |name: &String| {
             let name = name
                 .rsplit_once('/')
@@ -446,6 +477,12 @@ impl Config {
 /// What to write instead of a setting that an earlier version read.
 fn gone(text: &str) -> Option<&'static str> {
     let table: toml::Table = toml::from_str(text).ok()?;
+    let runs = table.get("runs").and_then(toml::Value::as_table);
+    if runs.is_some_and(|runs| runs.contains_key("stay")) {
+        return Some(
+            "runs.stay is no longer read: clerks wait for what arrives as [clerks] sets; remove it",
+        );
+    }
     let triage = table.get("triage")?.as_table()?;
     if triage.contains_key("gather_attended") {
         return Some("triage.gather_attended is now triage.gather_said");
@@ -811,10 +848,32 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_stays_for_ten_minutes_or_as_the_person_says() {
-        let stay = |rest: &str| with(rest).unwrap().runs.stay;
-        assert_eq!(stay(""), Duration::from_secs(600));
-        assert_eq!(stay("runs.stay = \"0s\""), Duration::ZERO);
+    fn clerks_wait_and_work_as_the_person_says() {
+        let clerks = |rest: &str| with(rest).map(|config| config.clerks);
+        let default = clerks("").unwrap();
+        assert_eq!((default.min, default.max), (2, 5));
+        assert_eq!(default.idle, Duration::from_secs(600));
+        assert_eq!(default.limit, Duration::from_secs(300));
+        let set = clerks("clerks = { min = 0, max = 1, idle = \"1s\", limit = \"2m\" }").unwrap();
+        assert_eq!((set.min, set.max, set.idle), (0, 1, Duration::from_secs(1)));
+        assert_eq!(set.limit, Duration::from_secs(120));
+        for wrong in [
+            "clerks.max = 0",
+            "clerks = { min = 3, max = 2 }",
+            "clerks.limit = \"0s\"",
+        ] {
+            let message = clerks(wrong).unwrap_err().to_string();
+            assert!(message.contains("clerks."), "{wrong}: {message}");
+        }
+    }
+
+    #[test]
+    fn the_stay_of_a_conversation_is_no_longer_read() {
+        let message = with("runs.stay = \"10m\"").unwrap_err().to_string();
+        assert!(
+            message.contains("runs.stay") && message.contains("clerks"),
+            "{message}"
+        );
     }
 
     #[test]

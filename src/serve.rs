@@ -17,11 +17,11 @@ use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
 use crate::progress::Line;
-use crate::records::{Ended, Job, Outcome, Records, Run, Standby, talk_subject};
+use crate::records::{Clerk, Ended, Job, Outcome, Records, Run};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
-use crate::wake::{Due, Situation, Waiting, after, next_reading, plan_errands};
+use crate::wake::{self, Due, Seat, Situation, Waiting, after, next_reading, plan_errands};
 use crate::{ask, judge, run, said, triage, web};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
@@ -45,9 +45,6 @@ const SOON: Duration = Duration::from_millis(200);
 const BEGIN: SignedDuration = SignedDuration::from_secs(30);
 /// How much longer than a run may take its task is held, for the end.
 const MARGIN: Duration = Duration::from_secs(300);
-/// How many agents stay at most for the next message of a conversation. Each
-/// takes a few hundred megabytes of memory.
-const STAYING: usize = 3;
 /// How long the folders of runs that went wrong are kept.
 const KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
 /// How long nothing starts after the agent was found signed out.
@@ -62,7 +59,8 @@ const PREFILTERED_AT_ONCE: usize = 16;
 const LOG: u32 = 1000;
 
 /// What Akasha itself notes in a task that comes up, the second with the
-/// number of the errand.
+/// number of the errand. The first stands in histories that earlier versions
+/// wrote, when something that arrived made the task come up.
 const ARRIVED: &str = "Something arrived about it";
 const ERRAND: &str = "The crew is done with errand ";
 /// How long one request to Gate waits for something new.
@@ -292,7 +290,7 @@ impl Serve {
         let mut wake = Timestamp::MAX;
 
         self.clean()?;
-        let leaving = self.tend()?;
+        self.tend()?;
         let running = self.settle()?;
         if let Some(at) = self.triage()? {
             wake = wake.min(at);
@@ -307,7 +305,7 @@ impl Serve {
         }
 
         let now = Timestamp::now();
-        let mut plan = self.situation(&running, &leaving)?.plan(&limits, now);
+        let mut plan = self.situation(&running)?.plan(&limits, now);
         let mut started = false;
         for due in &plan.ask {
             let question = self.tried_enough(due)?;
@@ -319,21 +317,21 @@ impl Serve {
             self.note("tasks", given_up);
             wake = now;
         }
-        for conversation in plan.conversations {
-            let items = conversation.items;
-            started |= self.start(&Job::Conversation {
-                conversation: conversation.name,
-                items,
-                person: conversation.person,
-                talk: conversation.talk,
-            })?;
+        for talk in plan.conversations {
+            let job = Job::Conversation {
+                conversation: talk.name,
+                items: talk.items,
+                person: talk.person,
+            };
+            started |= self.start(&job, talk.seat, &talk.flows)?;
         }
-        if !plan.items.is_empty() {
-            let sources = self.sources(&plan.items)?;
-            started |= self.start(&Job::Items {
-                items: plan.items,
+        for reading in plan.readings {
+            let sources = self.sources(&reading.items)?;
+            let job = Job::Items {
+                items: reading.items,
                 sources,
-            })?;
+            };
+            started |= self.start(&job, reading.seat, &reading.flows)?;
         }
         for due in &plan.tasks {
             started |= self.start_task(due, &limits)?;
@@ -349,10 +347,10 @@ impl Serve {
             write(&self.places, &self.report)?;
             self.written = Some(self.report.clone());
         }
-        if !running.is_empty() || !leaving.is_empty() || started {
-            // The end of a process is heard, but not that of one turn of it.
-            let turns = |job: &Job| matches!(job, Job::Conversation { .. });
-            let soon = match running.iter().any(turns) {
+        if !running.is_empty() || started {
+            // The end of a process is heard, but not that of one turn of a
+            // clerk.
+            let soon = match running.iter().any(|run| run.job.is_clerks()) {
                 true => SOON,
                 false => GLANCE,
             };
@@ -509,16 +507,10 @@ impl Serve {
         Ok(None)
     }
 
-    /// Writes a verdict down and has the task it names come up.
+    /// Writes a verdict down.
     fn decide(&mut self, n: i64, verdict: Verdict, at: Timestamp) -> Result<()> {
         if !self.inbox.decide(n, &verdict, at)? {
             return Ok(());
-        }
-        if verdict.state == State::Now
-            && let Some(task) = verdict.task
-        {
-            let due = self.make_due(task, ARRIVED);
-            self.note("tasks", due);
         }
         if verdict.state == State::Now
             && let Some(conversation) = self.inbox.item(n)?.and_then(|item| item.conversation)
@@ -727,34 +719,45 @@ impl Serve {
             .is_ok_and(|shown| !matches!(shown["task"]["state"].as_str(), Some("done" | "dropped")))
     }
 
-    /// Looks after the agents that stay for the next message: has those leave
-    /// that are of no use any more, and clears away after those that are
-    /// gone. Returns what those are about that have not left yet.
-    fn tend(&mut self) -> Result<HashSet<String>> {
+    /// Looks after the clerks: has those leave that are of no use any more or
+    /// were idle above the least, and clears away after those that are gone.
+    fn tend(&mut self) -> Result<()> {
         let stamp = run::stamp(&self.places);
-        let mut leaving = HashSet::new();
-        let mut staying = Vec::new();
-        for one in self.records.standing_by()? {
+        // Until a dream is carried out, the new day stands in for its end,
+        // which leaves memories and skills changed.
+        let dreamt = run::midnight();
+        let mut idle = Vec::new();
+        let mut staying = 0;
+        for one in self.records.clerks()? {
             if self.exited.contains(&one.run) || !one.process.runs() {
                 self.clear_away(&one)?;
-            } else if one.leaves || (one.stamp != stamp && self.records.leave(one.run)?) {
-                leaving.insert(one.subject);
-            } else if one.next.is_none() {
-                staying.push(one);
+                continue;
+            }
+            let stale = one.stamp != stamp || one.begun < dreamt;
+            if one.leaves || (stale && self.records.leave(one.run)?) {
+                continue;
+            }
+            staying += 1;
+            if one.next.is_none() {
+                idle.push(one);
             }
         }
         // Those that were not used for the longest time come first.
-        for one in staying.iter().take(staying.len().saturating_sub(STAYING)) {
-            if self.records.leave(one.run)? {
-                leaving.insert(one.subject.clone());
+        let now = Timestamp::now();
+        for one in idle {
+            if staying <= self.config.clerks.min {
+                break;
+            }
+            if after(one.since, self.config.clerks.idle) <= now && self.records.leave(one.run)? {
+                staying -= 1;
             }
         }
-        Ok(leaving)
+        Ok(())
     }
 
-    /// Follows up the end of a process that stayed. A run it was handed and
-    /// did not begin gets a process of its own.
-    fn clear_away(&mut self, one: &Standby) -> Result<()> {
+    /// Follows up the end of a clerk. A turn it was handed and did not begin
+    /// gets a clerk of its own, which holds what this one held.
+    fn clear_away(&mut self, one: &Clerk) -> Result<()> {
         let handed = one.next.map(|next| self.records.run(next)).transpose()?;
         let handed = handed.flatten().filter(|run| run.ended.is_none());
         let begun = handed.as_ref().is_some_and(|run| run.process.is_some());
@@ -766,7 +769,7 @@ impl Serve {
             self.ended(run)?;
         }
         run::clean_up(&self.places, one.run)?;
-        self.records.forget_standby(one.run, Timestamp::now())?;
+        self.records.forget_clerk(one.run, Timestamp::now())?;
         self.exited.remove(&one.run);
         let home = self.records.run(one.run)?.and_then(|run| run.ended);
         let settled = self
@@ -780,44 +783,56 @@ impl Serve {
         if let Some(run) = handed
             && !begun
         {
+            self.records.pass_holds(one.run, run.id)?;
             self.start_process(run.id)?;
         }
         Ok(())
     }
 
-    /// The conversation that this one goes on with, if it is another one.
-    /// What the person writes in the direct conversation outside a thread
-    /// belongs to what they talked about just before.
-    fn talk_of(&self, conversation: &str, n: i64) -> Result<Option<String>> {
-        if let Some(talk) = self.records.talk_of(conversation)? {
-            return Ok(Some(talk));
+    /// The clerks as the rules see them, of which those that are gone let go
+    /// of their flows. One in its first turn has no entry of its own yet.
+    fn clerks(&self, running: &[Run]) -> Result<Vec<wake::Clerk>> {
+        let stamp = run::stamp(&self.places);
+        let standing = self.records.clerks()?;
+        let mut clerks: Vec<wake::Clerk> = standing
+            .iter()
+            .map(|one| wake::Clerk {
+                id: one.run,
+                busy: one.next.is_some() || one.leaves || one.stamp != stamp,
+                holds: Vec::new(),
+            })
+            .collect();
+        let known = |id: i64| {
+            standing
+                .iter()
+                .any(|one| one.run == id || one.next == Some(id))
+        };
+        for run in running {
+            if run.job.is_clerks() && !known(run.id) {
+                clerks.push(wake::Clerk {
+                    id: run.id,
+                    busy: true,
+                    holds: Vec::new(),
+                });
+            }
         }
-        let stay = self.config.runs.stay;
-        let arrival = self.inbox.item(n)?.and_then(|item| item.change.arrival);
-        let outside = |said: &Value| said["direct"] == true && said["ts"] == said["thread"];
-        let Some(said) = arrival.filter(|said| !stay.is_zero() && outside(said)) else {
-            return Ok(None);
-        };
-        let Some((channel, _)) = conversation.rsplit_once('/') else {
-            return Ok(None);
-        };
-        // It can have waited long since then.
-        let written = said["at"].as_str().and_then(|at| at.parse().ok());
-        let written: Timestamp = written.unwrap_or_else(Timestamp::now);
-        let stay = SignedDuration::try_from(stay).unwrap_or(SignedDuration::MAX);
-        let since = written.checked_sub(stay).unwrap_or(Timestamp::MIN);
-        let latest = self.records.latest_talk(channel, since, written)?;
-        Ok(latest.filter(|talk| talk != conversation))
+        let alive: Vec<i64> = clerks.iter().map(|clerk| clerk.id).collect();
+        self.records.release_holds(&alive)?;
+        for (flow, holder) in self.records.holds()? {
+            if let Some(clerk) = clerks.iter_mut().find(|clerk| clerk.id == holder) {
+                clerk.holds.push(flow);
+            }
+        }
+        Ok(clerks)
     }
 
-    fn situation(&self, running: &[Job], leaving: &HashSet<String>) -> Result<Situation> {
+    fn situation(&self, running: &[Run]) -> Result<Situation> {
         let mut situation = Situation {
             items: self.inbox.waiting()?,
             due: self.due.clone(),
             tasks_ended: HashMap::new(),
-            reading_items: false,
-            talks: HashMap::new(),
-            talking: HashSet::new(),
+            clerks: self.clerks(running)?,
+            most_clerks: self.config.clerks.max,
             working_on: HashSet::new(),
             today: self.records.created_since(run::midnight())?,
             per_day: self.config.models.secretary.per_day(Role::Secretary),
@@ -826,29 +841,9 @@ impl Serve {
             zone: TimeZone::system(),
             signed_out: self.signed_out()?,
         };
-        for item in &situation.items {
-            let Some(conversation) = &item.conversation else {
-                continue;
-            };
-            let talk = self.talk_of(conversation, item.n)?;
-            let goes_on = talk.as_ref().unwrap_or(conversation);
-            if leaving.contains(&talk_subject(goes_on)) {
-                situation.talking.insert(goes_on.clone());
-            }
-            if let Some(talk) = talk {
-                situation.talks.insert(conversation.clone(), talk);
-            }
-        }
-        for job in running {
-            match job {
-                Job::Items { .. } => situation.reading_items = true,
-                Job::Conversation { .. } => {
-                    situation.talking.extend(job.talk().map(String::from));
-                }
-                Job::Task { task, .. } => {
-                    situation.working_on.insert(*task);
-                }
-                Job::Errand { .. } => {}
+        for run in running {
+            if let Job::Task { task, .. } = run.job {
+                situation.working_on.insert(task);
             }
         }
         for due in &self.due {
@@ -882,22 +877,22 @@ impl Serve {
         Ok((!signed_in).then(|| after(at, SIGNED_OUT)))
     }
 
-    /// Follows up the runs that ended, and returns what the others are for.
-    fn settle(&mut self) -> Result<Vec<Job>> {
+    /// Follows up the runs that ended, and returns the others.
+    fn settle(&mut self) -> Result<Vec<Run>> {
         let mut running = Vec::new();
         for run in self.records.unsettled()? {
             let Some((_, ended)) = self.ended(&run)? else {
-                running.push(run.job);
+                running.push(run);
                 continue;
             };
             let followed = self.follow(&run, &ended);
             if self.note("follow_up", followed).is_none() {
-                running.push(run.job);
+                running.push(run);
                 continue;
             }
             self.records.settle(run.id)?;
             self.exited.remove(&run.id);
-            let stays = self.records.standby(run.id)?.is_some();
+            let stays = self.records.clerk(run.id)?.is_some();
             if went_well(&ended) && !stays {
                 let _ = std::fs::remove_dir_all(self.places.run(run.id));
             }
@@ -945,8 +940,8 @@ impl Serve {
         if let Job::Errand { errand, .. } = run.job {
             return self.crew.end(errand, run.id, ended, now);
         }
-        // An agent that stays keeps what it was started with.
-        if self.records.standby(run.id)?.is_none() {
+        // A clerk keeps what it was started with.
+        if self.records.clerk(run.id)?.is_none() {
             run::clean_up(&self.places, run.id)?;
         }
         let orders = run::orders(&self.places, run.id);
@@ -1013,7 +1008,7 @@ impl Serve {
         };
         let task = due.task;
         let items = self.inbox.of_task(task)?;
-        self.start(&Job::Task { task, hold, items })
+        self.start(&Job::Task { task, hold, items }, None, &[])
     }
 
     fn sources(&self, items: &[i64]) -> Result<Vec<String>> {
@@ -1024,9 +1019,10 @@ impl Serve {
         Ok(sources.into_iter().collect())
     }
 
-    fn start(&mut self, job: &Job) -> Result<bool> {
+    /// Starts the run, as a turn of the clerk in the seat where it is one.
+    fn start(&mut self, job: &Job, seat: Seat, flows: &[String]) -> Result<bool> {
         let now = Timestamp::now();
-        let others = self.is_by_others(job)?;
+        let others = self.is_by_others(job, seat)?;
         let id = self.inbox.transaction(|| {
             // Nothing is started for an item that is gone. What took its
             // place is judged first.
@@ -1043,17 +1039,16 @@ impl Serve {
         let Some(id) = id else {
             return Ok(false);
         };
-        if let Job::Conversation {
-            conversation, talk, ..
-        } = job
-        {
-            if let Some(talk) = talk {
-                self.records.keep_talk(conversation, talk)?;
-            }
+        if job.is_clerks() {
             let stamp = run::stamp(&self.places);
-            if self.records.hand_over(id, &job.subject(), &stamp)? {
+            if let Some(clerk) = seat
+                && self.records.hand_over(id, clerk, &stamp)?
+            {
+                self.records.hold(flows, clerk)?;
                 return Ok(true);
             }
+            // A new clerk, also where the one in the seat left meanwhile.
+            self.records.hold(flows, id)?;
         }
         self.start_process(id)?;
         Ok(true)
@@ -1067,21 +1062,21 @@ impl Serve {
 
     /// Whether the job hands the secretary words that are neither the
     /// person's nor its own. Work they led to keeps that through its task.
-    fn is_by_others(&mut self, job: &Job) -> Result<bool> {
+    fn is_by_others(&mut self, job: &Job, seat: Seat) -> Result<bool> {
         for &n in job.items() {
             if self.inbox.item(n)?.is_some_and(|item| item.is_by_others()) {
                 return Ok(true);
             }
         }
-        // The session goes on and still knows what was said before. Items are
-        // read in a fresh one.
-        let goes_on = !matches!(job, Job::Items { .. });
-        if goes_on && self.records.has_heard_others(&job.subject())? {
-            return Ok(true);
-        }
+        // The session goes on and still knows what was said before.
         match job {
-            Job::Task { task, .. } => self.others_wrote(*task),
-            _ => Ok(false),
+            Job::Task { task, .. } => {
+                Ok(self.records.has_heard_others(&job.subject())? || self.others_wrote(*task)?)
+            }
+            _ => match seat {
+                Some(clerk) => self.records.clerk_heard_others(clerk),
+                None => Ok(false),
+            },
         }
     }
 
@@ -1259,7 +1254,7 @@ fn ask_hosted(
     let answer = ask::ask(places, config, Role::Triage, &question);
     let failed = answer.as_ref().err().map(code);
     let verdicts = match answer {
-        Ok(answer) => triage::verdicts(&answer, items, &clues.tasks),
+        Ok(answer) => triage::verdicts(&answer, items),
         Err(error) => {
             let why = format!("Nothing judged it: {error}");
             let all = items.iter();

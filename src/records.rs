@@ -8,7 +8,7 @@ use crate::process::Process;
 use jiff::Timestamp;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, Row, params};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -17,22 +17,20 @@ const PATIENCE: Duration = Duration::from_secs(5);
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "for", rename_all = "lowercase")]
 pub enum Job {
-    /// Items of the Inbox from these sources.
+    /// Items of the Inbox from these sources, which a clerk reads together.
     Items {
         items: Vec<i64>,
         sources: Vec<String>,
     },
-    /// What is new in a conversation, as Gate names it.
+    /// What is new in a conversation, as Gate names it, for a clerk to answer.
     Conversation {
         conversation: String,
         items: Vec<i64>,
         /// Whether the person themselves wrote in it.
         person: bool,
-        /// The conversation it goes on with, where it is another one.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        talk: Option<String>,
     },
-    /// A task, with the hold the run works under and the items about it.
+    /// A task for a worker, with the hold the run works under and what was
+    /// given up and left to it.
     Task {
         task: i64,
         hold: String,
@@ -47,21 +45,15 @@ impl Job {
     /// What it is about, as the name of its folder and of its session.
     pub fn subject(&self) -> String {
         match self {
-            Self::Items { .. } => ITEMS.into(),
-            Self::Conversation { .. } => talk_subject(self.talk().unwrap_or_default()),
+            Self::Items { .. } | Self::Conversation { .. } => CLERK.into(),
             Self::Task { task, .. } => task_subject(*task),
             Self::Errand { errand, .. } => errand_subject(*errand),
         }
     }
 
-    /// The conversation whose session it goes on with.
-    pub fn talk(&self) -> Option<&str> {
-        match self {
-            Self::Conversation {
-                conversation, talk, ..
-            } => Some(talk.as_ref().unwrap_or(conversation)),
-            _ => None,
-        }
+    /// Whether a clerk takes it, rather than a worker or the crew.
+    pub fn is_clerks(&self) -> bool {
+        matches!(self, Self::Items { .. } | Self::Conversation { .. })
     }
 
     pub fn items(&self) -> &[i64] {
@@ -73,24 +65,15 @@ impl Job {
         }
     }
 
-    /// Whether the next run about the same goes on with the session. Items
-    /// have none to continue: each small one would pay for rereading all
-    /// before it.
+    /// Whether the next run about the same goes on with the session that was
+    /// kept. A clerk keeps its own in its process, and a new one begins anew.
     pub fn continues(&self) -> bool {
-        !matches!(self, Self::Items { .. })
+        matches!(self, Self::Task { .. })
     }
 }
 
-/// The subject of every run for items.
-const ITEMS: &str = "items";
-
-/// The subject of a conversation, whose name holds characters that a folder
-/// cannot have.
-pub(crate) fn talk_subject(conversation: &str) -> String {
-    let digest = Sha256::digest(conversation.as_bytes());
-    let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    format!("talk-{hex}")
-}
+/// The subject of every turn of a clerk.
+const CLERK: &str = "clerk";
 
 fn task_subject(task: i64) -> String {
     format!("task-{task}")
@@ -166,13 +149,12 @@ pub struct Run {
     pub ended: Option<(Timestamp, Ended)>,
 }
 
-/// A process that carried out a run and stays, with its agent, for what comes
-/// next about the same.
+/// A clerk: a process that carried out a turn and stays, with its agent and
+/// its session, for the next.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Standby {
-    /// The run it was started for.
+pub struct Clerk {
+    /// The run it was started for, which names it.
     pub run: i64,
-    pub subject: String,
     pub process: Process,
     /// The program and the settings it was started with.
     pub stamp: String,
@@ -182,6 +164,8 @@ pub struct Standby {
     pub leaves: bool,
     /// When it last ended a run.
     pub since: Timestamp,
+    /// When it was started.
+    pub begun: Timestamp,
 }
 
 pub struct Records(Connection);
@@ -209,7 +193,6 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS calls (role TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS calls_at ON calls (at);
 CREATE TABLE IF NOT EXISTS others (run INTEGER PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS talks (conversation TEXT PRIMARY KEY, talk TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS standby (
   run INTEGER PRIMARY KEY,
   subject TEXT NOT NULL,
@@ -220,6 +203,7 @@ CREATE TABLE IF NOT EXISTS standby (
   since INTEGER NOT NULL,
   gone INTEGER
 );
+CREATE TABLE IF NOT EXISTS holds (flow TEXT PRIMARY KEY, clerk INTEGER NOT NULL);
 ";
 
 const COLUMNS: &str = "id, job, created, process, ended_at, ended";
@@ -355,61 +339,54 @@ impl Records {
             .query_row(&sql, [since.as_millisecond()], |row| row.get(0))?)
     }
 
-    /// Notes that the process stays for the next run about the same. One that
-    /// was told to leave meanwhile still has to.
-    pub fn stand_by(
-        &self,
-        run: i64,
-        subject: &str,
-        process: Process,
-        stamp: &str,
-        now: Timestamp,
-    ) -> Result<()> {
+    /// Notes that the clerk waits for its next turn. One that was told to
+    /// leave meanwhile still has to.
+    pub fn stand_by(&self, run: i64, process: Process, stamp: &str, now: Timestamp) -> Result<()> {
         let sql = "INSERT INTO standby (run, subject, process, stamp, since)
                    VALUES (?1, ?2, ?3, ?4, ?5)
                    ON CONFLICT (run) DO UPDATE SET next = NULL, since = excluded.since";
         let now = now.as_millisecond();
         self.0
-            .execute(sql, params![run, subject, json(&process), stamp, now])?;
+            .execute(sql, params![run, CLERK, json(&process), stamp, now])?;
         Ok(())
     }
 
-    /// All that stay, the one that was used last at the end.
-    pub fn standing_by(&self) -> Result<Vec<Standby>> {
-        let sql = "SELECT run, subject, process, stamp, next, leaves, since FROM standby
-                   WHERE gone IS NULL ORDER BY since, run";
+    /// All clerks that stay, the one that was used last at the end.
+    pub fn clerks(&self) -> Result<Vec<Clerk>> {
+        let sql = "SELECT s.run, s.process, s.stamp, s.next, s.leaves, s.since,
+                          coalesce(r.created, s.since)
+                   FROM standby s LEFT JOIN runs r ON r.id = s.run
+                   WHERE s.gone IS NULL ORDER BY s.since, s.run";
         let mut statement = self.0.prepare(sql)?;
         let rows = statement.query_map([], |row| {
-            Ok(Standby {
+            Ok(Clerk {
                 run: row.get(0)?,
-                subject: row.get(1)?,
-                process: parsed(row, 2)?,
-                stamp: row.get(3)?,
-                next: row.get(4)?,
-                leaves: row.get(5)?,
-                since: time(row, 6)?,
+                process: parsed(row, 1)?,
+                stamp: row.get(2)?,
+                next: row.get(3)?,
+                leaves: row.get(4)?,
+                since: time(row, 5)?,
+                begun: time(row, 6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn standby(&self, run: i64) -> Result<Option<Standby>> {
-        let all = self.standing_by()?;
+    pub fn clerk(&self, run: i64) -> Result<Option<Clerk>> {
+        let all = self.clerks()?;
         Ok(all.into_iter().find(|one| one.run == run))
     }
 
-    /// Hands a run to a process that waits for one about the same, if there is
-    /// one that is as it would be started now.
-    pub fn hand_over(&self, id: i64, subject: &str, stamp: &str) -> Result<bool> {
-        let sql = "UPDATE standby SET next = ?1 WHERE run =
-                   (SELECT max(run) FROM standby
-                    WHERE subject = ?2 AND stamp = ?3 AND next IS NULL AND leaves = 0
-                      AND gone IS NULL)
+    /// Hands a turn to the clerk, if it waits and is as it would be started
+    /// now.
+    pub fn hand_over(&self, id: i64, clerk: i64, stamp: &str) -> Result<bool> {
+        let sql = "UPDATE standby SET next = ?1
+                   WHERE run = ?2 AND stamp = ?3 AND next IS NULL AND leaves = 0 AND gone IS NULL
                    RETURNING process";
-        self.tell(sql, params![id, subject, stamp])
+        self.tell(sql, params![id, clerk, stamp])
     }
 
-    /// Has a process take no more. Nothing if it was handed a run before.
+    /// Has a clerk take no more. Nothing if it was handed a turn before.
     pub fn leave(&self, run: i64) -> Result<bool> {
         let sql = "UPDATE standby SET leaves = 1 WHERE run = ?1 AND next IS NULL
                    RETURNING process";
@@ -426,47 +403,43 @@ impl Records {
         Ok(true)
     }
 
-    /// Notes that the process is gone. Until when it stayed is kept, as its
+    /// Notes that the clerk is gone. Until when it stayed is kept, as its
     /// agent can have written something all the time.
-    pub fn forget_standby(&self, run: i64, now: Timestamp) -> Result<()> {
+    pub fn forget_clerk(&self, run: i64, now: Timestamp) -> Result<()> {
         let sql = "UPDATE standby SET gone = ?2 WHERE run = ?1";
         self.0.execute(sql, [run, now.as_millisecond()])?;
         Ok(())
     }
 
-    /// Notes that a conversation goes on with another one.
-    pub fn keep_talk(&self, conversation: &str, talk: &str) -> Result<()> {
-        let sql = "INSERT OR IGNORE INTO talks (conversation, talk) VALUES (?1, ?2)";
-        self.0.execute(sql, [conversation, talk])?;
+    /// Notes that the clerk holds these flows: their next turns are its.
+    pub fn hold(&self, flows: &[String], clerk: i64) -> Result<()> {
+        let sql = "INSERT OR REPLACE INTO holds (flow, clerk) VALUES (?1, ?2)";
+        for flow in flows {
+            self.0.execute(sql, params![flow, clerk])?;
+        }
         Ok(())
     }
 
-    /// The conversation that this one goes on with, if it was noted.
-    pub fn talk_of(&self, conversation: &str) -> Result<Option<String>> {
-        let sql = "SELECT talk FROM talks WHERE conversation = ?1";
-        let row = self.0.query_row(sql, [conversation], |row| row.get(0));
-        Ok(row.optional()?)
+    /// Which clerk holds each flow that one holds.
+    pub fn holds(&self) -> Result<HashMap<String, i64>> {
+        let mut statement = self.0.prepare("SELECT flow, clerk FROM holds")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The conversation in this channel, named as `account/channel`, that a
-    /// run was last about in that time.
-    pub fn latest_talk(
-        &self,
-        channel: &str,
-        since: Timestamp,
-        until: Timestamp,
-    ) -> Result<Option<String>> {
-        let which = "WHERE subject LIKE 'talk-%' AND created <= ?2
-                     AND (ended_at IS NULL OR ended_at >= ?1) ORDER BY id DESC";
-        let runs = self.runs(which, [since.as_millisecond(), until.as_millisecond()])?;
-        let there = |run: &&Run| match &run.job {
-            Job::Conversation { conversation, .. } => conversation
-                .rsplit_once('/')
-                .is_some_and(|(place, _)| place == channel),
-            _ => false,
-        };
-        let latest = runs.iter().find(there);
-        Ok(latest.and_then(|run| run.job.talk().map(String::from)))
+    /// Lets go of the flows of the clerks that are gone, which are all but
+    /// these.
+    pub fn release_holds(&self, alive: &[i64]) -> Result<()> {
+        let sql = "DELETE FROM holds WHERE clerk NOT IN (SELECT value FROM json_each(?1))";
+        self.0.execute(sql, [json(&alive)])?;
+        Ok(())
+    }
+
+    /// Gives what one clerk held to another, which carries out its turn.
+    pub fn pass_holds(&self, from: i64, to: i64) -> Result<()> {
+        let sql = "UPDATE holds SET clerk = ?2 WHERE clerk = ?1";
+        self.0.execute(sql, [from, to])?;
+        Ok(())
     }
 
     /// Notes that somebody else's words are behind the run.
@@ -487,17 +460,25 @@ impl Records {
         Ok(self.0.query_row(sql, [subject], |row| row.get(0))?)
     }
 
+    /// Whether somebody else's words were behind a turn the clerk had, which
+    /// its session still holds.
+    pub fn clerk_heard_others(&self, clerk: i64) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM runs JOIN others ON run = id
+                   WHERE process = (SELECT process FROM runs WHERE id = ?1))";
+        Ok(self.0.query_row(sql, [clerk], |row| row.get(0))?)
+    }
+
     /// Whether what was written into the task in that second can come from
     /// somebody else's words. Any run under way can have written it, and so can
-    /// what an agent that stays left running, unless it named the hold, which
-    /// the task's own run has.
+    /// what the agent of a clerk left running after a turn, unless it named
+    /// the hold, which the task's own run has.
     pub fn others_wrote(&self, task: i64, at: Timestamp, hold: bool) -> Result<bool> {
         let from = at.as_second() * 1000;
         let sql = format!(
             "SELECT id IN (SELECT run FROM others) AS foreign_words FROM runs
              WHERE created < ?1 + 1000 AND {SECRETARY} AND (ended_at IS NULL OR ended_at >= ?1
-               OR EXISTS (SELECT 1 FROM standby WHERE standby.subject = runs.subject
-                 AND standby.run <= runs.id AND (gone IS NULL OR gone >= ?1)))
+               OR EXISTS (SELECT 1 FROM standby WHERE standby.process = runs.process
+                 AND (gone IS NULL OR gone >= ?1)))
              ORDER BY (?3 AND subject = ?2) DESC, foreign_words DESC LIMIT 1"
         );
         let params = params![from, task_subject(task), hold];
@@ -761,16 +742,9 @@ mod tests {
                 .unwrap();
             id
         };
-        let talk = Job::Conversation {
-            conversation: "studio/C1/1.5".into(),
-            items: vec![1],
-            person: false,
-            talk: None,
-        };
-        let first = run(&talk, 10, 20, true);
+        let first = run(&talk("studio/C1/1.5"), 10, 20, true);
         run(&task(1), 15, 30, false);
         assert!(records.is_by_others(first).unwrap() && !records.is_by_others(2).unwrap());
-        assert!(records.has_heard_others(&talk.subject()).unwrap());
         assert!(!records.has_heard_others(&task(1).subject()).unwrap());
         let wrote = |task, second, hold| records.others_wrote(task, at(second), hold).unwrap();
         for hold in [false, true] {
@@ -782,114 +756,123 @@ mod tests {
         assert!(wrote(1, 17, false), "the conversation can have written it");
     }
 
+    fn talk(conversation: &str) -> Job {
+        Job::Conversation {
+            conversation: conversation.into(),
+            items: vec![1],
+            person: false,
+        }
+    }
+
+    const OTHER: Process = Process { pid: 3, started: 4 };
+
+    /// A clerk in this process that had one turn, which ended at 20.
+    fn clerk(records: &Records, process: Process, others: bool) -> i64 {
+        let at = |second| Timestamp::from_second(second).unwrap();
+        let id = records.create(&talk("studio/C1/1.5"), at(10)).unwrap();
+        records.begin(id, process).unwrap();
+        if others {
+            records.rests_on_others(id).unwrap();
+        }
+        records.stand_by(id, process, "v1", at(20)).unwrap();
+        let ended = Ended::with(Outcome::Finished);
+        records.end(id, &ended, at(20)).unwrap();
+        id
+    }
+
     #[test]
-    fn an_agent_that_stays_can_write_after_its_run_ended() {
+    fn a_clerk_can_write_after_its_turn_ended() {
         let (_dir, _, records) = records();
         let at = |second| Timestamp::from_second(second).unwrap();
-        let id = |name: &str, others: bool| {
-            let job = Job::Conversation {
-                conversation: name.into(),
-                items: vec![1],
-                person: false,
-                talk: None,
-            };
-            let id = records.create(&job, at(10)).unwrap();
-            if others {
-                records.rests_on_others(id).unwrap();
-            }
-            let subject = job.subject();
-            records.stand_by(id, &subject, ME, "v1", at(20)).unwrap();
-            let ended = Ended::with(Outcome::Finished);
-            records.end(id, &ended, at(20)).unwrap();
-            id
-        };
         let wrote = |second, hold| records.others_wrote(1, at(second), hold).unwrap();
-        id("studio/D1/1.5", false);
+        let alone = clerk(&records, ME, false);
         assert!(!wrote(30, false), "only the person spoke with it");
-        let heard = id("studio/C1/1.5", true);
-        assert!(wrote(30, false));
-        records.forget_standby(heard, at(40)).unwrap();
+        assert!(!records.clerk_heard_others(alone).unwrap());
+        let heard = clerk(&records, OTHER, true);
+        assert!(wrote(30, false) && records.clerk_heard_others(heard).unwrap());
+        let later = records.create(&talk("studio/C1/2.5"), at(25)).unwrap();
+        records.begin(later, ME).unwrap();
+        assert!(
+            !records.clerk_heard_others(alone).unwrap(),
+            "turn {later} heard nobody else"
+        );
+        records.forget_clerk(heard, at(40)).unwrap();
         assert!(wrote(30, false) && wrote(40, false) && !wrote(41, false));
     }
 
     #[test]
-    fn a_run_is_handed_to_one_process_that_is_as_it_would_start_now() {
+    fn a_turn_is_handed_to_the_clerk_named_if_it_is_as_it_would_start_now() {
         let (_dir, _, records) = records();
         records
-            .stand_by(1, "talk-a", ME, "v1", Timestamp::UNIX_EPOCH)
+            .stand_by(1, ME, "v1", Timestamp::UNIX_EPOCH)
             .unwrap();
-        for (subject, stamp) in [("talk-b", "v1"), ("talk-a", "v2")] {
-            assert!(!records.hand_over(2, subject, stamp).unwrap());
+        for (clerk, stamp) in [(5, "v1"), (1, "v2")] {
+            assert!(!records.hand_over(2, clerk, stamp).unwrap());
         }
-        assert!(records.hand_over(2, "talk-a", "v1").unwrap());
-        assert_eq!(records.standby(1).unwrap().unwrap().next, Some(2));
-        assert!(!records.hand_over(3, "talk-a", "v1").unwrap(), "it has one");
+        assert!(records.hand_over(2, 1, "v1").unwrap());
+        assert_eq!(records.clerk(1).unwrap().unwrap().next, Some(2));
+        assert!(!records.hand_over(3, 1, "v1").unwrap(), "it has one");
         assert!(!records.leave(1).unwrap(), "what it has must not be lost");
         records
-            .stand_by(1, "talk-a", ME, "v1", Timestamp::UNIX_EPOCH)
+            .stand_by(1, ME, "v1", Timestamp::UNIX_EPOCH)
             .unwrap();
         assert!(records.leave(1).unwrap());
-        assert!(!records.hand_over(3, "talk-a", "v1").unwrap());
+        assert!(!records.hand_over(3, 1, "v1").unwrap());
         records
-            .stand_by(1, "talk-a", ME, "v1", Timestamp::UNIX_EPOCH)
+            .stand_by(1, ME, "v1", Timestamp::UNIX_EPOCH)
             .unwrap();
-        assert!(records.standby(1).unwrap().unwrap().leaves);
-        records.forget_standby(1, Timestamp::now()).unwrap();
-        assert!(records.standing_by().unwrap().is_empty());
+        assert!(records.clerk(1).unwrap().unwrap().leaves);
+        records.forget_clerk(1, Timestamp::now()).unwrap();
+        assert!(records.clerks().unwrap().is_empty());
     }
 
     #[test]
-    fn a_conversation_can_go_on_with_another_one() {
+    fn a_clerk_is_known_since_its_first_turn_began() {
         let (_dir, _, records) = records();
-        let at = |second| Timestamp::from_second(second).unwrap();
-        let job = |name: &str, talk: Option<&str>| Job::Conversation {
-            conversation: name.into(),
-            items: vec![1],
-            person: true,
-            talk: talk.map(String::from),
-        };
-        let first = job("studio/D1/1.5", None);
-        let second = job("studio/D1/2.5", Some("studio/D1/1.5"));
-        assert_eq!(first.subject(), second.subject());
-        let between = |since, until| {
-            let latest = records.latest_talk("studio/D1", at(since), at(until));
-            latest.unwrap()
-        };
-        let latest = |since| between(since, 1000);
-        let id = records.create(&first, at(1)).unwrap();
-        let goes_on = Some("studio/D1/1.5".to_owned());
-        assert_eq!(latest(100), goes_on, "it has not ended");
-        let ended = Ended::with(Outcome::Finished);
-        records.end(id, &ended, at(10)).unwrap();
-        assert_eq!((latest(10), latest(11)), (goes_on.clone(), None));
-        let id = records.create(&second, at(20)).unwrap();
-        records.end(id, &ended, at(30)).unwrap();
-        assert_eq!(latest(30), goes_on, "and not with the second alone");
-        records.create(&job("studio/D1/3.5", None), at(40)).unwrap();
-        assert_eq!(latest(30), Some("studio/D1/3.5".into()));
-        assert_eq!(between(30, 39), goes_on, "what began later is another talk");
-        let elsewhere = records.latest_talk("studio/D", at(0), at(1000));
-        assert_eq!(elsewhere.unwrap(), None);
-        records.keep_talk("studio/D1/2.5", "studio/D1/1.5").unwrap();
-        assert_eq!(records.talk_of("studio/D1/2.5").unwrap(), goes_on);
-        assert_eq!(records.talk_of("studio/D1/1.5").unwrap(), None);
+        let id = clerk(&records, ME, false);
+        let clerk = records.clerk(id).unwrap().unwrap();
+        assert_eq!(clerk.begun, Timestamp::from_second(10).unwrap());
+        assert_eq!(clerk.since, Timestamp::from_second(20).unwrap());
     }
 
     #[test]
-    fn the_folder_of_a_conversation_has_a_plain_name() {
-        let talk = |name: &str| Job::Conversation {
-            conversation: name.into(),
-            items: vec![1],
-            person: true,
-            talk: None,
+    fn a_flow_is_held_by_one_clerk_while_it_lives() {
+        let (_dir, _, records) = records();
+        let flows = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
         };
-        let subject = talk("studio/C1/1.5").subject();
-        assert!(
-            subject
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        );
-        assert_ne!(subject, talk("studio/C1/1.6").subject());
+        records
+            .hold(&flows(&["studio/D1", "notes:px17.md"]), 1)
+            .unwrap();
+        records.hold(&flows(&["studio/C1/1.5"]), 2).unwrap();
+        records.hold(&flows(&["notes:px17.md"]), 2).unwrap();
+        let held = records.holds().unwrap();
+        assert_eq!(held.get("studio/D1"), Some(&1));
+        assert_eq!(held.get("notes:px17.md"), Some(&2), "the last turn had it");
+        records.pass_holds(2, 3).unwrap();
+        assert_eq!(records.holds().unwrap().get("studio/C1/1.5"), Some(&3));
+        records.release_holds(&[3]).unwrap();
+        let held = records.holds().unwrap();
+        assert_eq!(held.len(), 2);
+        assert!(!held.contains_key("studio/D1"));
+        records.release_holds(&[]).unwrap();
+        assert!(records.holds().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_turns_of_clerks_share_a_folder_and_keep_no_session_and_a_task_its_own() {
+        let items = Job::Items {
+            items: vec![1],
+            sources: vec!["notes".into()],
+        };
+        let talk = talk("studio/C1/1.5");
+        assert_eq!(items.subject(), talk.subject());
+        assert!(items.is_clerks() && talk.is_clerks() && !task(1).is_clerks());
+        assert!(!items.continues() && !talk.continues() && task(1).continues());
+        assert_ne!(task(1).subject(), task(2).subject());
     }
 
     #[test]

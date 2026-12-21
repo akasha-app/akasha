@@ -407,15 +407,16 @@ changes a task for anything longer. See the
   wait again at the head of their flow.
 - **What it answered once, it does not answer again.** An item that arrives
   after a later one of the same flow is read with what was said since.
-- **There are several.** At least as many as the person sets wait for the next
-  turn, two unless they set another, and up to as many as they set work at
-  once, five unless they set another. Another is started when every clerk is
-  busy and another flow waits, and one above the least leaves when it has been
-  idle for a while. Waiting asks no model and does not keep the machine awake.
+- **There are several.** Up to as many as the person sets work at once, five
+  unless they set another, and once started at least as many as they set wait
+  for the next turn, two unless they set another. One is started only when a
+  flow waits that no clerk holds and none is free, and one above the least
+  leaves when it has been idle for a while. Waiting asks no model and does not keep the machine awake.
 - **Its session is begun anew.** A clerk continues its session, so that it
   reads its skills and memories once. It begins a new one after the
-  [dream](#dreaming) of each day, when its session grew past a length, and when
-  a text it read was erased.
+  [dream](#dreaming) of each day, when its session had a set number of turns,
+  and when a text it read was erased. Until the dream is a task, a clerk
+  begun before local midnight leaves at its next look.
 - **It is started anew rather than changed.** A clerk keeps the settings and
   the confinement it was started with, and leaves once `akasha` or its settings
   changed. A new version of the agent or of a component is taken with the next

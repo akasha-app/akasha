@@ -55,9 +55,8 @@ the source of the memory you record. If you are cut off, the same items come
 again, and the key keeps anything from being done twice.
 
 Do not start work here. Write a task with the reason, the next step and where
-the material is, and leave it due: a worker takes it. A turn has a limit; when
-your start message says that time is running out, write what is left into a
-task and end.
+the material is, and leave it due: a worker takes it. A turn has a limit, which
+your start message names: before it, write what is left into a task and end.
 
 An item that arrived after a later one of the same conversation was already
 answered: read it with what was said since, and do not answer it again.

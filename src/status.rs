@@ -253,7 +253,8 @@ pub(crate) fn explain(why: Why) -> &'static str {
     match why {
         Why::Later => "read together once a day",
         Why::Running => "after the run that is busy with the same",
-        Why::ParallelLimit => "as many as allowed are in work",
+        Why::ParallelLimit => "as many tasks as allowed are in work",
+        Why::Clerks => "every clerk that may work has a turn",
         Why::DailyLimit => "the limit of runs for today is reached",
         Why::RetryLater => "the last run moved nothing",
         Why::SignedOut => "the agent is signed out; sign it in with `akasha agent`",
