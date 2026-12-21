@@ -22,6 +22,11 @@ id = "studio"
 kind = "markdown"
 root = "DIR/notes"
 "#;
+pub const ARCHIVE: &str = r#"
+[[sources]]
+id = "archive"
+kind = "archive"
+"#;
 pub const CLAUDE: &str = r#"
 [[sources]]
 id = "claude"
@@ -30,6 +35,11 @@ root = "DIR/claude"
 "#;
 
 const NINE_O_CLOCK: i64 = 1_797_584_400; // 2026-12-18T09:00:00Z
+
+const STAND_IN: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/stand-ins/akasha-archive"
+);
 
 pub struct Fixture {
     dir: TempDir,
@@ -45,6 +55,7 @@ impl Fixture {
             now: NINE_O_CLOCK,
         };
         fs::create_dir(fixture.path("data")).unwrap();
+        symlink(STAND_IN, fixture.path("akasha-archive")).unwrap();
         Self {
             config: fixture.expand(config),
             ..fixture
@@ -108,6 +119,22 @@ impl Fixture {
         fs::set_permissions(self.path(rel), Permissions::from_mode(mode)).unwrap();
     }
 
+    /// What the next refresh of Archive reports, once.
+    pub fn archive_reports(&self, report: serde_json::Value) {
+        self.write("refresh.json", report.to_string());
+    }
+
+    /// What Archive reads for the reference.
+    pub fn archive_holds(&self, reference: &str, text: &str) {
+        self.write(&format!("documents/{reference}"), text);
+    }
+
+    /// What Archive was asked to do, in order.
+    pub fn archive_asked(&self) -> Vec<String> {
+        let asked = fs::read_to_string(self.path("asked")).unwrap_or_default();
+        asked.lines().map(String::from).collect()
+    }
+
     pub fn inbox(&self) -> Inbox {
         Inbox::open(&self.path("data/inbox.sqlite3")).unwrap()
     }
@@ -117,10 +144,13 @@ impl Fixture {
         let now = self.now;
         Engine {
             inbox: self.inbox(),
-            config: config(&self.config).unwrap(),
+            config: config(&self.config)
+                .unwrap()
+                .with_archive(&self.path("archive")),
             now: Box::new(move || now),
             during: Box::new(|_, _| None),
             of_crew: Box::new(|name| name.contains("crew")),
+            archive: self.path("akasha-archive"),
         }
     }
 

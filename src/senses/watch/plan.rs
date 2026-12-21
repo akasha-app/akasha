@@ -53,7 +53,7 @@ impl Pace {
     pub fn of(kind: Kind, urgent: bool, settle: Duration) -> Self {
         match (urgent, kind) {
             (true, _) => Self::URGENT,
-            (false, Kind::Markdown) => Self {
+            (false, Kind::Markdown | Kind::Archive) => Self {
                 quiet: settle,
                 at_most: settle * 15,
             },

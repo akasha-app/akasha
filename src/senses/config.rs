@@ -11,6 +11,8 @@ pub enum Kind {
     Claude,
     Codex,
     Markdown,
+    /// The documents of Archive, in the folder Archive keeps them in.
+    Archive,
     /// What Gate received from a service outside. Nobody configures it.
     Gate,
 }
@@ -32,6 +34,19 @@ pub struct Config {
     pub settle: Duration,
 }
 
+impl Config {
+    /// Has the archive read in the folder Archive keeps it in, which its own
+    /// settings name.
+    pub fn with_archive(mut self, folder: &Path) -> Self {
+        let folder = json::lossy(paths::bytes(&paths::clean(folder))).into_owned();
+        let archives = self.sources.iter_mut();
+        for source in archives.filter(|source| source.kind == Kind::Archive) {
+            source.root.clone_from(&folder);
+        }
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "Written")]
 pub struct Source {
@@ -49,8 +64,8 @@ pub struct Source {
 struct Written {
     id: String,
     kind: Kind,
-    #[serde(deserialize_with = "path")]
-    root: String,
+    #[serde(default, deserialize_with = "optional_path")]
+    root: Option<String>,
     entries: Option<Vec<EntryType>>,
     #[serde(default)]
     backfill: bool,
@@ -69,14 +84,20 @@ impl TryFrom<Written> for Source {
             return Err("gate names what Gate received");
         }
         let entries = match (written.kind, written.entries) {
-            (Kind::Markdown, Some(_)) => return Err("only sessions have entries"),
-            (Kind::Markdown, None) => Vec::new(),
+            (Kind::Markdown | Kind::Archive, Some(_)) => return Err("only sessions have entries"),
+            (Kind::Markdown | Kind::Archive, None) => Vec::new(),
             (_, entries) => entries.unwrap_or_else(|| vec![EntryType::Message]),
+        };
+        let root = match (written.kind, written.root) {
+            (Kind::Archive, Some(_)) => return Err("the archive is read where Archive keeps it"),
+            (Kind::Archive, None) => String::new(),
+            (_, Some(root)) => root,
+            (_, None) => return Err("a source names its root"),
         };
         Ok(Self {
             id: written.id,
             kind: written.kind,
-            root: written.root,
+            root,
             entries,
             backfill: written.backfill,
             urgent: written.urgent,
@@ -147,8 +168,8 @@ impl Exclude {
 /// The source of everything Gate received.
 pub const GATE: &str = "gate";
 
-fn path<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
-    expand(&String::deserialize(from)?)
+fn optional_path<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    expand(&String::deserialize(from)?).map(Some)
 }
 
 fn all_paths<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<String>>, D::Error> {
@@ -239,6 +260,24 @@ mod tests {
             );
         }
         assert!(source("id = \"a\"\nkind = \"markdown\"").is_err());
+    }
+
+    #[test]
+    fn the_archive_is_read_where_archive_keeps_it() {
+        let archive = source("id = \"archive\"\nkind = \"archive\"").unwrap();
+        assert_eq!((archive.kind, archive.root.as_str()), (Kind::Archive, ""));
+        assert!(source("id = \"a\"\nkind = \"archive\"\nroot = \"/a\"").is_err());
+        assert!(source("id = \"a\"\nkind = \"archive\"\nentries = [\"message\"]").is_err());
+
+        let notes = source("id = \"n\"\nkind = \"markdown\"\nroot = \"/n\"").unwrap();
+        let config = Config {
+            sources: vec![archive, notes],
+            limits: Limits::default(),
+            settle: Duration::ZERO,
+        };
+        let config = config.with_archive(Path::new("/documents/archive/"));
+        let roots: Vec<&str> = config.sources.iter().map(|s| s.root.as_str()).collect();
+        assert_eq!(roots, ["/documents/archive", "/n"]);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! Finds and removes for good what was recorded and must not be kept, from
-//! everything the `akasha` command itself holds.
+//! everything the `akasha` command holds and from the components beside it.
+
+mod elsewhere;
 
 use crate::crew::Crew;
 use crate::error::{Error, Result};
@@ -8,6 +10,7 @@ use crate::journal::Journal;
 use crate::places::Places;
 use crate::records::Records;
 use crate::tasks::Tasks;
+use elsewhere::{Elsewhere, Outcome, Unreached};
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -23,16 +26,20 @@ const LOGINS: [&str; 2] = [".credentials.json", "auth.json"];
 const PLUGINS: &str = "plugins";
 
 pub fn erase(places: &Places, request: &Value) -> Result<Value> {
+    erase_with(places, request, &Elsewhere::of(places))
+}
+
+fn erase_with(places: &Places, request: &Value, elsewhere: &Elsewhere) -> Result<Value> {
     let known = |map: &serde_json::Map<String, Value>| map.len() == 1;
     if !request.as_object().is_some_and(known) {
         return Err(wrong());
     }
     if let Some(text) = request["find"].as_str().filter(|text| !text.is_empty()) {
-        return find(places, text);
+        return find(places, text, elsewhere);
     }
     let ids = request["ids"].as_array().filter(|ids| !ids.is_empty());
     let ids: Option<Vec<&str>> = ids.and_then(|ids| ids.iter().map(Value::as_str).collect());
-    remove(places, &ids.ok_or_else(wrong)?)
+    remove(places, &ids.ok_or_else(wrong)?, elsewhere)
 }
 
 fn wrong() -> Error {
@@ -40,7 +47,7 @@ fn wrong() -> Error {
 }
 
 /// Names what holds the text, and does not repeat it.
-fn find(places: &Places, text: &str) -> Result<Value> {
+fn find(places: &Places, text: &str, elsewhere: &Elsewhere) -> Result<Value> {
     let inbox = Inbox::open(&places.inbox())?;
     let mut ids = Vec::new();
     for n in inbox.find(text)? {
@@ -66,8 +73,13 @@ fn find(places: &Places, text: &str) -> Result<Value> {
             ids.extend(name.map(|name| format!("file:{name}")));
         }
     }
-    let items: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+    let mut items: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+    let mut unreached = Unreached::new();
+    elsewhere.find(text, &mut items, &mut unreached);
     let mut answer = json!({ "items": items });
+    if !unreached.is_empty() {
+        answer["unreached"] = unreached.into();
+    }
     // Senses would find the text there again.
     let sources = inbox.sources_with(text)?;
     if !sources.is_empty() {
@@ -76,7 +88,7 @@ fn find(places: &Places, text: &str) -> Result<Value> {
     Ok(answer)
 }
 
-fn remove(places: &Places, ids: &[&str]) -> Result<Value> {
+fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value> {
     let records = Records::open(places)?;
     let in_use = |id: &&str| id.starts_with("run:") || id.starts_with("file:");
     if ids.iter().any(in_use) {
@@ -101,12 +113,25 @@ fn remove(places: &Places, ids: &[&str]) -> Result<Value> {
             ("errand", Some(errand)) => crew.erase(errand)?,
             ("run", Some(run)) => journal.erase(run)?,
             ("file", _) => remove_file(places, &records, name)?,
+            ("cortex" | "gate", _) => continue,
             _ => false,
         };
         if found { &mut erased } else { &mut unknown }.push(id);
     }
     inbox.flush()?;
-    Ok(json!({ "erased": erased, "unknown": unknown }))
+    let mut unreached = Unreached::new();
+    for (id, outcome) in elsewhere.erase(ids, &mut unreached) {
+        match outcome {
+            Outcome::Erased => erased.push(id),
+            Outcome::Unknown => unknown.push(id),
+            Outcome::Unreached => {}
+        }
+    }
+    let mut answer = json!({ "erased": erased, "unknown": unknown });
+    if !unreached.is_empty() {
+        answer["unreached"] = unreached.into();
+    }
+    Ok(answer)
 }
 
 /// Has the clerks leave, since they remember what they read.
@@ -181,10 +206,144 @@ fn remove_file(places: &Places, records: &Records, name: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gate::Gate;
     use crate::journal::Kind;
     use crate::tasks::Moment;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
 
     const SECRET: &str = "9999 \"pine\"";
+
+    /// Asks none of the components, which on this computer hold real text.
+    fn erase(places: &Places, request: &Value) -> Result<Value> {
+        erase_with(places, request, &Elsewhere::with(places, None, None, false))
+    }
+
+    /// A Cortex that holds the memory `c7`, writes down what it is asked and
+    /// answers `failing` with its code.
+    fn cortex(dir: &Path, failing: Option<&str>) -> PathBuf {
+        let asked = dir.join("asked");
+        let failed = failing.map_or(String::new(), |code| {
+            format!("echo '{{\"error\":{{\"code\":\"{code}\",\"message\":\"x\"}}}}'; exit 1\n")
+        });
+        let script = format!(
+            r#"#!/bin/sh
+[ "$1" = erase ] || exit 2
+input=$(cat)
+printf "%s\n" "$input" >> '{asked}'
+{failed}case "$input" in
+  *'"find"'*) echo '{{"version":"a","items":[{{"id":"c7","current":true}}]}}' ;;
+  *'["c7"]'*) echo '{{"version":"b"}}' ;;
+  *) echo '{{"error":{{"code":"missing_entry","message":"x"}}}}'; exit 1 ;;
+esac
+"#,
+            asked = asked.display()
+        );
+        let program = dir.join("akasha-cortex");
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program
+    }
+
+    /// A Gate that gives each question in turn one of the answers, and hands
+    /// back the questions.
+    fn gate(
+        answers: &[&'static str],
+    ) -> (tempfile::TempDir, Gate, std::thread::JoinHandle<Vec<Value>>) {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let entrances = dir.path().join("local/entrances");
+        std::fs::create_dir_all(&entrances).unwrap();
+        let listener = UnixListener::bind(entrances.join("akasha.sock")).unwrap();
+        let answers = answers.to_vec();
+        let heard = std::thread::spawn(move || {
+            let mut heard = Vec::new();
+            for answer in answers {
+                let (stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                (&stream).write_all(answer.as_bytes()).unwrap();
+                heard.push(serde_json::from_str(&line).unwrap());
+            }
+            heard
+        });
+        let gate = Gate::at(dir.path()).unwrap();
+        (dir, gate, heard)
+    }
+
+    #[test]
+    fn cortex_and_gate_find_the_text_in_what_they_hold_and_archive_is_named_unreached() {
+        let (dir, places) = filled();
+        let cortex = cortex(dir.path(), None);
+        let found = r#"{"items":[{"id":"request:12","under_way":true},{"id":"arrival:a1"}]}"#;
+        let (_gate_dir, gate, heard) = gate(&[found]);
+        let elsewhere = Elsewhere::with(&places, Some(cortex), Some(gate), true);
+
+        let answer = erase_with(&places, &json!({ "find": SECRET }), &elsewhere).unwrap();
+
+        let items = answer["items"].as_array().unwrap();
+        let theirs: Vec<&Value> = items.iter().skip(5).collect();
+        assert_eq!(
+            theirs,
+            [
+                &json!({ "id": "cortex:c7" }),
+                &json!({ "id": "gate:request:12", "under_way": true }),
+                &json!({ "id": "gate:arrival:a1" }),
+            ]
+        );
+        assert_eq!(answer["unreached"], json!({ "archive": "unsupported" }));
+        assert!(!answer.to_string().contains("9999"));
+        assert_eq!(
+            heard.join().unwrap(),
+            [json!({ "op": "erase", "find": SECRET })]
+        );
+        let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+        let asked: Value = serde_json::from_str(asked.trim()).unwrap();
+        assert_eq!(asked, json!({ "find": SECRET }));
+    }
+
+    #[test]
+    fn what_cortex_and_gate_hold_is_erased_by_each_of_them() {
+        let (dir, places) = filled();
+        let cortex = cortex(dir.path(), None);
+        let (_gate_dir, gate, heard) =
+            gate(&[r#"{"erased":["request:12"],"unknown":["arrival:x"]}"#]);
+        let elsewhere = Elsewhere::with(&places, Some(cortex), Some(gate), true);
+        let ids = [
+            "cortex:c7",
+            "gate:request:12",
+            "cortex:c8",
+            "gate:arrival:x",
+            "run:4",
+        ];
+
+        let answer = erase_with(&places, &json!({ "ids": ids }), &elsewhere).unwrap();
+
+        let erased = ["run:4", "cortex:c7", "gate:request:12"];
+        let unknown = ["cortex:c8", "gate:arrival:x"];
+        assert_eq!(answer, json!({ "erased": erased, "unknown": unknown }));
+        let asked = json!({ "op": "erase", "ids": ["request:12", "arrival:x"] });
+        assert_eq!(heard.join().unwrap(), [asked]);
+    }
+
+    #[test]
+    fn a_component_that_does_not_answer_is_named_with_its_code_and_its_ids_stay() {
+        let (dir, places) = filled();
+        let cortex = cortex(dir.path(), Some("storage_error"));
+        let away = tempfile::tempdir_in("/tmp").unwrap();
+        let gate = Gate::at(away.path());
+        let elsewhere = Elsewhere::with(&places, Some(cortex), gate, false);
+        let unreached = json!({ "cortex": "storage_error", "gate": "not_running" });
+
+        let found = erase_with(&places, &json!({ "find": SECRET }), &elsewhere).unwrap();
+        assert_eq!(found["unreached"], unreached);
+        assert_eq!(found["items"].as_array().unwrap().len(), 5);
+
+        let ids = json!({ "ids": ["cortex:c7", "gate:request:12"] });
+        let gone = erase_with(&places, &ids, &elsewhere).unwrap();
+        let expected = json!({ "erased": [], "unknown": [], "unreached": unreached });
+        assert_eq!(gone, expected);
+    }
 
     fn filled() -> (tempfile::TempDir, Places) {
         let dir = tempfile::tempdir().unwrap();

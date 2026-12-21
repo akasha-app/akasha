@@ -58,7 +58,7 @@ default is the person's own data.
 | --- | --- |
 | `docs/` | concept, specs, ADRs and design |
 | `src/` | the library and the `akasha` command |
-| `tests/` | `akasha serve` with an agent that fails and one that stands in, the Tasks, Senses, and the confinement |
+| `tests/` | `akasha serve` with an agent that fails and one that stands in, the Tasks, Senses, erasing, and the confinement |
 | `skills/` | the skill of a secretary, which each run is also told, and that of `akasha task` |
 | `scripts/` | the version stamp the release runs and `just ci` checks |
 | `.github/` | CI workflows |

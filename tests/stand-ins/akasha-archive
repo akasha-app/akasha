@@ -1,0 +1,46 @@
+#!/usr/bin/env perl
+# Speaks as `akasha-archive refresh` and `read` do, with what lies beside the
+# link it is started through: `refresh.json` is what the next refresh reports,
+# once, and `documents/<reference>` the text of each document. Each operation
+# it was asked for is written down in `asked`.
+use strict;
+use warnings;
+use File::Basename qw(dirname);
+use JSON::PP;
+
+my $dir = dirname($0);
+my $operation = shift // '';
+my $input = do { local $/; <STDIN> } // '';
+open my $asked, '>>', "$dir/asked" or die $!;
+print {$asked} "$operation\n";
+close $asked;
+
+my $json = JSON::PP->new->utf8->canonical;
+if ($operation eq 'refresh') {
+    if (open my $reported, '<', "$dir/refresh.json") {
+        my $text = do { local $/; <$reported> };
+        close $reported;
+        unlink "$dir/refresh.json";
+        print $json->encode($json->decode($text)), "\n";
+        exit 0;
+    }
+    print $json->encode({ map { $_ => [] } qw(changed moved added removed unreadable ambiguous) }), "\n";
+    exit 0;
+}
+if ($operation eq 'read') {
+    my $failed = 0;
+    for my $line (grep { /\S/ } split /\n/, $input) {
+        my $reference = $json->decode($line)->{reference};
+        if (open my $document, '<:raw', "$dir/documents/$reference") {
+            my $text = do { local $/; <$document> };
+            close $document;
+            utf8::decode($text);
+            print $json->encode({ reference => $reference, text => $text }), "\n";
+        } else {
+            print qq({"error":{"code":"unknown_reference","message":"x"}}\n);
+            $failed = 1;
+        }
+    }
+    exit $failed;
+}
+exit 2;

@@ -1269,6 +1269,9 @@ fn ask_hosted(
 /// never news.
 fn sources(places: &Places) -> Result<senses::Config> {
     let mut config = Config::read(&places.config())?.senses();
+    if let Ok(archive) = crate::folders::Folders::of(places, "archive") {
+        config = config.with_archive(&archive.data);
+    }
     let own = places.root().to_string_lossy().into_owned();
     let exclude = &mut config.limits.exclude;
     exclude.paths.get_or_insert_default().push(own);
@@ -1297,6 +1300,7 @@ fn engine(places: &Places) -> Result<Engine> {
         now: Box::new(|| Timestamp::now().as_second()),
         during: Box::new(during),
         of_crew: Box::new(move |name| others.is_of_crew(name).unwrap_or(false)),
+        archive: "akasha-archive".into(),
     })
 }
 
