@@ -47,7 +47,8 @@ Work:
   done TASK                finish it, or this occurrence of it [--hold HOLD]
                            [--report TEXT] what came of it, for the person to read
   read REPORT              the person read a report, such as 12.5
-  told TASK                its reports were told in the flow it came from
+  told TASK                its reports were told in the flow it came from, or
+                           those up to a report, such as 12.5
   drop TASK                give it up
   reopen TASK              take back done or drop [--next TEXT] [--at TIME]
 
@@ -91,7 +92,7 @@ fn answer(args: &[String]) -> Result<Value> {
 }
 
 /// The flow a task added during a clerk's turn comes from: that of the item
-/// its key `akasha:<n>` names, or else the one conversation the turn is
+/// its key `akasha:<id>` names, or else the one conversation the turn is
 /// about. A clerk keeps no environment of its own per turn, so the copy of
 /// the turn's items is what tells. Only a flow with a conversation, where a
 /// clerk can tell what came of the task, counts.
@@ -105,9 +106,8 @@ fn flow_of_turn(request: &Request, copy: &Value) -> Option<String> {
         flow.filter(|_| said).map(str::to_owned)
     };
     let key = request.get("key").and_then(Value::as_str);
-    let named = key.and_then(|key| key.strip_prefix("akasha:")?.parse::<i64>().ok());
-    if let Some(n) = named {
-        let item = items.iter().find(|item| item["n"].as_i64() == Some(n));
+    if let Some(id) = key.and_then(|key| key.strip_prefix("akasha:")) {
+        let item = items.iter().find(|item| item["id"].as_str() == Some(id));
         if let Some(item) = item {
             return flow(item);
         }

@@ -41,8 +41,9 @@ conversation the task came from tells it there.
 
 ## When items arrived
 
-`akasha inbox` shows what you were started for. For each item decide what it
-calls for:
+`akasha inbox` shows what you were started for, and under `before` what came
+earlier in the same flows, to read them by. For each item decide what it calls
+for:
 
 | The item | Do |
 | --- | --- |
@@ -63,7 +64,8 @@ answered: read it with what was said since, and do not answer it again.
 
 A task that has a report nobody has told yet comes with your turn when it came
 from this conversation. Tell it there in a sentence or two, then mark it told
-with `akasha task told <number>`.
+with the `akasha task told` the start message names: it says the report you
+saw, so that one that came since stays to be told.
 
 An item with `during` may be what an earlier run wrote itself. Do not react
 to your own work.
@@ -71,7 +73,8 @@ to your own work.
 ## When somebody talks to you
 
 Your start message holds what the person wrote, and `akasha inbox` all that is
-new in the conversation. Answer there, through `akasha-gate`.
+new in the conversation, with what was said there before under `before`. Answer
+there, through `akasha-gate`.
 
 - Something you can answer from what you know: answer.
 - Anything to be done: make a task with the key `akasha:<id>` of the message,

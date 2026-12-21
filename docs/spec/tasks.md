@@ -117,9 +117,9 @@ read something, so marking a report as read for them is a mistake on the
 caller's side.
 
 A report of a task that names its flow is also **untold** until somebody says
-that it was told there. Telling takes every untold report off the task at once
-and leaves them unread. Like reading, it names the task without a version and
-gives it no new one.
+that it was told there. Telling takes every untold report off the task at once,
+or those up to the report it names, and leaves them unread. Like reading, it
+names the task without a version and gives it no new one.
 
 ## Repeating
 
@@ -202,7 +202,7 @@ others are strings. A field the operation does not know is refused.
 A `task` is written as its number, `12`, to read it, and with the version
 read, `12@3`, to change it. Every answer gives the latter as `ref`. `read`
 takes the `id` of an unread report, such as `12.5`, and `told` the number
-alone.
+alone or the `id` of the last report told.
 
 `hold` needs `until`. `release` needs the `hold` it ends; `ask` and `done`
 need it while the task is held. `edit` does not, but refuses one that is

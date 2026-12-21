@@ -81,8 +81,9 @@ told them already. `akasha task list --unread` shows what they have not read.
 Never mark one as read for them.
 
 A task that came from a conversation also keeps its report as `untold` until
-somebody told it there. `akasha task told 12` says that this was done; it
-changes nothing else, and the report stays unread.
+somebody told it there. `akasha task told 12` says that this was done, and
+`akasha task told 12.5` that it was done up to that report; it changes nothing
+else, and the report stays unread.
 
 ## Questions
 

@@ -383,7 +383,7 @@ reports on the [Desk](desk.md).
 A clerk keeps its process and its environment across turns, so the flow of a
 task is not passed to it in a variable. `akasha task add` reads it from the
 copy of the turn's items that every turn gets: the item that the key
-`akasha:<n>` names, which the skill has a clerk use, or else the one
+`akasha:<id>` names, which the skill has a clerk use, or else the one
 conversation the turn is about. Only a flow with a conversation counts, since
 a clerk can tell nothing in a note. When the task ends with a report, Alarm has
 Wake give the clerk that holds the flow a turn in the conversation the flow was

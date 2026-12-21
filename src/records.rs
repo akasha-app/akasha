@@ -28,9 +28,10 @@ pub enum Job {
         items: Vec<i64>,
         /// Whether the person said something in it to the secretary.
         person: bool,
-        /// The tasks with reports to tell there.
+        /// The last untold report of each task to tell there, such as
+        /// `12.5`: one that came later is told in a turn of its own.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        reports: Vec<i64>,
+        reports: Vec<String>,
     },
     /// A task for a worker, with the hold the run works under and what was
     /// given up and left to it.

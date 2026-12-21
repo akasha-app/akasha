@@ -79,6 +79,8 @@ pub struct Situation {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Untold {
     pub task: i64,
+    /// The last report untold when it was seen, which is told up to.
+    pub report: String,
     pub flow: String,
     /// Where in the flow it is told, as Gate names it.
     pub conversation: String,
@@ -141,8 +143,8 @@ pub struct Conversation {
     pub seat: Seat,
     /// What the turn follows on, which the clerk holds from then on.
     pub flows: Vec<String>,
-    /// The tasks whose reports the clerk tells there.
-    pub reports: Vec<i64>,
+    /// The last untold report of each task the clerk tells there.
+    pub reports: Vec<String>,
 }
 
 /// Items that need no answer, read together.
@@ -526,13 +528,13 @@ impl Situation {
             by_flow.entry(one.flow.as_str()).or_default().push(one);
         }
         for (flow, untold) in by_flow {
-            let tasks: Vec<i64> = untold.iter().map(|one| one.task).collect();
+            let reports: Vec<String> = untold.iter().map(|one| one.report.clone()).collect();
             let planned = turns.plan.conversations.iter_mut();
             if let Some(talk) = planned
                 .into_iter()
                 .find(|talk| talk.flows.iter().any(|f| f == flow))
             {
-                talk.reports.extend(tasks);
+                talk.reports.extend(reports);
                 continue;
             }
             let flows = vec![flow.to_owned()];
@@ -555,11 +557,11 @@ impl Situation {
                         person: false,
                         seat,
                         flows,
-                        reports: tasks,
+                        reports,
                     });
                 }
                 Err((why, until)) => turns.plan.waiting.push(Waiting {
-                    task: Some(tasks[0]),
+                    task: Some(untold[0].task),
                     conversation: Some(name),
                     why: Some(why),
                     until,
@@ -1210,6 +1212,7 @@ mod tests {
     fn untold(task: i64, flow: &str) -> Untold {
         Untold {
             task,
+            report: format!("{task}.2"),
             flow: flow.into(),
             conversation: format!("{flow}/1.5"),
         }
@@ -1217,7 +1220,7 @@ mod tests {
 
     /// Each conversation's name and seat, with its items and the tasks whose
     /// reports are told there.
-    fn reports(plan: &Plan) -> Vec<(&str, Seat, Vec<i64>, Vec<i64>)> {
+    fn reports(plan: &Plan) -> Vec<(&str, Seat, Vec<i64>, Vec<String>)> {
         let talks = plan.conversations.iter();
         let talks = talks.map(|talk| (talk.name.as_str(), talk.seat, &talk.items, &talk.reports));
         let talks =
@@ -1233,7 +1236,12 @@ mod tests {
         let plan = situation.plan(&limits(), at("09:00:00"));
         assert_eq!(
             reports(&plan),
-            [("slack:C1/1.5", Some(8), vec![], vec![3, 4])]
+            [(
+                "slack:C1/1.5",
+                Some(8),
+                vec![],
+                vec!["3.2".to_owned(), "4.2".to_owned()]
+            )]
         );
         assert_eq!(plan.conversations[0].flows, ["slack:C1"]);
         assert!(!plan.conversations[0].person);
@@ -1244,7 +1252,10 @@ mod tests {
         let mut situation = situation(vec![message(1, State::Now, "slack:C1", true)]);
         situation.untold = vec![untold(3, "slack:C1")];
         let plan = situation.plan(&limits(), at("09:00:00"));
-        assert_eq!(reports(&plan), [("slack:C1", None, vec![1], vec![3])]);
+        assert_eq!(
+            reports(&plan),
+            [("slack:C1", None, vec![1], vec!["3.2".to_owned()])]
+        );
     }
 
     #[test]

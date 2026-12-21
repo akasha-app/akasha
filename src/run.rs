@@ -678,6 +678,11 @@ impl Work<'_> {
             let Some(me) = self.records.clerk(home)? else {
                 return Ok(None);
             };
+            // Work that keeps coming must not keep a session past its turns.
+            // A turn handed over before the clerk said it leaves is still its.
+            if turns >= TURNS && self.records.leave(home)? {
+                return Ok(None);
+            }
             if let Some(id) = me.next {
                 match self.begin(id, relay)? {
                     Some(prompt) => return Ok(Some(prompt)),
@@ -809,7 +814,11 @@ fn lay_out(places: &Places, config: &Config, job: &Job, tmp: &Path) -> Result<Ve
     for &n in job.items() {
         items.extend(inbox.item(n)?);
     }
-    write_anew(&tmp.join(COPY), &json!({ "items": items }).to_string())?;
+    let mut copy = json!({ "items": items });
+    if job.is_clerks() {
+        copy["before"] = json!(inbox.before(&items)?);
+    }
+    write_anew(&tmp.join(COPY), &copy.to_string())?;
     Ok(items)
 }
 
@@ -970,11 +979,15 @@ fn said_in(conversation: &str, items: &[Item]) -> String {
 
 /// The reports to tell in the conversation, each in a sentence that begins
 /// with a space. It quotes none: a worker's report can carry what somebody
-/// else wrote.
-fn to_tell(reports: &[i64]) -> String {
-    let tell = |task: &i64| {
+/// else wrote. Each is marked told up to the report seen, so that one that
+/// comes meanwhile is not lost.
+fn to_tell(reports: &[String]) -> String {
+    let tell = |report: &String| {
+        let task = report
+            .split_once('.')
+            .map_or(report.as_str(), |(task, _)| task);
         format!(
-            " Task {task} ended with a report that nobody has told in the conversation yet: read it with `akasha task show {task}`, tell it there in a sentence or two, then mark it told with `akasha task told {task}`."
+            " Task {task} ended with a report that nobody has told in the conversation yet: read it with `akasha task show {task}`, tell it there in a sentence or two, then mark it told with `akasha task told {report}`."
         )
     };
     reports.iter().map(tell).collect()
@@ -1222,12 +1235,12 @@ mod tests {
             conversation: "studio/C1/1.5".into(),
             items: Vec::new(),
             person: false,
-            reports: vec![12, 14],
+            reports: vec!["12.3".into(), "14.1".into()],
         };
         let text = prompt(&job, &[], LIMIT);
-        for task in [12, 14] {
+        for (task, report) in [("12", "12.3"), ("14", "14.1")] {
             let tell = format!(
-                "Task {task} ended with a report that nobody has told in the conversation yet: read it with `akasha task show {task}`, tell it there in a sentence or two, then mark it told with `akasha task told {task}`."
+                "Task {task} ended with a report that nobody has told in the conversation yet: read it with `akasha task show {task}`, tell it there in a sentence or two, then mark it told with `akasha task told {report}`."
             );
             assert!(text.contains(&tell), "{text}");
         }
@@ -1239,10 +1252,10 @@ mod tests {
             conversation: "studio/C1/1.5".into(),
             items: vec![1],
             person: true,
-            reports: vec![12],
+            reports: vec!["12.3".into()],
         };
         let text = prompt(&along, &[message(1, "Is PX-17 dry?", true)], LIMIT);
-        assert!(text.starts_with("Is PX-17 dry?") && text.contains("akasha task told 12"));
+        assert!(text.starts_with("Is PX-17 dry?") && text.contains("akasha task told 12.3"));
     }
 
     #[test]
@@ -1427,6 +1440,67 @@ mod tests {
                 assert!(copy.is_object());
             }
         }
+    }
+
+    /// Stores a change of a note in the Inbox and returns its number.
+    fn noted(places: &Places, id: &str, file: &str) -> i64 {
+        let change: crate::senses::Change = serde_json::from_value(json!({
+            "id": id, "source": "notes", "kind": "markdown", "entity": file,
+            "change": "updated", "observed_at": "2026-12-21T09:00:00Z", "diff": "+x",
+        }))
+        .unwrap();
+        let new = crate::inbox::New {
+            change: &change,
+            observed: 1,
+            root: "/notes",
+            real: crate::senses::RawText(b"/notes".to_vec()),
+            rules: "",
+            conversation: None,
+            person: false,
+            urgent: false,
+            during: None,
+        };
+        let inbox = Inbox::open(&places.inbox()).unwrap();
+        inbox.store(&new).unwrap();
+        inbox.latest(None, None, 1).unwrap()[0].n
+    }
+
+    #[test]
+    fn a_clerk_finds_what_came_before_in_the_flows_of_its_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path().join("data")).unwrap();
+        let config = Config::parse("models.secretary = { kind = \"claude\" }").unwrap();
+        noted(&places, "a", "px17.md");
+        noted(&places, "b", "other.md");
+        let last = noted(&places, "c", "px17.md");
+        let tmp = dir.path().join("tmp");
+        make_private(&tmp).unwrap();
+        let read = |job: &Job| -> serde_json::Value {
+            lay_out(&places, &config, job, &tmp).unwrap();
+            serde_json::from_slice(&std::fs::read(tmp.join(COPY)).unwrap()).unwrap()
+        };
+        let ids = |items: &serde_json::Value| -> Vec<String> {
+            let items = items.as_array().into_iter().flatten();
+            items
+                .map(|item| item["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let reading = Job::Items {
+            items: vec![last],
+            sources: vec!["notes".into()],
+        };
+        let copy = read(&reading);
+        assert_eq!(ids(&copy["items"]), ["c"]);
+        assert_eq!(ids(&copy["before"]), ["a"]);
+        let task = Job::Task {
+            task: 1,
+            hold: "1.1".into(),
+            items: vec![last],
+        };
+        assert!(
+            read(&task).get("before").is_none(),
+            "a worker reads its task"
+        );
     }
 
     #[test]

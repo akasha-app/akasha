@@ -873,23 +873,29 @@ impl Serve {
         };
         let mut untold = Vec::new();
         for task in listed["tasks"].as_array().into_iter().flatten() {
-            let (Some(id), Some(flow)) = (task["id"].as_i64(), task["flow"].as_str()) else {
+            let id = task["id"].as_i64();
+            let flow = task["flow"].as_str();
+            let last = task["untold"].as_array().and_then(|untold| untold.last());
+            let report = last.and_then(|report| report["id"].as_str());
+            let (Some(id), Some(flow), Some(report)) = (id, flow, report) else {
                 continue;
             };
             match self.inbox.conversation_of(flow)? {
                 Some(conversation) => untold.push(Untold {
                     task: id,
+                    report: report.into(),
                     flow: flow.into(),
                     conversation,
                 }),
-                None => self.mark_told(id)?,
+                None => self.mark_told(report)?,
             }
         }
         Ok(untold)
     }
 
-    fn mark_told(&mut self, task: i64) -> Result<()> {
-        let request = json!({ "task": task.to_string(), "by": "akasha" });
+    /// Marks the reports told up to `report`, the last of them seen.
+    fn mark_told(&mut self, report: &str) -> Result<()> {
+        let request = json!({ "task": report, "by": "akasha" });
         let Value::Object(request) = request else {
             unreachable!("an object");
         };
@@ -1025,8 +1031,8 @@ impl Serve {
         if let Job::Conversation { reports, .. } = &run.job
             && ended.outcome != Outcome::SignedOut
         {
-            for &task in reports {
-                self.mark_told(task)?;
+            for report in reports {
+                self.mark_told(report)?;
             }
         }
         let refused = ended.refused > 0 && ended.outcome != Outcome::Finished;
@@ -1138,10 +1144,16 @@ impl Serve {
     /// Whether the job hands the secretary words that are neither the
     /// person's nor its own. Work they led to keeps that through its task.
     fn is_by_others(&mut self, job: &Job, seat: Seat) -> Result<bool> {
+        let mut items = Vec::new();
         for &n in job.items() {
-            if self.inbox.item(n)?.is_some_and(|item| item.is_by_others()) {
-                return Ok(true);
-            }
+            items.extend(self.inbox.item(n)?);
+        }
+        if job.is_clerks() {
+            // A clerk is handed what came before them as well.
+            items.extend(self.inbox.before(&items)?);
+        }
+        if items.iter().any(Item::is_by_others) {
+            return Ok(true);
         }
         // The session goes on and still knows what was said before.
         match job {
