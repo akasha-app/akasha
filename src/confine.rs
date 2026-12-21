@@ -84,7 +84,7 @@ impl Policy {
             }
         }
         for folder in &config.folders.read {
-            read.push(existing(folder)?);
+            read.push(existing(folder, "folders.read")?);
         }
 
         let work = work.canonicalize()?;
@@ -129,7 +129,7 @@ impl Policy {
         for folder in &config.folders.write {
             // A component may have been told the way through a link.
             read.extend(program::links(folder));
-            write.push(existing(folder)?);
+            write.push(existing(folder, "folders.write")?);
         }
 
         let policy = Self {
@@ -419,11 +419,11 @@ impl Closed {
     }
 }
 
-fn existing(folder: &Path) -> Result<PathBuf> {
+/// The error names the setting and not the folder, whose path is the person's.
+fn existing(folder: &Path, setting: &str) -> Result<PathBuf> {
     folder.canonicalize().map_err(|_| {
         Error::configuration(format!(
-            "{} cannot be opened to the agent",
-            folder.display()
+            "a folder in {setting} cannot be opened to the agent"
         ))
     })
 }
@@ -623,6 +623,23 @@ mod tests {
         let door = Door::Port(1);
         let refused = Policy::of_run(&places, &config, &work, tmp.path(), None, door, "/r".into());
         assert!(matches!(refused, Err(Error::Configuration(_))));
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_is_refused_without_its_path() {
+        let (dir, places, mut config) = places();
+        let gone = dir.path().join("mira-private-letters");
+        config.folders.read = vec![gone];
+        let work = places.work().join("items");
+        prepare(&places, AgentKind::Claude, &work).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let door = Door::Port(1);
+        let refused = Policy::of_run(&places, &config, &work, tmp.path(), None, door, "/r".into());
+        let Err(Error::Configuration(message)) = refused else {
+            panic!("a missing folder is a configuration error");
+        };
+        assert!(message.contains("folders.read"), "{message}");
+        assert!(!message.contains("mira"), "{message}");
     }
 
     #[test]
