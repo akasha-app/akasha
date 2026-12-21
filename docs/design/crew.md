@@ -85,6 +85,27 @@ asked about when the secretary came across the words by itself:
 - in the person's notes or sessions that quote somebody,
 - in the report of an earlier errand.
 
+One such errand goes ahead without the person: one a colleague asked for when
+the person consented before to work of the same kind for that colleague. See
+the
+[decision](../adr/20261222-do-what-a-colleague-asks-once-the-person-consented-to-the-same-kind.md).
+
+- **Only one colleague's words.** Every item of somebody else that reached the
+  run, or the task as above, is that colleague's. Where several people spoke,
+  the errand waits.
+- **The Gate model compares.** Akasha asks it with the text the crew is to
+  get, the request it rests on, and the consents kept for that colleague. It
+  passes only what is clearly of a kind consented to.
+- **A consent is what the person sent from the Desk** for that colleague's
+  errand: its request and its text. The person sees the consents kept and
+  withdraws one there.
+- **Harm is refused.** Work meant to destroy a machine or data, or otherwise to
+  harm, is refused by the model whatever was consented to, and does not reach
+  the Desk. The secretary declines it before.
+
+After an errand passed this way, the limits the person gave their own agent
+are the only check on what the crew does.
+
 The person reads the text the crew gets as well as what the secretary says it
 is for. The text is written for the crew, and perhaps not in the person's
 language, but a secretary that was misled can describe it as something else.

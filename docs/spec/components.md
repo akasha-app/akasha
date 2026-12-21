@@ -99,8 +99,9 @@ one afterwards is what the components hold, not the session or the model.
 It need not do everything itself. Work on a project it hands to the crew, and
 it stays responsible for the result.
 
-Letting it grow is part of Akasha too, but not settled yet; see the
-[open questions](../design/questions.md).
+It grows by changing its own memories, documents, skills and habits, and
+proposes changes to its limits as pull requests; see the
+[decision](../adr/20261222-let-the-secretary-change-how-it-works-and-propose-changes-to-its-limits.md).
 
 ## The crew
 

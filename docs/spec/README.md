@@ -34,6 +34,5 @@ For every line, ask:
 
 A spec is rewritten in place. It carries no "to be updated" notes and does
 not say why; the reasons live in [decisions](../adr/README.md). Where a
-component does not yet keep a promise made here, the difference is listed
-in the [open questions](../design/questions.md), so that the spec stays a
-description of the whole rather than of its progress.
+component does not yet keep a promise made here, the component is fixed, so
+that the spec stays a description of the whole rather than of its progress.

@@ -45,8 +45,8 @@ one's memories. Nothing goes the other way.
 - **It grows.** It looks back on what it did and how the person responded,
   and does better next time.
 
-Akasha also supports starting and finishing. Growth is among the
-[open questions](design/questions.md).
+Akasha also supports starting and finishing, and
+[changing how the secretary works](adr/20261222-let-the-secretary-change-how-it-works-and-propose-changes-to-its-limits.md).
 
 ## Principles
 
