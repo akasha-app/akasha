@@ -300,14 +300,16 @@ nothing is held back for it.
 `akasha erase` reads one JSON object from stdin. `{"find": "..."}` names what
 holds a text without repeating it, and `{"ids": ["..."]}` removes it for good.
 It finds and removes the text in Akasha, and has
-[Cortex](components.md#cortex) and [Gate](components.md#gate) do the same
-in what they hold, each through its own `erase`.
+[Cortex](components.md#cortex), [Archive](components.md#archive) and
+[Gate](components.md#gate) do the same in what they hold, each through its
+own `erase`.
 
 ```json
 { "items": [{ "id": "inbox:7" }, { "id": "task:12" }, { "id": "run:31" },
-            { "id": "cortex:m4" }, { "id": "gate:request:12", "under_way": true }],
-  "still_in": ["studio: px17.md"],
-  "unreached": { "archive": "unsupported" } }
+            { "id": "cortex:m4" }, { "id": "archive:d3" },
+            { "id": "gate:request:12", "under_way": true }],
+  "still_in": ["studio: px17.md", "archive: px17.md"],
+  "unreached": { "gate": "not_running" } }
 ```
 
 | ID | What goes |
@@ -318,17 +320,18 @@ in what they hold, each through its own `erase`.
 | `run:31` | What was recorded of a run |
 | `file:...` | A file the agent keeps or worked on, such as a session |
 | `cortex:...` | What Cortex keeps of a memory or a link, by its ID there |
+| `archive:...` | Where a document or what Archive keeps beside it says the text, by its ID there |
 | `gate:...` | What Gate keeps of a request, an arrival or the person's words, by its ID there |
 
-`still_in` names the sources that still say it. Change them first, or the
-text comes back. The answer to `ids` is `{"erased": [...], "unknown": [...]}`.
+`still_in` names the sources that still say it, and the documents whose name
+Archive cannot change though it says the text. Change them first, or the text
+comes back. The answer to `ids` is `{"erased": [...], "unknown": [...]}`.
 Nothing of a run can be erased while one is under way, which fails with
 `busy`. A clerk that waits is ended first. The secretary cannot call it.
 
 `unreached` names each installed component that was not asked or did not
-answer, with its code, such as `not_running`. Archive, where it is installed,
-is always among them as `unsupported`: it erases whole documents alone,
-through its own `remove` and `purge`. Gate refuses with `under_way` while a
+answer, with its code, such as `not_running`, or `unsupported` for an Archive
+too old to erase a text. Gate refuses with `under_way` while a
 request still needs the text, which `under_way` marks among the items. The IDs
 of a component that was not reached are neither erased nor unknown, and the
 text stays there until it is asked again. The sessions of the crew lie with

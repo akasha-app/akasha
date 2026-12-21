@@ -75,13 +75,13 @@ fn find(places: &Places, text: &str, elsewhere: &Elsewhere) -> Result<Value> {
     }
     let mut items: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
     let mut unreached = Unreached::new();
-    elsewhere.find(text, &mut items, &mut unreached);
+    // Senses would find the text there again.
+    let mut sources = inbox.sources_with(text)?;
+    elsewhere.find(text, &mut items, &mut sources, &mut unreached);
     let mut answer = json!({ "items": items });
     if !unreached.is_empty() {
         answer["unreached"] = unreached.into();
     }
-    // Senses would find the text there again.
-    let sources = inbox.sources_with(text)?;
     if !sources.is_empty() {
         answer["still_in"] = sources.into();
     }
@@ -113,7 +113,7 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
             ("errand", Some(errand)) => crew.erase(errand)?,
             ("run", Some(run)) => journal.erase(run)?,
             ("file", _) => remove_file(places, &records, name)?,
-            ("cortex" | "gate", _) => continue,
+            ("cortex" | "archive" | "gate", _) => continue,
             _ => false,
         };
         if found { &mut erased } else { &mut unknown }.push(id);
@@ -217,7 +217,7 @@ mod tests {
 
     /// Asks none of the components, which on this computer hold real text.
     fn erase(places: &Places, request: &Value) -> Result<Value> {
-        erase_with(places, request, &Elsewhere::with(places, None, None, false))
+        erase_with(places, request, &Elsewhere::with(places, None, None, None))
     }
 
     /// A Cortex that holds the memory `c7`, writes down what it is asked and
@@ -272,12 +272,13 @@ esac
     }
 
     #[test]
-    fn cortex_and_gate_find_the_text_in_what_they_hold_and_archive_is_named_unreached() {
+    fn cortex_archive_and_gate_find_the_text_in_what_they_hold() {
         let (dir, places) = filled();
         let cortex = cortex(dir.path(), None);
+        let archive = archive(dir.path(), true);
         let found = r#"{"items":[{"id":"request:12","under_way":true},{"id":"arrival:a1"}]}"#;
         let (_gate_dir, gate, heard) = gate(&[found]);
-        let elsewhere = Elsewhere::with(&places, Some(cortex), Some(gate), true);
+        let elsewhere = Elsewhere::with(&places, Some(cortex), Some(gate), Some(archive));
 
         let answer = erase_with(&places, &json!({ "find": SECRET }), &elsewhere).unwrap();
 
@@ -287,11 +288,13 @@ esac
             theirs,
             [
                 &json!({ "id": "cortex:c7" }),
+                &json!({ "id": "archive:d3" }),
                 &json!({ "id": "gate:request:12", "under_way": true }),
                 &json!({ "id": "gate:arrival:a1" }),
             ]
         );
-        assert_eq!(answer["unreached"], json!({ "archive": "unsupported" }));
+        assert_eq!(answer.get("unreached"), None);
+        assert_eq!(answer["still_in"], json!(["archive: notes/px17.md"]));
         assert!(!answer.to_string().contains("9999"));
         assert_eq!(
             heard.join().unwrap(),
@@ -308,7 +311,7 @@ esac
         let cortex = cortex(dir.path(), None);
         let (_gate_dir, gate, heard) =
             gate(&[r#"{"erased":["request:12"],"unknown":["arrival:x"]}"#]);
-        let elsewhere = Elsewhere::with(&places, Some(cortex), Some(gate), true);
+        let elsewhere = Elsewhere::with(&places, Some(cortex), Some(gate), None);
         let ids = [
             "cortex:c7",
             "gate:request:12",
@@ -332,7 +335,7 @@ esac
         let cortex = cortex(dir.path(), Some("storage_error"));
         let away = tempfile::tempdir_in("/tmp").unwrap();
         let gate = Gate::at(away.path());
-        let elsewhere = Elsewhere::with(&places, Some(cortex), gate, false);
+        let elsewhere = Elsewhere::with(&places, Some(cortex), gate, None);
         let unreached = json!({ "cortex": "storage_error", "gate": "not_running" });
 
         let found = erase_with(&places, &json!({ "find": SECRET }), &elsewhere).unwrap();
@@ -342,6 +345,62 @@ esac
         let ids = json!({ "ids": ["cortex:c7", "gate:request:12"] });
         let gone = erase_with(&places, &ids, &elsewhere).unwrap();
         let expected = json!({ "erased": [], "unknown": [], "unreached": unreached });
+        assert_eq!(gone, expected);
+    }
+
+    /// An Archive that holds the passage `d3`, writes down what it is asked,
+    /// and names a document whose name holds the text. An older one knows no
+    /// `erase`.
+    fn archive(dir: &Path, erases: bool) -> PathBuf {
+        let asked = dir.join("asked-archive");
+        let script = match erases {
+            true => format!(
+                r#"#!/bin/sh
+[ "$1" = erase ] || exit 2
+input=$(cat)
+printf "%s\n" "$input" >> '{asked}'
+case "$input" in
+  *'"find"'*) echo '{{"items":[{{"id":"d3","in":"document","reference":"notes/px17.md"}}],"still_in":[{{"in":"name","reference":"notes/px17.md"}}]}}' ;;
+  *) echo '{{"erased":["d3"],"unknown":["d4"]}}' ;;
+esac
+"#,
+                asked = asked.display()
+            ),
+            false => "#!/bin/sh\necho '{\"error\":{\"code\":\"invalid_command\",\"message\":\"x\"}}'; exit 1\n".into(),
+        };
+        let program = dir.join("akasha-archive");
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program
+    }
+
+    #[test]
+    fn what_archive_holds_is_erased_by_it_in_one_request() {
+        let (dir, places) = filled();
+        let archive = archive(dir.path(), true);
+        let elsewhere = Elsewhere::with(&places, None, None, Some(archive));
+
+        let ids = json!({ "ids": ["archive:d3", "archive:d4", "run:4"] });
+        let answer = erase_with(&places, &ids, &elsewhere).unwrap();
+
+        let expected = json!({ "erased": ["run:4", "archive:d3"], "unknown": ["archive:d4"] });
+        assert_eq!(answer, expected);
+        let asked = std::fs::read_to_string(dir.path().join("asked-archive")).unwrap();
+        let asked: Value = serde_json::from_str(asked.trim()).unwrap();
+        assert_eq!(asked, json!({ "ids": ["d3", "d4"] }));
+    }
+
+    #[test]
+    fn an_archive_that_cannot_erase_a_text_is_named_unsupported() {
+        let (dir, places) = filled();
+        let archive = archive(dir.path(), false);
+        let elsewhere = Elsewhere::with(&places, None, None, Some(archive));
+
+        let found = erase_with(&places, &json!({ "find": SECRET }), &elsewhere).unwrap();
+        assert_eq!(found["unreached"], json!({ "archive": "unsupported" }));
+        let gone = erase_with(&places, &json!({ "ids": ["archive:d3"] }), &elsewhere).unwrap();
+        let expected =
+            json!({ "erased": [], "unknown": [], "unreached": { "archive": "unsupported" } });
         assert_eq!(gone, expected);
     }
 
