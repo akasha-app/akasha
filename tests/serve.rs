@@ -4,7 +4,7 @@
 use akasha::crew::{Crew, Errand, Order, Stage, Wish};
 use akasha::inbox::{Inbox, New, State};
 use akasha::places::Places;
-use akasha::records::{Outcome, Records, Standby};
+use akasha::records::{Clerk, Outcome, Records};
 use akasha::senses::{Change, ChangeKind, Kind, RawText};
 use akasha::tasks::{Moment, Tasks};
 use jiff::Timestamp;
@@ -288,8 +288,8 @@ impl Lab {
         Records::open(&Places::at(self.path("data")).unwrap()).unwrap()
     }
 
-    fn staying(&self) -> Vec<Standby> {
-        self.records().standing_by().unwrap()
+    fn clerks(&self) -> Vec<Clerk> {
+        self.records().clerks().unwrap()
     }
 
     fn change_config(&self, from: &str, to: &str) {
@@ -854,7 +854,7 @@ fn a_run_goes_on_when_its_programs_are_updated() {
 
 #[test]
 #[ignore = "needs a machine outside any sandbox"]
-fn the_secretary_stays_for_the_next_message_of_a_conversation() {
+fn a_clerk_stays_for_the_next_message_of_its_flow() {
     let lab = Lab::with_crew(STAND_IN);
     let _shown = lab.open_gate();
     let settings = std::fs::read(lab.path("data/config.toml")).unwrap();
@@ -865,11 +865,12 @@ fn the_secretary_stays_for_the_next_message_of_a_conversation() {
     assert_eq!(first["gate"], "studio/D1/0.5");
     let status = lab.answer(&["status"]);
     assert_eq!(status["running"], json!([]));
-    let stays = lab.staying().remove(0).process;
+    let stays = lab.clerks().remove(0).process;
     assert!(stays.runs());
 
-    // Others are worked on as well, though only one run may be under way. The
-    // message was written outside the thread and is answered where it stands.
+    // A task is worked on as well, though only one may be under way: clerks
+    // are counted apart. The message was written outside the thread as the
+    // first was, so it is of the flow the clerk holds.
     lab.add_task();
     lab.say(1);
     let second = lab.until_answered(2).remove(1);
@@ -898,7 +899,7 @@ fn the_secretary_stays_for_the_next_message_of_a_conversation() {
     assert!(!stays.runs());
 
     // What is erased has to be gone, though somebody stays who worked on it.
-    let stays = lab.staying().remove(0);
+    let stays = lab.clerks().remove(0);
     let request = json!({ "ids": [format!("run:{}", stays.run)] });
     std::fs::write(lab.path("request"), request.to_string()).unwrap();
     let mut erase = lab.command(&["erase"]);
@@ -910,7 +911,7 @@ fn the_secretary_stays_for_the_next_message_of_a_conversation() {
 
 #[test]
 #[ignore = "needs a machine outside any sandbox"]
-fn a_secretary_that_stays_leaves_in_time_and_its_death_loses_nothing() {
+fn a_clerk_leaves_in_time_and_its_death_loses_nothing() {
     let mut lab = Lab::with_crew(STAND_IN);
     lab.akasha = lab.path("akasha");
     std::fs::copy(AKASHA, &lab.akasha).unwrap();
@@ -918,7 +919,7 @@ fn a_secretary_that_stays_leaves_in_time_and_its_death_loses_nothing() {
     lab.say(0);
     let lab = lab.start();
     let first = lab.until_answered(1).remove(0);
-    let stays = lab.staying().remove(0).process;
+    let stays = lab.clerks().remove(0).process;
     let id = stays.pid.to_string();
     let killed = Command::new("kill").args(["-9", &id]).status().unwrap();
     assert!(killed.success());
@@ -932,11 +933,11 @@ fn a_secretary_that_stays_leaves_in_time_and_its_death_loses_nothing() {
     let updated = lab.until_answered(3).remove(2);
     assert_ne!(updated["agent"], second["agent"]);
 
-    lab.change_config("parallel = 1", "stay = \"1s\", parallel = 1");
+    // Beyond the clerks the person wants waiting, one leaves after a while.
+    lab.change_config("[models]", "clerks = { min = 0, idle = \"1s\" }\n[models]");
     lab.say(3);
     lab.until_answered(4);
-    let before = lab.records().run(4).unwrap().unwrap();
-    lab.until(|_| lab.staying().is_empty());
+    lab.until(|_| lab.clerks().is_empty());
     let folders = || {
         std::fs::read_dir(lab.path("data/local/runs"))
             .unwrap()
@@ -944,24 +945,17 @@ fn a_secretary_that_stays_leaves_in_time_and_its_death_loses_nothing() {
     };
     lab.until(|_| folders() == 0);
 
-    // What was written in time goes on with the talk, however long it waited.
-    let (written, _) = before.ended.unwrap();
-    lab.say_at(5, written, "SECRET");
-    lab.until_answered(5);
-    let next = lab.records().run(5).unwrap().unwrap();
-    assert_eq!(next.job.talk(), before.job.talk());
-
-    lab.change_config("\"1s\"", "\"0s\"");
+    // A new clerk begins a new session for a flow nobody holds any more.
     lab.say(4);
-    let fourth = lab.until_answered(6).remove(5);
+    let fourth = lab.until_answered(5).remove(4);
     assert_eq!(fourth["gate"], "studio/D1/4.5");
     assert_eq!(fourth["turn"], 1);
-    assert!(lab.staying().is_empty());
+    lab.until(|_| lab.clerks().is_empty());
 }
 
 #[test]
 #[ignore = "needs a machine outside any sandbox"]
-fn what_went_wrong_after_the_secretary_stayed_is_kept_with_its_run() {
+fn what_went_wrong_after_a_clerk_stayed_is_kept_with_its_run() {
     let lab = Lab::with_crew(STAND_IN);
     let _shown = lab.open_gate();
     lab.say(0);
@@ -973,5 +967,5 @@ fn what_went_wrong_after_the_secretary_stayed_is_kept_with_its_run() {
     assert_eq!(status["latest"][0]["outcome"], "failed", "{status:#}");
     let log = std::fs::read_to_string(lab.path("data/local/runs/2/log"));
     assert!(log.unwrap().contains("akasha: "));
-    assert!(lab.staying().is_empty());
+    assert!(lab.clerks().is_empty());
 }

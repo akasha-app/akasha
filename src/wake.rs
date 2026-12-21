@@ -1,5 +1,6 @@
-//! The rules by which something that waits becomes a run. Nothing here
-//! judges, starts or asks anything, and the time is an argument.
+//! The rules by which something that waits becomes a turn of a clerk or of a
+//! worker. Nothing here judges, starts or asks anything, and the time is an
+//! argument.
 
 use crate::config::{self, Runs};
 use crate::crew::{Errand, Stage};
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
-/// The most items one run reads. The rest waits for the next one.
+/// The most items one turn reads. The rest waits for the next one.
 const BATCH: usize = 50;
 
 /// One task that is due.
@@ -28,6 +29,17 @@ pub struct Due {
     pub attempts: u32,
 }
 
+/// A clerk as the rules see it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clerk {
+    /// The run it was started for, which names it.
+    pub id: i64,
+    /// It has a turn, or leaves, and takes nothing now.
+    pub busy: bool,
+    /// The flows whose next turn is its own.
+    pub holds: Vec<String>,
+}
+
 /// Everything the rules look at.
 #[derive(Clone, Debug)]
 pub struct Situation {
@@ -37,11 +49,11 @@ pub struct Situation {
     pub due: Vec<Due>,
     /// When the last run for each task ended.
     pub tasks_ended: HashMap<i64, Timestamp>,
-    pub reading_items: bool,
-    /// The conversation each goes on with, where it is another one.
-    pub talks: HashMap<String, String>,
-    /// The conversations and the tasks that have a run.
-    pub talking: HashSet<String>,
+    /// The clerks there are, those that waited longest first.
+    pub clerks: Vec<Clerk>,
+    /// How many clerks may have a turn at once.
+    pub most_clerks: usize,
+    /// The tasks a worker has.
     pub working_on: HashSet<i64>,
     /// How many runs started on this day, and when the next day begins.
     pub today: u32,
@@ -63,6 +75,8 @@ pub enum Why {
     Running,
     /// As many tasks as allowed are being worked on.
     ParallelLimit,
+    /// As many clerks as allowed have a turn.
+    Clerks,
     DailyLimit,
     /// The last run moved nothing.
     RetryLater,
@@ -93,21 +107,32 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
+/// Who takes a turn: the clerk named, or a new one.
+pub type Seat = Option<i64>;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Conversation {
     pub name: String,
     pub items: Vec<i64>,
     /// Whether the person themselves wrote in it.
     pub person: bool,
-    /// The conversation it goes on with, where it is another one.
-    pub talk: Option<String>,
+    pub seat: Seat,
+    /// What the turn follows on, which the clerk holds from then on.
+    pub flows: Vec<String>,
+}
+
+/// Items that need no answer, read together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    pub items: Vec<i64>,
+    pub seat: Seat,
+    pub flows: Vec<String>,
 }
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Plan {
-    /// Start one run that reads these items, if there are any.
-    pub items: Vec<i64>,
-    /// Start a run for each of these.
+    /// A turn for each of these.
+    pub readings: Vec<Reading>,
     pub conversations: Vec<Conversation>,
     pub tasks: Vec<Due>,
     /// Ask the person about each of these instead.
@@ -129,14 +154,142 @@ impl Plan {
 
 type Held = (Why, Option<Timestamp>);
 
+/// The flow of what came of an action asked for in a task.
+pub fn task_flow(task: i64) -> String {
+    format!("task:{task}")
+}
+
+/// Which clerk takes which turn. One clerk holds a flow, and its next turn
+/// waits for that clerk however busy it is: another one would lack what was
+/// said before.
+struct Seats<'a> {
+    holders: HashMap<&'a str, i64>,
+    busy: HashSet<i64>,
+    /// Those that wait for a turn, the one that waited longest first.
+    free: Vec<i64>,
+    /// Those that hold a flow with something that waits for them.
+    wanted: HashSet<i64>,
+    /// How many more may have a turn.
+    room: usize,
+    /// The flows that got a turn in this plan.
+    taken: HashSet<String>,
+}
+
+impl<'a> Seats<'a> {
+    fn new(clerks: &'a [Clerk], most: usize, items: &[Item]) -> Self {
+        let mut holders = HashMap::new();
+        for clerk in clerks {
+            for flow in &clerk.holds {
+                holders.insert(flow.as_str(), clerk.id);
+            }
+        }
+        let busy: HashSet<i64> = clerks.iter().filter(|c| c.busy).map(|c| c.id).collect();
+        let free = clerks.iter().filter(|c| !c.busy).map(|c| c.id).collect();
+        let wanted = items
+            .iter()
+            .filter_map(|item| holders.get(item.flow.as_str()));
+        let wanted = wanted.copied().collect();
+        Self {
+            wanted,
+            holders,
+            room: most.saturating_sub(busy.len()),
+            busy,
+            free,
+            taken: HashSet::new(),
+        }
+    }
+
+    /// Whether a turn of the flow is under way or was just given out.
+    fn is_busy_with(&self, flow: &str) -> bool {
+        let holder = self.holders.get(flow);
+        self.taken.contains(flow) || holder.is_some_and(|clerk| self.busy.contains(clerk))
+    }
+
+    /// The clerk that holds the flow, unless it has to be waited for.
+    fn holder(&self, flow: &str) -> Result<Option<i64>, Why> {
+        match self.is_busy_with(flow) {
+            true => Err(Why::Running),
+            false => Ok(self.holders.get(flow).copied()),
+        }
+    }
+
+    fn take(&mut self, flows: &[String]) -> Result<Seat, Why> {
+        let mut holder = None;
+        for flow in flows {
+            match (self.holder(flow)?, holder) {
+                (Some(one), Some(other)) if one != other => return Err(Why::Running),
+                (Some(one), _) => holder = Some(one),
+                (None, _) => {}
+            }
+        }
+        if self.room == 0 {
+            return Err(Why::Clerks);
+        }
+        // One that a flow of its own waits for is left to that.
+        let unwanted = self.free.iter().find(|clerk| !self.wanted.contains(clerk));
+        let seat = holder.or_else(|| unwanted.or(self.free.first()).copied());
+        if let Some(clerk) = seat {
+            self.free.retain(|&free| free != clerk);
+            self.busy.insert(clerk);
+        }
+        self.room -= 1;
+        self.taken.extend(flows.iter().cloned());
+        Ok(seat)
+    }
+}
+
+/// Whether a clerk answers it in its conversation. What came of an action for
+/// a task belongs to the task, whatever conversation Gate names.
+fn is_said(item: &Item) -> bool {
+    item.conversation.is_some() && !item.flow.starts_with("task:")
+}
+
+fn flows<'a>(items: impl IntoIterator<Item = &'a &'a Item>) -> Vec<String> {
+    let mut flows: Vec<String> = items.into_iter().map(|item| item.flow.clone()).collect();
+    flows.sort();
+    flows.dedup();
+    flows
+}
+
+/// A plan while it is made.
+struct Turns<'a> {
+    plan: Plan,
+    /// How many runs may still start today.
+    left: u32,
+    seats: Seats<'a>,
+    /// What waits for the next turn of its flow, by flow.
+    kept: BTreeMap<&'a str, Vec<&'a Item>>,
+}
+
+impl Turns<'_> {
+    /// The numbers of the items, with what was kept for one of the flows.
+    fn along(&mut self, items: &[&Item], flows: &[String]) -> Vec<i64> {
+        let kept = flows
+            .iter()
+            .filter_map(|flow| self.kept.remove(flow.as_str()));
+        let kept: Vec<&Item> = kept.flatten().collect();
+        items.iter().chain(&kept).map(|item| item.n).collect()
+    }
+}
+
 impl Situation {
     pub fn plan(&self, limits: &Runs, now: Timestamp) -> Plan {
         let mut plan = Plan::default();
-        let mut left = self.per_day.saturating_sub(self.today);
 
+        // A worker learns what came of an action from its task, which a clerk
+        // cannot change while the worker holds it.
+        let mut working: BTreeMap<i64, usize> = BTreeMap::new();
         let mut waiting: Vec<&Item> = Vec::new();
         for item in &self.items {
-            if item.state == State::Running || item.task.is_some_and(|task| self.has_a_run(task)) {
+            if item.state == State::Running {
+                continue;
+            }
+            if let Some(&task) = self
+                .working_on
+                .iter()
+                .find(|&&task| item.flow == task_flow(task))
+            {
+                *working.entry(task).or_default() += 1;
                 continue;
             }
             match item.tried >= limits.attempts {
@@ -144,43 +297,49 @@ impl Situation {
                 false => waiting.push(item),
             }
         }
-
-        // Conversations go first: somebody waits for an answer.
-        let mut rest = Vec::new();
-        // Two runs cannot go on with the same session at once.
-        let mut talking: HashSet<&str> = self.talking.iter().map(String::as_str).collect();
-        let mut by_name = BTreeMap::new();
-        let found = conversations(waiting, &mut rest, &mut by_name);
-        // What waits for a conversation goes with any run of its session.
-        let mut kept: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
-        for (name, items) in by_name {
-            let talk = self.talks.get(name).map_or(name, String::as_str);
-            kept.entry(talk).or_default().extend(items);
+        for (task, items) in working {
+            plan.waiting.push(Waiting {
+                task: Some(task),
+                items,
+                why: Some(Why::Running),
+                ..Waiting::default()
+            });
         }
+
+        let mut rest = Vec::new();
+        let mut kept = BTreeMap::new();
+        let mut found = conversations(waiting, &mut rest, &mut kept);
+        let mut turns = Turns {
+            plan,
+            left: self.per_day.saturating_sub(self.today),
+            seats: Seats::new(&self.clerks, self.most_clerks, &self.items),
+            kept,
+        };
+        // The person's words go first: they wait for the answer.
+        found.sort_by_key(|(_, items)| (!items.iter().any(|item| item.person), items[0].n));
         for (name, items) in found {
             let person = items.iter().any(|item| item.person);
-            let goes_on = self.talks.get(name);
-            let talk = goes_on.map_or(name, String::as_str);
-            let reason = if talking.contains(talk) {
-                Some((Why::Running, None))
-            } else {
-                self.held(&items, limits, now)
-                    .or_else(|| (left == 0 && !person).then_some(self.daily_limit()))
+            let flows = flows(&items);
+            let reason = self
+                .held(&items, limits, now)
+                .or_else(|| (turns.left == 0 && !person).then_some(self.daily_limit()));
+            let seat = match reason {
+                Some(reason) => Err(reason),
+                None => turns.seats.take(&flows).map_err(|why| (why, None)),
             };
-            match reason {
-                None => {
-                    left = left.saturating_sub(1);
-                    talking.insert(talk);
-                    let earlier = kept.remove(talk);
-                    let items = items.iter().chain(earlier.iter().flatten());
-                    plan.conversations.push(Conversation {
+            match seat {
+                Ok(seat) => {
+                    turns.left = turns.left.saturating_sub(1);
+                    let items = turns.along(&items, &flows);
+                    turns.plan.conversations.push(Conversation {
                         name: name.to_owned(),
-                        items: items.map(|item| item.n).collect(),
+                        items,
                         person,
-                        talk: goes_on.cloned(),
+                        seat,
+                        flows,
                     });
                 }
-                Some((why, until)) => plan.waiting.push(Waiting {
+                Err((why, until)) => turns.plan.waiting.push(Waiting {
                     conversation: Some(name.to_owned()),
                     items: items.len(),
                     why: Some(why),
@@ -190,7 +349,13 @@ impl Situation {
             }
         }
 
-        self.plan_items(&rest, limits, now, &mut left, &mut plan);
+        self.plan_readings(&rest, limits, now, &mut turns);
+        let Turns {
+            mut plan,
+            mut left,
+            seats,
+            ..
+        } = turns;
 
         let mut free = limits.parallel.saturating_sub(self.working_on.len());
         for due in &self.due {
@@ -211,6 +376,9 @@ impl Situation {
                 Some((Why::RetryLater, Some(at)))
             } else if let Some(held) = self.signed_out(now) {
                 Some(held)
+            } else if seats.is_busy_with(&task_flow(due.task)) {
+                // A clerk writes into it what came of an action.
+                Some((Why::Running, None))
             } else if free == 0 {
                 Some((Why::ParallelLimit, None))
             } else if left == 0 {
@@ -235,24 +403,20 @@ impl Situation {
         plan
     }
 
-    /// Whether the task takes its items along itself.
-    fn has_a_run(&self, task: i64) -> bool {
-        self.working_on.contains(&task) || self.due.iter().any(|due| due.task == task)
-    }
-
-    fn plan_items(
+    /// Items that need no answer. Those of a flow go to the clerk that holds
+    /// it, and those of flows nobody holds to any one, together.
+    fn plan_readings<'a>(
         &self,
-        items: &[&Item],
+        items: &[&'a Item],
         limits: &Runs,
         now: Timestamp,
-        left: &mut u32,
-        plan: &mut Plan,
+        turns: &mut Turns<'a>,
     ) {
         let mut ready = Vec::new();
         let mut urgent = false;
         let mut retry: Option<Timestamp> = None;
         let mut oldest: Option<Timestamp> = None;
-        for item in items {
+        for &item in items {
             let again = after(item.since, limits.retry.saturating_mul(item.tried));
             if item.tried > 0 && again > now {
                 retry = Some(retry.map_or(again, |at| at.min(again)));
@@ -262,11 +426,11 @@ impl Situation {
                 State::Now => urgent = true,
                 _ => oldest = Some(oldest.map_or(item.since, |at| at.min(item.since))),
             }
-            ready.push(item.n);
+            ready.push(item);
         }
         let pausing = items.len() - ready.len();
         if pausing > 0 {
-            plan.waiting.push(Waiting {
+            turns.plan.waiting.push(Waiting {
                 items: pausing,
                 why: Some(Why::RetryLater),
                 until: retry,
@@ -277,29 +441,59 @@ impl Situation {
             return;
         }
         let at = oldest.map(|oldest| next_reading(oldest, self.later, &self.zone));
-        let reason = if self.reading_items {
-            Some((Why::Running, None))
-        } else if !urgent && at.is_some_and(|at| at > now) {
+        let reason = if !urgent && at.is_some_and(|at| at > now) {
             Some((Why::Later, at))
-        } else if let Some(held) = self.signed_out(now) {
-            Some(held)
-        } else if *left == 0 {
-            Some(self.daily_limit())
         } else {
-            None
+            self.signed_out(now)
         };
-        match reason {
-            None => {
-                *left -= 1;
-                ready.truncate(BATCH);
-                plan.items = ready;
-            }
-            Some((why, until)) => plan.waiting.push(Waiting {
+        if let Some((why, until)) = reason {
+            turns.plan.waiting.push(Waiting {
                 items: ready.len(),
                 why: Some(why),
                 until,
                 ..Waiting::default()
-            }),
+            });
+            return;
+        }
+        let mut by_holder: BTreeMap<Option<i64>, Vec<&Item>> = BTreeMap::new();
+        let mut running = 0;
+        for item in ready {
+            match turns.seats.holder(&item.flow) {
+                Ok(holder) => by_holder.entry(holder).or_default().push(item),
+                Err(_) => running += 1,
+            }
+        }
+        if running > 0 {
+            turns.plan.waiting.push(Waiting {
+                items: running,
+                why: Some(Why::Running),
+                ..Waiting::default()
+            });
+        }
+        // Those that hold their flows first, so that the rest goes elsewhere.
+        let (unheld, held): (Vec<_>, Vec<_>) = by_holder
+            .into_iter()
+            .partition(|(holder, _)| holder.is_none());
+        for (_, mut items) in held.into_iter().chain(unheld) {
+            items.truncate(BATCH);
+            let flows = flows(&items);
+            let seat = match turns.left {
+                0 => Err(self.daily_limit()),
+                _ => turns.seats.take(&flows).map_err(|why| (why, None)),
+            };
+            match seat {
+                Ok(seat) => {
+                    turns.left -= 1;
+                    let items = turns.along(&items, &flows);
+                    turns.plan.readings.push(Reading { items, seat, flows });
+                }
+                Err((why, until)) => turns.plan.waiting.push(Waiting {
+                    items: items.len(),
+                    why: Some(why),
+                    until,
+                    ..Waiting::default()
+                }),
+            }
         }
     }
 
@@ -386,9 +580,8 @@ pub fn next_reading(since: Timestamp, later: Time, zone: &TimeZone) -> Timestamp
 
 /// The conversations with something that cannot wait, the oldest first. What
 /// else waits in one of them comes along, and the remaining items are put
-/// into `rest`, except those kept for a run of their conversation, which go
-/// into `kept` when nothing in their conversation cannot wait: a run that goes
-/// on with it may take them.
+/// into `rest`, except those kept for the next turn of their flow, which go
+/// into `kept` when nothing in their conversation cannot wait.
 fn conversations<'a>(
     items: Vec<&'a Item>,
     rest: &mut Vec<&'a Item>,
@@ -397,9 +590,9 @@ fn conversations<'a>(
     let mut by_name: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
     for item in items {
         match &item.conversation {
-            Some(name) => by_name.entry(name).or_default().push(item),
-            None if item.state == State::Kept => {}
-            None => rest.push(item),
+            Some(name) if is_said(item) => by_name.entry(name).or_default().push(item),
+            _ if item.state == State::Kept => {}
+            _ => rest.push(item),
         }
     }
     let mut found = Vec::new();
@@ -411,7 +604,9 @@ fn conversations<'a>(
                     .into_iter()
                     .partition(|item| item.state == State::Kept);
                 rest.extend(others);
-                kept.insert(name, waits);
+                for item in waits {
+                    kept.entry(item.flow.as_str()).or_default().push(item);
+                }
             }
         }
     }
@@ -445,9 +640,8 @@ mod tests {
             items,
             due: Vec::new(),
             tasks_ended: HashMap::new(),
-            reading_items: false,
-            talks: HashMap::new(),
-            talking: HashSet::new(),
+            clerks: Vec::new(),
+            most_clerks: 5,
             working_on: HashSet::new(),
             today: 0,
             per_day: 10,
@@ -463,9 +657,9 @@ mod tests {
             n,
             source: "notes".into(),
             conversation: None,
+            flow: format!("notes:{n}.md"),
             person: false,
             state,
-            task: None,
             tried: 0,
             since: at(since),
         }
@@ -474,9 +668,23 @@ mod tests {
     fn message(n: i64, state: State, name: &str, person: bool) -> Item {
         Item {
             conversation: Some(name.into()),
+            flow: name.into(),
             person,
             ..item(n, state, "09:00:00")
         }
+    }
+
+    /// A message outside a thread, whose flow is the conversation `flow`.
+    fn outside(n: i64, flow: &str) -> Item {
+        Item {
+            flow: flow.into(),
+            ..message(n, State::Now, &format!("{flow}/{n}.5"), true)
+        }
+    }
+
+    fn clerk(id: i64, busy: bool, holds: &[&str]) -> Clerk {
+        let holds = holds.iter().map(|flow| flow.to_string()).collect();
+        Clerk { id, busy, holds }
     }
 
     fn due(task: i64, attempts: u32, since: &str) -> Due {
@@ -492,6 +700,17 @@ mod tests {
     fn why(plan: &Plan) -> Vec<(Why, Option<Timestamp>)> {
         let reasons = plan.waiting.iter();
         reasons.map(|w| (w.why.unwrap(), w.until)).collect()
+    }
+
+    /// The items each reading has, with who reads them.
+    fn readings(plan: &Plan) -> Vec<(Seat, Vec<i64>)> {
+        let readings = plan.readings.iter();
+        readings.map(|one| (one.seat, one.items.clone())).collect()
+    }
+
+    fn seats(plan: &Plan) -> Vec<(&str, Seat)> {
+        let talks = plan.conversations.iter();
+        talks.map(|talk| (talk.name.as_str(), talk.seat)).collect()
     }
 
     #[test]
@@ -510,7 +729,9 @@ mod tests {
         let situation = situation(items);
         let plan = situation.plan(&limits(), at("07:59:00"));
         assert_eq!(why(&plan), [(Why::Later, Some(at("08:00:00")))]);
-        assert_eq!(situation.plan(&limits(), at("08:40:00")).items, [1, 2]);
+        let plan = situation.plan(&limits(), at("08:40:00"));
+        assert_eq!(readings(&plan), [(None, vec![1, 2])]);
+        assert_eq!(plan.readings[0].flows, ["notes:1.md", "notes:2.md"]);
     }
 
     #[test]
@@ -528,53 +749,88 @@ mod tests {
             item(2, State::Now, "09:00:00"),
         ];
         let plan = situation(items).plan(&limits(), at("09:00:00"));
-        assert_eq!(plan.items, [1, 2]);
+        assert_eq!(readings(&plan), [(None, vec![1, 2])]);
         assert!(plan.waiting.is_empty());
     }
 
     #[test]
-    fn items_are_read_by_one_run_at_a_time() {
+    fn what_arrives_goes_to_a_clerk_that_waits_before_a_new_one_is_started() {
         let mut situation = situation(vec![item(1, State::Now, "09:00:00")]);
-        situation.reading_items = true;
-        assert_eq!(
-            why(&situation.plan(&limits(), at("09:00:00"))),
-            [(Why::Running, None)]
-        );
+        situation.clerks = vec![clerk(7, true, &[]), clerk(8, false, &["notes:9.md"])];
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(readings(&plan), [(Some(8), vec![1])]);
+        situation.clerks[1].busy = true;
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(readings(&plan), [(None, vec![1])], "a new one");
     }
 
     #[test]
-    fn what_goes_on_with_another_conversation_waits_for_it() {
+    fn the_items_of_a_flow_wait_for_the_clerk_that_holds_it_however_busy() {
+        let items = vec![
+            item(1, State::Now, "09:00:00"),
+            item(2, State::Now, "09:00:00"),
+            item(3, State::Now, "09:00:00"),
+        ];
+        let mut situation = situation(items);
+        situation.clerks = vec![
+            clerk(7, true, &["notes:1.md"]),
+            clerk(8, false, &["notes:2.md"]),
+            clerk(9, false, &[]),
+        ];
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(readings(&plan), [(Some(8), vec![2]), (Some(9), vec![3])]);
+        assert_eq!(why(&plan), [(Why::Running, None)]);
+        assert_eq!(plan.waiting[0].items, 1);
+    }
+
+    #[test]
+    fn no_more_clerks_than_allowed_have_a_turn_at_once() {
         let items = vec![
             message(1, State::Now, "a", true),
             message(2, State::Now, "b", true),
-            message(3, State::Now, "c", true),
+            item(3, State::Now, "09:00:00"),
         ];
         let mut situation = situation(items);
-        for name in ["b", "c"] {
-            situation.talks.insert(name.into(), "a".into());
-        }
+        situation.most_clerks = 2;
+        situation.clerks = vec![clerk(7, true, &[])];
         let plan = situation.plan(&limits(), at("09:00:00"));
-        assert_eq!(plan.conversations.len(), 1, "they share a session");
-        assert_eq!(plan.conversations[0].name, "a");
-        assert_eq!(why(&plan), [(Why::Running, None), (Why::Running, None)]);
-        situation.items.remove(0);
-        let plan = situation.plan(&limits(), at("09:00:00"));
-        let started = &plan.conversations[0];
-        assert_eq!(
-            (started.name.as_str(), started.talk.as_deref()),
-            ("b", Some("a"))
-        );
-        situation.talking.insert("a".into());
-        assert!(
-            situation
-                .plan(&limits(), at("09:00:00"))
-                .conversations
-                .is_empty()
-        );
+        assert_eq!(seats(&plan), [("a", None)]);
+        assert!(plan.readings.is_empty());
+        assert_eq!(why(&plan), [(Why::Clerks, None); 2]);
     }
 
     #[test]
-    fn each_conversation_has_its_own_run() {
+    fn the_persons_words_go_first() {
+        let items = vec![
+            message(1, State::Now, "a", false),
+            message(2, State::Now, "b", true),
+        ];
+        let mut situation = situation(items);
+        situation.most_clerks = 1;
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(seats(&plan), [("b", None)]);
+        assert_eq!(plan.waiting[0].conversation.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn conversations_of_one_flow_take_their_turns_one_after_the_other() {
+        let mut situation = situation(vec![outside(1, "s/D1"), outside(2, "s/D1")]);
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(seats(&plan), [("s/D1/1.5", None)]);
+        assert_eq!(plan.conversations[0].flows, ["s/D1"]);
+        assert_eq!(why(&plan), [(Why::Running, None)]);
+        situation.items.remove(0);
+        situation.clerks = vec![clerk(7, false, &[]), clerk(8, false, &["s/D1"])];
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(seats(&plan), [("s/D1/2.5", Some(8))], "it holds the flow");
+        situation.clerks[1].busy = true;
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert!(plan.conversations.is_empty(), "it is not given to 7");
+        assert_eq!(why(&plan), [(Why::Running, None)]);
+    }
+
+    #[test]
+    fn each_conversation_has_its_own_turn() {
         let items = vec![
             message(1, State::Now, "a", true),
             message(2, State::Later, "b", false),
@@ -583,20 +839,21 @@ mod tests {
             message(5, State::Now, "d", false),
         ];
         let mut situation = situation(items);
-        situation.reading_items = true;
-        situation.talking.insert("d".into());
+        situation.clerks = vec![clerk(7, true, &["d", "notes:9.md"])];
         let plan = situation.plan(&limits(), at("09:00:00"));
         let a = Conversation {
             name: "a".into(),
             items: vec![1, 3],
             person: true,
-            talk: None,
+            seat: None,
+            flows: vec!["a".into()],
         };
         let c = Conversation {
             name: "c".into(),
             items: vec![4],
             person: false,
-            talk: None,
+            seat: None,
+            flows: vec!["c".into()],
         };
         assert_eq!(plan.conversations, [a, c]);
         let waiting: Vec<_> = plan
@@ -608,7 +865,7 @@ mod tests {
     }
 
     #[test]
-    fn what_is_kept_goes_only_with_a_run_of_its_conversation() {
+    fn what_is_kept_goes_only_with_a_turn_of_its_flow() {
         let kept = |n, name| message(n, State::Kept, name, false);
         let lone = Item {
             conversation: None,
@@ -634,28 +891,15 @@ mod tests {
     }
 
     #[test]
-    fn what_is_kept_goes_with_a_run_that_goes_on_with_its_conversation() {
-        let items = vec![
-            message(1, State::Kept, "a", false),
-            message(2, State::Now, "b", true),
-        ];
-        let mut alone = situation(items);
-        alone.talks.insert("b".into(), "a".into());
-        let plan = alone.plan(&limits(), at("09:00:00"));
-        assert_eq!(plan.conversations.len(), 1);
-        assert_eq!(plan.conversations[0].name, "b");
+    fn what_is_kept_goes_with_a_turn_of_another_conversation_of_its_flow() {
+        let earlier = Item {
+            state: State::Kept,
+            ..outside(1, "s/D1")
+        };
+        let plan = situation(vec![earlier, outside(2, "s/D1")]).plan(&limits(), at("09:00:00"));
+        assert_eq!(seats(&plan), [("s/D1/2.5", None)]);
         assert_eq!(plan.conversations[0].items, [2, 1]);
         assert!(plan.waiting.is_empty());
-        let items = vec![
-            message(1, State::Kept, "b", false),
-            message(2, State::Now, "c", true),
-        ];
-        let mut situation = situation(items);
-        for name in ["b", "c"] {
-            situation.talks.insert(name.into(), "a".into());
-        }
-        let plan = situation.plan(&limits(), at("09:00:00"));
-        assert_eq!(plan.conversations[0].items, [2, 1], "both go on with a");
     }
 
     #[test]
@@ -682,7 +926,7 @@ mod tests {
         let plan = situation.plan(&limits(), at("09:00:00"));
         assert_eq!(plan.conversations.len(), 1);
         assert_eq!(plan.conversations[0].name, "a");
-        assert!(plan.items.is_empty() && plan.tasks.is_empty());
+        assert!(plan.readings.is_empty() && plan.tasks.is_empty());
         assert_eq!(why(&plan), [(Why::DailyLimit, Some(situation.tomorrow)); 3]);
     }
 
@@ -693,7 +937,7 @@ mod tests {
             ..item(1, State::Now, "09:00:00")
         };
         let plan = |tries| situation(vec![tried(tries)]).plan(&limits(), at("09:01:00"));
-        assert_eq!(plan(0).items, [1]);
+        assert_eq!(readings(&plan(0)), [(None, vec![1])]);
         assert_eq!(why(&plan(1)), [(Why::RetryLater, Some(at("09:05:00")))]);
         assert_eq!(why(&plan(2)), [(Why::RetryLater, Some(at("09:10:00")))]);
         assert_eq!(plan(3).give_up, [1]);
@@ -708,7 +952,7 @@ mod tests {
         };
         let plan = situation(vec![failed, item(2, State::Now, "09:01:00")])
             .plan(&limits(), at("09:01:00"));
-        assert_eq!(plan.items, [2]);
+        assert_eq!(readings(&plan), [(None, vec![2])]);
         assert_eq!(why(&plan), [(Why::RetryLater, Some(at("09:05:00")))]);
     }
 
@@ -733,28 +977,39 @@ mod tests {
     }
 
     #[test]
-    fn an_item_goes_with_its_task_as_long_as_that_gets_a_run() {
-        let linked = Item {
-            task: Some(7),
-            ..item(1, State::Now, "09:00:00")
+    fn what_came_of_an_action_for_a_task_is_read_by_a_clerk_while_no_worker_has_it() {
+        let outcome = Item {
+            flow: task_flow(7),
+            ..message(1, State::Now, "s/D1/1.5", false)
         };
-        let mut situation = situation(vec![linked]);
+        let mut situation = situation(vec![outcome]);
         situation.due = vec![due(7, 0, "09:00:00")];
         let plan = situation.plan(&limits(), at("09:00:00"));
-        assert!(plan.items.is_empty());
-        assert_eq!(plan.tasks.len(), 1);
+        assert!(plan.conversations.is_empty(), "it answers nobody");
+        assert_eq!(readings(&plan), [(None, vec![1])]);
+        assert!(
+            plan.tasks.is_empty(),
+            "the worker waits for what the clerk writes"
+        );
+        assert_eq!(why(&plan), [(Why::Running, None)]);
         situation.due.clear();
-        assert_eq!(situation.plan(&limits(), at("09:00:00")).items, [1]);
+        situation.working_on.insert(7);
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert!(plan.readings.is_empty());
+        assert_eq!(plan.waiting[0].task, Some(7));
+        assert_eq!(why(&plan), [(Why::Running, None)]);
     }
 
     #[test]
-    fn tasks_run_beside_each_other_up_to_a_number() {
-        let mut situation = situation(Vec::new());
+    fn tasks_run_beside_each_other_up_to_a_number_apart_from_clerks() {
+        let mut situation = situation(vec![item(9, State::Now, "09:00:00")]);
         situation.due = (1..=4).map(|task| due(task, 0, "08:00:00")).collect();
         situation.working_on.insert(1);
+        situation.most_clerks = 1;
         let plan = situation.plan(&limits(), at("09:00:00"));
         let started: Vec<i64> = plan.tasks.iter().map(|due| due.task).collect();
         assert_eq!(started, [2]);
+        assert_eq!(plan.readings.len(), 1);
         assert_eq!(why(&plan), [(Why::ParallelLimit, None); 2]);
     }
 
@@ -855,7 +1110,11 @@ mod tests {
         assert_eq!(why(&plan), [(Why::SignedOut, Some(at("09:30:00"))); 3]);
         let plan = situation.plan(&limits(), at("09:30:00"));
         assert_eq!(
-            (plan.conversations.len(), plan.items.len(), plan.tasks.len()),
+            (
+                plan.conversations.len(),
+                plan.readings.len(),
+                plan.tasks.len()
+            ),
             (1, 1, 1)
         );
     }

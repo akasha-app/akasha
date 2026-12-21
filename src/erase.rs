@@ -109,9 +109,9 @@ fn remove(places: &Places, ids: &[&str]) -> Result<Value> {
     Ok(json!({ "erased": erased, "unknown": unknown }))
 }
 
-/// Has the agents leave that only stay for the next message.
+/// Has the clerks leave, since they remember what they read.
 fn send_away(records: &Records) -> Result<()> {
-    let staying = records.standing_by()?;
+    let staying = records.clerks()?;
     for one in &staying {
         records.leave(one.run)?;
     }

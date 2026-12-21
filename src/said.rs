@@ -113,7 +113,6 @@ pub fn answered(inbox: &Inbox, n: i64, why: Option<&str>) -> Result<Option<Verdi
         state: State::Now,
         why: why.into(),
         by: Decided::Model,
-        task: None,
     }))
 }
 
