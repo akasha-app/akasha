@@ -90,8 +90,10 @@ change.
   text.
 - `tools` leaves out the calls of a tool and their results.
 
-They cover this computer alone. What Gate hands over is limited by Gate's own
-rules.
+`text` also leaves out what Gate hands over when any of it contains the
+text, except the person's words said to the secretary. `paths` and `tools`
+cover this computer alone. Beyond that, what Gate hands over is limited by
+Gate's own rules.
 
 ## Channels
 
