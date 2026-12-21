@@ -123,6 +123,11 @@ still started with its own instructions.
 | Cortex, Archive | Released as previews that can read [another record](several-secretaries.md) |
 | Changing settings on the Web page | Not built |
 | Installing the components together, starting at login | Not built |
+| Keeping a writable folder in jj or Git and recording it before and after each run | Not built |
+| `akasha erase` asking Cortex, Archive and Gate | Not built: each erases what it holds itself |
+| Reading the archive through Archive's refresh | Not built |
+| Holding runs back at a share of the subscription | Not built |
+| Gate keeping the person's unnamed words, telling by level, a colleague's work of a consented kind | Not built in Gate |
 
 ## Repositories
 

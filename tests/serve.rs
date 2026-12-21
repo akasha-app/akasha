@@ -697,7 +697,7 @@ fn without_a_model_only_the_name_wakes_the_secretary_in_a_channel() {
 }
 
 #[test]
-fn what_is_plainly_said_to_the_secretary_needs_no_model() {
+fn without_a_local_model_nothing_but_a_mention_reaches_the_secretary_at_once() {
     let models = r#"
         secretary = { kind = "pi", program = "/usr/bin/false" }
         triage = { kind = "pi", program = "/usr/bin/false" }
@@ -720,10 +720,54 @@ fn what_is_plainly_said_to_the_secretary_needs_no_model() {
     lab.receive_in_channel(3, json!({ "user": "UMIKA", "text": "Haru, and PX-19?" }));
     let lab = lab.start();
     let item = |n: i64| lab.inbox().item(n).unwrap().unwrap();
-    let status = lab.until(|_| item(4).state != State::Unread);
-    assert!(item(3).why.unwrap().contains("the same person"));
-    assert!(item(4).why.unwrap().contains("name"));
-    assert_eq!(status["today"]["triage"]["used"].as_u64().unwrap_or(0), 0);
+    lab.until(|_| [3, 4].iter().all(|&n| item(n).state != State::Unread));
+    // They arrived long ago, so the gathering is over, and the model that
+    // reads what can wait fails.
+    for n in [3, 4] {
+        let why = item(n).why.unwrap();
+        assert_eq!(item(n).state, State::Later, "{why}");
+        assert!(why.starts_with("Nothing judged it"), "{why}");
+    }
+}
+
+/// A decision-model server on a socket that finds every message said to the
+/// secretary.
+fn prefilter_finding_all_said_to_the_secretary(socket: &Path) -> String {
+    let listener = UnixListener::bind(socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(value) = line.strip_prefix("Content-Length: ") {
+                    length = value.trim().parse().unwrap();
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            std::io::Read::read_exact(&mut reader, &mut body).unwrap();
+            let asked: Value = serde_json::from_slice(&body).unwrap();
+            let question = asked["questions"]["q"]["instructions"].as_str().unwrap();
+            let noul = match question.starts_with("Is the LAST message addressed") {
+                true => 0.9,
+                false => 0.0,
+            };
+            let body = json!({ "answers": { "q": { "noul": noul } } }).to_string();
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = (&stream).write_all(answer.as_bytes());
+        }
+    });
+    format!(
+        "triage.prefilter = {{ url = \"unix:{}\", model = \"d1\" }}",
+        socket.display()
+    )
 }
 
 #[test]
@@ -736,6 +780,10 @@ fn what_follows_a_mention_reaches_the_secretary_at_once() {
         "#
     );
     let lab = Lab::with(&std::env::temp_dir(), &models);
+    let prefilter = prefilter_finding_all_said_to_the_secretary(&lab.path("d.sock"));
+    let config = std::fs::read_to_string(lab.path("data/config.toml")).unwrap();
+    let config = format!("{prefilter}\n{config}");
+    std::fs::write(lab.path("data/config.toml"), config).unwrap();
     let named =
         json!({ "person": true, "mentions": true, "by": "person", "text": "Is PX-17 dry?" });
     lab.receive_in_channel(0, named);

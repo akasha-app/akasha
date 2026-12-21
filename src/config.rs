@@ -214,19 +214,16 @@ pub struct Triage {
     /// How long items are gathered for one question.
     #[serde(with = "span")]
     pub gather: Duration,
-    /// The same for what is said in channels that are not attended.
+    /// The same for what is said in channels and may only be of use.
     #[serde(with = "span")]
     pub gather_channels: Duration,
-    /// The same for what is said in attended channels.
+    /// The same for what is said in channels and may be said to the
+    /// secretary.
     #[serde(with = "span")]
-    pub gather_attended: Duration,
+    pub gather_said: Duration,
     /// The time of the day at which the secretary reads what could wait.
     #[serde(with = "clock")]
     pub later: Time,
-    /// How long a channel is attended after the secretary was last spoken to
-    /// there or spoke itself.
-    #[serde(with = "span")]
-    pub attend: Duration,
     /// What people call the secretary besides its name in the service.
     pub names: Vec<String>,
     /// Channels in which nothing but the secretary's name wakes it, as
@@ -246,14 +243,22 @@ pub struct Prefilter {
     pub url: Endpoint,
     /// The model as the server names it.
     pub model: String,
-    /// Below this probability that a message carries something, it is skipped.
+    /// The probability that a message carries something about work below
+    /// which it may be skipped.
     #[serde(default = "Prefilter::cut")]
     pub cut: f64,
+    /// The same for being said to the secretary. It is skipped below both.
+    #[serde(default = "Prefilter::said")]
+    pub said: f64,
 }
 
 impl Prefilter {
     fn cut() -> f64 {
         crate::prefilter::CUT
+    }
+
+    fn said() -> f64 {
+        crate::prefilter::SAID
     }
 }
 
@@ -262,9 +267,8 @@ impl Default for Triage {
         Self {
             gather: Duration::from_secs(60),
             gather_channels: Duration::from_secs(300),
-            gather_attended: Duration::from_secs(10),
+            gather_said: Duration::from_secs(10),
             later: Time::constant(8, 0, 0, 0),
-            attend: Duration::from_secs(3600),
             names: Vec::new(),
             only_mentions: Vec::new(),
             prefilter: None,
@@ -346,6 +350,9 @@ impl Config {
 
     pub fn parse(text: &str) -> Result<Self> {
         let config: Self = toml::from_str(text).map_err(|error| {
+            if let Some(gone) = gone(text) {
+                return Error::configuration(gone);
+            }
             // The message of the parser can quote a value.
             let before = error.span().and_then(|at| text.get(..at.start));
             let line =
@@ -409,6 +416,9 @@ impl Config {
             if !(prefilter.cut > 0.0 && prefilter.cut < 1.0) {
                 return wrong("triage.prefilter.cut must lie between 0 and 1");
             }
+            if !(prefilter.said > 0.0 && prefilter.said < 1.0) {
+                return wrong("triage.prefilter.said must lie between 0 and 1");
+            }
         }
         let crew = self.models.crew.as_ref();
         if crew.is_some_and(|crew| crew.parallel == 0 || crew.limit < Duration::from_secs(1)) {
@@ -431,6 +441,21 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// What to write instead of a setting that an earlier version read.
+fn gone(text: &str) -> Option<&'static str> {
+    let table: toml::Table = toml::from_str(text).ok()?;
+    let triage = table.get("triage")?.as_table()?;
+    if triage.contains_key("gather_attended") {
+        return Some("triage.gather_attended is now triage.gather_said");
+    }
+    if triage.contains_key("attend") {
+        return Some(
+            "triage.attend is no longer read: every message in a channel is judged in context; remove it",
+        );
+    }
+    None
 }
 
 /// Whether it has the form of a language tag. Which languages there are is
@@ -659,13 +684,20 @@ mod tests {
     }
 
     #[test]
-    fn attended_channels_are_gathered_for_ten_seconds_or_as_the_person_says() {
-        let set = |rest: &str| with(rest).unwrap().triage.gather_attended;
+    fn what_may_be_said_to_the_secretary_is_gathered_for_ten_seconds_or_as_the_person_says() {
+        let set = |rest: &str| with(rest).unwrap().triage.gather_said;
         assert_eq!(set("triage.gather = \"90s\""), Duration::from_secs(10));
-        assert_eq!(
-            set("triage.gather_attended = \"3s\""),
-            Duration::from_secs(3)
-        );
+        assert_eq!(set("triage.gather_said = \"3s\""), Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_setting_of_the_attended_channel_names_what_took_its_place() {
+        let message = |rest: &str| with(rest).unwrap_err().to_string();
+        let renamed = message("triage.gather_attended = \"3s\"");
+        assert!(renamed.contains("triage.gather_said"), "{renamed}");
+        let gone = message("[triage]\nattend = \"60m\"");
+        assert!(gone.contains("triage.attend"), "{gone}");
+        assert!(gone.contains("no longer"), "{gone}");
     }
 
     #[test]
@@ -757,10 +789,25 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_is_attended_for_an_hour_or_as_the_person_says() {
-        let attend = |rest: &str| with(rest).unwrap().triage.attend;
-        assert_eq!(attend(""), Duration::from_secs(3600));
-        assert_eq!(attend("triage.attend = \"0s\""), Duration::ZERO);
+    fn the_cut_for_being_said_to_the_secretary_is_the_measured_one_unless_set() {
+        assert_eq!(
+            prefilter("unix:/run/d.sock").unwrap().said,
+            crate::prefilter::SAID
+        );
+        let said = |said: &str| {
+            with(&format!(
+                "triage.prefilter = {{ url = \"unix:/run/d.sock\", model = \"d1\", said = {said} }}"
+            ))
+        };
+        let set = said("0.2").unwrap().triage.prefilter.unwrap();
+        assert_eq!((set.said, set.cut), (0.2, crate::prefilter::CUT));
+        for wrong in ["0", "1", "-0.1", "1.5", "nan"] {
+            let message = said(wrong).unwrap_err().to_string();
+            assert!(
+                message.contains("triage.prefilter.said"),
+                "{wrong}: {message}"
+            );
+        }
     }
 
     #[test]
