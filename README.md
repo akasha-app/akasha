@@ -55,8 +55,21 @@ You need macOS, or Linux with [bubblewrap](https://github.com/containers/bubblew
 and one of Claude Code, Codex and Pi. Cortex, Archive and Gate are used when
 their commands are installed.
 
-1. Install the command from a copy of this repository, with Nix or with a
-   current stable Rust:
+1. Install the command. A published release has an archive for macOS on
+   Apple Silicon and for Linux on x86_64 or ARM64, each with a `.sha256`
+   file, on [GitHub Releases](https://github.com/akasha-app/akasha/releases).
+   In a directory holding only that pair, run
+
+   ```sh
+   shasum -a 256 -c ./*.sha256
+   tar -xzf ./*.tar.gz
+   install -m 755 akasha-*/akasha "$HOME/.local/bin/akasha"
+   ```
+
+   The macOS build is signed with the self-signed certificate that Cortex
+   and Archive use too, so what macOS lets it do stays allowed from one
+   release to the next. Or build it from a copy of this repository, with Nix
+   or with a current stable Rust:
 
    ```sh
    nix profile install .
