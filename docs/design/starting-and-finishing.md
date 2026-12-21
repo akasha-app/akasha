@@ -130,6 +130,110 @@ Skipping is the only verdict that can do harm, because the secretary never
 learns of the item. The person sees it on the [Web page](desk.md#looking-into-a-run)
 with the reason.
 
+### Prefiltering on this computer first
+
+Most of what is said in channels that are not attended carries nothing for
+anybody's work: greetings, thanks, small talk, reports that all is well.
+Each of them still costs a share of a question to the Triage model. When the
+person names one in `triage.prefilter`, a small decision model on this computer
+reads those messages first, once the batch is gathered, and the Triage model
+gets what it left.
+
+- **It reads only messages in channels** that no rule settled. Notes,
+  sessions, direct messages and outcomes go the way they went before, and so
+  does the question whether a message in an attended channel is said to the
+  secretary; only what is found not to be comes to it. A message longer than
+  the thousand characters it is shown goes to the Triage model unread, since
+  what it would not see could be what matters.
+- **It only skips.** It answers one fixed question, whether the last message
+  carries anything about work that somebody should know or act on, with the
+  probability that it does. Below a cut it is skipped, `decided` by `prefilter`,
+  with a reason that says so. It never says now or later: what it does not
+  skip goes to the Triage model unchanged.
+- **It sees the message as a member of the channel would:** the channel's
+  name, the four messages before it there, what the secretary is called, and
+  who the person is when one of the fifty messages before it was theirs. What
+  is not known is left out rather than guessed.
+- **A failure skips nothing.** A server that cannot be reached, answers with
+  an error, gives no probability between 0 and 1, or takes more than a few
+  seconds leaves the message to the Triage model and shows as the problem
+  `prefilter` in the status. The rest of the batch then goes to the Triage
+  model without asking the server, so a server that hangs costs one wait,
+  not one a message. It is asked again with the next batch.
+- **No question is left.** When it skipped a whole batch, the Triage model is
+  not asked at all.
+
+The model runs in a server the person starts beside `akasha serve`, such as
+llama-server. Akasha asks it `POST /v1/systemone`, the request that
+decision-model servers share (mlx-decision, Ollaya, llama-server): the
+model's name, the message as `state` writes it, and the question as one
+`noul` question, whose answer is the probability that it holds. One
+connection carries one message. `triage.prefilter.url` names where the server
+listens: a Unix socket, which opens no port, where the server offers one, or
+a port on loopback. Any other address is refused when the settings are read,
+since what is said in channels must not leave this computer; so is a name
+such as `localhost`, as what it resolves to is not written there.
+
+A server rather than a model inside Akasha, because a model in-process took
+MLX, Metal kernels and cmake into every build, tied it to Apple silicon, and
+held about 2.5 GB in `akasha serve`. Any backend that speaks the request can
+serve, and every build can prefilter.
+
+The cut belongs to the model, the server that runs it, and the wording of
+the question and of the message: another of any of them needs it measured
+anew, and `triage.prefilter.cut` sets the one measured. Without it the cut is
+the one fixed on a training split for LiquidAI d1-2B in MLX with 8-bit
+weights. It is careful rather than eager: small talk and a thumbs-up are
+skipped, while a greeting or thanks often goes on to the Triage model.
+
+Measured on 147 fictional channel messages, 65 of which needed the
+secretary, with the message as `state` writes it and that cut (2026-12-21,
+Apple M5 Max shared with other work):
+
+| Server | Model | Needed, skipped | Not needed, skipped | Per message |
+| --- | --- | --- | --- | --- |
+| llama-server 1.1.1 (nixpkgs), Unix socket | d1-2B Q8_0 GGUF | 0 of 65 | 47 of 82 | 113 ms median |
+| mlx-decision bf78660, loopback | LiquidAI/d1-2B | 0 of 65 | 47 of 82 | 103 ms median |
+
+The same messages through the release b13559 of llama.cpp and d1-2B Q8_0
+from LiquidAI/d1-2B-GGUF, as `akasha install` fetches them, on a quieter
+machine later that day: 0 of 65 and 47 of 82, 31 ms median and 34 ms at the
+95th percentile. The verdicts did not move; the time did with the load.
+
+llama-server is the one to start: one program, built for macOS on Apple
+silicon and for Linux, and it listens on a socket with `--host <path>.sock`.
+mlx-decision runs on Apple silicon alone, in Python, listens only on a port,
+reads only the original weights at twice the size, and needs `tokenizers`
+below 1.0.
+
+`akasha install llama-server` and `akasha install model` fetch the two into
+`local/prefilter` below the data root. Each is pinned: the release b13559
+of llama.cpp for this system and processor, and `d1-2B-Q8_0.gguf` at one
+revision of LiquidAI/d1-2B-GGUF, each with its SHA-256. A download that
+differs is removed and refused, and one that is there with its checksum is
+not fetched again. Moving to a newer build or revision means measuring it
+anew, as the cut belongs to it. The Linux build is linked for Ubuntu; on a
+system it does not start on, such as NixOS, the person starts their own
+llama-server, and the measured verdicts hold only for a build that gives
+the same ones.
+
+`cargo test -- --ignored the_local_model_skips_small_talk` with
+`AKASHA_PREFILTER_URL` and `AKASHA_PREFILTER_MODEL` naming a running server and its
+model, as `triage.prefilter` would, asks the server itself through the
+prefiltering.
+
+d1-2B is under the LFM Open License v1.0, which excludes commercial use by
+an entity with 10 million US dollars of yearly revenue or more. Akasha
+therefore does not ship it, and `akasha install model` fetches it only with
+`--accept-license`, naming the license otherwise. The person starts the
+server themselves.
+
+Open: the message is said to come from Slack, because Gate hands over
+nothing else and says nothing of the service; a second service needs its name
+in the arrival. Without a model for Triage the prefiltering does not run, as
+nothing is gathered then. Akasha does not start the server or watch it; a
+server that is down is seen only as the problem `prefilter`.
+
 ## Wake
 
 A function that is called when an item got its verdict, a task became due, a

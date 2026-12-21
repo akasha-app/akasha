@@ -4,7 +4,7 @@ use akasha::inbox::Inbox;
 use akasha::journal::{Journal, shown};
 use akasha::places::Places;
 use akasha::records::Records;
-use akasha::{ask, check, confine, crew, erase, run, serve, skills, status, tasks, web};
+use akasha::{ask, check, confine, crew, erase, install, run, serve, skills, status, tasks, web};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::Write;
@@ -34,6 +34,11 @@ usage: akasha <command>
                            unattended runs use, to sign it in; this start is
                            not confined
   install skills <dir>     install the skills of a secretary below the directory
+  install llama-server     fetch the build of llama-server the prefilter was
+                           measured with
+  install model [--accept-license]
+                           fetch d1-2B, the model of the prefilter, once its
+                           license is accepted
   check                    try the ways out of the agent's confinement on this
                            machine, and whether the components work in it; do so
                            after each update of the system, agent or a component";
@@ -207,6 +212,15 @@ fn answer(args: &[&str]) -> Result<Value> {
             Ok(serde_json::to_value(status).expect("plain data"))
         }
         ["install", "skills", dir] => skills::install(Path::new(dir)),
+        ["install", "llama-server"] => install::llama_server(&Places::from_env()?),
+        ["install", "model", rest @ ..] => {
+            let accepted = match rest {
+                [] => false,
+                ["--accept-license"] => true,
+                _ => return Err(Error::Malformed("see akasha --help".into())),
+            };
+            install::model(&Places::from_env()?, accepted)
+        }
         ["check"] => {
             let places = Places::from_env()?;
             check::check(&places, &Config::read(&places.config())?)

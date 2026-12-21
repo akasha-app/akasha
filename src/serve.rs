@@ -14,6 +14,7 @@ use crate::gate::Gate;
 use crate::inbox::{Decided, Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
 use crate::places::Places;
+use crate::prefilter::{self, Decide, Server};
 use crate::process::Process;
 use crate::progress::Line;
 use crate::records::{Ended, Job, Outcome, Records, Run, Standby, talk_subject};
@@ -403,11 +404,26 @@ impl Serve {
             tasks: self.open_tasks()?,
             comments: self.inbox.commented(10)?,
         };
+        let states = self.prefilter_states(&open)?;
         self.triaging = open.iter().map(|item| item.n).collect();
         let (places, config) = (self.places.clone(), self.config.clone());
         let events = self.events.clone();
-        std::thread::spawn(move || ask_triage(&places, &config, &open, clues, &events));
+        std::thread::spawn(move || ask_triage(&places, &config, open, clues, states, &events));
         Ok(None)
+    }
+
+    /// What the local model is shown of each item it prefilters, when one is set.
+    fn prefilter_states(&self, items: &[Item]) -> Result<Option<HashMap<i64, String>>> {
+        if self.config.triage.prefilter.is_none() {
+            return Ok(None);
+        }
+        let mut states = HashMap::new();
+        for item in items {
+            if let Some(state) = prefilter::state(&self.inbox, item, &self.config.triage.names)? {
+                states.insert(item.n, state);
+            }
+        }
+        Ok(Some(states))
     }
 
     /// Asks the model which messages are said to the secretary when a few were
@@ -1175,15 +1191,40 @@ fn write(places: &Places, report: &Report) -> Result<()> {
     Ok(std::fs::rename(new, places.report())?)
 }
 
-/// Asks the Triage model about the items. Whatever goes wrong, each of them
-/// gets a verdict.
+/// Has the local model prefilter the items, when one is set, and asks the Triage
+/// model about the rest. Whatever goes wrong, each of them gets a verdict.
 fn ask_triage(
+    places: &Places,
+    config: &Config,
+    items: Vec<Item>,
+    clues: triage::Clues,
+    states: Option<HashMap<i64, String>>,
+    events: &Events,
+) {
+    let asked = clues.now.timestamp();
+    let set = config.triage.prefilter.as_ref();
+    let mut server = set.map(Server::new);
+    let prefiltering = match (&mut server, set, &states) {
+        (Some(server), Some(set), Some(states)) => {
+            Some((server as &mut dyn Decide, states, set.cut))
+        }
+        _ => None,
+    };
+    let hosted = |rest: &[Item]| ask_hosted(places, config, rest, clues, events);
+    let (verdicts, works) = prefilter::then_ask(items, prefiltering, hosted);
+    if let Some(failed) = works {
+        let _ = events.blocking_send(Event::Works("prefilter", failed));
+    }
+    let _ = events.blocking_send(Event::Triaged(verdicts, asked));
+}
+
+fn ask_hosted(
     places: &Places,
     config: &Config,
     items: &[Item],
     mut clues: triage::Clues,
     events: &Events,
-) {
+) -> Vec<(i64, Verdict)> {
     let components = Components::new(places);
     for item in items {
         let memories = components.recall(&triage::cue(item));
@@ -1201,7 +1242,7 @@ fn ask_triage(
         }
     };
     let _ = events.blocking_send(Event::Works("triage", failed));
-    let _ = events.blocking_send(Event::Triaged(verdicts, clues.now.timestamp()));
+    verdicts
 }
 
 /// The sources as the person set them. What Akasha and its runs write is

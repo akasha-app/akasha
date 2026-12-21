@@ -142,7 +142,7 @@ pub fn gather(mut items: Vec<Item>, set: &config::Triage, now: Timestamp) -> Gat
     Gathered::Ask(items)
 }
 
-fn is_in_channel(item: &Item) -> bool {
+pub(crate) fn is_in_channel(item: &Item) -> bool {
     let arrival = item.change.arrival.as_ref();
     arrival.is_some_and(|arrival| arrival["kind"] == "message" && arrival["direct"] != true)
 }

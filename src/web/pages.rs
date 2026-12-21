@@ -1026,6 +1026,7 @@ fn item_line(item: &Item) -> Html {
     let by = match item.decided {
         Some(Decided::Rule) => "by rule",
         Some(Decided::Model) => "by the model",
+        Some(Decided::Prefilter) => "by the local model",
         Some(Decided::Person) => "by you",
         None => "",
     };

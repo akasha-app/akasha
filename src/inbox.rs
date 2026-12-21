@@ -108,6 +108,8 @@ impl State {
 pub enum Decided {
     Rule,
     Model,
+    /// The local model that prefilters what is said in channels.
+    Prefilter,
     Person,
 }
 

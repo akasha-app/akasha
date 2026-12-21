@@ -190,8 +190,7 @@ pub fn plainly(inbox: &Inbox, item: &Item, names: &[String]) -> Result<Option<&'
     let Some(said) = Said::of(item) else {
         return Ok(None);
     };
-    let mut names = names.to_vec();
-    names.extend(inbox.meta(&said.called())?);
+    let names = called(inbox, &said, names)?;
     if names.iter().any(|name| begins_with(said.text(), name)) {
         return Ok(Some("It begins with the secretary's name"));
     }
@@ -219,6 +218,22 @@ pub fn plainly(inbox: &Inbox, item: &Item, names: &[String]) -> Result<Option<&'
         user.is_string() && *user == said.arrival["user"]
     });
     Ok(same.then_some("It answers what the secretary said to the same person"))
+}
+
+/// What the secretary is called where the message was said: its name in the
+/// service first, as far as one of its own messages there told it, then
+/// `names`. Empty for what was not said in a channel.
+pub fn secretary_names(inbox: &Inbox, item: &Item, names: &[String]) -> Result<Vec<String>> {
+    match Said::of(item) {
+        Some(said) => called(inbox, &said, names),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn called(inbox: &Inbox, said: &Said, names: &[String]) -> Result<Vec<String>> {
+    let mut called: Vec<String> = inbox.meta(&said.called())?.into_iter().collect();
+    called.extend(names.iter().cloned());
+    Ok(called)
 }
 
 /// Notes the answer about one item. It returns the verdict when the item is
