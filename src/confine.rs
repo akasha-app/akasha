@@ -330,18 +330,33 @@ pub fn prepare(places: &Places, kind: AgentKind, work: &Path) -> Result<()> {
     let state = places.agent(kind);
     make_private(&state)?;
     for path in settings(kind, &state) {
-        if path.exists() {
-            continue;
-        }
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        match name.rsplit_once('.').map(|(_, extension)| extension) {
-            Some("json") if name == "models.json" => std::fs::write(path, "{\"providers\":{}}\n")?,
-            Some("json") => std::fs::write(path, "{}\n")?,
-            Some(_) => std::fs::write(path, "")?,
-            None => std::fs::create_dir(path)?,
+        // Not looked for first: a run and a question to another role often
+        // start together with the same kind of agent, and what one found
+        // missing the other may make in between.
+        let made = match name.rsplit_once('.').map(|(_, extension)| extension) {
+            Some("json") if name == "models.json" => create_new(&path, "{\"providers\":{}}\n"),
+            Some("json") => create_new(&path, "{}\n"),
+            Some(_) => create_new(&path, ""),
+            None => std::fs::create_dir(&path),
+        };
+        match made {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(error.into());
+            }
+            _ => {}
         }
     }
     Ok(())
+}
+
+/// Writes a file that does not exist yet, and leaves one that does as it is.
+fn create_new(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(text.as_bytes())
 }
 
 /// What the agent would load at its next start and what may name programs or
@@ -635,6 +650,32 @@ mod tests {
         std::fs::write(&settings, "{\"a\":1}").unwrap();
         prepare(&places, AgentKind::Claude, &work).unwrap();
         assert_eq!(std::fs::read_to_string(settings).unwrap(), "{\"a\":1}");
+    }
+
+    #[test]
+    fn runs_that_start_together_prepare_the_same_settings() {
+        // A run of the secretary and a question to Triage often begin at the
+        // same moment with the same kind of agent.
+        for _ in 0..50 {
+            let (_dir, places, _) = places();
+            let starts = 8;
+            let together = std::sync::Barrier::new(starts);
+            std::thread::scope(|scope| {
+                let prepared: Vec<_> = (0..starts)
+                    .map(|n| {
+                        let (places, together) = (&places, &together);
+                        scope.spawn(move || {
+                            let work = places.work().join(format!("w{n}"));
+                            together.wait();
+                            prepare(places, AgentKind::Pi, &work)
+                        })
+                    })
+                    .collect();
+                for one in prepared {
+                    one.join().unwrap().unwrap();
+                }
+            });
+        }
     }
 
     #[test]
