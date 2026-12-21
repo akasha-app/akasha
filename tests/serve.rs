@@ -419,7 +419,8 @@ fn what_no_run_could_handle_becomes_a_question_and_starts_no_more_runs() {
     let status = lab.until(|status| status["inbox"]["given_up"] == 1);
     assert_eq!(*runs(&status), 2);
     assert_eq!(status["latest"][0]["conversation"], "chat/D1/1");
-    let task = lab.task("1");
+    let asking = lab.answer(&["task", "list", "--state", "asking"]);
+    let task = lab.task(&asking["tasks"][0]["id"].to_string());
     assert_eq!(task["task"]["state"], "asking");
     assert!(!task.to_string().contains("SECRET"));
     std::thread::sleep(Duration::from_secs(6));
@@ -968,4 +969,32 @@ fn what_went_wrong_after_a_clerk_stayed_is_kept_with_its_run() {
     let log = std::fs::read_to_string(lab.path("data/local/runs/2/log"));
     assert!(log.unwrap().contains("akasha: "));
     assert!(lab.clerks().is_empty());
+}
+
+#[test]
+fn akasha_adds_its_dream_once_and_leaves_it_ended_when_the_person_ended_it() {
+    let mut lab = Lab::new(10).start();
+    let dreams = |lab: &Lab| {
+        let listed = lab.answer(&["task", "list", "--state", "all"]);
+        let tasks = listed["tasks"].as_array().unwrap().iter();
+        let dreams = tasks.filter(|task| task["title"] == "Dream");
+        dreams.cloned().collect::<Vec<Value>>()
+    };
+    lab.until(|_| !dreams(&lab).is_empty());
+    let dream = dreams(&lab).remove(0);
+    assert_eq!(dream["every"]["rule"], "day");
+    assert!(dream["next"].as_str().unwrap().contains("When you dream"));
+    let at: Timestamp = dream["at"].as_str().unwrap().parse().unwrap();
+    let local = at.to_zoned_datetime(jiff::tz::TimeZone::system());
+    assert_eq!((local.hour(), local.minute()), (3, 0));
+
+    let dropped = lab.answer(&["task", "drop", dream["ref"].as_str().unwrap()]);
+    assert_eq!(dropped["task"]["state"], "dropped");
+    lab.stop();
+    let lab = lab.start();
+    lab.until(|status| status["serving"] != Value::Null);
+    std::thread::sleep(Duration::from_secs(1));
+    let dreams = dreams(&lab);
+    assert_eq!(dreams.len(), 1);
+    assert_eq!(dreams[0]["state"], "dropped");
 }

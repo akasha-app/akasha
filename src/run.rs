@@ -17,7 +17,7 @@ use crate::process::{self, Process};
 use crate::program;
 use crate::progress::Progress;
 use crate::proxy::{Hosts, Proxy};
-use crate::records::{Ended, Job, Outcome, Records};
+use crate::records::{Ended, Job, Limit, Outcome, Records, Usage};
 use crate::repository::{self, Moment};
 use crate::serve::Report;
 use crate::skills;
@@ -29,7 +29,9 @@ use acp_adapter::acp::v1::schema::{
     SessionNotification, StopReason,
 };
 use acp_adapter::acp::{self, Agent, Client, ConnectTo, ErrorCode};
+use acp_adapter::adapter::ext::UsageLimitsChangedNotification;
 use acp_adapter::claude;
+use acp_adapter::usage::AccountUsage;
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -534,6 +536,20 @@ impl Talk for Work<'_> {
                 },
                 acp::on_receive_notification!(),
             )
+            .on_receive_notification(
+                {
+                    let (places, kind) = (self.places.clone(), self.kind);
+                    async move |told: UsageLimitsChangedNotification, _cx| {
+                        // Wake holds turns back by it. A reading that cannot be
+                        // kept leaves the last one in force.
+                        if let Ok(records) = Records::open(&places) {
+                            let _ = records.note_usage(kind, &usage(&told.usage, Timestamp::now()));
+                        }
+                        Ok(())
+                    }
+                },
+                acp::on_receive_notification!(),
+            )
             .connect_with(agent, async move |cx| {
                 let mut limit = Instant::now() + self.limit;
                 let opened = tokio::time::timeout_at(limit, self.open(&cx)).await;
@@ -831,6 +847,22 @@ fn for_tasks(items: &[Item]) -> String {
         .collect()
 }
 
+/// What Wake needs of the usage limits the agent told: how much of each
+/// window is spent, and when it turns.
+fn usage(told: &AccountUsage, now: Timestamp) -> Usage {
+    let limit = |limit: &acp_adapter::usage::UsageLimit| Limit {
+        percent: limit.percent,
+        resets: limit
+            .resets_at
+            .and_then(|at| i64::try_from(at).ok())
+            .and_then(|at| Timestamp::from_millisecond(at).ok()),
+    };
+    Usage {
+        at: now,
+        limits: told.limits.iter().map(limit).collect(),
+    }
+}
+
 /// How long one turn may take: a clerk's is short, so that what arrives next
 /// is not kept waiting behind work that belongs in a task.
 fn turn_limit(config: &Config, job: &Job) -> Duration {
@@ -862,45 +894,18 @@ fn what_waits(job: &Job, items: &[Item]) -> String {
             sources.join(", "),
             came_of(&outcomes(items)),
         ),
-        Job::Conversation { conversation, .. } => {
-            let words: Vec<&str> = items
-                .iter()
-                .filter(|item| item.person)
-                .filter_map(|item| item.change.arrival.as_ref()?["text"].as_str())
-                .collect();
-            let place = format!(
-                "in the conversation `{conversation}`. `akasha inbox` shows all that is new there, and what you say reaches it through `akasha-gate`."
-            );
-            let says = |item: &Item, name: &str, value: serde_json::Value| {
-                let arrival = item.change.arrival.as_ref();
-                arrival.is_some_and(|arrival| arrival[name] == value)
-            };
-            let (outcomes, said): (Vec<&Item>, Vec<&Item>) = items
-                .iter()
-                .partition(|item| says(item, "kind", json!("outcome")));
-            let came = came_of(&outcomes);
-            if !words.is_empty() {
-                let words = words.join("\n\n");
-                return format!("{words}\n\n---\nYour person wrote this {place}{came}");
+        Job::Conversation {
+            conversation,
+            reports,
+            ..
+        } => {
+            let told = to_tell(reports);
+            if items.is_empty() {
+                return format!(
+                    "Nothing new was said in the conversation `{conversation}`, and what you say reaches it through `akasha-gate`.{told}"
+                );
             }
-            if said.is_empty() {
-                let them = match outcomes.len() {
-                    1 => "it",
-                    _ => "them",
-                };
-                return format!("{} You asked for {them} {place}", came.trim_start());
-            }
-            let mut text = format!("Somebody wrote {place} ");
-            text.push_str(match said.iter().any(|item| says(item, "by", json!("person"))) {
-                true => "Your person wrote some of it, but without mentioning you: it counts as their word only where what was said before shows it is meant for you.",
-                false => "None of it is from your person.",
-            });
-            let in_channel = said.iter().any(|item| says(item, "direct", json!(false)));
-            if in_channel && !said.iter().any(|item| says(item, "mentions", json!(true))) {
-                text.push_str(" You were not named: from what was said before, it seemed said to you, or worth your while. Read what was said before it there, and stay silent when it was meant for somebody else or you have nothing to add.");
-            }
-            text.push_str(&came);
-            text
+            format!("{}{told}", said_in(conversation, items))
         }
         Job::Task {
             task,
@@ -917,6 +922,60 @@ fn what_waits(job: &Job, items: &[Item]) -> String {
         // Its text is the prompt.
         Job::Errand { .. } => String::new(),
     }
+}
+
+/// What was said in the conversation, quoting the person alone.
+fn said_in(conversation: &str, items: &[Item]) -> String {
+    let words: Vec<&str> = items
+        .iter()
+        .filter(|item| item.person)
+        .filter_map(|item| item.change.arrival.as_ref()?["text"].as_str())
+        .collect();
+    let place = format!(
+        "in the conversation `{conversation}`. `akasha inbox` shows all that is new there, and what you say reaches it through `akasha-gate`."
+    );
+    let says = |item: &Item, name: &str, value: serde_json::Value| {
+        let arrival = item.change.arrival.as_ref();
+        arrival.is_some_and(|arrival| arrival[name] == value)
+    };
+    let (outcomes, said): (Vec<&Item>, Vec<&Item>) = items
+        .iter()
+        .partition(|item| says(item, "kind", json!("outcome")));
+    let came = came_of(&outcomes);
+    if !words.is_empty() {
+        let words = words.join("\n\n");
+        return format!("{words}\n\n---\nYour person wrote this {place}{came}");
+    }
+    if said.is_empty() {
+        let them = match outcomes.len() {
+            1 => "it",
+            _ => "them",
+        };
+        return format!("{} You asked for {them} {place}", came.trim_start());
+    }
+    let mut text = format!("Somebody wrote {place} ");
+    text.push_str(match said.iter().any(|item| says(item, "by", json!("person"))) {
+        true => "Your person wrote some of it, but without mentioning you: it counts as their word only where what was said before shows it is meant for you.",
+        false => "None of it is from your person.",
+    });
+    let in_channel = said.iter().any(|item| says(item, "direct", json!(false)));
+    if in_channel && !said.iter().any(|item| says(item, "mentions", json!(true))) {
+        text.push_str(" You were not named: from what was said before, it seemed said to you, or worth your while. Read what was said before it there, and stay silent when it was meant for somebody else or you have nothing to add.");
+    }
+    text.push_str(&came);
+    text
+}
+
+/// The reports to tell in the conversation, each in a sentence that begins
+/// with a space. It quotes none: a worker's report can carry what somebody
+/// else wrote.
+fn to_tell(reports: &[i64]) -> String {
+    let tell = |task: &i64| {
+        format!(
+            " Task {task} ended with a report that nobody has told in the conversation yet: read it with `akasha task show {task}`, tell it there in a sentence or two, then mark it told with `akasha task told {task}`."
+        )
+    };
+    reports.iter().map(tell).collect()
 }
 
 fn outcomes(items: &[Item]) -> Vec<&Item> {
@@ -1084,6 +1143,7 @@ mod tests {
             conversation: "studio/C1/1.5".into(),
             items: vec![1, 2],
             person,
+            reports: Vec::new(),
         }
     }
 
@@ -1145,6 +1205,59 @@ mod tests {
         }
         let short = prompt(&conversation(true), &[], Duration::from_secs(90));
         assert!(short.contains("It may take 90 seconds:"), "{short}");
+    }
+
+    #[test]
+    fn a_clerk_tells_the_reports_of_tasks_from_its_conversation_without_them_quoted() {
+        let job = Job::Conversation {
+            conversation: "studio/C1/1.5".into(),
+            items: Vec::new(),
+            person: false,
+            reports: vec![12, 14],
+        };
+        let text = prompt(&job, &[], LIMIT);
+        for task in [12, 14] {
+            let tell = format!(
+                "Task {task} ended with a report that nobody has told in the conversation yet: read it with `akasha task show {task}`, tell it there in a sentence or two, then mark it told with `akasha task told {task}`."
+            );
+            assert!(text.contains(&tell), "{text}");
+        }
+        assert!(text.contains("`studio/C1/1.5`") && text.contains("akasha-gate"));
+        assert!(!text.contains("akasha inbox"), "{text}");
+        assert!(text.ends_with("write into a task and end the turn."));
+
+        let along = Job::Conversation {
+            conversation: "studio/C1/1.5".into(),
+            items: vec![1],
+            person: true,
+            reports: vec![12],
+        };
+        let text = prompt(&along, &[message(1, "Is PX-17 dry?", true)], LIMIT);
+        assert!(text.starts_with("Is PX-17 dry?") && text.contains("akasha task told 12"));
+    }
+
+    #[test]
+    fn the_usage_limits_the_agent_told_are_kept_as_how_much_is_spent_until_when() {
+        let told: AccountUsage = serde_json::from_value(json!({
+            "agent": "codex",
+            "limits": [
+                { "label": "5h", "window": { "type": "rolling", "minutes": 300 },
+                  "percent": 62.5, "resetsAt": 1_796_000_000_000_u64, "severity": "normal" },
+                { "label": "Weekly", "window": { "type": "unknown" },
+                  "percent": 12.0, "severity": "normal" },
+            ],
+        }))
+        .unwrap();
+        let now = Timestamp::from_second(1_795_990_000).unwrap();
+        let kept = usage(&told, now);
+        assert_eq!(kept.at, now);
+        let limits: Vec<(f64, Option<Timestamp>)> = kept
+            .limits
+            .iter()
+            .map(|limit| (limit.percent, limit.resets))
+            .collect();
+        let resets = Timestamp::from_second(1_796_000_000).unwrap();
+        assert_eq!(limits, [(62.5, Some(resets)), (12.0, None)]);
     }
 
     #[test]

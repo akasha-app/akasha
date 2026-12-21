@@ -18,6 +18,9 @@ It can also say what the work waits for, such as a reply from somebody.
 This is for the reader. Akasha does not see the reply here, so the task comes up
 only at the time the caller gives it, or never if the caller says so.
 
+A task can name the **flow** it came from, such as the thread a person asked
+in. It is given when the task is added and never changes.
+
 Every change is kept in the task's history, with a note if the caller gave
 one, the name the caller gave itself and the wording that was replaced. A
 note is the place for what was tried and what came of it.
@@ -113,6 +116,11 @@ the task and gives the task no new version. Only the person can say that they
 read something, so marking a report as read for them is a mistake on the
 caller's side.
 
+A report of a task that names its flow is also **untold** until somebody says
+that it was told there. Telling takes every untold report off the task at once
+and leaves them unread. Like reading, it names the task without a version and
+gives it no new one.
+
 ## Repeating
 
 A task can repeat every so many days, weeks, months or years, or on given
@@ -137,7 +145,7 @@ ends a task that repeats. Either can be reopened. Only
 
 ## Changing what someone else may have changed
 
-Every change but [reading a report](#reporting) names the version of the task
+Every change but [reading and telling a report](#reporting) names the version of the task
 it is based on. If the task
 changed since, the change is refused and nothing is written. The caller
 reads the task again and decides anew.
@@ -167,8 +175,8 @@ akasha task <operation> - < request.json
 
 | Operation | Arguments | Options |
 | --- | --- | --- |
-| `add` | `title` | `why`, `next`, `waits-for`, `at`, `every`, `zone`, `brief`, and the common ones |
-| `list` | | `state`, `unread`, `limit` |
+| `add` | `title` | `why`, `next`, `waits-for`, `at`, `every`, `zone`, `brief`, `flow`, and the common ones |
+| `list` | | `state`, `unread`, `untold`, `limit` |
 | `due` | | |
 | `show` | `task` | `log` |
 | `edit` | `task` | `title`, `why`, `next`, `waits-for`, `at`, `every`, `zone`, `hold`, and the common ones |
@@ -178,6 +186,7 @@ akasha task <operation> - < request.json
 | `answer` | `task`, `answer` | the common ones |
 | `done` | `task` | `hold`, `report`, and the common ones |
 | `read` | `report` | the common ones |
+| `told` | `task` | the common ones |
 | `drop` | `task` | the common ones |
 | `reopen` | `task` | `next`, `at`, `zone`, and the common ones |
 
@@ -187,12 +196,13 @@ person instead of as JSON.
 
 With `-` in place of the arguments, the request is one JSON object on
 stdin. Its fields are the arguments and options above, spelled with `_` for
-`-`. `brief` and `unread` are booleans, `limit` and `log` are numbers and the
+`-`. `brief`, `unread` and `untold` are booleans, `limit` and `log` are numbers and the
 others are strings. A field the operation does not know is refused.
 
 A `task` is written as its number, `12`, to read it, and with the version
 read, `12@3`, to change it. Every answer gives the latter as `ref`. `read`
-takes the `id` of an unread report, such as `12.5`.
+takes the `id` of an unread report, such as `12.5`, and `told` the number
+alone.
 
 `hold` needs `until`. `release` needs the `hold` it ends; `ask` and `done`
 need it while the task is held. `edit` does not, but refuses one that is
@@ -201,7 +211,8 @@ and returns a new one.
 
 `list` shows open tasks, those that are due first. `state` narrows it to
 one of the states below, or `all`. `unread` leaves only tasks with an unread
-report, in any state unless `state` names one. `list` returns at most 100 unless `limit`
+report, in any state unless `state` names one, and `untold` in the same way
+only tasks with an untold report. `list` returns at most 100 unless `limit`
 says otherwise, and `more` tells whether some were left out. `show`
 returns the latest 20 entries of the history, or as many as `log` says, and
 `log_more` in the same way. `due` always returns every due task.
@@ -246,6 +257,8 @@ An operation that changes a task returns `{"task": {...}}`, with
 | `hold` | Null, or `id`, `by` and `until`; also shown after it ran out |
 | `due` | Null, or `id`, `reason` and `since` |
 | `unread` | The reports the person has not read, oldest first, each with `id`, `at` and `text` |
+| `flow` | The flow it came from, or null |
+| `untold` | The reports nobody told in that flow yet, in the same way |
 | `attempts` | Holds since the task last moved |
 | `postponed` | Releases to a later time, or to none, since then without any other movement |
 | `created`, `updated` | Times |
@@ -297,7 +310,7 @@ request. With `--text` it goes to stderr instead.
 | `closed` | The task is done or dropped |
 | `not_closed` | The task to reopen is open |
 | `no_question` | The task to answer has no open question |
-| `unknown_report` | The task has no unread report of this name |
+| `unknown_report` | The task has no unread report of this name, or nothing untold |
 | `key_reused` | The key was used for a different request |
 | `invalid_configuration` | `AKASHA_DIR` or the home directory cannot be used |
 | `unsupported_data` | A newer version wrote the data |

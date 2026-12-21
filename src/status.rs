@@ -260,6 +260,10 @@ pub(crate) fn explain(why: Why) -> &'static str {
         Why::SignedOut => "the agent is signed out; sign it in with `akasha agent`",
         Why::Consent => "you have to agree on the Desk, since somebody else's words are behind it",
         Why::NoCrew => "config.toml names no crew",
+        Why::Quiet => "it waits until no conversation with your words waits",
+        Why::UsageShare => {
+            "more of the agent's usage limits is spent than the share set in `runs.share`"
+        }
     }
 }
 

@@ -253,18 +253,47 @@ What arrives is taken by clerks, and a task is carried out by a worker. In
 - Each turn is a run of its own in `akasha status` and `akasha log`, with its
   own outcome and limits.
 - A clerk that waits counts as no run and reaches nobody through Gate.
+- A task added in a clerk's turn comes from the flow of the item its key
+  `akasha:<n>` names, or else from the one conversation the turn is about. When
+  it ends with a report, the clerk that holds that flow gets a turn in the
+  conversation the flow was last spoken in, or tells it in its next turn there,
+  and marks it [told](tasks.md#reporting). The report stays on the Desk until
+  the person read it. One whose flow has no conversation any more counts as
+  told.
 - A clerk is started when a flow waits that no clerk holds and none is free.
-- A clerk begins a new session each day, after a set number of turns, and
-  when an erased text was in its session.
+- A clerk begins a new session after the [dream](#dreaming) of each day, or
+  each day where no dream ended since the day before, after a set number of
+  turns, and when an erased text was in its session.
 - It leaves when `akasha` or `config.toml` changed, or when `akasha serve` has
   been gone for half a minute.
 
 ## Dreaming
 
-The first time it serves, Akasha adds a task of its own that repeats every
-night at 03:00: to review Cortex in a dream, and to read the day's Journal for
-what the person corrected. A worker carries it out. The person can move or end
-it like any task, and Akasha does not add it again.
+The first time it serves, Akasha adds a task of its own, titled `Dream`, that
+repeats every night at 03:00 local time: to review Cortex in a dream, and to
+read the day's Journal for what the person corrected, as the skill's "When you
+dream" says. A worker carries it out. The person can move or end it like any
+task, and Akasha does not add it again: it remembers in its own records that
+it did.
+
+- It waits while a conversation with the person's own words waits, and
+  `akasha status` gives `quiet` as the reason.
+- It counts under `runs.share` like the rest of the work.
+
+## Usage share
+
+| Setting | Default | Is |
+| --- | --- | --- |
+| `runs.share` | `0.5` | How much of a window of the agent's usage limits may be spent, from 0 to 1 |
+
+Claude Code and Codex tell during each turn how much of each window of their
+limits is spent and when it turns. When the latest of these says that more
+than `runs.share` of a window is spent, only a conversation with the person's
+own words gets a turn until that window turns. Tasks, what needs no answer,
+other conversations and the telling of reports wait, and `akasha status` gives
+`usage_share` as the reason, with the time it ends. A window that does not say
+when it turns holds back for an hour after the reading. Pi tells nothing, so
+nothing is held back for it.
 
 ## Erase
 

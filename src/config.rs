@@ -320,6 +320,9 @@ pub struct Runs {
     /// How long one run of a worker may take.
     #[serde(with = "span")]
     pub limit: Duration,
+    /// How much of a window of the agent's usage limits may be spent, from 0
+    /// to 1, before only the person's own words get a turn.
+    pub share: f64,
 }
 
 impl Default for Runs {
@@ -329,6 +332,7 @@ impl Default for Runs {
             parallel: 2,
             retry: Duration::from_secs(300),
             limit: Duration::from_secs(3600),
+            share: 0.5,
         }
     }
 }
@@ -417,6 +421,9 @@ impl Config {
         }
         if self.runs.attempts == 0 || self.runs.parallel == 0 {
             return wrong("runs.attempts and runs.parallel must be at least 1");
+        }
+        if !(0.0..=1.0).contains(&self.runs.share) {
+            return wrong("runs.share must be between 0 and 1");
         }
         if self.runs.limit < Duration::from_secs(1) {
             return wrong("runs.limit must be at least 1s");
@@ -696,6 +703,15 @@ mod tests {
                 with(&format!("triage.gather = {wrong}")).is_err(),
                 "{wrong}"
             );
+        }
+    }
+
+    #[test]
+    fn the_share_of_the_usage_limits_is_half_unless_set_and_never_more_than_all() {
+        assert_eq!(with("").unwrap().runs.share, 0.5);
+        assert_eq!(with("runs.share = 0.8").unwrap().runs.share, 0.8);
+        for wrong in ["1.5", "-0.1", "\"half\""] {
+            assert!(with(&format!("runs.share = {wrong}")).is_err(), "{wrong}");
         }
     }
 
