@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # Speaks as `pi --mode rpc` does. A run of the secretary hands an errand out
-# for task 1 and finishes the task once the errand is over. The crew leaves a
+# for the task it is given and finishes the task once the errand is over. The crew leaves a
 # file where it works; asked to "wait" it goes on until it is stopped, and
 # asked to "ask" it wants a permission first. Asked who is meant in a channel
 # it says that the first message is for the secretary. The secretary begins once no
@@ -38,19 +38,20 @@ sub akasha {
 }
 
 sub secretary {
+    my ($n) = @_;
     my $tasks = "$ENV{AKASHA_DIR}/data/task";
     if (-e "$tasks/wait") {
         open my $begun, '>', "$tasks/begun" or die $!;
         close $begun;
         select undef, undef, undef, 0.05 while -e "$tasks/wait";
     }
-    my $task = akasha('', 'task show 1');
-    my ($ref) = $task =~ /"ref":\s*"(1@\d+)"/ or return 'no task';
+    my $task = akasha('', "task show $n");
+    my ($ref) = $task =~ /"ref":\s*"($n@\d+)"/ or return 'no task';
     my $hold = $task =~ /"hold":\s*\{[^}]*"id":\s*"([^"]+)"/ ? "--hold $1" : '';
     if (akasha('', 'errand show 1') =~ /"result":\s*"Carried out"/) {
         return akasha('', "task done $ref $hold --note Checked");
     }
-    my $out = akasha("{\"task\":1,\"folder\":\"~\",\"text\":\"Print the proofs\"}", 'errand add -');
+    my $out = akasha("{\"task\":$n,\"folder\":\"~\",\"text\":\"Print the proofs\"}", 'errand add -');
     return $out . akasha('', "task release $ref $hold --at +1d");
 }
 
@@ -110,7 +111,8 @@ while (my $line = <STDIN>) {
     if ($ENV{AKASHA_ERRANDS} && $line =~ /in the conversation `([^`]+)`/) {
         reply(answer_in($1));
     } elsif ($ENV{AKASHA_ERRANDS}) {
-        reply(secretary());
+        my ($n) = $line =~ /Task (\d+) is due/;
+        reply(secretary($n // 1));
     } elsif ($line =~ /"message":"ask"/) {
         my $asked = quoted('{"toolCallId":"c-1","toolName":"bash","input":{"command":"print proofs"}}');
         print '{"type":"tool_execution_start","toolCallId":"c-1","toolName":"bash","args":{"command":"print proofs"}}', "\n";
