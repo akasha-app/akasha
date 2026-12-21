@@ -74,7 +74,7 @@ secretary says. An errand has to wait for the person when
   came up before, or
 - a run with such an item can have written in the errand's task before, or a
   program it left running while its agent
-  [stayed](starting-and-finishing.md#staying-for-the-next-message). An entry
+  [waited](starting-and-finishing.md#clerks). An entry
   that names the hold of the task is that of the task's own run.
 
 Two things follow. An errand can be asked about although the person wanted it,

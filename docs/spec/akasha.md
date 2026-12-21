@@ -162,21 +162,21 @@ root of the source.
 | `entries` | New entries of a session, each with `role`, `type`, `text`, `time` and `tool`. The role `user` is no proof that a person wrote it |
 | `arrival` | What [Gate](https://github.com/akasha-app/akasha-gate) said about something from outside, in its form |
 | `conversation` | The conversation it belongs to, as Gate names it |
+| `flow` | What it follows on: a thread, a conversation, an exchange of mails, a file, a session, or the task an outcome was asked for |
 | `person` | Whether these are the person's own words to the secretary |
 | `during` | The run that may have caused it |
 | `state` | `unread`, `now`, `later`, `kept`, `running`, `skipped`, `done` or `given_up` |
 | `why`, `decided` | The reason of the verdict, and whether a `rule`, the `model`, the `prefilter` on this computer or the `person` gave it |
-| `task` | The open task it belongs to |
 | `said` | What the person said about the verdict |
 
-An item is done when a run that had it ended well. Otherwise it waits for
-another run. After several it is given up, and a task asks the person about
+An item is done when a turn that had it ended well. Otherwise it waits for
+another turn. After several it is given up, and a task asks the person about
 it. What was dealt with is removed after 30 days.
 
 An item is `kept` when it tells what came of an action and
 [nothing follows from it](working-together.md#acting). It waits for the next
-run of its conversation and starts none itself. One that no run took is
-removed after 30 days as well.
+turn of its flow and starts none itself. One that no turn took is removed
+after 30 days as well.
 
 ## Errands
 
@@ -229,23 +229,36 @@ Without it they go by the language the person uses. It changes neither the
 language between the secretary and the crew, which is English, nor the labels
 of the page and the commands.
 
-## Conversations
+## Clerks
 
-Each conversation is worked on in runs of its own, one after the other, which
-go on with one session of the agent. `runs.stay` in `config.toml` is how long
-the agent stays after it answered. `"0s"` ends it at once.
+What arrives is taken by clerks, and a task is carried out by a worker. In
+`config.toml`:
 
-- A message that arrives while the agent stays is taken by it at once. One
-  that arrives while it works is taken after the turn.
-- A message in the direct conversation outside a thread goes on with the
-  conversation there that was last worked on, if that was within the time. It
-  is still answered in its own thread, and its later messages go on as well.
-- Each message, or the few that came together, remains a run of its own in
-  `akasha status` and `akasha log`, with its own outcome, limits and entrance
-  to Gate.
-- An agent that stays counts as no run and reaches nobody through Gate.
-- It leaves earlier when `akasha` or `config.toml` changed, when
-  `akasha serve` has been gone for half a minute, or when more than a few stay.
+| Setting | Default | Is |
+| --- | --- | --- |
+| `clerks.min` | `2` | How many clerks wait for the next turn |
+| `clerks.max` | `5` | How many work at the same time, beside the tasks of `runs.parallel` |
+| `clerks.idle` | `"10m"` | How long one above `clerks.min` waits before it leaves |
+| `clerks.limit` | `"5m"` | How long one turn of a clerk may take |
+
+- The items of a flow go to the clerk that holds it, one turn after the other.
+  One that arrives while that clerk works is taken in its next turn.
+- A turn is about one conversation at most, with an entrance to Gate for it
+  alone. Items that need no answer are read several flows at a time.
+- Each turn is a run of its own in `akasha status` and `akasha log`, with its
+  own outcome and limits.
+- A clerk that waits counts as no run and reaches nobody through Gate.
+- A clerk begins a new session after each dream, and when an erased text was
+  in its session.
+
+## Dreaming
+
+The first time it serves, Akasha adds a task of its own that repeats every
+night at 03:00: to review Cortex in a dream, and to read the day's Journal for
+what the person corrected. A worker carries it out. The person can move or end
+it like any task, and Akasha does not add it again.
+- It leaves when `akasha` or `config.toml` changed, or when `akasha serve` has
+  been gone for half a minute.
 
 ## Erase
 
@@ -268,8 +281,7 @@ holds a text without repeating it, and `{"ids": ["..."]}` removes it for good.
 `still_in` names the sources that still say it. Change them first, or the
 text comes back. The answer to `ids` is `{"erased": [...], "unknown": [...]}`.
 Nothing of a run can be erased while one is under way, which fails with
-`busy`. An agent that only [stays for the next message](#conversations) is
-ended first. The secretary cannot call it.
+`busy`. A clerk that waits is ended first. The secretary cannot call it.
 
 Cortex, Archive and Gate erase what they hold themselves. The sessions of the
 crew lie with the person's own, and are for the person to remove.

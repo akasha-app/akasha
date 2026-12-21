@@ -116,9 +116,8 @@ only when work follows from it:
 - the action was asked for a task, and that task is still open;
 - the action failed, or nobody can tell whether it went out.
 
-Any other outcome starts no run and is read by no reading of the day. The next
-run of the conversation it belongs to is given it beside what started that
-run.
+Any other outcome starts no run and is read by no reading of the day. It goes
+with the next turn of the flow it belongs to.
 
 Only the person's own words, as Gate marked them, are an instruction. A mark
 also says whether the person named the secretary; words that did not are an

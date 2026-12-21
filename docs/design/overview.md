@@ -10,26 +10,33 @@ flowchart LR
   local["This computer"] --> senses
   gate -->|what arrived| senses
   subgraph akasha["Akasha"]
-    senses["Senses"] --> inbox[("Inbox")] --> triage["Triage"] --> wake["Wake"]
-    tasks[("Tasks")] -->|due| wake
-    errands[("Errands")] --> wake
+    senses["Senses"] -->|items, by flow| inbox[("Inbox")]
+    inbox --> triage["Triage"]
+    triage -->|now or at a time| alarm["Alarm"]
+    tasks[("Tasks")] -->|due| alarm
+    alarm --> wake["Wake"]
     journal[("Journal")]
     desk["Desk"]
   end
-  triage <-.->|worth waking for?| small(["Triage model"])
-  wake -->|starts a run| secretary(["Secretary"])
-  wake -->|starts an errand| crew
-  secretary -->|hands work out| errands
-  secretary <--> tasks
-  secretary <--> memory[("Cortex, Archive")]
-  other[("Another record of<br>Cortex, Archive")] -->|read only| secretary
-  secretary -.->|what it thought and did| journal
+  triage <-.->|worth a turn?| small(["Triage model"])
+  wake -->|a turn of a flow| clerks(["Clerks"])
+  wake -->|a turn of a task| workers(["Workers"])
+  inbox --> clerks
+  clerks <--> tasks
+  workers <--> tasks
+  workers -->|hands out errands| crew
+  crew -->|its result| tasks
+  clerks <--> memory[("Cortex, Archive")]
+  workers <--> memory
+  other[("Another record of<br>Cortex, Archive")] -->|read only| clerks
+  clerks -.->|what it thought and did| journal
+  workers -.-> journal
   crew -.->|the same, and its result| journal
-  secretary -->|acts outside| gate
+  clerks -->|answers in its flow| gate
+  workers -->|acts outside| gate
   gate <-.->|may this go out?| judge(["Gate model"])
   gate <-->|requests, answers| desk
   tasks <-->|questions, reports, answers| desk
-  errands <-->|what the crew asks, answers| desk
   desk <--> person["Person"]
   journal --> person
 ```
@@ -38,13 +45,15 @@ flowchart LR
 
 | Part | Job |
 | --- | --- |
-| Senses | Notices what changed on this computer and takes what Gate received. The only part that writes to the Inbox |
-| Inbox | Holds what arrived, and what became of each item |
-| Triage | Decides whether an item is worth waking the secretary, now or later |
-| Wake | Decides whether a run may start now: what is running already, how often, how long after a failure |
+| Senses | Notices what changed on this computer and takes what Gate received, and tells which flow each item belongs to: a thread, a mail exchange, a note. The only part that puts items into the Inbox |
+| Inbox | Holds what arrived, and what became of each item. Senses puts items here and Wake writes what became of them; no agent writes here |
+| Triage | Decides whether an item is worth a turn, now, at a time, or with the next turn of its flow |
+| Alarm | Knows when the next turn is due, from the Inbox and the Tasks, and calls Wake then |
+| Wake | Decides whether a turn may start now, and hands it to the clerk that holds its flow or to the worker of its task |
 | Tasks | Holds open work, and when to look at it again |
-| Secretary | Thinks, acts and asks. An existing agent with its model, confined, started for one run |
-| Errands | Holds the work the secretary hands out, each piece for a task, and what the crew asks about it |
+| [Clerks](starting-and-finishing.md#clerks) | Take what arrives: answer in its conversation, record, and make or change tasks. An existing agent, confined, that stays for the next turn |
+| [Workers](starting-and-finishing.md#workers) | Carry out one task each, and the only ones that act beyond answering. The same agent, confined |
+| Errands | Holds the work a worker hands out, each piece for a task, and what the crew asks about it |
 | [Crew](crew.md) | Carries out one errand each. The person's own agent as they would start it, not confined by Akasha |
 | Journal | Holds what each run thought, did and was refused |
 | Desk | Shows what waits for the person, and takes their answers |
