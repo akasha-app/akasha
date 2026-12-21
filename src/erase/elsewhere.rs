@@ -1,6 +1,5 @@
-//! Has Cortex and Gate find and erase a text in what each holds, through
-//! their own commands. Archive offers no erasure of a text, only of whole
-//! documents, so it is named as one that was not reached.
+//! Has Cortex, Archive and Gate find and erase a text in what each holds,
+//! through their own commands.
 
 use crate::components::Components;
 use crate::error::Error;
@@ -16,6 +15,9 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// What Cortex answers for an ID it does not have.
 const NOT_IN_CORTEX: [&str; 2] = ["missing_entry", "foreign_record"];
 
+/// What an Archive answers that cannot erase a text yet.
+const NO_ERASE: &str = "invalid_command";
+
 /// The components that were not asked or did not answer, each with a code.
 pub type Unreached = Map<String, Value>;
 
@@ -30,7 +32,7 @@ pub struct Elsewhere {
     components: Components,
     cortex: Option<PathBuf>,
     gate: Option<Gate>,
-    archive: bool,
+    archive: Option<PathBuf>,
 }
 
 impl Elsewhere {
@@ -41,7 +43,7 @@ impl Elsewhere {
             components: Components::new(places),
             cortex: installed("akasha-cortex"),
             gate: Gate::there(places),
-            archive: installed("akasha-archive").is_some(),
+            archive: installed("akasha-archive"),
         }
     }
 
@@ -50,7 +52,7 @@ impl Elsewhere {
         places: &Places,
         cortex: Option<PathBuf>,
         gate: Option<Gate>,
-        archive: bool,
+        archive: Option<PathBuf>,
     ) -> Self {
         Self {
             components: Components::new(places),
@@ -60,17 +62,39 @@ impl Elsewhere {
         }
     }
 
-    /// Adds what holds the text in each component to `items`.
-    pub fn find(&self, text: &str, items: &mut Vec<Value>, unreached: &mut Unreached) {
+    /// Adds what holds the text in each component to `items`, and to
+    /// `still_in` where a component holds it in a name it does not change.
+    pub fn find(
+        &self,
+        text: &str,
+        items: &mut Vec<Value>,
+        still_in: &mut Vec<String>,
+        unreached: &mut Unreached,
+    ) {
         let request = json!({ "find": text });
         if let Some(cortex) = &self.cortex {
-            match self.ask_cortex(cortex, &request) {
+            match self.ask(cortex, &request) {
                 Ok(answer) => {
                     let found = ids(&answer).map(|(id, _)| json!({ "id": format!("cortex:{id}") }));
                     items.extend(found);
                 }
                 Err(code) => {
                     unreached.insert("cortex".into(), code.into());
+                }
+            }
+        }
+        if let Some(archive) = &self.archive {
+            match self.ask_archive(archive, &request) {
+                Ok(answer) => {
+                    let found =
+                        ids(&answer).map(|(id, _)| json!({ "id": format!("archive:{id}") }));
+                    items.extend(found);
+                    let names = answer["still_in"].as_array().into_iter().flatten();
+                    let names = names.filter_map(|name| name["reference"].as_str());
+                    still_in.extend(names.map(|name| format!("archive: {name}")));
+                }
+                Err(code) => {
+                    unreached.insert("archive".into(), code.into());
                 }
             }
         }
@@ -90,49 +114,39 @@ impl Elsewhere {
                 }
             }
         }
-        if self.archive {
-            unreached.insert("archive".into(), "unsupported".into());
-        }
     }
 
     /// Erases the IDs of the components, each named as `find` named it.
     pub fn erase<'a>(&self, ids: &[&'a str], unreached: &mut Unreached) -> Vec<(&'a str, Outcome)> {
         let mut outcomes = Vec::new();
+        let mut of_archive = Vec::new();
         let mut of_gate = Vec::new();
         for &id in ids {
             if let Some(name) = id.strip_prefix("cortex:") {
                 outcomes.push((id, self.erase_in_cortex(name, unreached)));
+            } else if let Some(name) = id.strip_prefix("archive:") {
+                of_archive.push((id, name));
             } else if let Some(name) = id.strip_prefix("gate:") {
                 of_gate.push((id, name));
             }
         }
-        if of_gate.is_empty() {
-            return outcomes;
+        if !of_archive.is_empty() {
+            let names: Vec<&str> = of_archive.iter().map(|(_, name)| *name).collect();
+            let asked = match &self.archive {
+                Some(archive) => self.ask_archive(archive, &json!({ "ids": names })),
+                None => Err("not_installed".into()),
+            };
+            settle(asked, of_archive, "archive", &mut outcomes, unreached);
         }
-        let names: Vec<&str> = of_gate.iter().map(|(_, name)| *name).collect();
-        let asked = match &self.gate {
-            Some(gate) => gate
-                .ask(&json!({ "op": "erase", "ids": names }))
-                .map_err(|error| code(&error)),
-            None => Err("not_installed".into()),
-        };
-        match asked {
-            Ok(answer) => {
-                let erased = answer["erased"].as_array().cloned().unwrap_or_default();
-                for (id, name) in of_gate {
-                    let gone = erased.iter().any(|one| one.as_str() == Some(name));
-                    let outcome = if gone {
-                        Outcome::Erased
-                    } else {
-                        Outcome::Unknown
-                    };
-                    outcomes.push((id, outcome));
-                }
-            }
-            Err(code) => {
-                unreached.insert("gate".into(), code.into());
-                outcomes.extend(of_gate.into_iter().map(|(id, _)| (id, Outcome::Unreached)));
-            }
+        if !of_gate.is_empty() {
+            let names: Vec<&str> = of_gate.iter().map(|(_, name)| *name).collect();
+            let asked = match &self.gate {
+                Some(gate) => gate
+                    .ask(&json!({ "op": "erase", "ids": names }))
+                    .map_err(|error| code(&error)),
+                None => Err("not_installed".into()),
+            };
+            settle(asked, of_gate, "gate", &mut outcomes, unreached);
         }
         outcomes
     }
@@ -144,7 +158,7 @@ impl Elsewhere {
             unreached.insert("cortex".into(), "not_installed".into());
             return Outcome::Unreached;
         };
-        match self.ask_cortex(cortex, &json!({ "ids": [name] })) {
+        match self.ask(cortex, &json!({ "ids": [name] })) {
             Ok(_) => Outcome::Erased,
             Err(code) if NOT_IN_CORTEX.contains(&code.as_str()) => Outcome::Unknown,
             Err(code) => {
@@ -154,12 +168,47 @@ impl Elsewhere {
         }
     }
 
-    fn ask_cortex(&self, cortex: &Path, request: &Value) -> Result<Value, String> {
-        let program = cortex.to_str().ok_or("not_installed")?;
+    fn ask_archive(&self, archive: &Path, request: &Value) -> Result<Value, String> {
+        match self.ask(archive, request) {
+            Err(code) if code == NO_ERASE => Err("unsupported".into()),
+            asked => asked,
+        }
+    }
+
+    fn ask(&self, component: &Path, request: &Value) -> Result<Value, String> {
+        let program = component.to_str().ok_or("not_installed")?;
         let asked = self
             .components
             .ask(program, &["erase"], &request.to_string(), PATIENCE);
         asked.map_err(|error| code(&error))
+    }
+}
+
+/// Each ID asked of a component is erased, unknown to it, or not reached,
+/// with the component's code.
+fn settle<'a>(
+    asked: Result<Value, String>,
+    of: Vec<(&'a str, &str)>,
+    component: &str,
+    outcomes: &mut Vec<(&'a str, Outcome)>,
+    unreached: &mut Unreached,
+) {
+    match asked {
+        Ok(answer) => {
+            let erased = answer["erased"].as_array().cloned().unwrap_or_default();
+            for (id, name) in of {
+                let gone = erased.iter().any(|one| one.as_str() == Some(name));
+                let outcome = match gone {
+                    true => Outcome::Erased,
+                    false => Outcome::Unknown,
+                };
+                outcomes.push((id, outcome));
+            }
+        }
+        Err(code) => {
+            unreached.insert(component.into(), code.into());
+            outcomes.extend(of.into_iter().map(|(id, _)| (id, Outcome::Unreached)));
+        }
     }
 }
 

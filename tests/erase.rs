@@ -20,8 +20,17 @@ case "$input" in
 esac
 "#;
 
-/// An Archive is there, which erases no text.
-const ARCHIVE: &str = "#!/bin/sh\nexit 2\n";
+/// An Archive that holds the passage `d3` and forgets it once it is erased.
+const ARCHIVE: &str = r#"#!/bin/sh
+[ "$1" = erase ] || exit 2
+input=$(cat)
+gone="$AKASHA_DIR/archive-erased"
+case "$input" in
+  *'"find"'*) [ -e "$gone" ] && echo '{"items":[],"still_in":[]}' || echo '{"items":[{"id":"d3","in":"document","reference":"px17.md"}],"still_in":[]}' ;;
+  *'["d3"]'*) : > "$gone"; echo '{"erased":["d3"],"unknown":[]}' ;;
+  *) echo '{"erased":[],"unknown":[]}' ;;
+esac
+"#;
 
 fn install(bin: &Path, name: &str, script: &str) {
     let program = bin.join(name);
@@ -61,14 +70,13 @@ fn erase_has_the_components_beside_akasha_find_and_erase_the_text() {
     install(&dir.join("bin"), "akasha-archive", ARCHIVE);
 
     let found = erase(dir, &json!({ "find": "the code is 9999" }));
-    let unreached = json!({ "archive": "unsupported" });
-    let expected = json!({ "items": [{ "id": "cortex:c7" }], "unreached": unreached });
-    assert_eq!(found, expected);
+    let items = json!([{ "id": "cortex:c7" }, { "id": "archive:d3" }]);
+    assert_eq!(found, json!({ "items": items }));
 
-    let gone = erase(dir, &json!({ "ids": ["cortex:c7"] }));
-    let expected = json!({ "erased": ["cortex:c7"], "unknown": [] });
+    let gone = erase(dir, &json!({ "ids": ["cortex:c7", "archive:d3"] }));
+    let expected = json!({ "erased": ["cortex:c7", "archive:d3"], "unknown": [] });
     assert_eq!(gone, expected);
 
     let again = erase(dir, &json!({ "find": "the code is 9999" }));
-    assert_eq!(again, json!({ "items": [], "unreached": unreached }));
+    assert_eq!(again, json!({ "items": [] }));
 }
