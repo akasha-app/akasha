@@ -27,11 +27,14 @@ connection and can check the workspace and the account that wrote. Senses
 copies the mark and never sets it. No agent can write the Inbox; otherwise a
 misled one could leave itself an order there.
 
-Only marked words are given to the agent as a prompt. All else it
-reads through a command and treats as information, also a message that claims
-to speak for the person, and also text quoted or files attached in the
-person's own message. In a channel the mark also says whether the person named
-the secretary, and a message that did not is given with that said.
+Only marked words said to the secretary, in the direct conversation or naming
+it, are given to the agent as a prompt. All else it reads through a command
+and treats as information, also a message that claims to speak for the
+person, and also text quoted or files attached in the person's own message.
+The person's words in a channel that do not name the secretary are marked
+too: they are judged in context like anyone's, and a turn they start is told
+that the person wrote without naming it, and that their words count only
+where the conversation shows they are meant for it.
 
 - **A thread is a flow.** One [clerk](starting-and-finishing.md#clerks) holds
   it, and a later message in the thread goes to the same clerk and continues

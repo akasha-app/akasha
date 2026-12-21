@@ -2,6 +2,7 @@ use super::Engine;
 use super::change::Change;
 use super::exclusion::{Places, covers_entry, rules};
 use crate::error::Result;
+use crate::inbox::SAID_TO_SECRETARY;
 use crate::senses::config::{Exclude, Kind};
 use crate::senses::{RawText, json, paths};
 use rusqlite::params;
@@ -28,7 +29,9 @@ impl Engine {
         self.inbox.transaction(|| {
             // The words the person spoke to the secretary are no material.
             let rows = self.inbox.rows(
-                "SELECT n,body,root,real,rules FROM items WHERE person=0",
+                &format!(
+                    "SELECT n,body,root,real,rules FROM items WHERE NOT ({SAID_TO_SECRETARY})"
+                ),
                 [],
                 |row| {
                     let body: String = row.get(1)?;

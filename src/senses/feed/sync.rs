@@ -3,7 +3,7 @@ use super::exclusion::{Places, rules};
 use super::recheck::covers_arrival;
 use super::{Engine, UNREADABLE};
 use crate::error::{Error, Result};
-use crate::inbox::New;
+use crate::inbox::{New, is_to_secretary};
 use crate::senses::RawText;
 use crate::senses::config::{GATE, Kind, Source};
 use crate::senses::sessions::Entry;
@@ -73,7 +73,7 @@ impl Engine {
     }
 
     /// Puts what Gate received into the Inbox. What is excluded goes nowhere,
-    /// except for the person's own words.
+    /// except for the person's words to the secretary.
     pub fn receive(&self, arrival: &Value) -> Result<bool> {
         let text = |name: &str| arrival.get(name).and_then(Value::as_str);
         let is = |name: &str| arrival.get(name) == Some(&Value::Bool(true));
@@ -81,7 +81,7 @@ impl Engine {
             return Err(Error::Malformed("an arrival has no identity".into()));
         };
         let exclude = &self.config.limits.exclude;
-        if !is("person") && covers_arrival(exclude, arrival) {
+        if !is_to_secretary(arrival) && covers_arrival(exclude, arrival) {
             return Ok(false);
         }
         let observed = (self.now)();

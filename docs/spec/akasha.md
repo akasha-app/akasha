@@ -113,7 +113,11 @@ thread:
   only mentions wake the secretary.
 
 What the person typed in a conversation counts as their words, marked whether
-it mentioned the secretary.
+it mentioned the secretary. Their words in the direct conversation, or that
+mention it, are said to the secretary and wake it at once, also in a channel
+named in `triage.only_mentions`. Their other words in a channel are judged as
+anyone's are, and count as their word only where the conversation shows they
+are meant for the secretary.
 
 Akasha reads only channels its app in the service was invited to. For each the
 person chooses how closely:
@@ -168,7 +172,7 @@ root of the source.
 | `arrival` | What [Gate](https://github.com/akasha-app/akasha-gate) said about something from outside, in its form |
 | `conversation` | The conversation it belongs to, as Gate names it |
 | `flow` | What it follows on: a thread, a conversation, an exchange of mails, a file, a session, or the task an outcome was asked for |
-| `person` | Whether these are the person's own words to the secretary |
+| `person` | Whether these are the person's own words, said to the secretary or not. They are said to it where the `arrival` is in the direct conversation or mentions it |
 | `during` | The run that may have caused it |
 | `state` | `unread`, `now`, `later`, `kept`, `running`, `skipped`, `done` or `given_up` |
 | `why`, `decided` | The reason of the verdict, and whether a `rule`, the `model`, the `prefilter` on this computer or the `person` gave it |
@@ -276,7 +280,8 @@ dream" says. A worker carries it out. The person can move or end it like any
 task, and Akasha does not add it again: it remembers in its own records that
 it did.
 
-- It waits while a conversation with the person's own words waits, and
+- It waits while a conversation with the person's words to the secretary
+  waits, and
   `akasha status` gives `quiet` as the reason.
 - It counts under `runs.share` like the rest of the work.
 
@@ -289,7 +294,7 @@ it did.
 Claude Code and Codex tell during each turn how much of each window of their
 limits is spent and when it turns. When the latest of these says that more
 than `runs.share` of a window is spent, only a conversation with the person's
-own words gets a turn until that window turns. Tasks, what needs no answer,
+words to the secretary gets a turn until that window turns. Tasks, what needs no answer,
 other conversations and the telling of reports wait, and `akasha status` gives
 `usage_share` as the reason, with the time it ends. A window that does not say
 when it turns holds back for an hour after the reading. Pi tells nothing, so

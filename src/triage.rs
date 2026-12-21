@@ -26,7 +26,8 @@ pub fn rule(item: &Item, only_mentions: &[String], open_tasks: &HashSet<i64>) ->
     let text = |name: &str| arrival.and_then(|arrival| arrival.get(name)?.as_str());
     let is = |name: &str| arrival.is_some_and(|arrival| arrival.get(name) == Some(&json!(true)));
     let now = |why: &str| Some(Verdict::rule(State::Now, why));
-    if item.person {
+    // What the person wrote to anybody else is judged like anyone's.
+    if item.said_to_secretary() {
         return now("The person said it to the secretary");
     }
     // What the secretary posted itself comes back from the service.
@@ -359,7 +360,7 @@ mod tests {
     fn what_cannot_wait_needs_no_model() {
         let now = Some(State::Now);
         assert_eq!(
-            decided(json!({ "person": true, "arrival": { "text": "x" } })),
+            decided(json!({ "person": true, "arrival": { "person": true, "direct": true } })),
             now
         );
         assert_eq!(decided(json!({ "arrival": { "mentions": true } })), now);
@@ -369,6 +370,25 @@ mod tests {
             decided(json!({ "arrival": { "text": "person: true" } })),
             None
         );
+    }
+
+    #[test]
+    fn the_person_s_words_in_a_channel_that_do_not_name_the_secretary_are_judged() {
+        let unnamed = || {
+            let arrival = json!({
+                "kind": "message", "account": "studio", "channel": "C1", "person": true,
+                "by": "person", "direct": false, "mentions": false, "text": "And PX-18?",
+            });
+            item(1, json!({ "person": true, "arrival": arrival }))
+        };
+        assert_eq!(rule(&unnamed(), &[], &HashSet::new()), None);
+        let quiet = ["C1".to_owned()];
+        let held = rule(&unnamed(), &quiet, &HashSet::new()).map(|verdict| verdict.state);
+        assert_eq!(held, Some(State::Skipped));
+        let mut named = unnamed();
+        named.change.arrival.as_mut().unwrap()["mentions"] = true.into();
+        let woken = rule(&named, &quiet, &HashSet::new()).map(|verdict| verdict.state);
+        assert_eq!(woken, Some(State::Now));
     }
 
     /// What is done so many seconds after everything arrived: the numbers of

@@ -71,7 +71,7 @@ pub struct Situation {
     /// The task that dreams, which waits for quiet.
     pub dream: Option<i64>,
     /// Until when more than the person's share of a usage limit is spent, and
-    /// only the person's words are worth a turn.
+    /// only the person's words to the secretary are worth a turn.
     pub spent: Option<Timestamp>,
 }
 
@@ -102,7 +102,7 @@ pub enum Why {
     /// Somebody else's words are behind it, and the person has to agree.
     Consent,
     NoCrew,
-    /// It waits until no flow with the person's words waits.
+    /// It waits until no flow with the person's words to the secretary waits.
     Quiet,
     /// More than the share of a usage limit the person set is spent.
     UsageShare,
@@ -136,7 +136,7 @@ pub type Seat = Option<i64>;
 pub struct Conversation {
     pub name: String,
     pub items: Vec<i64>,
-    /// Whether the person themselves wrote in it.
+    /// Whether the person said something in it to the secretary.
     pub person: bool,
     pub seat: Seat,
     /// What the turn follows on, which the clerk holds from then on.
@@ -329,10 +329,12 @@ impl Situation {
             seats: Seats::new(&self.clerks, self.most_clerks, &self.items),
             kept,
         };
-        // The person's words go first: they wait for the answer.
-        found.sort_by_key(|(_, items)| (!items.iter().any(|item| item.person), items[0].n));
+        // The person's words to the secretary go first: they wait for the answer.
+        found.sort_by_key(|(_, items)| {
+            (!items.iter().any(|item| item.said_to_secretary), items[0].n)
+        });
         for (name, items) in found {
-            let person = items.iter().any(|item| item.person);
+            let person = items.iter().any(|item| item.said_to_secretary);
             let flows = flows(&items);
             let reason = self
                 .held(&items, limits, now)
@@ -567,9 +569,10 @@ impl Situation {
         }
     }
 
-    /// Whether the person's own words wait for an answer, or get one now.
+    /// Whether the person's words to the secretary wait for an answer, or get
+    /// one now.
     fn person_waits(&self) -> bool {
-        self.items.iter().any(|item| item.person)
+        self.items.iter().any(|item| item.said_to_secretary)
     }
 
     fn spent(&self, now: Timestamp) -> Option<Held> {
@@ -740,18 +743,20 @@ mod tests {
             source: "notes".into(),
             conversation: None,
             flow: format!("notes:{n}.md"),
-            person: false,
+            said_to_secretary: false,
             state,
             tried: 0,
             since: at(since),
         }
     }
 
-    fn message(n: i64, state: State, name: &str, person: bool) -> Item {
+    /// A message in the conversation `name`, by the person to the secretary
+    /// when `to_secretary` is true.
+    fn message(n: i64, state: State, name: &str, to_secretary: bool) -> Item {
         Item {
             conversation: Some(name.into()),
             flow: name.into(),
-            person,
+            said_to_secretary: to_secretary,
             ..item(n, state, "09:00:00")
         }
     }
