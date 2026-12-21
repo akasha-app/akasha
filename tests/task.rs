@@ -339,3 +339,84 @@ fn a_value_that_looks_like_the_text_option_stays_a_value() {
         assert!(output.stdout.starts_with(b"1@"), "{output:?}");
     }
 }
+
+/// A clerk's turn finds the items it was started for in a copy of its own.
+fn in_a_turn(data: &Path, items: Value, args: &[&str]) -> Value {
+    let copy = data.join("items.json");
+    std::fs::write(&copy, json!({ "items": items }).to_string()).unwrap();
+    let output = command(data)
+        .env("AKASHA_ITEMS", &copy)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    answer(&output)
+}
+
+fn said(n: i64, flow: &str) -> Value {
+    json!({ "n": n, "conversation": format!("{flow}/9.1"), "flow": flow })
+}
+
+#[test]
+fn a_task_added_for_an_item_comes_from_the_flow_of_that_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let items = json!([said(4, "slack:C1"), said(5, "slack:C2")]);
+    let add = [
+        "add",
+        "Book the room",
+        "--why",
+        "Asked for",
+        "--next",
+        "Book it",
+    ];
+    let keyed = [&add[..], &["--key", "akasha:5"]].concat();
+    let added = in_a_turn(dir.path(), items.clone(), &keyed);
+    assert_eq!(added["task"]["flow"], "slack:C2");
+    let chosen = [&add[..], &["--key", "akasha:4", "--flow", "mail:7"]].concat();
+    let added = in_a_turn(dir.path(), items, &chosen);
+    assert_eq!(added["task"]["flow"], "mail:7");
+}
+
+#[test]
+fn a_task_added_in_a_turn_about_one_conversation_comes_from_its_flow() {
+    let dir = tempfile::tempdir().unwrap();
+    let add = [
+        "add",
+        "Book the room",
+        "--why",
+        "Asked for",
+        "--next",
+        "Book it",
+    ];
+    let one = json!([said(4, "slack:C1"), said(6, "slack:C1")]);
+    assert_eq!(in_a_turn(dir.path(), one, &add)["task"]["flow"], "slack:C1");
+    let two = json!([said(4, "slack:C1"), said(5, "slack:C2")]);
+    assert_eq!(
+        in_a_turn(dir.path(), two, &add)["task"]["flow"],
+        Value::Null
+    );
+}
+
+#[test]
+fn what_needs_no_answer_and_what_came_of_a_task_give_a_task_no_flow() {
+    let dir = tempfile::tempdir().unwrap();
+    let add = [
+        "add",
+        "File the note",
+        "--why",
+        "It changed",
+        "--next",
+        "File it",
+    ];
+    let note = json!([{ "n": 4, "flow": "notes:px17.md" }]);
+    assert_eq!(
+        in_a_turn(dir.path(), note, &add)["task"]["flow"],
+        Value::Null
+    );
+    let outcome = json!([{ "n": 5, "conversation": "slack:C1/9.1", "flow": "task:3" }]);
+    let keyed = [&add[..], &["--key", "akasha:5"]].concat();
+    assert_eq!(
+        in_a_turn(dir.path(), outcome, &keyed)["task"]["flow"],
+        Value::Null
+    );
+}

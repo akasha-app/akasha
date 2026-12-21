@@ -27,13 +27,22 @@ const OPERATIONS: &[Operation] = &[
     Operation {
         name: "add",
         arguments: &["title"],
-        options: &["why", "next", "waits_for", "at", "every", "zone", "brief"],
+        options: &[
+            "why",
+            "next",
+            "waits_for",
+            "at",
+            "every",
+            "zone",
+            "brief",
+            "flow",
+        ],
         changes: true,
     },
     Operation {
         name: "list",
         arguments: &[],
-        options: &["state", "unread", "limit"],
+        options: &["state", "unread", "untold", "limit"],
         changes: false,
     },
     Operation {
@@ -100,6 +109,12 @@ const OPERATIONS: &[Operation] = &[
         changes: true,
     },
     Operation {
+        name: "told",
+        arguments: &["task"],
+        options: &[],
+        changes: true,
+    },
+    Operation {
         name: "drop",
         arguments: &["task"],
         options: &[],
@@ -122,7 +137,7 @@ enum Kind {
 
 fn kind(field: &str) -> Kind {
     match field {
-        "brief" | "unread" => Kind::Flag,
+        "brief" | "unread" | "untold" => Kind::Flag,
         "limit" | "log" => Kind::Number,
         _ => Kind::Text,
     }

@@ -332,7 +332,9 @@ works the time out from those who own it:
 Triage tells it when it put an item into the Inbox, and it watches the Tasks,
 which the person also edits while Akasha is not running. Whatever is due at
 once goes to Wake as soon as it is told: "now" is a time like any other. It
-sets no times itself and reads no content.
+sets no times itself and reads no content. Nobody tells it of an edit of the
+Tasks, so it never sleeps longer than five seconds; a look at the list costs
+less than a millisecond.
 
 ## Wake
 
@@ -378,6 +380,23 @@ told yet. The clerk of the flow it came from is given a turn to tell it there,
 and marks it told. A task that came from no flow, such as one that repeats,
 reports on the [Desk](desk.md).
 
+A clerk keeps its process and its environment across turns, so the flow of a
+task is not passed to it in a variable. `akasha task add` reads it from the
+copy of the turn's items that every turn gets: the item that the key
+`akasha:<n>` names, which the skill has a clerk use, or else the one
+conversation the turn is about. Only a flow with a conversation counts, since
+a clerk can tell nothing in a note. When the task ends with a report, Alarm has
+Wake give the clerk that holds the flow a turn in the conversation the flow was
+last spoken in, or the report comes along with the next turn there. The prompt
+names the tasks and quotes no report, since a worker's report can carry what
+somebody else wrote. The turn's end marks them told, also when the clerk did
+not, so that one report never costs more than one turn; the Desk still has it.
+Only a turn that found the agent signed out leaves them untold. A told report
+stays on the Desk until the person read it.
+
+Only the waiting for an answer to a question is not told in the flow yet: it
+goes to the Desk alone.
+
 A time missed while the machine was off counts once, not once per missed
 occurrence.
 
@@ -415,8 +434,9 @@ changes a task for anything longer. See the
 - **Its session is begun anew.** A clerk continues its session, so that it
   reads its skills and memories once. It begins a new one after the
   [dream](#dreaming) of each day, when its session had a set number of turns,
-  and when a text it read was erased. Until the dream is a task, a clerk
-  begun before local midnight leaves at its next look.
+  and when a text it read was erased: a clerk begun before the latest end of
+  a run of the dream leaves at its next look. Where no dream ended since the
+  day before, such as after the person ended it, local midnight stands in.
 - **It is started anew rather than changed.** A clerk keeps the settings and
   the confinement it was started with, and leaves once `akasha` or its settings
   changed. A new version of the agent or of a component is taken with the next
@@ -513,7 +533,17 @@ agent, with a [sign-in of its own](confinement.md#the-agents-settings):
 - What the agent thinks, says and does is reported while it happens, for the
   [Journal](desk.md#the-journal).
 - For Claude Code and Codex it reads how much of the usage limits is
-  spent. Holding back by it is not designed yet.
+  spent, as the agent reports it during a session.
+
+Each run records the latest reading in the record of turns, the share spent
+and the time each window turns. Wake compares it with `runs.share`. While a
+window is spent past it, only a flow with the person's own words gets a turn,
+until the window turns; a window that does not say when it turns holds back
+for an hour after the reading, and the person's next turn reads it again. The
+adapter could also read the limits without a session, but that starts the
+agent's own program outside any confinement, which no agent of Akasha's may
+be. A reading therefore comes only from a turn. Errands do not count: the crew
+is the person's own agent.
 
 The roles that only answer use the same adapter with a fresh session, no
 tools and a time limit. Where an agent cannot be started without tools, every

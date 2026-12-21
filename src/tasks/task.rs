@@ -36,6 +36,12 @@ pub(crate) struct Task {
     /// What the person has not read yet. The history keeps every report.
     #[serde(default)]
     pub unread: Vec<Report>,
+    /// The flow it came from, where its clerk tells what came of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<String>,
+    /// The reports nobody has told in that flow yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub untold: Vec<Report>,
     pub created: Timestamp,
     pub updated: Timestamp,
 }
@@ -155,6 +161,8 @@ impl Task {
             postponed: 0,
             closed: None,
             unread: Vec::new(),
+            flow: None,
+            untold: Vec::new(),
             created: now,
             updated: now,
         }
@@ -206,7 +214,11 @@ impl Task {
 
     pub fn report(&mut self, text: String, at: Timestamp) {
         let mark = self.mark();
-        self.unread.push(Report { mark, at, text });
+        let report = Report { mark, at, text };
+        if self.flow.is_some() {
+            self.untold.push(report.clone());
+        }
+        self.unread.push(report);
     }
 
     /// What would make the task come up, with the moment it does.
@@ -266,6 +278,11 @@ impl Task {
         Ok(true)
     }
 
+    fn reports(&self, reports: &[Report]) -> Vec<Value> {
+        let report = |report: &Report| json!({ "id": self.marked(report.mark), "at": report.at, "text": report.text });
+        reports.iter().map(report).collect()
+    }
+
     pub fn to_value(&self, now: Timestamp) -> Value {
         json!({
             "id": self.id,
@@ -291,11 +308,9 @@ impl Task {
             })),
             "attempts": self.attempts,
             "postponed": self.postponed,
-            "unread": self.unread.iter().map(|report| json!({
-                "id": self.marked(report.mark),
-                "at": report.at,
-                "text": report.text,
-            })).collect::<Vec<_>>(),
+            "unread": self.reports(&self.unread),
+            "flow": self.flow,
+            "untold": self.reports(&self.untold),
             "created": self.created,
             "updated": self.updated,
         })

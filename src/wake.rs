@@ -2,12 +2,14 @@
 //! worker. Nothing here judges, starts or asks anything, and the time is an
 //! argument.
 
+use crate::alarm::{after, next_reading};
 use crate::config::{self, Runs};
 use crate::crew::{Errand, Stage};
 use crate::inbox::{State, Waiting as Item};
+use crate::records::Usage;
+use jiff::Timestamp;
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
@@ -64,6 +66,22 @@ pub struct Situation {
     pub zone: TimeZone,
     /// Nothing can start before that time, since the agent is signed out.
     pub signed_out: Option<Timestamp>,
+    /// The reports that wait to be told in the flow their task came from.
+    pub untold: Vec<Untold>,
+    /// The task that dreams, which waits for quiet.
+    pub dream: Option<i64>,
+    /// Until when more than the person's share of a usage limit is spent, and
+    /// only the person's words are worth a turn.
+    pub spent: Option<Timestamp>,
+}
+
+/// A task with a report that nobody told in the flow it came from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Untold {
+    pub task: i64,
+    pub flow: String,
+    /// Where in the flow it is told, as Gate names it.
+    pub conversation: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +102,10 @@ pub enum Why {
     /// Somebody else's words are behind it, and the person has to agree.
     Consent,
     NoCrew,
+    /// It waits until no flow with the person's words waits.
+    Quiet,
+    /// More than the share of a usage limit the person set is spent.
+    UsageShare,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -119,6 +141,8 @@ pub struct Conversation {
     pub seat: Seat,
     /// What the turn follows on, which the clerk holds from then on.
     pub flows: Vec<String>,
+    /// The tasks whose reports the clerk tells there.
+    pub reports: Vec<i64>,
 }
 
 /// Items that need no answer, read together.
@@ -140,16 +164,6 @@ pub struct Plan {
     /// Tell the person that these were tried in vain.
     pub give_up: Vec<i64>,
     pub waiting: Vec<Waiting>,
-}
-
-impl Plan {
-    /// When the rules have to be looked at again if nothing happens.
-    pub fn next(&self) -> Option<Timestamp> {
-        self.waiting
-            .iter()
-            .filter_map(|waiting| waiting.until)
-            .min()
-    }
 }
 
 type Held = (Why, Option<Timestamp>);
@@ -322,6 +336,7 @@ impl Situation {
             let flows = flows(&items);
             let reason = self
                 .held(&items, limits, now)
+                .or_else(|| self.spent(now).filter(|_| !person))
                 .or_else(|| (turns.left == 0 && !person).then_some(self.daily_limit()));
             let seat = match reason {
                 Some(reason) => Err(reason),
@@ -337,6 +352,7 @@ impl Situation {
                         person,
                         seat,
                         flows,
+                        reports: Vec::new(),
                     });
                 }
                 Err((why, until)) => turns.plan.waiting.push(Waiting {
@@ -349,6 +365,7 @@ impl Situation {
             }
         }
 
+        self.plan_reports(now, &mut turns);
         self.plan_readings(&rest, limits, now, &mut turns);
         let Turns {
             mut plan,
@@ -374,8 +391,10 @@ impl Situation {
             });
             let reason = if let Some(at) = again {
                 Some((Why::RetryLater, Some(at)))
-            } else if let Some(held) = self.signed_out(now) {
+            } else if let Some(held) = self.signed_out(now).or_else(|| self.spent(now)) {
                 Some(held)
+            } else if self.dream == Some(due.task) && self.person_waits() {
+                Some((Why::Quiet, None))
             } else if seats.is_busy_with(&task_flow(due.task)) {
                 // A clerk writes into it what came of an action.
                 Some((Why::Running, None))
@@ -444,7 +463,7 @@ impl Situation {
         let reason = if !urgent && at.is_some_and(|at| at > now) {
             Some((Why::Later, at))
         } else {
-            self.signed_out(now)
+            self.signed_out(now).or_else(|| self.spent(now))
         };
         if let Some((why, until)) = reason {
             turns.plan.waiting.push(Waiting {
@@ -497,6 +516,67 @@ impl Situation {
         }
     }
 
+    /// A clerk's turn in each flow whose tasks have reports nobody told
+    /// there, or the next turn of that flow where it has one already.
+    fn plan_reports(&self, now: Timestamp, turns: &mut Turns<'_>) {
+        let mut by_flow: BTreeMap<&str, Vec<&Untold>> = BTreeMap::new();
+        for one in &self.untold {
+            by_flow.entry(one.flow.as_str()).or_default().push(one);
+        }
+        for (flow, untold) in by_flow {
+            let tasks: Vec<i64> = untold.iter().map(|one| one.task).collect();
+            let planned = turns.plan.conversations.iter_mut();
+            if let Some(talk) = planned
+                .into_iter()
+                .find(|talk| talk.flows.iter().any(|f| f == flow))
+            {
+                talk.reports.extend(tasks);
+                continue;
+            }
+            let flows = vec![flow.to_owned()];
+            let reason = self
+                .signed_out(now)
+                .or_else(|| self.spent(now))
+                .or_else(|| (turns.left == 0).then_some(self.daily_limit()));
+            let seat = match reason {
+                Some(reason) => Err(reason),
+                None => turns.seats.take(&flows).map_err(|why| (why, None)),
+            };
+            let name = untold[0].conversation.clone();
+            match seat {
+                Ok(seat) => {
+                    turns.left = turns.left.saturating_sub(1);
+                    let items = turns.along(&[], &flows);
+                    turns.plan.conversations.push(Conversation {
+                        name,
+                        items,
+                        person: false,
+                        seat,
+                        flows,
+                        reports: tasks,
+                    });
+                }
+                Err((why, until)) => turns.plan.waiting.push(Waiting {
+                    task: Some(tasks[0]),
+                    conversation: Some(name),
+                    why: Some(why),
+                    until,
+                    ..Waiting::default()
+                }),
+            }
+        }
+    }
+
+    /// Whether the person's own words wait for an answer, or get one now.
+    fn person_waits(&self) -> bool {
+        self.items.iter().any(|item| item.person)
+    }
+
+    fn spent(&self, now: Timestamp) -> Option<Held> {
+        let until = self.spent.filter(|&until| until > now)?;
+        Some((Why::UsageShare, Some(until)))
+    }
+
     /// What keeps a conversation waiting. Something new in it is worth
     /// another try at once.
     fn held(&self, items: &[&Item], limits: &Runs, now: Timestamp) -> Option<Held> {
@@ -520,6 +600,26 @@ impl Situation {
     fn daily_limit(&self) -> Held {
         (Why::DailyLimit, Some(self.tomorrow))
     }
+}
+
+/// How long a window that does not say when it turns counts as spent after
+/// the reading. A later turn of the person's reads it again.
+const UNTIL_READ_AGAIN: Duration = Duration::from_secs(3600);
+
+/// Until when more than `share` of a window of the usage limits is spent,
+/// by the latest reading, or none when every window has room or turned.
+pub fn spent_until(usage: Option<&Usage>, share: f64, now: Timestamp) -> Option<Timestamp> {
+    let usage = usage?;
+    let spent = usage
+        .limits
+        .iter()
+        .filter(|limit| limit.percent > share * 100.0);
+    let until = spent.map(|limit| {
+        limit
+            .resets
+            .unwrap_or_else(|| after(usage.at, UNTIL_READ_AGAIN))
+    });
+    until.max().filter(|&until| until > now)
 }
 
 /// Which errands start now, the oldest first, and why the others wait.
@@ -563,21 +663,6 @@ pub fn plan_errands(
     (start, waiting)
 }
 
-/// The first time after `since` at which items that can wait are read, which
-/// is `later` on each day.
-pub fn next_reading(since: Timestamp, later: Time, zone: &TimeZone) -> Timestamp {
-    let day = since.to_zoned_datetime(zone.clone()).date();
-    let at = |date: jiff::civil::Date| {
-        date.to_datetime(later)
-            .to_zoned_datetime(zone.clone())
-            .map_or(Timestamp::MAX, |at| at.timestamp())
-    };
-    match at(day) {
-        today if today > since => today,
-        _ => day.tomorrow().map_or(Timestamp::MAX, at),
-    }
-}
-
 /// The conversations with something that cannot wait, the oldest first. What
 /// else waits in one of them comes along, and the remaining items are put
 /// into `rest`, except those kept for the next turn of their flow, which go
@@ -615,16 +700,10 @@ fn conversations<'a>(
     found
 }
 
-pub(crate) fn after(from: Timestamp, span: Duration) -> Timestamp {
-    SignedDuration::try_from(span)
-        .ok()
-        .and_then(|span| from.checked_add(span).ok())
-        .unwrap_or(Timestamp::MAX)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::records::Limit;
 
     fn at(time: &str) -> Timestamp {
         format!("2026-12-21T{time}Z").parse().unwrap()
@@ -649,6 +728,9 @@ mod tests {
             later: Time::constant(8, 0, 0, 0),
             zone: TimeZone::UTC,
             signed_out: None,
+            untold: Vec::new(),
+            dream: None,
+            spent: None,
         }
     }
 
@@ -717,7 +799,6 @@ mod tests {
     fn nothing_that_waits_starts_nothing() {
         let plan = situation(Vec::new()).plan(&limits(), at("09:00:00"));
         assert_eq!(plan, Plan::default());
-        assert_eq!(plan.next(), None);
     }
 
     #[test]
@@ -847,6 +928,7 @@ mod tests {
             person: true,
             seat: None,
             flows: vec!["a".into()],
+            reports: Vec::new(),
         };
         let c = Conversation {
             name: "c".into(),
@@ -854,6 +936,7 @@ mod tests {
             person: false,
             seat: None,
             flows: vec!["c".into()],
+            reports: Vec::new(),
         };
         assert_eq!(plan.conversations, [a, c]);
         let waiting: Vec<_> = plan
@@ -1116,6 +1199,125 @@ mod tests {
                 plan.tasks.len()
             ),
             (1, 1, 1)
+        );
+    }
+
+    fn untold(task: i64, flow: &str) -> Untold {
+        Untold {
+            task,
+            flow: flow.into(),
+            conversation: format!("{flow}/1.5"),
+        }
+    }
+
+    /// Each conversation's name and seat, with its items and the tasks whose
+    /// reports are told there.
+    fn reports(plan: &Plan) -> Vec<(&str, Seat, Vec<i64>, Vec<i64>)> {
+        let talks = plan.conversations.iter();
+        let talks = talks.map(|talk| (talk.name.as_str(), talk.seat, &talk.items, &talk.reports));
+        let talks =
+            talks.map(|(name, seat, items, reports)| (name, seat, items.clone(), reports.clone()));
+        talks.collect()
+    }
+
+    #[test]
+    fn a_report_nobody_told_goes_to_the_clerk_of_the_flow_its_task_came_from() {
+        let mut situation = situation(Vec::new());
+        situation.clerks = vec![clerk(7, false, &[]), clerk(8, false, &["slack:C1"])];
+        situation.untold = vec![untold(3, "slack:C1"), untold(4, "slack:C1")];
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(
+            reports(&plan),
+            [("slack:C1/1.5", Some(8), vec![], vec![3, 4])]
+        );
+        assert_eq!(plan.conversations[0].flows, ["slack:C1"]);
+        assert!(!plan.conversations[0].person);
+    }
+
+    #[test]
+    fn a_report_nobody_told_comes_along_with_the_next_turn_of_its_flow() {
+        let mut situation = situation(vec![message(1, State::Now, "slack:C1", true)]);
+        situation.untold = vec![untold(3, "slack:C1")];
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(reports(&plan), [("slack:C1", None, vec![1], vec![3])]);
+    }
+
+    #[test]
+    fn a_report_waits_while_the_clerk_of_its_flow_is_busy() {
+        let mut situation = situation(Vec::new());
+        situation.clerks = vec![clerk(8, true, &["slack:C1"])];
+        situation.untold = vec![untold(3, "slack:C1")];
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert!(plan.conversations.is_empty());
+        assert_eq!(why(&plan), [(Why::Running, None)]);
+        assert_eq!(plan.waiting[0].task, Some(3));
+    }
+
+    #[test]
+    fn the_dream_waits_while_the_person_s_words_wait_for_an_answer() {
+        let mut situation = situation(vec![message(1, State::Now, "a", true)]);
+        situation.due = vec![due(5, 0, "03:00:00"), due(6, 0, "03:00:00")];
+        situation.dream = Some(5);
+        situation.most_clerks = 0;
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(plan.tasks, [due(6, 0, "03:00:00")]);
+        let dream = plan.waiting.iter().find(|one| one.task == Some(5)).unwrap();
+        assert_eq!(dream.why, Some(Why::Quiet));
+
+        situation.items = vec![message(1, State::Now, "a", false)];
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(plan.tasks.len(), 2);
+    }
+
+    #[test]
+    fn past_the_share_of_the_usage_limits_only_the_person_s_words_get_a_turn() {
+        let items = vec![
+            message(1, State::Now, "a", true),
+            message(2, State::Now, "b", false),
+            item(3, State::Now, "09:00:00"),
+        ];
+        let mut situation = situation(items);
+        situation.due = vec![due(5, 0, "08:00:00")];
+        situation.untold = vec![untold(6, "c")];
+        situation.spent = Some(at("10:00:00"));
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert_eq!(seats(&plan), [("a", None)]);
+        assert!(plan.readings.is_empty() && plan.tasks.is_empty());
+        let held = (Why::UsageShare, Some(at("10:00:00")));
+        assert_eq!(why(&plan), [held; 4]);
+
+        let plan = situation.plan(&limits(), at("10:00:00"));
+        assert_eq!(plan.conversations.len(), 3);
+        assert_eq!((plan.readings.len(), plan.tasks.len()), (1, 1));
+    }
+
+    fn reading(at: Timestamp, limits: &[(f64, Option<Timestamp>)]) -> Usage {
+        let limits = limits
+            .iter()
+            .map(|&(percent, resets)| Limit { percent, resets });
+        Usage {
+            at,
+            limits: limits.collect(),
+        }
+    }
+
+    #[test]
+    fn a_window_spent_past_the_share_holds_back_until_it_turns() {
+        let now = at("09:00:00");
+        let (ten, eleven) = (Some(at("10:00:00")), Some(at("11:00:00")));
+        let usage = reading(at("08:50:00"), &[(40.0, ten), (75.0, eleven), (51.0, ten)]);
+        assert_eq!(spent_until(Some(&usage), 0.5, now), eleven);
+        assert_eq!(spent_until(Some(&usage), 0.8, now), None);
+        assert_eq!(spent_until(Some(&usage), 0.5, at("11:00:00")), None);
+        assert_eq!(spent_until(None, 0.5, now), None);
+    }
+
+    #[test]
+    fn a_window_that_does_not_say_when_it_turns_holds_back_for_a_while_after_the_reading() {
+        let usage = reading(at("08:50:00"), &[(90.0, None)]);
+        assert_eq!(
+            spent_until(Some(&usage), 0.5, at("09:00:00")),
+            Some(at("09:50:00"))
         );
     }
 }

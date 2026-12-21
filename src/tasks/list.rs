@@ -136,10 +136,10 @@ impl Change<'_> {
     }
 
     fn list(&self, session: &Session) -> Result<Value> {
-        let unread = self.flag("unread");
+        let (unread, untold) = (self.flag("unread"), self.flag("untold"));
         let wanted = match self.text("state") {
             // A report is there to be read whatever became of its task.
-            None if unread => Some(State::ALL.to_vec()),
+            None if unread || untold => Some(State::ALL.to_vec()),
             None => None,
             Some("all") => Some(State::ALL.to_vec()),
             Some(name) => Some(vec![
@@ -158,6 +158,7 @@ impl Change<'_> {
             .map(|task| (task.state(self.now), task))
             .filter(|(state, _)| wanted.as_ref().is_none_or(|states| states.contains(state)))
             .filter(|(_, task)| !unread || !task.unread.is_empty())
+            .filter(|(_, task)| !untold || !task.untold.is_empty())
             .collect();
         tasks.sort_by_cached_key(|(state, task)| {
             let since = task.occasion().map(|occasion| occasion.since);
@@ -229,8 +230,10 @@ impl Change<'_> {
     }
 
     fn apply(&self, session: &Session) -> Result<Value> {
-        if self.op == "read" {
-            return self.read(session);
+        match self.op {
+            "read" => return self.read(session),
+            "told" => return self.told(session),
+            _ => {}
         }
         let (before, mut task) = if self.op == "add" {
             let title = self.owned("title").unwrap_or_default();
@@ -277,6 +280,20 @@ impl Change<'_> {
         let mut task = session.find(id)?;
         let at = task.unread.iter().position(|report| report.mark == mark);
         task.unread.remove(at.ok_or(TaskError::UnknownReport)?);
+        session.save(&task, &self.entry(None, &task))?;
+        Ok(json!({ "task": task.to_value(self.now) }))
+    }
+
+    /// Takes the reports off the task that its clerk told in the flow it came
+    /// from. As with reading, the version stays: the worker of its next time
+    /// must not lose it to a clerk.
+    fn told(&self, session: &Session) -> Result<Value> {
+        let (id, _) = self.named()?;
+        let mut task = session.find(id)?;
+        if task.untold.is_empty() {
+            return Err(TaskError::UnknownReport);
+        }
+        task.untold.clear();
         session.save(&task, &self.entry(None, &task))?;
         Ok(json!({ "task": task.to_value(self.now) }))
     }
@@ -413,6 +430,7 @@ impl Change<'_> {
 
     fn add(&self, task: &mut Task) -> Result<()> {
         self.word(task)?;
+        task.flow = self.owned("flow").filter(|flow| !flow.trim().is_empty());
         let brief = self.flag("brief");
         if !brief && (task.why.is_none() || task.next.is_none()) {
             return Err(TaskError::malformed(

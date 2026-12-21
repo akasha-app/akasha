@@ -117,3 +117,50 @@ fn a_repeated_request_leaves_one_report() {
     assert_eq!(f.ok("done", done)["repeat"], true);
     assert_eq!(unread(&f.show(&task)), ["Monday"]);
 }
+
+fn untold(task: &Value) -> Vec<String> {
+    let reports = task["untold"].as_array().unwrap().iter();
+    reports.map(|report| text(&report["text"])).collect()
+}
+
+#[test]
+fn a_report_of_a_task_from_a_flow_waits_to_be_told_there_and_still_stands_until_read() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({ "flow": "slack:C1/1.5" }));
+    assert_eq!(task["flow"], "slack:C1/1.5");
+    let done = f.change("done", json!({ "task": task["ref"], "report": REPORT }));
+    assert_eq!(untold(&done), [REPORT]);
+    assert_eq!(unread(&done), [REPORT]);
+    let listed = f.ok("list", json!({ "untold": true }));
+    assert_eq!(listed["tasks"][0]["id"], task["id"]);
+
+    let told = f.change(
+        "told",
+        json!({ "task": task["id"].to_string(), "by": "clerk" }),
+    );
+    assert!(untold(&told).is_empty());
+    assert_eq!(unread(&told), [REPORT]);
+    assert_eq!(told["ref"], done["ref"]);
+    assert_eq!(f.log(&task).last().unwrap()["event"], "told");
+    assert_eq!(f.ok("list", json!({ "untold": true }))["tasks"], json!([]));
+}
+
+#[test]
+fn a_report_of_a_task_from_no_flow_is_for_the_desk_alone() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({}));
+    assert_eq!(task["flow"], Value::Null);
+    let done = f.change("done", json!({ "task": task["ref"], "report": REPORT }));
+    assert!(untold(&done).is_empty());
+    assert_eq!(unread(&done), [REPORT]);
+}
+
+#[test]
+fn telling_a_task_with_nothing_untold_is_refused() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({ "flow": "mail:thread-4" }));
+    assert_eq!(
+        f.code("told", json!({ "task": task["id"].to_string() })),
+        "unknown_report"
+    );
+}

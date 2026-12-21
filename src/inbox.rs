@@ -329,6 +329,17 @@ impl Inbox {
             .unwrap_or_else(|| conversation.to_owned()))
     }
 
+    /// The conversation the flow was last spoken in, where something can be
+    /// told in it.
+    pub fn conversation_of(&self, flow: &str) -> Result<Option<String>> {
+        let found = self.rows(
+            "SELECT conversation FROM items WHERE flow=? AND conversation IS NOT NULL ORDER BY n DESC LIMIT 1",
+            [flow],
+            |row| row.get(0),
+        )?;
+        Ok(found.into_iter().next())
+    }
+
     /// The latest item about what `change` is about, when nothing was done
     /// with it yet and the same run or none may have caused both.
     pub(crate) fn untouched(
@@ -921,6 +932,36 @@ mod tests {
             arrived(&inbox, "c", Some("studio/C1/4.5"), in_channel),
             "studio/C1"
         );
+    }
+
+    #[test]
+    fn a_flow_is_told_in_the_conversation_it_was_last_spoken_in() {
+        let (_dir, inbox) = inbox();
+        assert_eq!(inbox.conversation_of("studio/D1").unwrap(), None);
+        arrived(
+            &inbox,
+            "a",
+            Some("studio/D1/3.5"),
+            message("3.5", "3.5", "D1"),
+        );
+        arrived(
+            &inbox,
+            "b",
+            Some("studio/D1/4.5"),
+            message("4.5", "4.5", "D1"),
+        );
+        arrived(
+            &inbox,
+            "c",
+            Some("studio/C1/4.5"),
+            message("4.5", "4.5", "C1"),
+        );
+        assert_eq!(
+            inbox.conversation_of("studio/D1").unwrap().as_deref(),
+            Some("studio/D1/4.5")
+        );
+        store(&inbox, "px17", "x");
+        assert_eq!(inbox.conversation_of("notes:px17.md").unwrap(), None);
     }
 
     #[test]

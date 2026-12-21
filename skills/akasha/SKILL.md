@@ -74,8 +74,9 @@ Your start message holds what the person wrote, and `akasha inbox` all that is
 new in the conversation. Answer there, through `akasha-gate`.
 
 - Something you can answer from what you know: answer.
-- Anything to be done: make a task, say in one sentence that you are on it,
-  and leave the task due. Let the task rest on the person's words with
+- Anything to be done: make a task with the key `akasha:<id>` of the message,
+  so that what came of it is told here, say in one sentence that you are on
+  it, and leave the task due. Let the task rest on the person's words with
   `akasha-gate pass-on`, so that what they asked for need not be asked again.
   When they add to it later, pass on their new words to the same task.
 - If what they want is not clear, ask back, once, with what you would do.

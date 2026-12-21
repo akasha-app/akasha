@@ -125,17 +125,18 @@ still started with its own instructions.
 
 | Part | State |
 | --- | --- |
-| Senses, Inbox, Triage, Wake, Tasks, Journal, the Gate model, Desk and Web, erasing | Built as `akasha serve`; tried with stand-ins for the models and for Slack, never with a real account |
+| Senses, Inbox, Triage, Alarm, Wake, Tasks, Journal, the Gate model, Desk and Web, erasing | Built as `akasha serve`; tried with stand-ins for the models and for Slack, never with a real account |
+| Clerks holding flows, workers, reports told in the flow a task came from, the nightly dream | Built; tried with stand-ins for the agent only |
+| Holding runs back at a share of the usage limits | Built for what Claude Code and Codex report during a turn; never tried against a real window |
+| Keeping a writable folder in jj or Git and recording it before and after each run | Built; tried with temporary repositories |
+| Reading the archive through Archive's refresh | Built; tried with a stand-in for Archive |
 | The crew | Built; tried with a stand-in for the agent, never with a real one |
 | Confined runs of Claude Code, Codex and Pi | Built. Claude Code and Codex ran signed in |
 | Gate with Slack | Built for this Akasha; tried against a stand-in for Slack |
 | Cortex, Archive | Released as previews that can read [another record](several-secretaries.md) |
 | Changing settings on the Web page | Not built |
 | Installing the components together, starting at login | Not built |
-| Keeping a writable folder in jj or Git and recording it before and after each run | Not built |
-| `akasha erase` asking Cortex, Archive and Gate | Not built: each erases what it holds itself |
-| Reading the archive through Archive's refresh | Not built |
-| Holding runs back at a share of the subscription | Not built |
+| `akasha erase` asking Cortex, Archive and Gate | Built for Cortex and Gate. Archive is named unreached until it has a command to erase |
 | Gate keeping the person's unnamed words, telling by level, a colleague's work of a consented kind | Not built in Gate |
 
 ## Repositories

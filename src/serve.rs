@@ -5,6 +5,7 @@
 //! What it knows is in the Inbox, the Tasks and the records. Ended at any
 //! moment and started again, it goes on from there.
 
+use crate::alarm::{Alarm, after, next_reading};
 use crate::components::Components;
 use crate::config::{Config, Role, Runs};
 use crate::confine::temporary;
@@ -21,7 +22,7 @@ use crate::records::{Clerk, Ended, Job, Outcome, Records, Run};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
-use crate::wake::{self, Due, Seat, Situation, Waiting, after, next_reading, plan_errands};
+use crate::wake::{self, Due, Seat, Situation, Untold, Waiting, plan_errands, spent_until};
 use crate::{ask, judge, run, said, triage, web};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
@@ -34,9 +35,6 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
-/// The longest sleep. Nobody tells when the list of tasks was edited, and
-/// looking at it costs less than a millisecond.
-const LONGEST: Duration = Duration::from_secs(5);
 /// How often a run is looked at that an earlier start of this program began.
 const GLANCE: Duration = Duration::from_secs(1);
 /// The same where the person may have written again meanwhile.
@@ -63,6 +61,8 @@ const LOG: u32 = 1000;
 /// wrote, when something that arrived made the task come up.
 const ARRIVED: &str = "Something arrived about it";
 const ERRAND: &str = "The crew is done with errand ";
+/// When the task to dream comes up each night.
+const DREAM_AT: jiff::civil::Time = jiff::civil::Time::constant(3, 0, 0, 0);
 /// How long one request to Gate waits for something new.
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -189,9 +189,7 @@ impl Serve {
         let mut asked = signal(SignalKind::terminate())?;
         let mut interrupted = signal(SignalKind::interrupt())?;
         loop {
-            let wake = self.step()?;
-            let now = Timestamp::now();
-            let sleep = Duration::try_from(wake.duration_since(now)).unwrap_or_default();
+            let sleep = self.step()?.sleep(Timestamp::now());
             tokio::select! {
                 event = events.recv() => {
                     let mut event = event;
@@ -200,7 +198,7 @@ impl Serve {
                         event = events.try_recv().ok();
                     }
                 }
-                () = tokio::time::sleep(sleep.min(LONGEST)) => {}
+                () = tokio::time::sleep(sleep) => {}
                 _ = asked.recv() => return Ok(()),
                 _ = interrupted.recv() => return Ok(()),
             }
@@ -278,8 +276,9 @@ impl Serve {
         }
     }
 
-    /// Does everything that can be done now and returns when to look again.
-    fn step(&mut self) -> Result<Timestamp> {
+    /// Does everything that can be done now and returns the alarm for when
+    /// to look again.
+    fn step(&mut self) -> Result<Alarm> {
         // Limits count from the moment they are written. A file that is
         // wrong does not lift those in force.
         let config = Config::read(&self.places.config());
@@ -287,21 +286,22 @@ impl Serve {
             self.config = config;
         }
         let limits = self.config.runs.clone();
-        let mut wake = Timestamp::MAX;
+        let mut alarm = Alarm::new();
 
         self.clean()?;
         self.tend()?;
         let running = self.settle()?;
-        if let Some(at) = self.triage()? {
-            wake = wake.min(at);
-        }
+        let told = self.triage()?;
+        alarm.ring_at(told);
         self.hand_back()?;
+        if self.records.dreams()?.is_none() {
+            let planted = self.plant_dream();
+            self.note("tasks", planted);
+        }
         let due = self.ask_tasks("due", json!({}));
         if let Some(mut answer) = self.note("tasks", due) {
             self.due = serde_json::from_value(answer["due"].take())?;
-            if let Some(next) = answer["next"].as_str().and_then(|at| at.parse().ok()) {
-                wake = wake.min(next);
-            }
+            alarm.ring_at(answer["next"].as_str().and_then(|at| at.parse().ok()));
         }
 
         let now = Timestamp::now();
@@ -315,13 +315,14 @@ impl Serve {
         if !plan.give_up.is_empty() {
             let given_up = self.give_up(&plan.give_up, None);
             self.note("tasks", given_up);
-            wake = now;
+            alarm.ring_at(Some(now));
         }
         for talk in plan.conversations {
             let job = Job::Conversation {
                 conversation: talk.name,
                 items: talk.items,
                 person: talk.person,
+                reports: talk.reports,
             };
             started |= self.start(&job, talk.seat, &talk.flows)?;
         }
@@ -339,9 +340,7 @@ impl Serve {
         started |= self.send_crew(&mut plan.waiting)?;
         self.tell_waiting();
 
-        for waiting in &plan.waiting {
-            wake = waiting.until.map_or(wake, |until| wake.min(until));
-        }
+        alarm.ring_when_over(&plan.waiting);
         self.report.waiting = plan.waiting;
         if self.written.as_ref() != Some(&self.report) {
             write(&self.places, &self.report)?;
@@ -354,9 +353,9 @@ impl Serve {
                 true => SOON,
                 false => GLANCE,
             };
-            wake = wake.min(after(now, soon));
+            alarm.ring_at(Some(after(now, soon)));
         }
-        Ok(wake)
+        Ok(alarm)
     }
 
     /// Gives the items that arrived their verdict, by rule at once and by
@@ -723,9 +722,11 @@ impl Serve {
     /// were idle above the least, and clears away after those that are gone.
     fn tend(&mut self) -> Result<()> {
         let stamp = run::stamp(&self.places);
-        // Until a dream is carried out, the new day stands in for its end,
-        // which leaves memories and skills changed.
-        let dreamt = run::midnight();
+        let dream = self.records.dreams()?;
+        let dreamt = dream
+            .map(|task| self.records.ended_last(task))
+            .transpose()?;
+        let dreamt = day_began(dreamt.flatten(), run::midnight());
         let mut idle = Vec::new();
         let mut staying = 0;
         for one in self.records.clerks()? {
@@ -826,8 +827,12 @@ impl Serve {
         Ok(clerks)
     }
 
-    fn situation(&self, running: &[Run]) -> Result<Situation> {
+    fn situation(&mut self, running: &[Run]) -> Result<Situation> {
+        let usage = self.records.usage(self.config.models.secretary.kind)?;
         let mut situation = Situation {
+            untold: self.untold()?,
+            dream: self.records.dreams()?,
+            spent: spent_until(usage.as_ref(), self.config.runs.share, Timestamp::now()),
             items: self.inbox.waiting()?,
             due: self.due.clone(),
             tasks_ended: HashMap::new(),
@@ -854,6 +859,65 @@ impl Serve {
             }
         }
         Ok(situation)
+    }
+
+    /// The reports that wait to be told, each in the conversation its flow
+    /// was last spoken in. One whose flow can be told nowhere any more counts
+    /// as told: it stands on the Desk all the same.
+    fn untold(&mut self) -> Result<Vec<Untold>> {
+        let listed = self.ask_tasks("list", json!({ "untold": true, "limit": 1000 }));
+        let Some(listed) = self.note("tasks", listed) else {
+            return Ok(Vec::new());
+        };
+        let mut untold = Vec::new();
+        for task in listed["tasks"].as_array().into_iter().flatten() {
+            let (Some(id), Some(flow)) = (task["id"].as_i64(), task["flow"].as_str()) else {
+                continue;
+            };
+            match self.inbox.conversation_of(flow)? {
+                Some(conversation) => untold.push(Untold {
+                    task: id,
+                    flow: flow.into(),
+                    conversation,
+                }),
+                None => self.mark_told(id)?,
+            }
+        }
+        Ok(untold)
+    }
+
+    fn mark_told(&mut self, task: i64) -> Result<()> {
+        let request = json!({ "task": task.to_string(), "by": "akasha" });
+        let Value::Object(request) = request else {
+            unreachable!("an object");
+        };
+        match self.tasks.handle("told", request, Moment::current) {
+            Ok(_) | Err(TaskError::UnknownReport | TaskError::UnknownTask) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Adds the task to dream every night, once: what the person did with it
+    /// afterwards, moving or ending it, stands.
+    fn plant_dream(&mut self) -> Result<()> {
+        let now = ZonedDateTime::now();
+        let night = next_reading(now.timestamp(), DREAM_AT, now.time_zone());
+        let night = night.to_zoned_datetime(now.time_zone().clone());
+        let added = self.ask_tasks(
+            "add",
+            json!({
+                "title": "Dream",
+                "why": "Memories link up better across a day than within one turn, and the person's corrections should not be needed twice.",
+                "next": "Do what the section \"When you dream\" of your skill says, then end the task as done.",
+                "at": night.strftime("%Y-%m-%dT%H:%M").to_string(),
+                "every": "day",
+                "by": "akasha",
+                "key": "akasha-dream",
+            }),
+        )?;
+        let task = added["task"]["id"].as_i64();
+        let task = task.ok_or_else(|| Error::Malformed("an added task has a number".into()))?;
+        self.records.dream_in(task)
     }
 
     /// Until when nothing starts because the last run found the agent signed
@@ -954,6 +1018,15 @@ impl Serve {
         }
         self.crew.take(run.id, others, &wanted, now)?;
         let _ = std::fs::remove_file(orders);
+        // The clerk was told to tell them. One that could not reach the agent
+        // has to try again; for the rest, the Desk still has them.
+        if let Job::Conversation { reports, .. } = &run.job
+            && ended.outcome != Outcome::SignedOut
+        {
+            for &task in reports {
+                self.mark_told(task)?;
+            }
+        }
         let refused = ended.refused > 0 && ended.outcome != Outcome::Finished;
         if let Job::Task { task, hold, .. } = &run.job {
             self.follow_task(*task, hold, run.id, ended)?;
@@ -1197,6 +1270,17 @@ impl Serve {
     }
 }
 
+/// Since when a clerk's session is of the day. The dream leaves memories and
+/// skills changed, so a session begun before it ended is begun anew; where
+/// none ended since the day before, the new day stands in for it.
+fn day_began(dreamt: Option<Timestamp>, midnight: Timestamp) -> Timestamp {
+    let day_before = midnight.checked_sub(SignedDuration::from_hours(24));
+    match (dreamt, day_before) {
+        (Some(dreamt), Ok(day_before)) if dreamt >= day_before => dreamt,
+        _ => midnight,
+    }
+}
+
 /// Whether nothing of the run is worth keeping.
 fn went_well(ended: &Ended) -> bool {
     ended.outcome == Outcome::Finished && ended.refused == 0
@@ -1435,6 +1519,19 @@ fn says_nothing(entry: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clerk_s_day_begins_when_the_last_dream_ended_or_else_at_midnight() {
+        let at = |time: &str| -> Timestamp { format!("2026-12-22T{time}Z").parse().unwrap() };
+        let midnight = at("00:00:00");
+        let yesterday: Timestamp = "2026-12-21T03:20:00Z".parse().unwrap();
+        assert_eq!(day_began(None, midnight), midnight);
+        assert_eq!(day_began(Some(at("03:20:00")), midnight), at("03:20:00"));
+        assert_eq!(day_began(Some(yesterday), midnight), yesterday);
+        // A dream that no longer comes leaves the day to the clock.
+        let long_ago: Timestamp = "2026-12-20T03:20:00Z".parse().unwrap();
+        assert_eq!(day_began(Some(long_ago), midnight), midnight);
+    }
 
     #[test]
     fn a_note_settles_before_it_is_gathered_for_the_model() {

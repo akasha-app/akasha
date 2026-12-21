@@ -181,6 +181,7 @@ attempts = 3
 parallel = 2
 retry = "5m"
 limit = "1h"
+share = 0.5
 
 [clerks]
 min = 2
@@ -214,6 +215,7 @@ link = "https://desk.example.ts.net"
 | `runs.parallel` | How many tasks are worked on at the same time |
 | `runs.retry` | The wait before the next attempt, longer after each |
 | `runs.limit` | How long one run may take |
+| `runs.share` | How much of a window of the agent's usage limits may be spent, from 0 to 1, before only your own words get a turn until the window turns. Claude Code and Codex tell it during their turns; for Pi nothing is held back |
 | `clerks.min`, `clerks.max` | How many clerks wait for what arrives, and how many work at once. They take your messages and everything else that arrives, beside the tasks. One that waits uses no model, only memory |
 | `clerks.idle` | How long a clerk above `clerks.min` waits before it leaves |
 | `clerks.limit` | How long one turn of a clerk may take. What is left then becomes a task |

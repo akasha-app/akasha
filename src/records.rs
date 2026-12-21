@@ -28,6 +28,9 @@ pub enum Job {
         items: Vec<i64>,
         /// Whether the person themselves wrote in it.
         person: bool,
+        /// The tasks with reports to tell there.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reports: Vec<i64>,
     },
     /// A task for a worker, with the hold the run works under and what was
     /// given up and left to it.
@@ -170,6 +173,29 @@ pub struct Clerk {
 
 pub struct Records(Connection);
 
+/// How much of the agent's usage limits was spent, as its last session told.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Usage {
+    pub at: Timestamp,
+    pub limits: Vec<Limit>,
+}
+
+/// One window of the usage limits.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Limit {
+    /// How much is spent, from 0 to 100, and above once it is passed.
+    pub percent: f64,
+    /// When the window starts again, where the agent says.
+    pub resets: Option<Timestamp>,
+}
+
+/// The task Akasha added to dream, by which it knows that it did.
+const DREAM: &str = "dream";
+
+fn usage_mark(agent: AgentKind) -> String {
+    format!("usage:{}", agent.name())
+}
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -204,6 +230,7 @@ CREATE TABLE IF NOT EXISTS standby (
   gone INTEGER
 );
 CREATE TABLE IF NOT EXISTS holds (flow TEXT PRIMARY KEY, clerk INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS marks (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 ";
 
 const COLUMNS: &str = "id, job, created, process, ended_at, ended";
@@ -292,6 +319,45 @@ impl Records {
     pub fn before(&self, before: Option<i64>, limit: u32) -> Result<Vec<Run>> {
         let which = "WHERE ?1 IS NULL OR id < ?1 ORDER BY id DESC LIMIT ?2";
         self.runs(which, params![before, limit])
+    }
+
+    /// When the latest run of the task that ended did so.
+    pub fn ended_last(&self, task: i64) -> Result<Option<Timestamp>> {
+        let sql = "SELECT max(ended_at) FROM runs WHERE subject = ?1 AND ended IS NOT NULL";
+        let at: Option<i64> = self
+            .0
+            .query_row(sql, [task_subject(task)], |row| row.get(0))?;
+        Ok(at.and_then(|at| Timestamp::from_millisecond(at).ok()))
+    }
+
+    /// The task Akasha added to dream, once it did.
+    pub fn dreams(&self) -> Result<Option<i64>> {
+        let value = self.mark(DREAM)?;
+        Ok(value.and_then(|value| value.parse().ok()))
+    }
+
+    pub fn dream_in(&self, task: i64) -> Result<()> {
+        self.set_mark(DREAM, &task.to_string())
+    }
+
+    pub fn usage(&self, agent: AgentKind) -> Result<Option<Usage>> {
+        let value = self.mark(&usage_mark(agent))?;
+        Ok(value.and_then(|value| serde_json::from_str(&value).ok()))
+    }
+
+    pub fn note_usage(&self, agent: AgentKind, usage: &Usage) -> Result<()> {
+        self.set_mark(&usage_mark(agent), &json(usage))
+    }
+
+    fn mark(&self, name: &str) -> Result<Option<String>> {
+        let sql = "SELECT value FROM marks WHERE name = ?1";
+        Ok(self.0.query_row(sql, [name], |row| row.get(0)).optional()?)
+    }
+
+    fn set_mark(&self, name: &str, value: &str) -> Result<()> {
+        let sql = "INSERT OR REPLACE INTO marks (name, value) VALUES (?1, ?2)";
+        self.0.execute(sql, [name, value])?;
+        Ok(())
     }
 
     pub fn last_of_task(&self, task: i64) -> Result<Option<Run>> {
@@ -761,6 +827,7 @@ mod tests {
             conversation: conversation.into(),
             items: vec![1],
             person: false,
+            reports: Vec::new(),
         }
     }
 
@@ -884,5 +951,56 @@ mod tests {
         assert_eq!(session("task-1", AgentKind::Pi).as_deref(), Some("b"));
         assert_eq!(session("task-1", AgentKind::Codex), None);
         assert_eq!(session("task-2", AgentKind::Pi), None);
+    }
+
+    #[test]
+    fn what_akasha_did_once_is_remembered_for_good() {
+        let (_dir, places, records) = records();
+        assert_eq!(records.dreams().unwrap(), None);
+        records.dream_in(12).unwrap();
+        assert_eq!(Records::open(&places).unwrap().dreams().unwrap(), Some(12));
+    }
+
+    #[test]
+    fn the_end_of_the_latest_run_of_a_task_is_when_it_was_last_carried_out() {
+        let (_dir, _places, records) = records();
+        let at = |second| Timestamp::from_second(second).unwrap();
+        assert_eq!(records.ended_last(4).unwrap(), None);
+        let first = records.create(&task(4), at(10)).unwrap();
+        records
+            .end(first, &Ended::with(Outcome::Finished), at(20))
+            .unwrap();
+        let second = records.create(&task(4), at(30)).unwrap();
+        records.create(&task(5), at(40)).unwrap();
+        assert_eq!(records.ended_last(4).unwrap(), Some(at(20)));
+        records
+            .end(second, &Ended::with(Outcome::Died), at(50))
+            .unwrap();
+        assert_eq!(records.ended_last(4).unwrap(), Some(at(50)));
+    }
+
+    #[test]
+    fn the_latest_reading_of_the_usage_limits_replaces_the_one_before() {
+        let (_dir, _places, records) = records();
+        let at = |second| Timestamp::from_second(second).unwrap();
+        assert_eq!(records.usage(AgentKind::Codex).unwrap(), None);
+        let reading = |percent| Usage {
+            at: at(10),
+            limits: vec![Limit {
+                percent,
+                resets: Some(at(3600)),
+            }],
+        };
+        records
+            .note_usage(AgentKind::Codex, &reading(20.0))
+            .unwrap();
+        records
+            .note_usage(AgentKind::Codex, &reading(60.0))
+            .unwrap();
+        assert_eq!(
+            records.usage(AgentKind::Codex).unwrap(),
+            Some(reading(60.0))
+        );
+        assert_eq!(records.usage(AgentKind::Claude).unwrap(), None);
     }
 }
