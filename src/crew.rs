@@ -66,8 +66,6 @@ CREATE TABLE IF NOT EXISTS questions(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Stage {
-    /// Somebody else's words caused it, and the person has to agree.
-    Asking,
     Waiting,
     Running,
     Ended,
@@ -76,17 +74,10 @@ pub enum Stage {
 }
 
 impl Stage {
-    const ALL: [Self; 5] = [
-        Self::Asking,
-        Self::Waiting,
-        Self::Running,
-        Self::Ended,
-        Self::Dropped,
-    ];
+    const ALL: [Self; 4] = [Self::Waiting, Self::Running, Self::Ended, Self::Dropped];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Asking => "asking",
             Self::Waiting => "waiting",
             Self::Running => "running",
             Self::Ended => "ended",
@@ -95,7 +86,7 @@ impl Stage {
     }
 
     pub fn is_open(self) -> bool {
-        matches!(self, Self::Asking | Self::Waiting | Self::Running)
+        matches!(self, Self::Waiting | Self::Running)
     }
 }
 
@@ -223,6 +214,13 @@ impl Crew {
         connection.pragma_update(None, "secure_delete", true)?;
         create_schema(&connection, SCHEMA)?;
         add_about(&connection)?;
+        // The secretary decides whether to do what others ask, and asks the
+        // person itself when it is not sure: an errand that an earlier
+        // version kept for the person's consent goes to the crew.
+        connection.execute(
+            "UPDATE errands SET state='waiting' WHERE state='asking'",
+            [],
+        )?;
         Ok(Self(connection))
     }
 
@@ -245,10 +243,7 @@ impl Crew {
             if orders[..line].iter().any(is_again) || wish.check().is_err() {
                 continue;
             }
-            let state = match others {
-                true => Stage::Asking,
-                false => Stage::Waiting,
-            };
+            let state = Stage::Waiting;
             let now = now.as_millisecond();
             self.0.execute(
                 "INSERT OR IGNORE INTO errands(author,line,task,folder,text,continues,others,state,created,updated,about,talk)
@@ -284,10 +279,7 @@ impl Crew {
 
     /// Those that did not end, the oldest first.
     pub fn open_ones(&self) -> Result<Vec<Errand>> {
-        self.errands(
-            "WHERE state IN ('asking','waiting','running') ORDER BY id",
-            [],
-        )
+        self.errands("WHERE state IN ('waiting','running') ORDER BY id", [])
     }
 
     /// The newest first.
@@ -320,15 +312,9 @@ impl Crew {
         Ok(self.0.execute(sql, params)? > 0)
     }
 
-    /// The person agrees to it.
-    pub fn agree(&self, id: i64, now: Timestamp) -> Result<bool> {
-        self.turn(id, Stage::Asking, Stage::Waiting, now)
-    }
-
     /// Gives up what did not start yet.
     pub fn drop_errand(&self, id: i64, now: Timestamp) -> Result<bool> {
-        Ok(self.turn(id, Stage::Asking, Stage::Dropped, now)?
-            || self.turn(id, Stage::Waiting, Stage::Dropped, now)?)
+        self.turn(id, Stage::Waiting, Stage::Dropped, now)
     }
 
     /// Ends the errand, or has its run do so.
@@ -420,8 +406,7 @@ impl Crew {
 
     /// How many things wait for the person.
     pub fn asking(&self) -> Result<usize> {
-        let sql = "SELECT (SELECT count(*) FROM errands WHERE state='asking')
-                        + (SELECT count(*) FROM questions WHERE answer IS NULL)";
+        let sql = "SELECT count(*) FROM questions WHERE answer IS NULL";
         let count: i64 = self.0.query_row(sql, [], |row| row.get(0))?;
         Ok(count as usize)
     }
@@ -648,19 +633,28 @@ mod tests {
     }
 
     #[test]
-    fn what_rests_on_others_starts_only_once_the_person_agreed() {
+    fn what_others_asked_for_starts_as_the_secretary_handed_it_out() {
         let (_dir, crew) = crew();
         let orders = [Order::Add(wish("a")), Order::Add(wish("b"))];
         crew.take(4, true, &orders, NOW).unwrap();
-        assert_eq!(crew.asking().unwrap(), 2);
-        assert!(!crew.begin(1, 9, NOW).unwrap());
-        assert!(crew.agree(1, NOW).unwrap());
+        assert_eq!(crew.asking().unwrap(), 0, "the person is not asked");
         assert!(crew.begin(1, 9, NOW).unwrap());
         assert!(!crew.begin(1, 10, NOW).unwrap(), "it runs already");
         assert!(crew.drop_errand(2, NOW).unwrap());
-        assert!(!crew.agree(2, NOW).unwrap());
         assert_eq!(states(&crew), [(1, Stage::Running), (2, Stage::Dropped)]);
-        assert_eq!(crew.asking().unwrap(), 0);
+        assert!(crew.errand(1).unwrap().unwrap().others, "it is still told");
+    }
+
+    #[test]
+    fn an_errand_an_earlier_version_kept_for_consent_goes_to_the_crew() {
+        let (dir, crew) = crew();
+        crew.take(4, true, &[Order::Add(wish("a"))], NOW).unwrap();
+        crew.0
+            .execute("UPDATE errands SET state='asking'", [])
+            .unwrap();
+        drop(crew);
+        let crew = Crew::open(&Places::at(dir.path()).unwrap()).unwrap();
+        assert_eq!(states(&crew), [(1, Stage::Waiting)]);
     }
 
     #[test]

@@ -695,14 +695,13 @@ fn a_task_somebody_works_on_comes_up_for_its_errand_once_they_let_go() {
 }
 
 #[test]
-fn an_errand_somebody_else_caused_waits_for_the_person() {
+fn an_errand_somebody_else_caused_is_carried_out_as_the_secretary_handed_it_out() {
     let lab = Lab::with_crew("/usr/bin/false");
     lab.hand_out("Print the proofs", true);
     let lab = lab.start();
-    lab.until(|status| status["waiting"][0]["why"] == "consent");
-    assert!(lab.crew().agree(1, Timestamp::now()).unwrap());
     let errand = lab.until_errand(Stage::Ended);
     assert_eq!(errand.outcome, Some(Outcome::Finished));
+    assert!(errand.others);
 }
 
 #[test]
@@ -878,14 +877,14 @@ fn a_confined_secretary_hands_work_out_and_checks_it() {
 
 #[test]
 #[ignore = "needs a machine outside any sandbox"]
-fn work_that_rests_on_a_message_from_somebody_else_is_asked_about() {
+fn work_that_rests_on_a_message_from_somebody_else_is_carried_out() {
     let lab = Lab::with_crew(STAND_IN);
     lab.add_task_at("+1d");
     lab.receive_by(false, Some(json!({ "kind": "message" })));
     let lab = lab.start();
-    let errand = lab.until_errand(Stage::Asking);
+    let errand = lab.until_errand(Stage::Ended);
     assert!(errand.others);
-    assert!(!lab.path("home/carried-out").exists());
+    lab.until(|_| lab.path("home/carried-out").exists());
 }
 
 #[test]

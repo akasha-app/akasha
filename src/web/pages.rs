@@ -4,7 +4,7 @@ use super::doors::Doors;
 use super::html::{Html, html};
 use super::{Reply, Visit, version};
 use crate::config::Role;
-use crate::crew::{Asked, Crew, Errand, Stage};
+use crate::crew::{Asked, Crew, Errand};
 use crate::error::{Error, Result};
 use crate::folders::{self, WITH_REFERENCES};
 use crate::inbox::{Decided, Inbox, Item, State};
@@ -330,9 +330,6 @@ impl Visit<'_> {
         let crew = Crew::open(&self.page.places)?;
         let errands = crew.open_ones()?;
         let mut crews = Vec::new();
-        for errand in errands.iter().filter(|one| one.state == Stage::Asking) {
-            crews.push(self.consent(errand));
-        }
         for asked in crew.questions()? {
             let errand = errands.iter().find(|one| one.id == asked.errand);
             crews.extend(errand.map(|errand| self.asked(errand, &asked)));
@@ -452,35 +449,6 @@ impl Visit<'_> {
     }
 
     /// Somebody else's words made the secretary want this done.
-    fn consent(&self, errand: &Errand) -> Html {
-        let about = match &errand.wish.about {
-            Some(about) => html!(
-                "<p>The secretary says: <q>{}</q></p>{}<p>The crew is told:</p>",
-                about.as_str(),
-                hidden_characters(about)
-            ),
-            None => Html::none(),
-        };
-        html!(
-            r#"<form method="post" action="/crew" class="sheet">{}<input type="hidden" name="errand" value="{}">
-            <h3>Work for the crew, for <a href="/tasks/{}">task {}</a></h3>
-            <p class="faint">In {}. Somebody else's words are behind it, as <a href="/journal/{}">run {}</a> tells.</p>{}
-            <pre>{}</pre>{}
-            <div class="row"><button class="main" name="do" value="start">Start</button>
-            <button name="do" value="drop">Drop</button></div></form>"#,
-            self.hidden(),
-            errand.id,
-            errand.wish.task,
-            errand.wish.task,
-            errand.wish.folder.as_str(),
-            errand.author,
-            errand.author,
-            about,
-            errand.wish.text.as_str(),
-            hidden_characters(&errand.wish.text)
-        )
-    }
-
     /// What the crew asks in the middle of its work.
     fn asked(&self, errand: &Errand, asked: &Asked) -> Html {
         let choices = asked.question.options.iter().map(|choice| {

@@ -260,15 +260,12 @@ fn the_person_decides_on_the_desk_what_the_crew_may_do() {
         site.ask(HERE, &token, "/crew", Some(&form)).status
     };
     let desk = || site.get(&token, "/").body;
-    assert!(desk().contains("Print &lt;b&gt;all") && desk().contains("Burn all"));
-    let said = desk().matches("The secretary says").count();
-    assert!(desk().contains("Alles &lt;i&gt;drucken") && said == 1);
-    assert_eq!(post("do=start&errand=1"), StatusCode::SEE_OTHER);
+    // What the secretary handed out is the secretary's to decide.
+    assert!(desk().contains("Nothing waits") && !desk().contains("Burn all"));
     assert_eq!(post("do=drop&errand=2"), StatusCode::SEE_OTHER);
-    assert_eq!(post("do=start&errand=2"), StatusCode::NOT_FOUND);
+    assert_eq!(post("do=drop&errand=2"), StatusCode::NOT_FOUND);
     let state = |id| crew.errand(id).unwrap().unwrap().state;
     assert_eq!((state(1), state(2)), (Stage::Waiting, Stage::Dropped));
-    assert!(desk().contains("Nothing waits"));
 
     let records = crate::records::Records::open(&site.page.places).unwrap();
     let job = crate::records::Job::Errand { errand: 1, task: 1 };

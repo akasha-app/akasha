@@ -9,7 +9,6 @@ look when they wonder what it is doing.
 | --- | --- | --- |
 | An action that needs consent | Gate | Send it, change it and send it, or drop it |
 | A question about work | Tasks | Answer, or drop the task. A question nobody answers stays |
-| An errand that somebody else's words led to | [Crew](crew.md) | Let it start, or drop it |
 | What the crew asks while it works | Crew | Choose one of its options, or stop the errand |
 | The report of work that has ended and that no conversation told | Tasks | Say that they read it |
 

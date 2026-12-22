@@ -102,8 +102,6 @@ pub enum Why {
     /// The last run moved nothing.
     RetryLater,
     SignedOut,
-    /// Somebody else's words are behind it, and the person has to agree.
-    Consent,
     NoCrew,
     /// It waits until no flow with the person's words to the secretary waits.
     Quiet,
@@ -648,7 +646,6 @@ pub fn plan_errands(
     for errand in open.iter().filter(|one| one.state != Stage::Running) {
         let mut until = None;
         let why = match limits {
-            _ if errand.state == Stage::Asking => Why::Consent,
             None => Why::NoCrew,
             Some(_) if errand.wish.continues.is_some_and(is_open) => Why::Running,
             Some(_) if talks.contains(&errand.talk) => Why::Running,
@@ -1164,7 +1161,6 @@ mod tests {
         };
         let open = [
             errand(1, Stage::Running, None),
-            errand(2, Stage::Asking, None),
             errand(3, Stage::Waiting, Some(1)),
             errand(4, Stage::Waiting, None),
             errand(5, Stage::Waiting, Some(99)),
@@ -1182,11 +1178,9 @@ mod tests {
         };
         let (start, why) = plan(Some(crew(3, 20)), 1);
         assert_eq!(start, [4, 5]);
-        let consent = (2, Why::Consent);
         assert_eq!(
             why,
             [
-                consent,
                 (3, Why::Running),
                 (6, Why::ParallelLimit),
                 (7, Why::Running),
@@ -1194,7 +1188,7 @@ mod tests {
         );
         let (start, why) = plan(Some(crew(9, 2)), 1);
         assert_eq!(start, [4]);
-        assert_eq!(why[2..], [5, 6, 7].map(|id| (id, Why::DailyLimit)));
+        assert_eq!(why[1..], [5, 6, 7].map(|id| (id, Why::DailyLimit)));
         let unset: config::Crew = serde_json::from_str(r#"{"kind":"codex","parallel":9}"#).unwrap();
         let (start, _) = plan(Some(unset), 1_000);
         assert_eq!(start, [4, 5, 6], "no number holds them unless one is set");
@@ -1209,7 +1203,7 @@ mod tests {
         assert_eq!(held, [4, 5, 6, 7].map(|id| (id, Some(spent))));
         let (start, why) = plan(None, 0);
         assert!(start.is_empty());
-        assert_eq!(why[1..], [3, 4, 5, 6, 7].map(|id| (id, Why::NoCrew)));
+        assert_eq!(why, [3, 4, 5, 6, 7].map(|id| (id, Why::NoCrew)));
     }
 
     #[test]

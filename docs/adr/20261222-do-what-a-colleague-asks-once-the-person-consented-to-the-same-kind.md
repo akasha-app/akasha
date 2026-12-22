@@ -1,7 +1,7 @@
 # Do what a colleague asks once the person consented to the same kind
 
-Status: Proposed. Amends
-20261220-let-the-crew-act-as-the-persons-own-agent.md.
+Status: Superseded by 20261223-let-the-secretary-decide-whether-to-do-what-others-ask.md.
+It amended 20261220-let-the-crew-act-as-the-persons-own-agent.md.
 
 ## Context
 

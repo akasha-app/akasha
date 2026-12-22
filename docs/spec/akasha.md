@@ -223,14 +223,13 @@ errand starts, and the crew does not get it. It can be left out.
 
 - What a run writes takes effect when the run ended, however it ended. The
   same errand written twice in a run counts once.
-- `state` is `asking`, `waiting`, `running`, `ended` or `dropped`. One that
+- `state` is `waiting`, `running`, `ended` or `dropped`. One that
   ended has an `outcome`: `finished`, `failed`, `stopped`, `timed_out`,
   `signed_out` or `died`, with the code of the `error` where there is one.
-- It is `asking` when words that are not the person's may have led to it:
-  something from outside was among what the run was started for or came up
-  earlier in its conversation, or a run that had such an item can have written
-  in the task. The person then
-  decides whether it starts. What the secretary read by itself does not count.
+- It starts as the secretary wrote it, whoever's words led to it. `others`
+  tells whether words that are not the person's may have: something from
+  outside was among what the run was started for or came up earlier in its
+  conversation, or a run that had such an item can have written in the task.
 - What the crew asks waits for the person, and the time it waits does not
   count against the limit of the errand.
 - When it is over, its task is due. When its task is done or dropped first, an

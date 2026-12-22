@@ -456,8 +456,8 @@ changes a task for anything longer. See the
   died.
 - **What an agent left running goes on.** Between two turns it reaches nobody
   through Gate, and in the next one it can do what the agent can. Where the
-  agent heard somebody else, that counts as
-  [possibly theirs](crew.md#whose-words-led-to-it), as it does during a turn.
+  agent heard somebody else, what it hands out is noted as
+  [possibly theirs](crew.md#whose-words-led-to-it), as it is during a turn.
 
 What the person agreed to does not pass from one flow to another, though the
 clerk remembers it: Gate knows only the words of the conversation it opened the

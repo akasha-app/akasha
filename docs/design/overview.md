@@ -137,7 +137,7 @@ still started with its own instructions.
 | Changing settings on the Web page | Not built |
 | Installing the components together, starting at login | Not built |
 | `akasha erase` asking Cortex, Archive and Gate | Built; tried with stand-ins for the components |
-| Gate keeping the person's unnamed words, telling by level, a colleague's work of a consented kind | Not built in Gate |
+| Gate keeping the person's unnamed words, telling by level | Not built in Gate |
 
 ## Repositories
 

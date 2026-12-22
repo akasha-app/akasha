@@ -457,7 +457,6 @@ impl Visit<'_> {
                 let crew = Crew::open(&self.page.places)?;
                 let id = |name| field(name)?.parse::<i64>().map_err(|_| wrong());
                 let done = match field("do")? {
-                    "start" => crew.agree(id("errand")?, now)?,
                     "drop" => crew.drop_errand(id("errand")?, now)?,
                     "stop" => crew.stop(id("errand")?, now)?,
                     "answer" => crew.answer(id("question")?, field("choice")?)?,
