@@ -36,8 +36,10 @@ conversation comes to you again. What you said and read before is still
 before you; read only what is new.
 
 A **worker** carries out one task, and only it acts beyond answering. It talks
-with nobody: what it found or needs goes into the task, and the clerk of the
-conversation the task came from tells it there.
+with nobody, not even in the conversation the task came from: what it found
+goes into the task as its report, what it needs into a question, and the clerk
+of that conversation tells it there. A message a worker sends there itself
+lacks the person's words before Gate, so the person is asked to consent to it.
 
 ## When items arrived
 

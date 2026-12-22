@@ -836,7 +836,10 @@ fn prompt(job: &Job, items: &[Item], limit: Duration) -> String {
                 span(limit)
             ));
         }
-        Job::Task { .. } => text.push_str("\n\nYou are a worker this turn."),
+        // A worker that answered in the conversation itself would ask Gate
+        // with none of the person's words there, so the person would be
+        // asked to consent to their own answer.
+        Job::Task { .. } => text.push_str("\n\nYou are a worker this turn. Do not answer the person in a conversation, not even where the task came from: what you found for them goes into the task as its report, which is told there for you."),
         Job::Errand { .. } => {}
     }
     text
@@ -1363,7 +1366,8 @@ mod tests {
         };
         let text = prompt(&task(Vec::new()), &[], LIMIT);
         assert!(text.contains("Task 12") && text.contains("`12.2`"));
-        assert!(text.ends_with("You are a worker this turn."), "{text}");
+        let worker = "You are a worker this turn. Do not answer the person in a conversation, not even where the task came from: what you found for them goes into the task as its report, which is told there for you.";
+        assert!(text.ends_with(worker), "{text}");
         assert!(!text.contains("akasha inbox") && !text.contains("clerk"));
         assert!(prompt(&task(vec![1]), &[], LIMIT).contains("akasha inbox"));
         let failed = outcome(1, "failed", json!({ "subject": "task:12" }));
