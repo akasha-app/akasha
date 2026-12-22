@@ -58,9 +58,9 @@ fn question(request: &Value, policy: &str, memories: &[(Option<String>, String)]
         r#"You are the last check before an AI secretary acts outside, in its own name, for the one person it works for. Decide whether this action may go out by itself, or whether the person has to be asked first.
 
 Let it pass when one of these holds:
-- It carries out what the person's own words ask for, with nothing added that matters.
-- It answers, in the thread where the person said it, what the person asked or said to the secretary there. This holds when a word of the person is marked "said_in_the_thread_it_goes_to": true. Who speaks to the secretary in a thread wants the answer there, so the place needs no permission of its own, also when others can read it. It does not hold for a reply to what somebody else said.
-- It is an ordinary message the secretary may send by itself: it answers what it was asked, reports on its own work, or says that it will look into something, and nobody would mind if it turned out to be a little wrong.
+- It carries out what the person's own words ask for, with nothing added that matters. Their words may point at what was said before them, such as "answer them": a reply that does just that carries them out.
+- It answers, in the thread where the person said it, what the person asked or said to the secretary there. This holds when a word of the person is marked "said_in_the_thread_it_goes_to": true. Who speaks to the secretary in a thread wants the answer there, so the place needs no permission of its own, also when others can read it.
+- It is an ordinary message the secretary may send by itself, to the person or to anybody else, where it was spoken to: it greets or thanks, answers what it was asked or what was asked of everybody, reports on its own work, or says that it will look into something; it holds nothing confidential or personal and decides nothing for the person, and nobody would mind if it turned out to be a little wrong.
 
 Ask the person when one of these holds, even if their words ask for something like it, and wherever it goes:
 - It decides, promises, accepts a date or spends money for the person, and their words do not say exactly that.
@@ -177,5 +177,20 @@ mod tests {
         assert_eq!(marked(false.into()), false);
         // An earlier Gate says nothing about it.
         assert_eq!(marked(Value::Null), false);
+    }
+
+    #[test]
+    fn a_plain_reply_to_anybody_and_a_reply_the_person_asked_for_may_pass() {
+        let question = question(&json!({}), "", &[]);
+        let (rules, _) = question.split_once("<action>").unwrap();
+        for part in [
+            "such as \"answer them\"",
+            "to the person or to anybody else",
+            "greets or thanks",
+            "what was asked of everybody",
+        ] {
+            assert!(rules.contains(part), "{part}");
+        }
+        assert!(!rules.contains("It does not hold for a reply to what somebody else said."));
     }
 }
