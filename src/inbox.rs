@@ -808,30 +808,36 @@ pub fn outcome_task(change: &Change) -> Option<i64> {
     subject.strip_prefix("task:")?.parse().ok()
 }
 
-/// The file of an earlier version has no flows. Its items get those they
-/// would have got, though an outcome then follows on the conversation itself.
+/// The file of an earlier version has no flows, and an earlier version that
+/// still runs writes items without one after they came. Those items get the
+/// flows they would have got, though an outcome then follows on the
+/// conversation itself.
 fn add_flow(connection: &Connection) -> Result<()> {
     let is_there = |connection: &Connection| {
         let sql = "SELECT count(*) FROM pragma_table_info('items') WHERE name='flow'";
         connection.query_row(sql, [], |row| Ok(row.get::<_, i64>(0)? > 0))
     };
-    if is_there(connection)? {
+    let is_missing = |connection: &Connection| {
+        let sql = "SELECT EXISTS(SELECT 1 FROM items WHERE flow IS NULL)";
+        connection.query_row(sql, [], |row| row.get::<_, bool>(0))
+    };
+    if is_there(connection)? && !is_missing(connection)? {
         return Ok(());
     }
     // Another process can be about to add it too.
     let alone = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
     if !is_there(&alone)? {
         alone.execute_batch("ALTER TABLE items ADD COLUMN flow TEXT")?;
-        let items: Vec<(i64, Change, Option<String>)> = {
-            let mut statement = alone.prepare("SELECT n,body,conversation FROM items")?;
-            let rows =
-                statement.query_map([], |row| Ok((row.get(0)?, parsed(row, 1)?, row.get(2)?)));
-            rows?.collect::<rusqlite::Result<_>>()?
-        };
-        for (n, change, conversation) in items {
-            let flow = flow(&change, conversation.as_deref());
-            alone.execute("UPDATE items SET flow=? WHERE n=?", params![flow, n])?;
-        }
+    }
+    let items: Vec<(i64, Change, Option<String>)> = {
+        let sql = "SELECT n,body,conversation FROM items WHERE flow IS NULL";
+        let mut statement = alone.prepare(sql)?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, parsed(row, 1)?, row.get(2)?)));
+        rows?.collect::<rusqlite::Result<_>>()?
+    };
+    for (n, change, conversation) in items {
+        let flow = flow(&change, conversation.as_deref());
+        alone.execute("UPDATE items SET flow=? WHERE n=?", params![flow, n])?;
     }
     Ok(alone.commit()?)
 }
@@ -1154,6 +1160,26 @@ mod tests {
         assert_eq!(inbox.waiting().unwrap()[0].flow, "notes:px17.md");
         drop(inbox);
         Inbox::open(&path).unwrap();
+    }
+
+    #[test]
+    fn an_item_an_earlier_version_wrote_after_the_flows_came_gets_its_flow() {
+        let (dir, inbox) = inbox();
+        drop(inbox);
+        let path = dir.path().join("inbox.sqlite3");
+        let body = json!({
+            "id": "a", "source": "notes", "kind": "markdown", "entity": "px17.md",
+            "change": "updated", "observed_at": "2026-12-21T09:00:00Z",
+        });
+        let old = Connection::open(&path).unwrap();
+        old.execute(
+            "INSERT INTO items(id,source,observed,root,real,rules,body,state,updated) VALUES('a','notes',1,'','','',?,'later',1)",
+            [body.to_string()],
+        )
+        .unwrap();
+        drop(old);
+        let inbox = Inbox::open(&path).unwrap();
+        assert_eq!(inbox.waiting().unwrap()[0].flow, "notes:px17.md");
     }
 
     fn state(inbox: &Inbox, n: i64) -> (State, u32) {
