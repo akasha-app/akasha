@@ -377,8 +377,9 @@ asks the same list for the next due time and needs nobody to report it.
 
 A task that ended, or that waits for the person, has a report that nobody has
 told yet. The clerk of the flow it came from is given a turn to tell it there,
-and marks it told. A task that came from no flow, such as one that repeats,
-reports on the [Desk](desk.md).
+and marks it told. Such a report does not go to the [Desk](desk.md) as well:
+the person asked in that conversation and reads the answer there. A task that
+came from no flow, such as one that repeats, reports on the Desk.
 
 A clerk keeps its process and its environment across turns, so the flow of a
 task is not passed to it in a variable. `akasha task add` reads it from the
@@ -389,10 +390,11 @@ a clerk can tell nothing in a note. When the task ends with a report, Alarm has
 Wake give the clerk that holds the flow a turn in the conversation the flow was
 last spoken in, or the report comes along with the next turn there. The prompt
 names the tasks and quotes no report, since a worker's report can carry what
-somebody else wrote. The turn's end marks them told, also when the clerk did
-not, so that one report never costs more than one turn; the Desk still has it.
-Only a turn that found the agent signed out leaves them untold. A told report
-stays on the Desk until the person read it.
+somebody else wrote. A turn that finished marks them told, also when the clerk
+did not, so that one report never costs more than one turn. A turn that ended
+otherwise, and a flow that has no conversation any more, put them on the Desk
+instead: telling again could repeat what was said, and the Desk loses nothing.
+Only a turn that found the agent signed out leaves them untold.
 
 Only the waiting for an answer to a question is not told in the flow yet: it
 goes to the Desk alone.

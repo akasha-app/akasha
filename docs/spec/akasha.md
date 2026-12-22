@@ -265,9 +265,10 @@ What arrives is taken by clerks, and a task is carried out by a worker. In
   `akasha:<id>` names, or else from the one conversation the turn is about. When
   it ends with a report, the clerk that holds that flow gets a turn in the
   conversation the flow was last spoken in, or tells it in its next turn there,
-  and marks it [told](tasks.md#reporting). The report stays on the Desk until
-  the person read it. One whose flow has no conversation any more counts as
-  told.
+  and marks it [told](tasks.md#reporting). It does not stand on the Desk.
+  One whose flow has no conversation any more, and one of a turn that ended
+  otherwise than finished, other than signed out, goes to the Desk instead, and
+  stays there until the person read it.
 - A clerk is started when a flow waits that no clerk holds and none is free.
 - A clerk begins a new session after the [dream](#dreaming) of each day, or
   each day where no dream ended since the day before, after a set number of

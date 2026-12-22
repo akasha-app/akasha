@@ -11,7 +11,7 @@ look when they wonder what it is doing.
 | A question about work | Tasks | Answer, or drop the task. A question nobody answers stays |
 | An errand that somebody else's words led to | [Crew](crew.md) | Let it start, or drop it |
 | What the crew asks while it works | Crew | Choose one of its options, or stop the errand |
-| The report of work that has ended | Tasks | Say that they read it |
+| The report of work that has ended and that no conversation told | Tasks | Say that they read it |
 
 The Desk keeps nothing. It shows what Gate, Tasks and the errands hold and hands the
 answer back to them, so none of them can ever disagree with it.
@@ -32,9 +32,11 @@ answer back to them, so none of them can ever disagree with it.
 **A report stays until it was read.** The secretary gives it when it ends the
 task. It does so on purpose, because neither its last message nor the kind of
 the run tells whether the person waits for the outcome: most runs end with
-nothing worth reading, and a Desk full of those would hide the rest. Nor does
-Akasha guess whether a conversation told it already. The secretary had that
-conversation, and then leaves the report out. The report lies with its task
+nothing worth reading, and a Desk full of those would hide the rest. The report
+of a task that came from a conversation is told there and does not come to the
+Desk; it comes only when it could not be told. The Desk is for what waits for
+the person, and an answer they read where they asked is no longer waiting.
+The report lies with its task
 and not in a place of its own, so that one history tells the work and its
 outcome, and erasing the task removes both.
 

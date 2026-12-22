@@ -864,8 +864,8 @@ impl Serve {
     }
 
     /// The reports that wait to be told, each in the conversation its flow
-    /// was last spoken in. One whose flow can be told nowhere any more counts
-    /// as told: it stands on the Desk all the same.
+    /// was last spoken in. One whose flow can be told nowhere any more goes
+    /// to the Desk.
     fn untold(&mut self) -> Result<Vec<Untold>> {
         let listed = self.ask_tasks("list", json!({ "untold": true, "limit": 1000 }));
         let Some(listed) = self.note("tasks", listed) else {
@@ -887,15 +887,16 @@ impl Serve {
                     flow: flow.into(),
                     conversation,
                 }),
-                None => self.mark_told(report)?,
+                None => self.mark_told(report, false)?,
             }
         }
         Ok(untold)
     }
 
-    /// Marks the reports told up to `report`, the last of them seen.
-    fn mark_told(&mut self, report: &str) -> Result<()> {
-        let request = json!({ "task": report, "by": "akasha" });
+    /// Marks the reports told up to `report`, the last of them seen, or puts
+    /// them on the Desk when they were not.
+    fn mark_told(&mut self, report: &str, told: bool) -> Result<()> {
+        let request = json!({ "task": report, "by": "akasha", "unreached": !told });
         let Value::Object(request) = request else {
             unreachable!("an object");
         };
@@ -1027,12 +1028,13 @@ impl Serve {
         self.crew.take(run.id, others, &wanted, now)?;
         let _ = std::fs::remove_file(orders);
         // The clerk was told to tell them. One that could not reach the agent
-        // has to try again; for the rest, the Desk still has them.
+        // has to try again; what a turn that went wrong may not have told
+        // goes to the Desk, rather than being told a second time.
         if let Job::Conversation { reports, .. } = &run.job
             && ended.outcome != Outcome::SignedOut
         {
             for report in reports {
-                self.mark_told(report)?;
+                self.mark_told(report, ended.outcome == Outcome::Finished)?;
             }
         }
         let refused = ended.refused > 0 && ended.outcome != Outcome::Finished;
@@ -1682,6 +1684,71 @@ mod tests {
         fn item(&self, n: i64) -> Item {
             self.serve.inbox.item(n).unwrap().unwrap()
         }
+
+        /// A task from the flow that ended with a report. Returns the report.
+        fn reported(&mut self, flow: &str) -> String {
+            let added = json!({ "title": "Pack the proofs", "brief": true, "flow": flow });
+            let added = self.serve.ask_tasks("add", added).unwrap();
+            let done = json!({ "task": added["task"]["ref"], "report": "Packed" });
+            let done = self.serve.ask_tasks("done", done).unwrap();
+            done["task"]["untold"][0]["id"].as_str().unwrap().to_owned()
+        }
+
+        /// The reports that stand on the Desk.
+        fn on_the_desk(&mut self) -> Vec<String> {
+            let listed = self
+                .serve
+                .ask_tasks("list", json!({ "unread": true }))
+                .unwrap();
+            let tasks = listed["tasks"].as_array().unwrap().iter();
+            let unread = tasks.flat_map(|task| task["unread"].as_array().unwrap().iter());
+            unread
+                .map(|report| report["id"].as_str().unwrap().to_owned())
+                .collect()
+        }
+
+        /// A clerk's turn in the flow's conversation that told the report and
+        /// ended so.
+        fn told_in_a_turn(&mut self, report: &str, outcome: Outcome) {
+            let job = Job::Conversation {
+                conversation: "studio/C1/1.5".into(),
+                items: Vec::new(),
+                person: false,
+                reports: vec![report.into()],
+            };
+            let id = self.serve.records.create(&job, Timestamp::now()).unwrap();
+            let run = self.serve.records.run(id).unwrap().unwrap();
+            self.serve.follow(&run, &Ended::with(outcome)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_report_whose_flow_can_be_told_nowhere_goes_to_the_desk() {
+        let mut lab = Lab::new(false, "");
+        let report = lab.reported("studio/C9/9.9");
+        assert_eq!(lab.serve.untold().unwrap(), []);
+        assert_eq!(lab.on_the_desk(), [report]);
+    }
+
+    #[test]
+    fn a_report_a_clerk_told_stays_off_the_desk_unless_its_turn_went_wrong() {
+        let mut lab = Lab::new(false, "");
+        lab.says("Pack them", json!({}));
+        let told = lab.reported("studio/C1");
+        assert_eq!(lab.serve.untold().unwrap().len(), 1);
+        lab.told_in_a_turn(&told, Outcome::Finished);
+        assert_eq!(lab.serve.untold().unwrap(), []);
+        assert_eq!(lab.on_the_desk(), Vec::<String>::new());
+
+        let failed = lab.reported("studio/C1");
+        lab.told_in_a_turn(&failed, Outcome::Failed);
+        assert_eq!(lab.on_the_desk(), std::slice::from_ref(&failed));
+
+        // An agent that was signed out is tried again in the flow.
+        let later = lab.reported("studio/C1");
+        lab.told_in_a_turn(&later, Outcome::SignedOut);
+        assert_eq!(lab.serve.untold().unwrap()[0].report, later);
+        assert_eq!(lab.on_the_desk(), [failed]);
     }
 
     fn fake_prefilter(listener: UnixListener) {
