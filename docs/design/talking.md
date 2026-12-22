@@ -145,8 +145,10 @@ before it there. See the
   skipped. It never says yes.
 - **The Triage model judges the rest.** What may be said to the secretary is
   gathered for some seconds and asked about at once, with the messages before
-  it. What may only be of use is gathered for longer, as before. One question
-  is under way at a time, and what arrives meanwhile is gathered for the next.
+  it. What may only be of use is gathered for a minute and asked about in the
+  same way, since the decision model can miss what is said to the secretary;
+  only what is not said to it is judged with the rest. One question is under
+  way at a time, and what arrives meanwhile is gathered for the next.
 - **What is said to it starts or continues the conversation of its thread.**
   The secretary is told when it was not named, and may stay silent.
 - **What the secretary is called** is read from its own messages. The person

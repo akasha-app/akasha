@@ -109,9 +109,12 @@ thread:
   `triage.gather_said` sets, and wakes the secretary when the Triage model
   finds that it is said to it. The secretary is told that it was not named.
 - What may only be of use is gathered for the time `triage.gather_channels`
-  sets, or sooner with other items.
+  sets, a minute unless it is set, or sooner with other items. The Triage
+  model is then asked of it too whether it is said to the secretary, and it
+  wakes the secretary when it is. What is not is judged as every other item.
 - Without `triage.prefilter`, everything but a mention is gathered for the
-  time `triage.gather_channels` sets. Without a model of the role `triage`,
+  time `triage.gather_channels` sets, five minutes unless it is set. Without a
+  model of the role `triage`,
   only mentions wake the secretary.
 
 What the person typed in a conversation counts as their words, marked whether

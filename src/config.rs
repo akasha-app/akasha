@@ -216,9 +216,10 @@ pub struct Triage {
     /// How long items are gathered for one question.
     #[serde(with = "span")]
     pub gather: Duration,
-    /// The same for what is said in channels and may only be of use.
-    #[serde(with = "span")]
-    pub gather_channels: Duration,
+    /// The same for what is said in channels and may only be of use, as the
+    /// person set it.
+    #[serde(deserialize_with = "span::some")]
+    gather_channels: Option<Duration>,
     /// The same for what is said in channels and may be said to the
     /// secretary.
     #[serde(with = "span")]
@@ -268,13 +269,26 @@ impl Default for Triage {
     fn default() -> Self {
         Self {
             gather: Duration::from_secs(60),
-            gather_channels: Duration::from_secs(300),
+            gather_channels: None,
             gather_said: Duration::from_secs(10),
             later: Time::constant(8, 0, 0, 0),
             names: Vec::new(),
             only_mentions: Vec::new(),
             prefilter: None,
         }
+    }
+}
+
+impl Triage {
+    /// How long what is said in channels and may only be of use is gathered.
+    /// The prefilter already sends on at once what may be said to the
+    /// secretary, so the rest waits a minute rather than five.
+    pub fn gather_channels(&self) -> Duration {
+        let unset = match self.prefilter {
+            Some(_) => Duration::from_secs(60),
+            None => Duration::from_secs(300),
+        };
+        self.gather_channels.unwrap_or(unset)
     }
 }
 
@@ -563,6 +577,10 @@ mod span {
         parse(&text).ok_or_else(|| D::Error::custom("not a span such as 90s, 2m or 1h"))
     }
 
+    pub fn some<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Duration>, D::Error> {
+        deserialize(from).map(Some)
+    }
+
     pub fn parse(text: &str) -> Option<Duration> {
         let unit = match text.chars().last()? {
             's' => 1,
@@ -730,10 +748,20 @@ mod tests {
     #[test]
     fn channels_are_gathered_for_five_minutes_whatever_holds_for_the_rest() {
         let set = with("triage.gather = \"90s\"").unwrap().triage;
-        assert_eq!(set.gather_channels, Duration::from_secs(300));
+        assert_eq!(set.gather_channels(), Duration::from_secs(300));
         let set = with("triage.gather_channels = \"2m\"").unwrap().triage;
-        assert_eq!(set.gather_channels, Duration::from_secs(120));
+        assert_eq!(set.gather_channels(), Duration::from_secs(120));
         assert_eq!(set.gather, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn with_the_prefilter_channels_are_gathered_for_a_minute_unless_set() {
+        let prefilter = r#"triage.prefilter = { url = "unix:/run/d.sock", model = "d1-2B" }"#;
+        let set = with(prefilter).unwrap().triage;
+        assert_eq!(set.gather_channels(), Duration::from_secs(60));
+        let both = format!("{prefilter}\ntriage.gather_channels = \"3m\"");
+        let set = with(&both).unwrap().triage;
+        assert_eq!(set.gather_channels(), Duration::from_secs(180));
     }
 
     #[test]

@@ -202,8 +202,11 @@ it arrives, and the Triage model gets what it left.
   should know or act on. Below
   the cut of both it is skipped, `decided` by `prefilter`, with a reason that
   says so. It never says now or later. What may be said to the secretary goes
-  to the Triage model within seconds, what may only be of use with what is
-  gathered for longer.
+  to the Triage model within seconds, what may only be of use after a minute.
+  The Triage model is asked of both whether they are said to the secretary,
+  since a small model misses somebody who speaks to it without naming it,
+  such as "if you see this, react". Only what it finds is not goes on to be
+  judged with the rest.
 - **It sees the message as a member of the channel would:** the channel's
   name, the four messages before it there, or in its thread when it replies
   in one, what the secretary is called, and who the person is when one of the

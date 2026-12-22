@@ -113,21 +113,48 @@ pub enum Gathered {
 
 /// Gathers items for one question. It is due with the first of them whose time
 /// is up, or when it is full, and takes along what would have waited longer.
-pub fn gather(mut items: Vec<Item>, set: &config::Triage, now: Timestamp) -> Gathered {
+pub fn gather(items: Vec<Item>, set: &config::Triage, now: Timestamp) -> Gathered {
     let due = |item: &Item| {
         let span = match is_in_channel(item) {
-            true => set.gather_channels,
+            true => set.gather_channels(),
             false => set.gather,
         };
         after(item.updated, span)
     };
+    let items = items.into_iter().map(|item| (due(&item), item)).collect();
+    gathered(items, now)
+}
+
+/// Gathers messages for the question whether they are said to the secretary,
+/// each with whether the prefilter found it may be. The rest waits as long as
+/// what may only be of use, since the prefilter can miss somebody who speaks
+/// to the secretary without naming it.
+pub fn gather_meant(items: Vec<(Item, bool)>, set: &config::Triage, now: Timestamp) -> Gathered {
+    let due = |item: &Item, maybe: bool| {
+        let span = match maybe {
+            true => set.gather_said,
+            false => set.gather_channels(),
+        };
+        after(item.updated, span)
+    };
+    let items = items
+        .into_iter()
+        .map(|(item, maybe)| (due(&item, maybe), item))
+        .collect();
+    gathered(items, now)
+}
+
+/// Due with the first item whose time is up, or when it is full, taking along
+/// what would have waited longer.
+fn gathered(mut items: Vec<(Timestamp, Item)>, now: Timestamp) -> Gathered {
     // What is due must not be left out for what came before it and can wait.
-    items.sort_by_key(|item| (due(item), item.n));
-    let first = items.first().map_or(Timestamp::MAX, due);
+    items.sort_by_key(|(due, item)| (*due, item.n));
+    let first = items.first().map_or(Timestamp::MAX, |(due, _)| *due);
     if items.len() < BATCH && first > now {
         return Gathered::Until(first);
     }
     items.truncate(BATCH);
+    let mut items: Vec<Item> = items.into_iter().map(|(_, item)| item).collect();
     items.sort_by_key(|item| item.n);
     Gathered::Ask(items)
 }
@@ -430,6 +457,30 @@ mod tests {
         items.push(note(many + 1));
         let asked = gathered(items, 60).unwrap();
         assert!(asked.len() == BATCH && asked.contains(&(many + 1)));
+    }
+
+    /// The same for the question whether messages are said to the secretary,
+    /// with whether the prefilter found each one may be.
+    fn gathered_meant(items: Vec<(Item, bool)>, seconds: i64) -> Result<Vec<i64>, i64> {
+        let set = config::Triage::default();
+        let begin: Timestamp = "2026-12-21T09:00:00Z".parse().unwrap();
+        let now = Timestamp::from_second(begin.as_second() + seconds).unwrap();
+        match gather_meant(items, &set, now) {
+            Gathered::Ask(items) => Ok(items.iter().map(|item| item.n).collect()),
+            Gathered::Until(at) => Err(at.as_second() - begin.as_second()),
+        }
+    }
+
+    #[test]
+    fn what_may_only_be_of_use_is_asked_about_too_after_it_was_gathered_for_longer() {
+        let (maybe, rest) = (
+            |n| (message(n, false), true),
+            |n| (message(n, false), false),
+        );
+        assert_eq!(gathered_meant(vec![maybe(1)], 9), Err(10));
+        assert_eq!(gathered_meant(vec![rest(1)], 299), Err(300));
+        assert_eq!(gathered_meant(vec![rest(1)], 300), Ok(vec![1]));
+        assert_eq!(gathered_meant(vec![rest(1), maybe(2)], 10), Ok(vec![1, 2]));
     }
 
     #[test]

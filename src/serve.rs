@@ -383,8 +383,8 @@ impl Serve {
                 }
                 None if judges && prefilters && said::is_open(&self.inbox, &item)? => {
                     match self.ways.get(&n) {
-                        Some(prefilter::Way::Said) => said.push(item),
-                        Some(_) => open.push(item),
+                        Some(prefilter::Way::Said) => said.push((item, true)),
+                        Some(_) => said.push((item, false)),
                         None => unknown.push(item),
                     }
                 }
@@ -477,19 +477,16 @@ impl Serve {
 
     /// Asks the model which messages are said to the secretary when a few were
     /// gathered, and returns when that is due. Those that arrive while it
-    /// answers are asked about together after that.
-    fn ask_who_is_meant(&mut self, mut said: Vec<Item>) -> Result<Option<Timestamp>> {
-        let Some(oldest) = said.iter().map(|item| item.updated).min() else {
+    /// answers are asked about together after that. One the model finds is not
+    /// goes the ordinary way.
+    fn ask_who_is_meant(&mut self, said: Vec<(Item, bool)>) -> Result<Option<Timestamp>> {
+        if said.is_empty() || !self.meant.is_empty() {
             return Ok(None);
+        }
+        let said = match triage::gather_meant(said, &self.config.triage, Timestamp::now()) {
+            Gathered::Ask(items) => items,
+            Gathered::Until(ready) => return Ok(Some(ready)),
         };
-        if !self.meant.is_empty() {
-            return Ok(None);
-        }
-        let ready = after(oldest, self.config.triage.gather_said);
-        if said.len() < triage::BATCH && ready > Timestamp::now() {
-            return Ok(Some(ready));
-        }
-        said.truncate(triage::BATCH);
         let question = said::question(&self.inbox, &said, &self.config.triage.names)?;
         let asked: Vec<i64> = said.iter().map(|item| item.n).collect();
         self.meant = asked.iter().copied().collect();
@@ -1788,7 +1785,7 @@ mod tests {
     fn what_may_only_be_of_use_waits_with_what_is_gathered_for_longer() {
         let mut lab = Lab::new(true, "");
         let n = lab.says("The press is down", json!({}));
-        assert_eq!(lab.triage(n), Some(SECONDS(300)));
+        assert_eq!(lab.triage(n), Some(SECONDS(60)));
     }
 
     #[test]
@@ -1828,10 +1825,18 @@ mod tests {
     }
 
     #[test]
+    fn what_the_local_model_found_only_of_use_is_still_asked_whether_it_is_said_to_the_secretary() {
+        let mut lab = Lab::new(true, "gather_channels = \"0s\"");
+        let n = lab.says("The press is down", json!({}));
+        lab.triage(n);
+        assert!(lab.serve.inbox.is_overheard(n).unwrap());
+    }
+
+    #[test]
     fn what_the_triage_model_did_not_find_said_to_the_secretary_waits_with_the_rest() {
         let mut lab = Lab::new(true, "gather_said = \"0s\"");
         let n = lab.says("And PX-18?", json!({}));
-        assert_eq!(lab.triage(n), Some(SECONDS(300)));
+        assert_eq!(lab.triage(n), Some(SECONDS(60)));
         assert_eq!(lab.item(n).state, State::Unread);
         assert!(lab.serve.inbox.is_overheard(n).unwrap());
     }

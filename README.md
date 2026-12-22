@@ -162,7 +162,7 @@ limit = "4h"
 
 [triage]
 gather = "60s"
-gather_channels = "5m"
+gather_channels = "60s"
 gather_said = "10s"
 later = "08:00"
 names = ["Haru"]
@@ -203,7 +203,7 @@ link = "https://desk.example.ts.net"
 | `models.*.per_day` | How often it may be started on one day |
 | `models.crew` | Your own agent, which the secretary may hand work to. It runs as you would start it, with your settings and logins, and [not confined](docs/design/crew.md). Without it there is no crew. It takes `kind`, `program`, `model` and the limits shown: how many errands on one day, how many at a time, and how long one may work |
 | `triage.gather` | How long items are gathered before the model is asked. A note is first left alone for a third of it, so that it is not read half written |
-| `triage.gather_channels` | The same for messages in channels that may only be of use. They go along earlier when the model is asked about something else |
+| `triage.gather_channels` | The same for messages in channels that may only be of use: a minute with `triage.prefilter`, five without. They go along earlier when the model is asked about something else |
 | `triage.later` | When the items that could wait are read |
 | `triage.gather_said` | How long messages in channels that may be said to the secretary are gathered before the model is asked which of them are. Once you named it, people go on without its name, and it [follows what was said before](docs/spec/akasha.md#channels) |
 | `triage.names` | What people call the secretary besides its name in the service. The models are told them. None without it |
