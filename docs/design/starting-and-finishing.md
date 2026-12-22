@@ -368,8 +368,9 @@ content and uses no model:
   and a few heavy ones use up a window the person needs later in the day. A
   number set holds as before: the person's words to the secretary are
   exempt, and the person sees on the page when it is reached.
-- [Errands](crew.md) have a number per day and at a time of their own, so
-  that long work leaves the workers free.
+- [Errands](crew.md) have a number at a time of their own, so that long
+  work leaves the workers free, and a number per day only where the person
+  sets one.
 
 ## Tasks
 

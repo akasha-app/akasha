@@ -103,7 +103,7 @@ pub fn status(places: &Places) -> Result<Status> {
     }
     if let Some(crew) = &config.models.crew {
         let used = records.errands_since(midnight)?;
-        let limit = Some(crew.per_day);
+        let limit = crew.per_day;
         today.insert("crew", Today { used, limit });
     }
     let running = records

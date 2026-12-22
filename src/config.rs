@@ -163,9 +163,9 @@ pub struct Crew {
     pub program: Option<PathBuf>,
     #[serde(default)]
     pub model: Option<String>,
-    /// How many errands may start on one day.
-    #[serde(default = "Crew::per_day")]
-    pub per_day: u32,
+    /// How many errands may start on one day, if a number is to hold them.
+    #[serde(default)]
+    pub per_day: Option<u32>,
     /// How many are carried out at the same time.
     #[serde(default = "Crew::parallel")]
     pub parallel: usize,
@@ -175,10 +175,6 @@ pub struct Crew {
 }
 
 impl Crew {
-    fn per_day() -> u32 {
-        20
-    }
-
     fn parallel() -> usize {
         2
     }
@@ -659,10 +655,13 @@ mod tests {
         let crew = |rest: &str| with(&format!("models.crew = {{ kind = \"codex\"{rest} }}"));
         let usual = crew("").unwrap().models.crew.unwrap();
         assert_eq!(usual.program(), Path::new("codex"));
-        assert_eq!((usual.per_day, usual.parallel), (20, 2));
+        assert_eq!((usual.per_day, usual.parallel), (None, 2));
         let set = crew(r#", per_day = 5, parallel = 1, limit = "30m""#).unwrap();
         let set = set.models.crew.unwrap();
-        assert_eq!((set.per_day, set.limit), (5, Duration::from_secs(1800)));
+        assert_eq!(
+            (set.per_day, set.limit),
+            (Some(5), Duration::from_secs(1800))
+        );
         for wrong in [
             r#", parallel = 0"#,
             r#", limit = "0s""#,

@@ -898,10 +898,13 @@ impl Visit<'_> {
         let crew = match &self.config.models.crew {
             Some(crew) => {
                 let model = crew.model.as_deref().unwrap_or("its usual model");
+                let often = match crew.per_day {
+                    Some(limit) => format!("up to {limit} a day"),
+                    None => "with no number a day".into(),
+                };
                 format!(
-                    "{}, {model}, up to {} a day and {} at once, as your own agent and not confined",
+                    "{}, {model}, {often} and {} at once, as your own agent and not confined",
                     crew.kind.name(),
-                    crew.per_day,
                     crew.parallel
                 )
             }

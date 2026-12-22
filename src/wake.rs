@@ -651,7 +651,11 @@ pub fn plan_errands(
             Some(_) if errand.wish.continues.is_some_and(is_open) => Why::Running,
             Some(_) if talks.contains(&errand.talk) => Why::Running,
             Some(limits) if running + start.len() >= limits.parallel => Why::ParallelLimit,
-            Some(limits) if today as usize + start.len() >= limits.per_day as usize => {
+            Some(limits)
+                if limits
+                    .per_day
+                    .is_some_and(|limit| today as usize + start.len() >= limit as usize) =>
+            {
                 until = Some(tomorrow);
                 Why::DailyLimit
             }
@@ -1185,6 +1189,9 @@ mod tests {
         let (start, why) = plan(Some(crew(9, 2)), 1);
         assert_eq!(start, [4]);
         assert_eq!(why[2..], [5, 6, 7].map(|id| (id, Why::DailyLimit)));
+        let unset: config::Crew = serde_json::from_str(r#"{"kind":"codex","parallel":9}"#).unwrap();
+        let (start, _) = plan(Some(unset), 1_000);
+        assert_eq!(start, [4, 5, 6], "no number holds them unless one is set");
         let (start, why) = plan(None, 0);
         assert!(start.is_empty());
         assert_eq!(why[1..], [3, 4, 5, 6, 7].map(|id| (id, Why::NoCrew)));
