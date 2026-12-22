@@ -1,7 +1,8 @@
 # Judge in context whether a message in a channel is said to the secretary
 
-Status: Proposed. Supersedes
-20261221-attend-a-channel-after-the-person-named-the-secretary.md.
+Status: Superseded by
+20261222-judge-in-context-whether-a-message-in-a-channel-asks-something-of-the-secretary.md.
+It superseded 20261221-attend-a-channel-after-the-person-named-the-secretary.md.
 
 ## Context
 

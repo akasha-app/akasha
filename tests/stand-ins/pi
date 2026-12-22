@@ -119,7 +119,7 @@ while (my $line = <STDIN>) {
         print '{"type":"tool_execution_start","toolCallId":"c-1","toolName":"bash","args":{"command":"print proofs"}}', "\n";
         print "{\"type\":\"extension_ui_request\",\"id\":\"ui-1\",\"method\":\"confirm\",\"title\":\"acp-adapter permission gate\",\"message\":$asked}\n";
     } elsif ($line =~ /<channels>.*?\\"item\\":(\d+)/) {
-        reply("{\"messages\":[{\"item\":$1,\"to_secretary\":true,\"why\":\"It asks on\"}]}");
+        reply("{\"messages\":[{\"item\":$1,\"asks_the_secretary\":true,\"why\":\"It asks on\"}]}");
     } elsif ($line !~ /"message":"wait"/) {
         reply(carry_out());
     }

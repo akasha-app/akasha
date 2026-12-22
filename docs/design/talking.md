@@ -113,7 +113,7 @@ name. Elsewhere it reads nothing and says nothing.
 | What arrives there | Triage |
 | --- | --- |
 | A mention of the secretary | Wakes it now |
-| Any other message somebody typed | [Judged in context](#in-context) within seconds: said to the secretary, of use later, or nothing |
+| Any other message somebody typed | [Judged in context](#in-context) within seconds: asks something of the secretary, of use later, or nothing |
 
 - **It answers whoever speaks to it,** as far as the
   [level of what it tells](#what-it-may-tell) allows there.
@@ -133,10 +133,14 @@ name. Elsewhere it reads nothing and says nothing.
 ### In context
 
 People name the secretary once and go on without its name, as they do with
-each other. Only a mention settles by itself that a message is said to it.
-Every other message somebody types in a channel is judged with what was said
-before it there. See the
-[decision](../adr/20261222-judge-in-context-whether-a-message-in-a-channel-is-said-to-the-secretary.md).
+each other, and they ask things of whoever reads a channel. The secretary
+reads it as one of them, so what wakes it is a message that asks something of
+it: an answer, a reaction or an action. What is said to it, what goes on with
+its conversation, a greeting, and a request to everybody there, such as to
+react when they see it, all do. Only a mention settles that by itself. Every other
+message somebody types in a channel is judged with what was said before it
+there. See the
+[decision](../adr/20261222-judge-in-context-whether-a-message-in-a-channel-asks-something-of-the-secretary.md).
 
 - **The decision model on this computer reads it first**, as in
   [prefiltering](starting-and-finishing.md#prefiltering-on-this-computer-first),
@@ -146,10 +150,11 @@ before it there. See the
 - **The Triage model judges the rest.** What may be said to the secretary is
   gathered for some seconds and asked about at once, with the messages before
   it. What may only be of use is gathered for a minute and asked about in the
-  same way, since the decision model can miss what is said to the secretary;
-  only what is not said to it is judged with the rest. One question is under
+  same way, since the decision model can miss what asks something of the
+  secretary; only what does not is judged with the rest. One question is under
   way at a time, and what arrives meanwhile is gathered for the next.
-- **What is said to it starts or continues the conversation of its thread.**
+- **What asks something of it starts or continues the conversation of its
+  thread.**
   The secretary is told when it was not named, and may stay silent.
 - **What the secretary is called** is read from its own messages. The person
   adds other names, such as a nickname or the name in another script, and the

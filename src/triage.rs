@@ -125,10 +125,11 @@ pub fn gather(items: Vec<Item>, set: &config::Triage, now: Timestamp) -> Gathere
     gathered(items, now)
 }
 
-/// Gathers messages for the question whether they are said to the secretary,
-/// each with whether the prefilter found it may be. The rest waits as long as
-/// what may only be of use, since the prefilter can miss somebody who speaks
-/// to the secretary without naming it.
+/// Gathers messages for the question whether they ask something of the
+/// secretary, each with whether the prefilter found it may be said to it. The
+/// rest waits as long as what may only be of use, since the prefilter can miss
+/// somebody who speaks to the secretary without naming it, or asks it of
+/// everybody.
 pub fn gather_meant(items: Vec<(Item, bool)>, set: &config::Triage, now: Timestamp) -> Gathered {
     let due = |item: &Item, maybe: bool| {
         let span = match maybe {
@@ -459,7 +460,7 @@ mod tests {
         assert!(asked.len() == BATCH && asked.contains(&(many + 1)));
     }
 
-    /// The same for the question whether messages are said to the secretary,
+    /// The same for the question whether messages ask something of the secretary,
     /// with whether the prefilter found each one may be.
     fn gathered_meant(items: Vec<(Item, bool)>, seconds: i64) -> Result<Vec<i64>, i64> {
         let set = config::Triage::default();

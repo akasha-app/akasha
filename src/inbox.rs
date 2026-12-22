@@ -470,7 +470,7 @@ impl Inbox {
         )
     }
 
-    /// Notes that the item is not said to the secretary, so that nobody asks
+    /// Notes that the item asks nothing of the secretary, so that nobody asks
     /// about it again.
     pub fn overhear(&self, n: i64) -> Result<()> {
         self.execute("INSERT OR IGNORE INTO overheard(n) VALUES(?)", [n])?;

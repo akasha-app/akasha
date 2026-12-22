@@ -91,8 +91,8 @@ pub enum Event {
     Triaged(Vec<(i64, Verdict)>, Timestamp),
     /// What the local model made of the messages it was asked about.
     Prefiltered(Vec<(i64, prefilter::Way)>),
-    /// Which of the items that were asked about are said to the secretary,
-    /// and why.
+    /// Which of the items that were asked about ask something of the
+    /// secretary, and why.
     Meant(Vec<i64>, HashMap<i64, String>),
     /// How many actions wait for the person.
     Consent(usize),
@@ -475,10 +475,10 @@ impl Serve {
         Ok(None)
     }
 
-    /// Asks the model which messages are said to the secretary when a few were
-    /// gathered, and returns when that is due. Those that arrive while it
-    /// answers are asked about together after that. One the model finds is not
-    /// goes the ordinary way.
+    /// Asks the model which messages ask something of the secretary when a few
+    /// were gathered, and returns when that is due. Those that arrive while it
+    /// answers are asked about together after that. One the model finds does
+    /// not goes the ordinary way.
     fn ask_who_is_meant(&mut self, said: Vec<(Item, bool)>) -> Result<Option<Timestamp>> {
         if said.is_empty() || !self.meant.is_empty() {
             return Ok(None);
@@ -496,7 +496,7 @@ impl Serve {
             let answer = ask::ask(&places, &config, Role::Triage, &question);
             let failed = answer.as_ref().err().map(code);
             // Nobody said that it is meant, so it goes the ordinary way.
-            let meant = said::said_to_secretary(&answer.unwrap_or_default());
+            let meant = said::asking_the_secretary(&answer.unwrap_or_default());
             let _ = events.blocking_send(Event::Works("triage", failed));
             let _ = events.blocking_send(Event::Meant(asked, meant));
         });
@@ -1825,7 +1825,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_local_model_found_only_of_use_is_still_asked_whether_it_is_said_to_the_secretary() {
+    fn what_the_local_model_found_only_of_use_is_still_asked_whether_it_asks_anything() {
         let mut lab = Lab::new(true, "gather_channels = \"0s\"");
         let n = lab.says("The press is down", json!({}));
         lab.triage(n);
@@ -1833,7 +1833,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_triage_model_did_not_find_said_to_the_secretary_waits_with_the_rest() {
+    fn what_the_triage_model_found_to_ask_nothing_of_the_secretary_waits_with_the_rest() {
         let mut lab = Lab::new(true, "gather_said = \"0s\"");
         let n = lab.says("And PX-18?", json!({}));
         assert_eq!(lab.triage(n), Some(SECONDS(60)));

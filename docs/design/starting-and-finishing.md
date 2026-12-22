@@ -149,7 +149,7 @@ turn does not end well, they wait as before and start no turn of their own. A
 kept item does not end the pause of a flow that failed, and one that no turn
 took is forgotten after the same time as finished items.
 
-Whether a message in a channel is said to the secretary is
+Whether a message in a channel asks something of the secretary is
 [judged in context](talking.md#in-context).
 
 Everything else goes to the [Triage model](overview.md#models), gathered for a
@@ -157,8 +157,8 @@ short while and read together. What is said in channels and may only be of
 use is gathered for longer: people talk there all day, and little of it is
 for anybody's work. It holds nothing else up, and goes along when the model is
 asked about something else before. What may be said to the secretary is
-gathered for seconds only, and the question about it also asks whether it is
-said to the secretary.
+gathered for seconds only, and the question about it also asks whether it
+asks something of the secretary.
 
 The question carries the items, what Cortex
 recalls for them, the titles of open Tasks, what the person said about
@@ -203,10 +203,10 @@ it arrives, and the Triage model gets what it left.
   the cut of both it is skipped, `decided` by `prefilter`, with a reason that
   says so. It never says now or later. What may be said to the secretary goes
   to the Triage model within seconds, what may only be of use after a minute.
-  The Triage model is asked of both whether they are said to the secretary,
-  since a small model misses somebody who speaks to it without naming it,
-  such as "if you see this, react". Only what it finds is not goes on to be
-  judged with the rest.
+  The Triage model is asked of both whether they ask something of the
+  secretary, since a small model misses somebody who speaks to it without
+  naming it, or asks it of everybody, such as "if you see this, react". Only
+  what it finds does not goes on to be judged with the rest.
 - **It sees the message as a member of the channel would:** the channel's
   name, the four messages before it there, or in its thread when it replies
   in one, what the secretary is called, and who the person is when one of the

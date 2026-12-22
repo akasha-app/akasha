@@ -98,20 +98,24 @@ Gate's own rules.
 ## Channels
 
 What Gate hands over from a channel wakes the secretary at once when it
-mentions the secretary. Whether anything else somebody typed there is said to
-the secretary is judged from the messages before it in the channel, or in its
-thread:
+mentions the secretary. Whether anything else somebody typed there asks
+something of the secretary, an answer, a reaction or an action, is judged from
+the messages before it in the channel, or in its thread. What is said to the
+secretary, what goes on with its conversation and what asks something of
+everybody there all do:
 
 - With `triage.prefilter`, the decision model first asks of each message
   whether it is said to the secretary and whether it carries something about
   work, and skips it when both lie below their cuts.
 - What may be said to the secretary is gathered for the time
   `triage.gather_said` sets, and wakes the secretary when the Triage model
-  finds that it is said to it. The secretary is told that it was not named.
+  finds that it asks something of it. The secretary is told that it was not
+  named.
 - What may only be of use is gathered for the time `triage.gather_channels`
   sets, a minute unless it is set, or sooner with other items. The Triage
-  model is then asked of it too whether it is said to the secretary, and it
-  wakes the secretary when it is. What is not is judged as every other item.
+  model is then asked of it too whether it asks something of the secretary,
+  and it wakes the secretary when it does. What does not is judged as every
+  other item.
 - Without `triage.prefilter`, everything but a mention is gathered for the
   time `triage.gather_channels` sets, five minutes unless it is set. Without a
   model of the role `triage`,
@@ -129,7 +133,7 @@ person chooses how closely:
 
 | What wakes the secretary there | How |
 | --- | --- |
-| What the models find said to it or worth it | Nothing to set. With `triage.prefilter`, a decision model in a server on this computer, asked over a Unix socket or loopback, skips first what is neither |
+| What the models find asks something of it or worth it | Nothing to set. With `triage.prefilter`, a decision model in a server on this computer, asked over a Unix socket or loopback, skips first what is neither |
 | Only what mentions the secretary | Name the channel in `triage.only_mentions`. The rest is skipped without asking a model, also while the secretary talks there |
 | Nothing | A rule in [Gate](https://github.com/akasha-app/akasha-gate) that says `never` for `messages.list` there. Akasha then does not get the messages at all |
 

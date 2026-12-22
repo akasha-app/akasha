@@ -974,7 +974,7 @@ fn said_in(conversation: &str, items: &[Item]) -> String {
     });
     let in_channel = said.iter().any(|item| says(item, "direct", json!(false)));
     if in_channel && !said.iter().any(|item| says(item, "mentions", json!(true))) {
-        text.push_str(" You were not named: from what was said before, it seemed said to you, or worth your while. Read what was said before it there, and stay silent when it was meant for somebody else or you have nothing to add.");
+        text.push_str(" You were not named: from what was said before, it seemed to ask something of you, or worth your while. Read what was said before it there, and stay silent when it was meant for somebody else or you have nothing to add.");
     }
     text.push_str(&came);
     text
@@ -1186,7 +1186,7 @@ mod tests {
         }));
         let text = prompt(&talk, &[unnamed.clone()], LIMIT);
         assert!(!text.contains("PX-18"));
-        let unnamed_said = "You were not named: from what was said before, it seemed said to you, or worth your while.";
+        let unnamed_said = "You were not named: from what was said before, it seemed to ask something of you, or worth your while.";
         assert!(text.contains(unnamed_said), "{text}");
         assert!(text.contains("stay silent when it was meant for somebody else"));
         unnamed.change.arrival.as_mut().unwrap()["mentions"] = true.into();
