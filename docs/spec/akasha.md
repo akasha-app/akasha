@@ -317,7 +317,7 @@ own `erase`.
 { "items": [{ "id": "inbox:7" }, { "id": "task:12" }, { "id": "run:31" },
             { "id": "cortex:m4" }, { "id": "archive:d3" },
             { "id": "gate:request:12", "under_way": true }],
-  "still_in": ["studio: px17.md", "archive: px17.md"],
+  "still_in": ["studio: px17.md", "archive: a name, topic or tag of px17.md"],
   "unreached": { "gate": "not_running" } }
 ```
 
@@ -327,14 +327,16 @@ own `erase`.
 | `task:12` | A task with its history |
 | `errand:4` | An errand with what was asked about it |
 | `run:31` | What was recorded of a run |
-| `file:...` | A file the agent keeps or worked on, such as a session |
+| `file:...` | A file the agent keeps or worked on, such as a session, by its path, or by `#` and a digest of it when its name holds the text |
 | `cortex:...` | What Cortex keeps of a memory or a link, by its ID there |
 | `archive:...` | Where a document or what Archive keeps beside it says the text, by its ID there |
 | `gate:...` | What Gate keeps of a request, an arrival or the person's words, by its ID there |
 
-`still_in` names the sources that still say it, and the documents whose name
-Archive cannot change though it says the text. Change them first, or the text
-comes back. The answer to `ids` is `{"erased": [...], "unknown": [...]}`.
+`still_in` names the sources that still say it, and what Archive holds but
+cannot erase: a name, topic or tag, a document of a reference, or a file it
+could not read. Change them first, or the text comes back. The answer to `ids`
+is `{"erased": [...], "unknown": [...]}`, with `still_in` when Archive could
+not rewrite its Browse pages.
 Nothing of a run can be erased while one is under way, which fails with
 `busy`. A clerk that waits is ended first. The secretary cannot call it.
 

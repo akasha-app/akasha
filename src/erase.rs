@@ -12,6 +12,7 @@ use crate::records::Records;
 use crate::tasks::Tasks;
 use elsewhere::{Elsewhere, Outcome, Unreached};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -70,7 +71,12 @@ fn find(places: &Places, text: &str, elsewhere: &Elsewhere) -> Result<Value> {
                 .strip_prefix(places.local())
                 .ok()
                 .and_then(Path::to_str);
-            ids.extend(name.map(|name| format!("file:{name}")));
+            ids.extend(
+                name.map(|name| match forms.iter().any(|form| name.contains(form)) {
+                    true => format!("file:#{}", hidden(name)),
+                    false => format!("file:{name}"),
+                }),
+            );
         }
     }
     let mut items: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
@@ -120,7 +126,8 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
     }
     inbox.flush()?;
     let mut unreached = Unreached::new();
-    for (id, outcome) in elsewhere.erase(ids, &mut unreached) {
+    let mut still_in = Vec::new();
+    for (id, outcome) in elsewhere.erase(ids, &mut still_in, &mut unreached) {
         match outcome {
             Outcome::Erased => erased.push(id),
             Outcome::Unknown => unknown.push(id),
@@ -130,6 +137,9 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
     let mut answer = json!({ "erased": erased, "unknown": unknown });
     if !unreached.is_empty() {
         answer["unreached"] = unreached.into();
+    }
+    if !still_in.is_empty() {
+        answer["still_in"] = still_in.into();
     }
     Ok(answer)
 }
@@ -186,16 +196,42 @@ fn holds(path: &Path, forms: &[&str]) -> bool {
     })
 }
 
+/// What stands for a file whose name holds the text, so that the name is
+/// not repeated.
+fn hidden(name: &str) -> String {
+    let digest = Sha256::digest(name.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn remove_file(places: &Places, records: &Records, name: &str) -> Result<bool> {
-    let name = Path::new(name);
-    let plain = name
-        .components()
-        .all(|part| matches!(part, Component::Normal(_)));
-    let path = places.local().join(name);
     // The whole list is asked, so that no link on the way leads elsewhere.
-    if !plain || !files(places)?.contains(&path) {
-        return Ok(false);
-    }
+    let files = files(places)?;
+    let path = match name.strip_prefix('#') {
+        Some(digest) => {
+            let named = |path: &&PathBuf| {
+                let name = path
+                    .strip_prefix(places.local())
+                    .ok()
+                    .and_then(Path::to_str);
+                name.is_some_and(|name| hidden(name) == digest)
+            };
+            match files.iter().find(named) {
+                Some(path) => path.clone(),
+                None => return Ok(false),
+            }
+        }
+        None => {
+            let name = Path::new(name);
+            let plain = name
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)));
+            let path = places.local().join(name);
+            if !plain || !files.contains(&path) {
+                return Ok(false);
+            }
+            path
+        }
+    };
     std::fs::remove_file(&path)?;
     if let Some(session) = path.file_stem().and_then(|stem| stem.to_str()) {
         records.forget_session(session)?;
@@ -294,7 +330,20 @@ esac
             ]
         );
         assert_eq!(answer.get("unreached"), None);
-        assert_eq!(answer["still_in"], json!(["archive: notes/px17.md"]));
+        assert_eq!(
+            answer["still_in"],
+            json!([
+                "archive: a name, topic or tag of notes/px17.md",
+                "archive: a name, topic or tag",
+                "archive: plates/p2.md, of a reference",
+                "archive: a document of a reference",
+                "archive: notes/old.md, which could not be read",
+                "archive: a file that could not be read",
+                "archive: a name, topic or tag",
+                "archive: the reference plates, which could not be read",
+                "archive: a reference that could not be read",
+            ])
+        );
         assert!(!answer.to_string().contains("9999"));
         assert_eq!(
             heard.join().unwrap(),
@@ -360,8 +409,8 @@ esac
 input=$(cat)
 printf "%s\n" "$input" >> '{asked}'
 case "$input" in
-  *'"find"'*) echo '{{"items":[{{"id":"d3","in":"document","reference":"notes/px17.md"}}],"still_in":[{{"in":"name","reference":"notes/px17.md"}}]}}' ;;
-  *) echo '{{"erased":["d3"],"unknown":["d4"]}}' ;;
+  *'"find"'*) echo '{{"items":[{{"id":"d3","in":"document","reference":"notes/px17.md"}}],"still_in":[{{"in":"name","reference":"notes/px17.md"}},{{"in":"name"}},{{"in":"reference","reference":"plates/p2.md"}},{{"in":"reference"}},{{"in":"unreadable","reference":"notes/old.md"}},{{"in":"unreadable"}},{{"in":"name","reference":"9999 \"pine\".md"}}],"unreadable":["plates","old 9999 \"pine\""]}}' ;;
+  *) echo '{{"erased":["d3"],"unknown":["d4"],"browse":{{"error":{{"code":"io","message":"x"}}}}}}' ;;
 esac
 "#,
                 asked = asked.display()
@@ -383,7 +432,11 @@ esac
         let ids = json!({ "ids": ["archive:d3", "archive:d4", "run:4"] });
         let answer = erase_with(&places, &ids, &elsewhere).unwrap();
 
-        let expected = json!({ "erased": ["run:4", "archive:d3"], "unknown": ["archive:d4"] });
+        let expected = json!({
+            "erased": ["run:4", "archive:d3"],
+            "unknown": ["archive:d4"],
+            "still_in": ["archive: its Browse pages"],
+        });
         assert_eq!(answer, expected);
         let asked = std::fs::read_to_string(dir.path().join("asked-archive")).unwrap();
         let asked: Value = serde_json::from_str(asked.trim()).unwrap();
@@ -447,6 +500,29 @@ esac
     fn ids(answer: &Value) -> Vec<&str> {
         let items = answer["items"].as_array().unwrap().iter();
         items.map(|item| item["id"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_file_whose_name_holds_the_text_is_named_without_it() {
+        let (_dir, places) = filled();
+        let named = places
+            .agents()
+            .join(format!("claude/projects/x/{SECRET}.jsonl"));
+        std::fs::write(&named, SECRET).unwrap();
+
+        let found = erase(&places, &json!({ "find": SECRET })).unwrap();
+        assert!(!found.to_string().contains("9999"), "{found}");
+        let hidden: Vec<&str> = ids(&found)
+            .into_iter()
+            .filter(|id| id.starts_with("file:#"))
+            .collect();
+        assert_eq!(hidden.len(), 1, "{found}");
+
+        let gone = erase(&places, &json!({ "ids": hidden })).unwrap();
+        assert_eq!(gone, json!({ "erased": hidden, "unknown": [] }));
+        assert!(!named.exists());
+        let unknown = erase(&places, &json!({ "ids": ["file:#0000"] })).unwrap();
+        assert_eq!(unknown["unknown"], json!(["file:#0000"]));
     }
 
     #[test]
