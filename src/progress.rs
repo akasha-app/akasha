@@ -5,6 +5,8 @@
 use acp_adapter::acp::v1::schema::{
     ContentBlock, SessionUpdate, ToolCallStatus, ToolCallUpdateFields, ToolKind,
 };
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -22,6 +24,28 @@ pub struct Line {
 impl Line {
     pub fn of(doing: &'static str) -> Self {
         Self { doing, words: None }
+    }
+}
+
+/// What a conversation is shown when its turn is held back by a limit until
+/// `until`: the secretary would seem to think and then say nothing. Gate has
+/// phrases in Japanese and in English, so these are the two languages too.
+pub fn held(language: Option<&str>, until: Timestamp, zone: &TimeZone, now: Timestamp) -> Line {
+    let japanese = language.is_some_and(|language| language.split('-').next() == Some("ja"));
+    let until = until.to_zoned_datetime(zone.clone());
+    let same_day = until.date() == now.to_zoned_datetime(zone.clone()).date();
+    let when = match (same_day, japanese) {
+        (true, _) => until.strftime("%H:%M").to_string(),
+        (false, true) => until.strftime("%-m/%-d %H:%M").to_string(),
+        (false, false) => until.strftime("%b %-d %H:%M").to_string(),
+    };
+    let words = match japanese {
+        true => format!("上限のため、{when} 以降に答えます"),
+        false => format!("Held back by a limit: I will answer after {when}"),
+    };
+    Line {
+        doing: THINKING,
+        words: Some(words),
     }
 }
 
@@ -256,6 +280,32 @@ mod tests {
     use super::*;
     use acp_adapter::acp::v1::schema::{ContentChunk, ToolCall, ToolCallUpdate};
     use serde_json::json;
+
+    #[test]
+    fn a_conversation_held_back_is_told_when_it_is_answered_in_the_person_s_language() {
+        let zone = jiff::tz::TimeZone::fixed(jiff::tz::offset(9));
+        let now: Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();
+        let tonight: Timestamp = "2026-12-22T14:30:00Z".parse().unwrap();
+        let later: Timestamp = "2026-12-27T01:12:00Z".parse().unwrap();
+        let told = |language, until| held(language, until, &zone, now).words.unwrap();
+        assert_eq!(
+            told(Some("ja"), tonight),
+            "上限のため、23:30 以降に答えます"
+        );
+        assert_eq!(
+            told(Some("ja-JP"), later),
+            "上限のため、12/27 10:12 以降に答えます"
+        );
+        assert_eq!(
+            told(Some("de"), tonight),
+            "Held back by a limit: I will answer after 23:30"
+        );
+        assert_eq!(
+            told(None, later),
+            "Held back by a limit: I will answer after Dec 27 10:12"
+        );
+        assert_eq!(held(None, later, &zone, now).doing, THINKING);
+    }
     use std::sync::{Arc, Mutex};
 
     const SHORT: Pace = Pace {

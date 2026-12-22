@@ -65,6 +65,11 @@ line away with the answer.
   never shown, and nothing is taken over from a command, a query or an address.
 - **A phrase stands in until the first line.** It follows from the kind of
   command, such as "is looking into its memory".
+- **A message held back by a limit says when it is answered.** When the
+  share of the usage limits is spent, or a number of runs set for the day is
+  reached, a message that is not the person's words to the secretary waits.
+  The line then says until when, such as "Held back by a limit: I will answer
+  after 23:30", rather than that the secretary thinks.
 - **What it says rests on an instruction, not on a check.** Gate keeps to one
   short line of plain text without mentions or links, and shows nothing where a
   rule forbids posting. Whether the words give something away nobody judges

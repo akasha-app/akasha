@@ -599,6 +599,27 @@ fn the_person_sees_at_once_that_their_words_are_worked_on() {
 }
 
 #[test]
+fn a_colleague_held_back_by_the_limit_of_the_day_sees_when_it_is_answered() {
+    let lab = Lab::below(Path::new("/tmp"), 0);
+    let config = lab.path("data/config.toml");
+    let settings = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("language = \"ja\"\n{settings}")).unwrap();
+    let shown = lab.open_gate();
+    lab.receive_in_channel(0, json!({ "mentions": true, "text": "Can you look?" }));
+    let _lab = lab.start();
+    let patience = Duration::from_secs(30);
+    let first = std::iter::from_fn(|| shown.recv_timeout(patience).ok())
+        .find(|asked| asked["notice"] == "thinking")
+        .unwrap();
+    assert_eq!(first["conversation"], "studio/C1/0.5");
+    let words = first["words"].as_str().unwrap_or_default();
+    assert!(
+        words.starts_with("上限のため、") && words.ends_with(" 以降に答えます"),
+        "{first}"
+    );
+}
+
+#[test]
 fn the_limit_of_the_day_holds_across_a_restart() {
     let lab = Lab::new(1);
     lab.add_task();

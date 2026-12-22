@@ -17,7 +17,7 @@ use crate::journal::Journal;
 use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
-use crate::progress::Line;
+use crate::progress::{self, Line};
 use crate::records::{Clerk, Ended, Job, Outcome, Records, Run};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
@@ -508,18 +508,43 @@ impl Serve {
         if !self.inbox.decide(n, &verdict, at)? {
             return Ok(());
         }
+        let Some(item) = self.inbox.item(n)? else {
+            return Ok(());
+        };
         if verdict.state == State::Now
-            && let Some(conversation) = self.inbox.item(n)?.and_then(|item| item.conversation)
+            && let Some(conversation) = item.conversation.clone()
         {
-            // The person sees that it was heard before the agent has begun.
-            let gate = Gate::there(&self.places);
+            // Whoever spoke sees that it was heard before the agent has begun,
+            // or when it will be, rather than a secretary that seems to think
+            // and says nothing.
             let language = self.config.language().map(String::from);
+            let now = Timestamp::now();
+            let line = match item.said_to_secretary() {
+                true => None,
+                false => self.held_back(now)?,
+            };
+            let line = line.map_or_else(
+                || Line::of("thinking"),
+                |until| progress::held(language.as_deref(), until, &TimeZone::system(), now),
+            );
+            let gate = Gate::there(&self.places);
             std::thread::spawn(move || {
-                let thinking = Line::of("thinking");
-                gate.map(|gate| gate.show(&conversation, language.as_deref(), &thinking))
+                gate.map(|gate| gate.show(&conversation, language.as_deref(), &line))
             });
         }
         Ok(())
+    }
+
+    /// Until when a turn for anything but the person's words to the
+    /// secretary waits for a limit, as Wake holds it back.
+    fn held_back(&self, now: Timestamp) -> Result<Option<Timestamp>> {
+        let usage = self.records.usage(self.config.models.secretary.kind)?;
+        if let Some(until) = spent_until(usage.as_ref(), self.config.runs.share, now) {
+            return Ok(Some(until));
+        }
+        let today = self.records.created_since(run::midnight())?;
+        let limit = self.config.models.secretary.per_day;
+        Ok(limit.filter(|&limit| today >= limit).map(|_| tomorrow()))
     }
 
     /// Which of the tasks are open. One that Tasks cannot tell about counts as
