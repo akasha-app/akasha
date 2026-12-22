@@ -4,7 +4,7 @@ use crate::config::{Config, Role};
 use crate::error::Result;
 use crate::inbox::{Inbox, State};
 use crate::places::Places;
-use crate::records::{Job, Records, Run};
+use crate::records::{Job, Records, Run, Usage};
 use crate::run::midnight;
 use crate::serve::Report;
 use crate::tasks::Tasks;
@@ -33,13 +33,27 @@ pub struct Status {
     /// How many reports of finished work the person has not read.
     pub unread_reports: usize,
     pub latest: Vec<Shown>,
+    /// How much of the usage limits of the secretary's agent its latest turn
+    /// found spent, or null when none told.
+    pub usage: Option<Spent>,
 }
 
-/// How often a role was started today, and how often it may be.
+/// How often a role was started today, and how often it may be, if a number
+/// holds it.
 #[derive(Serialize)]
 pub struct Today {
     pub used: u32,
-    pub limit: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// A reading of the usage limits, with the share past which only the
+/// person's words get a turn.
+#[derive(Serialize)]
+pub struct Spent {
+    #[serde(flatten)]
+    pub usage: Usage,
+    pub share: f64,
 }
 
 #[derive(Serialize)]
@@ -84,12 +98,12 @@ pub fn status(places: &Places) -> Result<Status> {
             Role::Secretary => records.created_since(midnight)?,
             Role::Triage | Role::Gate => records.calls_since(role, midnight)?,
         };
-        let limit = agent.per_day(role);
+        let limit = agent.per_day;
         today.insert(role.name(), Today { used, limit });
     }
     if let Some(crew) = &config.models.crew {
         let used = records.errands_since(midnight)?;
-        let limit = crew.per_day;
+        let limit = Some(crew.per_day);
         today.insert("crew", Today { used, limit });
     }
     let running = records
@@ -97,6 +111,8 @@ pub fn status(places: &Places) -> Result<Status> {
         .into_iter()
         .filter(|run| run.process.is_none_or(|p| p.runs()));
     let counts = Inbox::open(&places.inbox())?.counts()?;
+    let usage = records.usage(config.models.secretary.kind)?;
+    let share = config.runs.share;
     let questions = report.as_ref().and_then(|report| report.questions);
     let (serving, problems, waiting) = match report {
         Some(report) => (Some(report.since), report.problems, report.waiting),
@@ -119,6 +135,7 @@ pub fn status(places: &Places) -> Result<Status> {
             .into_iter()
             .map(Shown::from)
             .collect(),
+        usage: usage.map(|usage| Spent { usage, share }),
     })
 }
 
@@ -156,7 +173,25 @@ impl Status {
                 "secretary" => "runs of the secretary model".into(),
                 role => format!("questions of the {role} model"),
             };
-            line(format!("Today: {} of {} {calls}.", today.used, today.limit));
+            match today.limit {
+                Some(limit) => line(format!("Today: {} of {limit} {calls}.", today.used)),
+                None => line(format!("Today: {} {calls}.", today.used)),
+            }
+        }
+        if let Some(spent) = &self.usage {
+            line(format!(
+                "Usage as read at {}, held back past {}%:",
+                time(spent.usage.at),
+                spent.share * 100.0
+            ));
+            for limit in &spent.usage.limits {
+                let until = limit.resets.map(|at| format!(", until {}", time(at)));
+                line(format!(
+                    "  {}% of a window spent{}",
+                    limit.percent,
+                    until.unwrap_or_default()
+                ));
+            }
         }
         for run in &self.running {
             line(format!(
@@ -270,8 +305,9 @@ pub(crate) fn explain(why: Why) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::AgentKind;
     use crate::process::Process;
-    use crate::records::{Ended, Outcome};
+    use crate::records::{Ended, Limit, Outcome, Usage};
     use crate::tasks::Moment;
     use serde_json::json;
 
@@ -395,5 +431,60 @@ mod tests {
         assert_eq!(json["waiting"][0]["why"], "daily_limit");
         assert_eq!(json["latest"][0]["outcome"], "timed_out");
         assert_eq!(json["latest"][0]["for"], "task");
+    }
+
+    #[test]
+    fn the_secretary_is_counted_without_a_limit_unless_one_is_set() {
+        let (_dir, places) = places();
+        std::fs::write(places.config(), "models.secretary = { kind = \"claude\" }").unwrap();
+        let status = status(&places).unwrap();
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(json["today"]["secretary"], json!({ "used": 0 }));
+        assert!(
+            status
+                .text()
+                .contains("Today: 0 runs of the secretary model.")
+        );
+    }
+
+    #[test]
+    fn the_person_sees_how_much_of_the_usage_limits_is_spent() {
+        let (_dir, places) = places();
+        assert!(status(&places).unwrap().usage.is_none(), "nothing was read");
+        let at: Timestamp = "2026-12-21T09:00:00Z".parse().unwrap();
+        let resets: Timestamp = "2026-12-21T14:00:00Z".parse().unwrap();
+        let usage = Usage {
+            at,
+            limits: vec![
+                Limit {
+                    percent: 62.0,
+                    resets: Some(resets),
+                },
+                Limit {
+                    percent: 8.5,
+                    resets: None,
+                },
+            ],
+        };
+        let records = Records::open(&places).unwrap();
+        records.note_usage(AgentKind::Claude, &usage).unwrap();
+        let status = status(&places).unwrap();
+        let json = serde_json::to_value(&status).unwrap();
+        let expected = json!({
+            "at": "2026-12-21T09:00:00Z", "share": 0.5,
+            "limits": [
+                { "percent": 62.0, "resets": "2026-12-21T14:00:00Z" },
+                { "percent": 8.5, "resets": null },
+            ],
+        });
+        assert_eq!(json["usage"], expected);
+        let text = status.text_in(&TimeZone::UTC);
+        for words in [
+            "Usage as read at Dec 21 09:00, held back past 50%:",
+            "62% of a window spent, until Dec 21 14:00",
+            "8.5% of a window spent",
+        ] {
+            assert!(text.contains(words), "{text}");
+        }
     }
 }

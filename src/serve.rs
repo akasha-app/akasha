@@ -839,7 +839,7 @@ impl Serve {
             most_clerks: self.config.clerks.max,
             working_on: HashSet::new(),
             today: self.records.created_since(run::midnight())?,
-            per_day: self.config.models.secretary.per_day(Role::Secretary),
+            per_day: self.config.models.secretary.per_day,
             tomorrow: tomorrow(),
             later: self.config.triage.later,
             zone: TimeZone::system(),

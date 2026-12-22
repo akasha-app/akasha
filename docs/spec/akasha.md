@@ -14,7 +14,7 @@ message holds text of a person.
 | Command | For |
 | --- | --- |
 | `akasha serve` | Stays up and does everything that happens by itself |
-| `akasha status` | What runs, what waits, why nothing happens, and how many questions and unread reports are on the Desk |
+| `akasha status` | What runs, what waits, why nothing happens, how many questions and unread reports are on the Desk, and how much of the usage limits the latest turn found spent |
 | `akasha task` | [Open work](tasks.md) |
 | `akasha errand` | [Work handed to the crew](#errands) |
 | `akasha inbox` | What arrived |
@@ -310,7 +310,9 @@ words to the secretary gets a turn until that window turns. Tasks, what needs no
 other conversations and the telling of reports wait, and `akasha status` gives
 `usage_share` as the reason, with the time it ends. A window that does not say
 when it turns holds back for an hour after the reading. Pi tells nothing, so
-nothing is held back for it.
+nothing is held back for it. `akasha status` gives the latest reading under
+`usage`: when it was read, `share`, and for each window `percent` spent and
+`resets`, when it turns, or null.
 
 ## Erase
 

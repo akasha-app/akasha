@@ -356,14 +356,18 @@ content and uses no model:
 - The same work is tried a limited number of times, with a growing pause.
   Then the person is asked. They are asked at once when the run was refused
   something that no rule allows, since trying again would end the same way.
-- Turns have a number per day. The person's words to the secretary are
-  exempt, and the person sees on the page when the number is reached.
-- Turns also hold back when the agent's subscription is used up to a share
-  the person sets, half unless they set another, in any of the windows its
+- Turns hold back when the agent's subscription is used up to a share the
+  person sets, half unless they set another, in any of the windows its
   provider counts, as the adapter reads them. Then only a flow with the
-  person's words to the secretary gets a turn, until the window turns. A
-  number of turns says nothing of how much one spends: a few heavy ones use
-  up a window that the person needs later in the day.
+  person's words to the secretary gets a turn, until the window turns.
+  `akasha status` and the page show the latest reading.
+- Turns have no number per day unless the person sets one, nor have the
+  questions of the Triage and Gate models. A number says
+  nothing of how much a turn spends: clerks take many short ones, which
+  reached a number in a busy afternoon while the window was far from spent,
+  and a few heavy ones use up a window the person needs later in the day. A
+  number set holds as before: the person's words to the secretary are
+  exempt, and the person sees on the page when it is reached.
 - [Errands](crew.md) have a number per day and at a time of their own, so
   that long work leaves the workers free.
 

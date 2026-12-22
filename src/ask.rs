@@ -40,7 +40,7 @@ pub fn ask(places: &Places, config: &Config, role: Role, question: &str) -> Resu
     };
     let agent = config.models.of(role).ok_or_else(|| failed("not_set"))?;
     let records = Records::open(places)?;
-    let limit = agent.per_day(role);
+    let limit = agent.per_day.unwrap_or(u32::MAX);
     if !records.call(role, limit, midnight(), Timestamp::now())? {
         return Err(failed("daily_limit"));
     }

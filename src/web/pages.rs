@@ -583,12 +583,24 @@ impl Visit<'_> {
             )
         });
         let today = status.today.iter().map(|(role, today)| {
-            html!(
-                "<li>{}: {} of {}</li>",
-                *role,
-                i64::from(today.used),
-                i64::from(today.limit)
-            )
+            let used = match today.limit {
+                Some(limit) => format!("{} of {limit}", today.used),
+                None => today.used.to_string(),
+            };
+            html!("<li>{}: {}</li>", *role, used)
+        });
+        let spent = status.usage.iter().flat_map(|spent| {
+            spent.usage.limits.iter().map(move |limit| {
+                let until = limit.resets.map(|at| format!(", until {}", time(at)));
+                let words = format!(
+                    "{}% of a window spent{}, as read at {}; held back past {}%",
+                    limit.percent,
+                    until.unwrap_or_default(),
+                    time(spent.usage.at),
+                    spent.share * 100.0
+                );
+                html!("<li>{}</li>", words)
+            })
         });
         let main = html!(
             "{}{}<h2>Running</h2>{}<h2>Waiting</h2>{}<h2>Used today</h2>{}<h2>Last runs</h2>{}",
@@ -596,7 +608,7 @@ impl Visit<'_> {
             problems.collect::<Html>(),
             list(running, "Nothing runs."),
             list(questions.into_iter().chain(waiting), "Nothing waits."),
-            list(today, ""),
+            list(today.chain(spent), ""),
             list(status.latest.iter().map(run_line), "Nothing ran yet."),
         );
         Ok(self.frame("Now", "/now", Kept::Live, main))
@@ -873,11 +885,11 @@ impl Visit<'_> {
             let set = match self.config.models.of(role) {
                 Some(agent) => {
                     let model = agent.model.as_deref().unwrap_or("its usual model");
-                    format!(
-                        "{}, {model}, up to {} a day",
-                        agent.kind.name(),
-                        agent.per_day(role)
-                    )
+                    let often = match agent.per_day {
+                        Some(limit) => format!("up to {limit} a day"),
+                        None => "with no number a day".into(),
+                    };
+                    format!("{}, {model}, {often}", agent.kind.name())
                 }
                 None => "not set".into(),
             };

@@ -133,7 +133,8 @@ pub struct Agent {
     /// serve`, such as the one with its token.
     #[serde(default)]
     pub env: Vec<String>,
-    /// How often the role may be started on one day.
+    /// How often the role may be started on one day, if a number is to hold
+    /// it besides the share of the usage limits.
     #[serde(default)]
     pub per_day: Option<u32>,
 }
@@ -149,13 +150,6 @@ impl Agent {
         let mut hosts: Vec<String> = self.kind.hosts().iter().map(|h| (*h).into()).collect();
         hosts.extend(self.hosts.iter().cloned());
         hosts
-    }
-
-    pub fn per_day(&self, role: Role) -> u32 {
-        self.per_day.unwrap_or(match role {
-            Role::Secretary => 40,
-            Role::Triage | Role::Gate => 300,
-        })
     }
 }
 
@@ -635,7 +629,7 @@ mod tests {
             secretary.hosts(),
             ["api.anthropic.com", "platform.claude.com"]
         );
-        assert_eq!(secretary.per_day(Role::Secretary), 40);
+        assert_eq!(secretary.per_day, None, "its usage limits hold it");
         assert!(config.models.of(Role::Triage).is_none());
         assert!(config.folders.write.is_empty());
         assert_eq!(config.web.origin(), "http://localhost:4173");
@@ -654,11 +648,9 @@ mod tests {
         "#;
         let models = Config::parse(text).unwrap().models;
         let triage = models.of(Role::Triage).unwrap();
-        assert_eq!(
-            (triage.kind, triage.per_day(Role::Triage)),
-            (AgentKind::Codex, 7)
-        );
-        assert_eq!(models.of(Role::Gate).unwrap().kind, AgentKind::Pi);
+        assert_eq!((triage.kind, triage.per_day), (AgentKind::Codex, Some(7)));
+        let gate = models.of(Role::Gate).unwrap();
+        assert_eq!((gate.kind, gate.per_day), (AgentKind::Pi, None));
     }
 
     #[test]

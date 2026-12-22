@@ -59,7 +59,8 @@ pub struct Situation {
     pub working_on: HashSet<i64>,
     /// How many runs started on this day, and when the next day begins.
     pub today: u32,
-    pub per_day: u32,
+    /// How many may start on one day, if any number is set.
+    pub per_day: Option<u32>,
     pub tomorrow: Timestamp,
     /// When the items that could wait are read.
     pub later: Time,
@@ -327,7 +328,9 @@ impl Situation {
         let mut found = conversations(waiting, &mut rest, &mut kept);
         let mut turns = Turns {
             plan,
-            left: self.per_day.saturating_sub(self.today),
+            left: self
+                .per_day
+                .map_or(u32::MAX, |limit| limit.saturating_sub(self.today)),
             seats: Seats::new(&self.clerks, self.most_clerks, &self.items),
             kept,
         };
@@ -728,7 +731,7 @@ mod tests {
             most_clerks: 5,
             working_on: HashSet::new(),
             today: 0,
-            per_day: 10,
+            per_day: Some(10),
             tomorrow: "2026-12-22T00:00:00Z".parse().unwrap(),
             later: Time::constant(8, 0, 0, 0),
             zone: TimeZone::UTC,
