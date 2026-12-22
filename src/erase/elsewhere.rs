@@ -4,6 +4,7 @@
 use crate::components::Components;
 use crate::error::Error;
 use crate::gate::Gate;
+use crate::inbox::unrepeated;
 use crate::places::Places;
 use crate::program;
 use serde_json::{Map, Value, json};
@@ -89,9 +90,20 @@ impl Elsewhere {
                     let found =
                         ids(&answer).map(|(id, _)| json!({ "id": format!("archive:{id}") }));
                     items.extend(found);
-                    let names = answer["still_in"].as_array().into_iter().flatten();
-                    let names = names.filter_map(|name| name["reference"].as_str());
-                    still_in.extend(names.map(|name| format!("archive: {name}")));
+                    let left = answer["still_in"].as_array().into_iter().flatten();
+                    let mut named: Vec<String> = left
+                        .map(|left| format!("archive: {}", left_in(left, text)))
+                        .collect();
+                    let unread = answer["unreadable"].as_array().into_iter().flatten();
+                    let unread = unread.filter_map(Value::as_str);
+                    named.extend(unread.map(|reference| match reference.contains(text) {
+                        true => "archive: a reference that could not be read".into(),
+                        false => {
+                            format!("archive: the reference {reference}, which could not be read")
+                        }
+                    }));
+                    let instead = "archive: something whose name holds it";
+                    still_in.extend(unrepeated(named, text, instead));
                 }
                 Err(code) => {
                     unreached.insert("archive".into(), code.into());
@@ -116,8 +128,14 @@ impl Elsewhere {
         }
     }
 
-    /// Erases the IDs of the components, each named as `find` named it.
-    pub fn erase<'a>(&self, ids: &[&'a str], unreached: &mut Unreached) -> Vec<(&'a str, Outcome)> {
+    /// Erases the IDs of the components, each named as `find` named it, and
+    /// adds to `still_in` what kept the text though they were erased.
+    pub fn erase<'a>(
+        &self,
+        ids: &[&'a str],
+        still_in: &mut Vec<String>,
+        unreached: &mut Unreached,
+    ) -> Vec<(&'a str, Outcome)> {
         let mut outcomes = Vec::new();
         let mut of_archive = Vec::new();
         let mut of_gate = Vec::new();
@@ -136,6 +154,12 @@ impl Elsewhere {
                 Some(archive) => self.ask_archive(archive, &json!({ "ids": names })),
                 None => Err("not_installed".into()),
             };
+            if asked
+                .as_ref()
+                .is_ok_and(|answer| answer["browse"]["error"].is_object())
+            {
+                still_in.push("archive: its Browse pages".into());
+            }
             settle(asked, of_archive, "archive", &mut outcomes, unreached);
         }
         if !of_gate.is_empty() {
@@ -209,6 +233,22 @@ fn settle<'a>(
             unreached.insert(component.into(), code.into());
             outcomes.extend(of.into_iter().map(|(id, _)| (id, Outcome::Unreached)));
         }
+    }
+}
+
+/// Where Archive still holds the text and cannot erase it, as the person
+/// finds it. A name that holds the text itself is not repeated.
+fn left_in(left: &Value, text: &str) -> String {
+    let reference = left["reference"]
+        .as_str()
+        .filter(|name| !name.contains(text));
+    match (left["in"].as_str(), reference) {
+        (Some("name"), Some(reference)) => format!("a name, topic or tag of {reference}"),
+        (Some("name"), None) => "a name, topic or tag".into(),
+        (Some("reference"), Some(reference)) => format!("{reference}, of a reference"),
+        (Some("reference"), None) => "a document of a reference".into(),
+        (_, Some(reference)) => format!("{reference}, which could not be read"),
+        (_, None) => "a file that could not be read".into(),
     }
 }
 

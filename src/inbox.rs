@@ -663,10 +663,13 @@ impl Inbox {
     /// The notes that held the text when they were last read.
     pub fn sources_with(&self, text: &str) -> Result<Vec<String>> {
         self.rows(
-            "SELECT source||': '||entity FROM snapshots WHERE instr(body,?)>0 ORDER BY 1",
+            // A name that holds the text is not repeated.
+            "SELECT DISTINCT CASE WHEN instr(source,?1)>0 THEN 'a source' ELSE source END||': '||CASE WHEN instr(entity,?1)>0 THEN 'a file whose name holds it' ELSE entity END
+             FROM snapshots WHERE instr(body,?1)>0 ORDER BY 1",
             [text],
             |row| row.get(0),
         )
+        .map(|named: Vec<String>| unrepeated(named, text, "a source whose name holds it"))
     }
 
     /// Removes what an item says for good. The bare item stays, so that the
@@ -763,6 +766,16 @@ pub(crate) fn create_schema(connection: &Connection, schema: &str) -> Result<()>
 /// a message, the conversation outside a thread, where people seldom open
 /// one for "and tomorrow?", or else the thing it is about, such as a note or
 /// a session.
+/// The names, with `instead` for each that says the text, though no part of
+/// it alone did.
+pub(crate) fn unrepeated(names: Vec<String>, text: &str, instead: &str) -> Vec<String> {
+    let unrepeated = |name: String| match name.contains(text) {
+        true => instead.to_owned(),
+        false => name,
+    };
+    names.into_iter().map(unrepeated).collect()
+}
+
 pub(crate) fn flow(change: &Change, conversation: Option<&str>) -> String {
     if let Some(task) = outcome_task(change) {
         return format!("task:{task}");
@@ -1012,6 +1025,35 @@ mod tests {
         );
         assert_eq!(ids(inbox.earlier("studio/C1/1.5", last, 1).unwrap()), ["b"]);
         assert!(inbox.earlier("studio/D9", last, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_source_that_still_says_a_text_is_named_without_repeating_it() {
+        let (_dir, inbox) = inbox();
+        let keep = "INSERT INTO snapshots(source,entity,hash,body) VALUES(?,?,'h',?)";
+        for (entity, body) in [
+            ("px17.md", "the code is plum-4417"),
+            ("plum-4417.md", "the code is plum-4417"),
+            ("other.md", "nothing"),
+        ] {
+            inbox.execute(keep, params!["notes", entity, body]).unwrap();
+        }
+        let named = params!["plum-4417 notes", "a.md", "the code is plum-4417"];
+        inbox.execute(keep, named).unwrap();
+        assert_eq!(
+            inbox.sources_with("plum-4417").unwrap(),
+            [
+                "a source: a.md",
+                "notes: a file whose name holds it",
+                "notes: px17.md"
+            ]
+        );
+        let across = params!["notes", "p2.md", "it says notes: p2"];
+        inbox.execute(keep, across).unwrap();
+        assert_eq!(
+            inbox.sources_with("notes: p2").unwrap(),
+            ["a source whose name holds it"]
+        );
     }
 
     #[test]
