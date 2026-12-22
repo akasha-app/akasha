@@ -589,11 +589,11 @@ impl Visit<'_> {
             };
             html!("<li>{}: {}</li>", *role, used)
         });
-        let spent = status.usage.iter().flat_map(|spent| {
+        let spent = status.usage.iter().flat_map(|(whose, spent)| {
             spent.usage.limits.iter().map(move |limit| {
                 let until = limit.resets.map(|at| format!(", until {}", time(at)));
                 let words = format!(
-                    "{}% of a window spent{}, as read at {}; held back past {}%",
+                    "{whose}: {}% of a window spent{}, as read at {}; held back past {}%",
                     limit.percent,
                     until.unwrap_or_default(),
                     time(spent.usage.at),

@@ -631,11 +631,13 @@ pub fn spent_until(usage: Option<&Usage>, share: f64, now: Timestamp) -> Option<
 }
 
 /// Which errands start now, the oldest first, and why the others wait.
+/// `spent` is until when the crew's usage limits are spent past the share.
 pub fn plan_errands(
     open: &[Errand],
     limits: Option<&config::Crew>,
     today: u32,
     tomorrow: Timestamp,
+    spent: Option<Timestamp>,
 ) -> (Vec<i64>, Vec<Waiting>) {
     let running = open.iter().filter(|one| one.state == Stage::Running);
     // Two at a time in one conversation would each miss what the other did.
@@ -651,6 +653,10 @@ pub fn plan_errands(
             Some(_) if errand.wish.continues.is_some_and(is_open) => Why::Running,
             Some(_) if talks.contains(&errand.talk) => Why::Running,
             Some(limits) if running + start.len() >= limits.parallel => Why::ParallelLimit,
+            Some(_) if spent.is_some() => {
+                until = spent;
+                Why::UsageShare
+            }
             Some(limits)
                 if limits
                     .per_day
@@ -1167,7 +1173,7 @@ mod tests {
         ];
         let tomorrow = at("23:59:59");
         let plan = |crew: Option<config::Crew>, today| {
-            let (start, waiting) = plan_errands(&open, crew.as_ref(), today, tomorrow);
+            let (start, waiting) = plan_errands(&open, crew.as_ref(), today, tomorrow, None);
             let why: Vec<_> = waiting
                 .iter()
                 .map(|one| (one.errand.unwrap(), one.why.unwrap()))
@@ -1192,6 +1198,15 @@ mod tests {
         let unset: config::Crew = serde_json::from_str(r#"{"kind":"codex","parallel":9}"#).unwrap();
         let (start, _) = plan(Some(unset), 1_000);
         assert_eq!(start, [4, 5, 6], "no number holds them unless one is set");
+        let spent = at("15:00:00");
+        let (start, waiting) = plan_errands(&open, Some(&crew(9, 20)), 1, tomorrow, Some(spent));
+        assert!(start.is_empty(), "past the share none starts");
+        let held: Vec<_> = waiting
+            .iter()
+            .filter(|one| one.why == Some(Why::UsageShare))
+            .map(|one| (one.errand.unwrap(), one.until))
+            .collect();
+        assert_eq!(held, [4, 5, 6, 7].map(|id| (id, Some(spent))));
         let (start, why) = plan(None, 0);
         assert!(start.is_empty());
         assert_eq!(why[1..], [3, 4, 5, 6, 7].map(|id| (id, Why::NoCrew)));

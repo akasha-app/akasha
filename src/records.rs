@@ -193,8 +193,19 @@ pub struct Limit {
 /// The task Akasha added to dream, by which it knows that it did.
 const DREAM: &str = "dream";
 
-fn usage_mark(agent: AgentKind) -> String {
-    format!("usage:{}", agent.name())
+/// Whose usage limits a reading is of. The crew is the person's own agent,
+/// which may be signed in to another account than the secretary's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    Secretary,
+    Crew,
+}
+
+fn usage_mark(whose: Whose, agent: AgentKind) -> String {
+    match whose {
+        Whose::Secretary => format!("usage:{}", agent.name()),
+        Whose::Crew => format!("usage:crew:{}", agent.name()),
+    }
 }
 
 const SCHEMA: &str = "
@@ -341,13 +352,13 @@ impl Records {
         self.set_mark(DREAM, &task.to_string())
     }
 
-    pub fn usage(&self, agent: AgentKind) -> Result<Option<Usage>> {
-        let value = self.mark(&usage_mark(agent))?;
+    pub fn usage(&self, whose: Whose, agent: AgentKind) -> Result<Option<Usage>> {
+        let value = self.mark(&usage_mark(whose, agent))?;
         Ok(value.and_then(|value| serde_json::from_str(&value).ok()))
     }
 
-    pub fn note_usage(&self, agent: AgentKind, usage: &Usage) -> Result<()> {
-        self.set_mark(&usage_mark(agent), &json(usage))
+    pub fn note_usage(&self, whose: Whose, agent: AgentKind, usage: &Usage) -> Result<()> {
+        self.set_mark(&usage_mark(whose, agent), &json(usage))
     }
 
     fn mark(&self, name: &str) -> Result<Option<String>> {
@@ -984,7 +995,10 @@ mod tests {
     fn the_latest_reading_of_the_usage_limits_replaces_the_one_before() {
         let (_dir, _places, records) = records();
         let at = |second| Timestamp::from_second(second).unwrap();
-        assert_eq!(records.usage(AgentKind::Codex).unwrap(), None);
+        assert_eq!(
+            records.usage(Whose::Secretary, AgentKind::Codex).unwrap(),
+            None
+        );
         let reading = |percent| Usage {
             at: at(10),
             limits: vec![Limit {
@@ -993,15 +1007,18 @@ mod tests {
             }],
         };
         records
-            .note_usage(AgentKind::Codex, &reading(20.0))
+            .note_usage(Whose::Secretary, AgentKind::Codex, &reading(20.0))
             .unwrap();
         records
-            .note_usage(AgentKind::Codex, &reading(60.0))
+            .note_usage(Whose::Secretary, AgentKind::Codex, &reading(60.0))
             .unwrap();
         assert_eq!(
-            records.usage(AgentKind::Codex).unwrap(),
+            records.usage(Whose::Secretary, AgentKind::Codex).unwrap(),
             Some(reading(60.0))
         );
-        assert_eq!(records.usage(AgentKind::Claude).unwrap(), None);
+        assert_eq!(
+            records.usage(Whose::Secretary, AgentKind::Claude).unwrap(),
+            None
+        );
     }
 }

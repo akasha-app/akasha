@@ -18,7 +18,7 @@ use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
 use crate::progress::{self, Line};
-use crate::records::{Clerk, Ended, Job, Outcome, Records, Run};
+use crate::records::{Clerk, Ended, Job, Outcome, Records, Run, Whose};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
@@ -538,7 +538,9 @@ impl Serve {
     /// Until when a turn for anything but the person's words to the
     /// secretary waits for a limit, as Wake holds it back.
     fn held_back(&self, now: Timestamp) -> Result<Option<Timestamp>> {
-        let usage = self.records.usage(self.config.models.secretary.kind)?;
+        let usage = self
+            .records
+            .usage(Whose::Secretary, self.config.models.secretary.kind)?;
         if let Some(until) = spent_until(usage.as_ref(), self.config.runs.share, now) {
             return Ok(Some(until));
         }
@@ -656,7 +658,15 @@ impl Serve {
         }
         let today = self.records.errands_since(run::midnight())?;
         let limits = self.config.models.crew.clone();
-        let (start, others) = plan_errands(&open, limits.as_ref(), today, tomorrow());
+        // The crew is the person's own agent: what it spends, the person lacks.
+        let spent = match &limits {
+            Some(crew) => {
+                let usage = self.records.usage(Whose::Crew, crew.kind)?;
+                spent_until(usage.as_ref(), self.config.runs.share, now)
+            }
+            None => None,
+        };
+        let (start, others) = plan_errands(&open, limits.as_ref(), today, tomorrow(), spent);
         waiting.extend(others);
         let started = open.iter().filter(|errand| start.contains(&errand.id));
         for errand in started {
@@ -852,7 +862,9 @@ impl Serve {
     }
 
     fn situation(&mut self, running: &[Run]) -> Result<Situation> {
-        let usage = self.records.usage(self.config.models.secretary.kind)?;
+        let usage = self
+            .records
+            .usage(Whose::Secretary, self.config.models.secretary.kind)?;
         let mut situation = Situation {
             untold: self.untold()?,
             dream: self.records.dreams()?,

@@ -553,8 +553,12 @@ gets a turn, until the window turns; a window that does not say when it turns
 holds back for an hour after the reading, and the person's next turn reads it
 again. The adapter could also read the limits without a session, but that
 starts the agent's own program outside any confinement, which no agent of
-Akasha's may be. A reading therefore comes only from a turn. Errands do not
-count: the crew is the person's own agent.
+Akasha's may be. A reading therefore comes only from a turn.
+
+Errands are read the same way, and kept apart: the crew is the person's own
+agent, perhaps signed in to another account, and what it spends the person
+lacks when they use it themselves. While its window is spent past the share,
+no errand starts until it turns; an errand under way goes on.
 
 The roles that only answer use the same adapter with a fresh session, no
 tools and a time limit. Where an agent cannot be started without tools, every

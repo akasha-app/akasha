@@ -17,7 +17,7 @@ use crate::process::{self, Process};
 use crate::program;
 use crate::progress::Progress;
 use crate::proxy::{Hosts, Proxy};
-use crate::records::{Ended, Job, Limit, Outcome, Records, Usage};
+use crate::records::{Ended, Job, Limit, Outcome, Records, Usage, Whose};
 use crate::repository::{self, Moment};
 use crate::serve::Report;
 use crate::skills;
@@ -543,7 +543,8 @@ impl Talk for Work<'_> {
                         // Wake holds turns back by it. A reading that cannot be
                         // kept leaves the last one in force.
                         if let Ok(records) = Records::open(&places) {
-                            let _ = records.note_usage(kind, &usage(&told.usage, Timestamp::now()));
+                            let usage = usage(&told.usage, Timestamp::now());
+                            let _ = records.note_usage(Whose::Secretary, kind, &usage);
                         }
                         Ok(())
                     }
@@ -861,7 +862,7 @@ fn for_tasks(items: &[Item]) -> String {
 
 /// What Wake needs of the usage limits the agent told: how much of each
 /// window is spent, and when it turns.
-fn usage(told: &AccountUsage, now: Timestamp) -> Usage {
+pub(crate) fn usage(told: &AccountUsage, now: Timestamp) -> Usage {
     let limit = |limit: &acp_adapter::usage::UsageLimit| Limit {
         percent: limit.percent,
         resets: limit

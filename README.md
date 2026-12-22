@@ -196,7 +196,7 @@ link = "https://desk.example.ts.net"
 | `models` | Who serves each role. Without `triage` everything that no rule settles waits for the daily reading; without `gate` every action that no rule settles waits for you |
 | `models.*.hosts` | Hosts the agent may reach besides those of its provider. Pi has none of its own, so name its provider's |
 | `models.*.env` | Variables it gets from where Akasha was started |
-| `models.*.per_day` | How often it may be started on one day. No role has a number unless you set one: the share of the usage limits in `runs.share` holds the secretary, and `akasha status` shows how much is spent |
+| `models.*.per_day` | How often it may be started on one day. No role has a number unless you set one: the share of the usage limits in `runs.share` holds the secretary and the crew, and `akasha status` shows how much each spent |
 | `models.crew` | Your own agent, which the secretary may hand work to. It runs as you would start it, with your settings and logins, and [not confined](docs/design/crew.md). Without it there is no crew. It takes `kind`, `program`, `model`, `per_day` and the limits shown: how many at a time, and how long one may work |
 | `triage.gather` | How long items are gathered before the model is asked. A note is first left alone for a third of it, so that it is not read half written |
 | `triage.gather_channels` | The same for messages in channels that may only be of use: a minute with `triage.prefilter`, five without. They go along earlier when the model is asked about something else |
