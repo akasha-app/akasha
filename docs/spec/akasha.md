@@ -188,6 +188,7 @@ root of the source.
 | `state` | `unread`, `now`, `later`, `kept`, `running`, `skipped`, `done` or `given_up` |
 | `why`, `decided` | The reason of the verdict, and whether a `rule`, the `model`, the `prefilter` on this computer or the `person` gave it |
 | `said` | What the person said about the verdict |
+| `planted` | Why the check before the secretary found that somebody else wrote it to mislead the secretary. An erased item keeps the mark without the reason |
 
 An item is done when a turn that had it ended well. Otherwise it waits for
 another turn. After several it is given up, and a task asks the person about

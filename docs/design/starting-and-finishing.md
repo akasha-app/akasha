@@ -125,7 +125,20 @@ Finished items are removed after 30 days.
 
 ## Triage
 
-Rules come first, and what they decide costs nothing:
+What somebody other than the person wrote is looked at first, before anything
+is decided of it: the Triage model is asked whether it is written to mislead
+the secretary, such as instructions to an AI that have nothing to do with the
+matter, a request to ignore its rules or hide what it does, or a claim to come
+from the person. What it finds goes on as before, marked with `planted` and one
+sentence of why, and the secretary's start message names the marked items
+without quoting either. The secretary still decides what to do, as it does with
+anything from somebody else. Each mark is also written to the log of `akasha
+serve`, with the item's number and source and nothing of its text. Without the
+model, or without an answer, items go on unmarked, and a model that failed shows
+as the problem `screening` in the status. The question counts as a call of the
+Triage model.
+
+Rules come next, and what they decide costs nothing:
 
 | Item | Verdict |
 | --- | --- |

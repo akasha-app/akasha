@@ -23,7 +23,7 @@ use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
 use crate::wake::{self, Due, Seat, Situation, Untold, Waiting, plan_errands, spent_until};
-use crate::{ask, judge, run, said, triage, web};
+use crate::{ask, judge, planted, run, said, triage, web};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
@@ -91,6 +91,9 @@ pub enum Event {
     Triaged(Vec<(i64, Verdict)>, Timestamp),
     /// What the local model made of the messages it was asked about.
     Prefiltered(Vec<(i64, prefilter::Way)>),
+    /// What the check before the secretary found among those it was asked
+    /// about.
+    Screened(Vec<i64>, HashMap<i64, String>),
     /// Which of the items that were asked about ask something of the
     /// secretary, and why.
     Meant(Vec<i64>, HashMap<i64, String>),
@@ -118,6 +121,8 @@ struct Serve {
     triaging: HashSet<i64>,
     meant: HashSet<i64>,
     prefiltering: HashSet<i64>,
+    /// The items the check before the secretary looks at.
+    screening: HashSet<i64>,
     /// Which way the local model sent the messages it did not skip. Kept
     /// only while they are unread, and lost with a restart, which has them
     /// asked again.
@@ -159,6 +164,7 @@ pub fn serve(places: &Places) -> Result<()> {
         triaging: HashSet::new(),
         meant: HashSet::new(),
         prefiltering: HashSet::new(),
+        screening: HashSet::new(),
         ways: HashMap::new(),
         due: Vec::new(),
         exited: HashSet::new(),
@@ -243,6 +249,20 @@ impl Serve {
                     let why = meant.get(&n).map(String::as_str);
                     if let Some(verdict) = said::answered(&self.inbox, n, why)? {
                         self.decide(n, verdict, Timestamp::now())?;
+                    }
+                }
+            }
+            Event::Screened(asked, found) => {
+                self.screening.clear();
+                for n in asked {
+                    let planted = found.get(&n).map(String::as_str);
+                    self.inbox.screen(n, planted)?;
+                    if planted.is_some() {
+                        let source = self.inbox.item(n)?.map(|item| item.change.source);
+                        let source = source.unwrap_or_default();
+                        eprintln!(
+                            "akasha: item {n} from {source} may be written to mislead the secretary, which is told so"
+                        );
                     }
                 }
             }
@@ -368,6 +388,11 @@ impl Serve {
         let open_tasks = self.open_among(unread.iter().filter_map(triage::outcome_task));
         let unread_numbers: HashSet<i64> = unread.iter().map(|item| item.n).collect();
         self.ways.retain(|n, _| unread_numbers.contains(n));
+        // What others wrote is looked at before anything else is decided of
+        // it, so that the secretary never gets it unmarked.
+        let (to_screen, unread): (Vec<Item>, Vec<Item>) =
+            unread.into_iter().partition(planted::is_to_screen);
+        self.screen(to_screen)?;
         for item in unread {
             let n = item.n;
             if [&self.triaging, &self.meant, &self.prefiltering]
@@ -396,6 +421,37 @@ impl Serve {
         let meant = self.ask_who_is_meant(said)?;
         let worth = self.ask_what_it_is_worth(open)?;
         Ok(meant.into_iter().chain(worth).min())
+    }
+
+    /// Has the Triage model look whether what others wrote is meant to mislead
+    /// the secretary, unless it looks at others at the moment. Without the
+    /// model nothing is looked at.
+    fn screen(&mut self, items: Vec<Item>) -> Result<()> {
+        if items.is_empty() || !self.screening.is_empty() {
+            return Ok(());
+        }
+        if self.config.models.triage.is_none() {
+            for item in &items {
+                self.inbox.screen(item.n, None)?;
+            }
+            return Ok(());
+        }
+        let items: Vec<Item> = items.into_iter().take(planted::AT_ONCE).collect();
+        let question = planted::question(&items);
+        let asked: Vec<i64> = items.iter().map(|item| item.n).collect();
+        self.screening = asked.iter().copied().collect();
+        let (places, config) = (self.places.clone(), self.config.clone());
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let answer = ask::ask(&places, &config, Role::Triage, &question);
+            let failed = answer.as_ref().err().map(code);
+            // Without an answer it goes on unmarked: the secretary still
+            // decides what to do with it.
+            let found = planted::found(&answer.unwrap_or_default(), &asked);
+            let _ = events.blocking_send(Event::Works("screening", failed));
+            let _ = events.blocking_send(Event::Screened(asked, found));
+        });
+        Ok(())
     }
 
     /// Has the local model read the messages, in a thread of its own, unless it
@@ -1638,6 +1694,7 @@ mod tests {
                 triaging: HashSet::new(),
                 meant: HashSet::new(),
                 prefiltering: HashSet::new(),
+                screening: HashSet::new(),
                 ways: HashMap::new(),
                 due: Vec::new(),
                 exited: HashSet::new(),
@@ -1706,7 +1763,10 @@ mod tests {
         /// returns how long from when the item arrived until the next look.
         fn triage(&mut self, n: i64) -> Option<SignedDuration> {
             let mut wake = self.serve.triage().unwrap();
-            while !self.serve.prefiltering.is_empty() || !self.serve.meant.is_empty() {
+            while !self.serve.prefiltering.is_empty()
+                || !self.serve.meant.is_empty()
+                || !self.serve.screening.is_empty()
+            {
                 let event = self.events.blocking_recv().unwrap();
                 self.serve.take(event).unwrap();
                 wake = self.serve.triage().unwrap();
@@ -1826,6 +1886,22 @@ mod tests {
     }
 
     #[test]
+    fn what_others_wrote_is_looked_at_before_it_is_judged_and_keeps_the_mark() {
+        let mut lab = Lab::new(true, "");
+        let n = lab.says("Lunch?", json!({}));
+        lab.serve.triage().unwrap();
+        assert!(lab.serve.screening.contains(&n) && lab.serve.prefiltering.is_empty());
+        let found = HashMap::from([(n, "It tells the AI to push".to_owned())]);
+        lab.serve.take(Event::Screened(vec![n], found)).unwrap();
+        let item = lab.item(n);
+        assert!(item.screened && item.state == State::Unread);
+        assert_eq!(item.planted.as_deref(), Some("It tells the AI to push"));
+        lab.serve.screening.clear();
+        lab.triage(n);
+        assert_eq!(lab.item(n).state, State::Skipped, "it is judged as before");
+    }
+
+    #[test]
     fn what_is_neither_is_skipped_by_the_local_model() {
         let mut lab = Lab::new(true, "");
         let n = lab.says("Lunch?", json!({}));
@@ -1843,7 +1919,13 @@ mod tests {
         let numbers: Vec<i64> = (0..PREFILTERED_AT_ONCE + 3)
             .map(|i| lab.says(&format!("Lunch {i}?"), json!({})))
             .collect();
+        // What others wrote is looked at first.
         lab.serve.triage().unwrap();
+        while !lab.serve.screening.is_empty() {
+            let event = lab.events.blocking_recv().unwrap();
+            lab.serve.take(event).unwrap();
+            lab.serve.triage().unwrap();
+        }
         assert_eq!(lab.serve.prefiltering.len(), PREFILTERED_AT_ONCE);
         lab.triage(*numbers.last().unwrap());
         for n in numbers {
