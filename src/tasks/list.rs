@@ -285,9 +285,9 @@ impl Change<'_> {
     }
 
     /// Takes the reports off the task that its clerk told in the flow it came
-    /// from: all of them, or those up to the report named. As with reading,
-    /// the version stays: the worker of its next time must not lose it to a
-    /// clerk.
+    /// from: all of them, or those up to the report named. Those that could
+    /// not be told there go to the Desk instead. As with reading, the version
+    /// stays: the worker of its next time must not lose it to a clerk.
     fn told(&self, session: &Session) -> Result<Value> {
         let text = self.text("task").unwrap_or_default();
         let (id, last) = match text.split_once('.') {
@@ -298,10 +298,15 @@ impl Change<'_> {
             TaskError::malformed("task must be a number or a report, such as 12 or 12.5")
         })?;
         let mut task = session.find(id)?;
-        let before = task.untold.len();
-        task.untold.retain(|report| report.mark > last);
-        if task.untold.len() == before {
+        let (told, untold) = std::mem::take(&mut task.untold)
+            .into_iter()
+            .partition::<Vec<_>, _>(|report| report.mark <= last);
+        task.untold = untold;
+        if told.is_empty() {
             return Err(TaskError::UnknownReport);
+        }
+        if self.flag("unreached") {
+            task.unread.extend(told);
         }
         session.save(&task, &self.entry(None, &task))?;
         Ok(json!({ "task": task.to_value(self.now) }))

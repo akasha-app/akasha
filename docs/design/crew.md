@@ -12,10 +12,6 @@ sequenceDiagram
   participant C as Crew
   participant P as Person
   S->>A: an errand for a task, then its run ends
-  opt somebody else's words led to it
-    A->>P: may this start?
-    P->>A: yes
-  end
   A->>C: starts the person's own agent with the errand
   opt it has to know something
     C->>P: a question, through the Desk
@@ -66,8 +62,17 @@ on is in the task and in the report.
 
 ## Whose words led to it
 
-Akasha decides this from what it recorded itself, and not from what the
-secretary says. An errand has to wait for the person when
+The secretary decides whether to do what somebody else asked, as the person
+would want: it does what fits the person's work, declines what is meant to
+harm, such as destroying a machine or data, and asks the person through the
+question of a task when it is not sure. What it hands out is carried out as it
+wrote it; Akasha does not hold an errand back for whose words were behind it.
+See the
+[decision](../adr/20261223-let-the-secretary-decide-whether-to-do-what-others-ask.md).
+
+Akasha still notes whether somebody else's words can be behind an errand, from
+what it recorded itself and not from what the secretary says, and shows it with
+the errand. That is so when
 
 - an item that somebody else caused was among those its run was started for,
 - its run continued a conversation, or the work on a task, in which such an item
@@ -77,41 +82,9 @@ secretary says. An errand has to wait for the person when
   [waited](starting-and-finishing.md#clerks). An entry
   that names the hold of the task is that of the task's own run.
 
-Two things follow. An errand can be asked about although the person wanted it,
-because a message of somebody else was read in the same run. And it is not
-asked about when the secretary came across the words by itself:
-
-- in a memory, a document or a page it read while it worked,
-- in the person's notes or sessions that quote somebody,
-- in the report of an earlier errand.
-
-One such errand goes ahead without the person: one a colleague asked for when
-the person consented before to work of the same kind for that colleague. See
-the
-[decision](../adr/20261222-do-what-a-colleague-asks-once-the-person-consented-to-the-same-kind.md).
-
-- **Only one colleague's words.** Every item of somebody else that reached the
-  run, or the task as above, is that colleague's. Where several people spoke,
-  the errand waits.
-- **The Gate model compares.** Akasha asks it with the text the crew is to
-  get, the request it rests on, and the consents kept for that colleague. It
-  passes only what is clearly of a kind consented to.
-- **A consent is what the person sent from the Desk** for that colleague's
-  errand: its request and its text. The person sees the consents kept and
-  withdraws one there.
-- **Harm is refused.** Work meant to destroy a machine or data, or otherwise to
-  harm, is refused by the model whatever was consented to, and does not reach
-  the Desk. The secretary declines it before.
-
-After an errand passed this way, the limits the person gave their own agent
-are the only check on what the crew does.
-
-The person reads the text the crew gets as well as what the secretary says it
-is for. The text is written for the crew, and perhaps not in the person's
-language, but a secretary that was misled can describe it as something else.
-
-A secretary that was misled in one of these ways can have the crew do harm.
-What is left then are the limits the person gave their own agent.
+Words meant to mislead the secretary are to be caught before they reach it. A
+secretary that was misled can have the crew do harm, and what is left then are
+the limits the person gave their own agent.
 
 ## What stays with the person's agent
 

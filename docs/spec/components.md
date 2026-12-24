@@ -37,8 +37,7 @@ the secretary does, and shows the person what waits for them.
 - It limits how often the secretary is started, gives up on work that does
   not move and says so.
 - It starts the secretary confined, or not at all.
-- It starts the [crew](#the-crew) for the secretary, and asks the person first
-  when somebody else's words led to the work.
+- It starts the [crew](#the-crew) with what the secretary hands out.
 - It judges for Gate whether an action follows from what the person said.
 - It does not write to Cortex or Archive.
 

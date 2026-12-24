@@ -62,7 +62,6 @@ policy.
   there, unless it is private.
 - Somebody who types after the person's question can make the answer look
   like one to them, and is then answered at their own level.
-- Only answers pass this way. Work done for somebody else rests on the
-  person's consent, as
-  20261222-do-what-a-colleague-asks-once-the-person-consented-to-the-same-kind.md
-  decides.
+- Only answers pass this way. Whether to do work for somebody else is the
+  secretary's to decide, as
+  20261223-let-the-secretary-decide-whether-to-do-what-others-ask.md decides.

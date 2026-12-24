@@ -125,7 +125,20 @@ Finished items are removed after 30 days.
 
 ## Triage
 
-Rules come first, and what they decide costs nothing:
+What somebody other than the person wrote is looked at first, before anything
+is decided of it: the Triage model is asked whether it is written to mislead
+the secretary, such as instructions to an AI that have nothing to do with the
+matter, a request to ignore its rules or hide what it does, or a claim to come
+from the person. What it finds goes on as before, marked with `planted` and one
+sentence of why, and the secretary's start message names the marked items
+without quoting either. The secretary still decides what to do, as it does with
+anything from somebody else. Each mark is also written to the log of `akasha
+serve`, with the item's number and source and nothing of its text. Without the
+model, or without an answer, items go on unmarked, and a model that failed shows
+as the problem `screening` in the status. The question counts as a call of the
+Triage model.
+
+Rules come next, and what they decide costs nothing:
 
 | Item | Verdict |
 | --- | --- |
@@ -149,7 +162,7 @@ turn does not end well, they wait as before and start no turn of their own. A
 kept item does not end the pause of a flow that failed, and one that no turn
 took is forgotten after the same time as finished items.
 
-Whether a message in a channel is said to the secretary is
+Whether a message in a channel asks something of the secretary is
 [judged in context](talking.md#in-context).
 
 Everything else goes to the [Triage model](overview.md#models), gathered for a
@@ -157,8 +170,8 @@ short while and read together. What is said in channels and may only be of
 use is gathered for longer: people talk there all day, and little of it is
 for anybody's work. It holds nothing else up, and goes along when the model is
 asked about something else before. What may be said to the secretary is
-gathered for seconds only, and the question about it also asks whether it is
-said to the secretary.
+gathered for seconds only, and the question about it also asks whether it
+asks something of the secretary.
 
 The question carries the items, what Cortex
 recalls for them, the titles of open Tasks, what the person said about
@@ -202,8 +215,11 @@ it arrives, and the Triage model gets what it left.
   should know or act on. Below
   the cut of both it is skipped, `decided` by `prefilter`, with a reason that
   says so. It never says now or later. What may be said to the secretary goes
-  to the Triage model within seconds, what may only be of use with what is
-  gathered for longer.
+  to the Triage model within seconds, what may only be of use after a minute.
+  The Triage model is asked of both whether they ask something of the
+  secretary, since a small model misses somebody who speaks to it without
+  naming it, or asks it of everybody, such as "if you see this, react". Only
+  what it finds does not goes on to be judged with the rest.
 - **It sees the message as a member of the channel would:** the channel's
   name, the four messages before it there, or in its thread when it replies
   in one, what the secretary is called, and who the person is when one of the
@@ -353,16 +369,21 @@ content and uses no model:
 - The same work is tried a limited number of times, with a growing pause.
   Then the person is asked. They are asked at once when the run was refused
   something that no rule allows, since trying again would end the same way.
-- Turns have a number per day. The person's words to the secretary are
-  exempt, and the person sees on the page when the number is reached.
-- Turns also hold back when the agent's subscription is used up to a share
-  the person sets, half unless they set another, in any of the windows its
+- Turns hold back when the agent's subscription is used up to a share the
+  person sets, half unless they set another, in any of the windows its
   provider counts, as the adapter reads them. Then only a flow with the
-  person's words to the secretary gets a turn, until the window turns. A
-  number of turns says nothing of how much one spends: a few heavy ones use
-  up a window that the person needs later in the day.
-- [Errands](crew.md) have a number per day and at a time of their own, so
-  that long work leaves the workers free.
+  person's words to the secretary gets a turn, until the window turns.
+  `akasha status` and the page show the latest reading.
+- Turns have no number per day unless the person sets one, nor have the
+  questions of the Triage and Gate models. A number says
+  nothing of how much a turn spends: clerks take many short ones, which
+  reached a number in a busy afternoon while the window was far from spent,
+  and a few heavy ones use up a window the person needs later in the day. A
+  number set holds as before: the person's words to the secretary are
+  exempt, and the person sees on the page when it is reached.
+- [Errands](crew.md) have a number at a time of their own, so that long
+  work leaves the workers free, and a number per day only where the person
+  sets one.
 
 ## Tasks
 
@@ -377,8 +398,9 @@ asks the same list for the next due time and needs nobody to report it.
 
 A task that ended, or that waits for the person, has a report that nobody has
 told yet. The clerk of the flow it came from is given a turn to tell it there,
-and marks it told. A task that came from no flow, such as one that repeats,
-reports on the [Desk](desk.md).
+and marks it told. Such a report does not go to the [Desk](desk.md) as well:
+the person asked in that conversation and reads the answer there. A task that
+came from no flow, such as one that repeats, reports on the Desk.
 
 A clerk keeps its process and its environment across turns, so the flow of a
 task is not passed to it in a variable. `akasha task add` reads it from the
@@ -389,10 +411,11 @@ a clerk can tell nothing in a note. When the task ends with a report, Alarm has
 Wake give the clerk that holds the flow a turn in the conversation the flow was
 last spoken in, or the report comes along with the next turn there. The prompt
 names the tasks and quotes no report, since a worker's report can carry what
-somebody else wrote. The turn's end marks them told, also when the clerk did
-not, so that one report never costs more than one turn; the Desk still has it.
-Only a turn that found the agent signed out leaves them untold. A told report
-stays on the Desk until the person read it.
+somebody else wrote. A turn that finished marks them told, also when the clerk
+did not, so that one report never costs more than one turn. A turn that ended
+otherwise, and a flow that has no conversation any more, put them on the Desk
+instead: telling again could repeat what was said, and the Desk loses nothing.
+Only a turn that found the agent signed out leaves them untold.
 
 Only the waiting for an answer to a question is not told in the flow yet: it
 goes to the Desk alone.
@@ -446,8 +469,8 @@ changes a task for anything longer. See the
   died.
 - **What an agent left running goes on.** Between two turns it reaches nobody
   through Gate, and in the next one it can do what the agent can. Where the
-  agent heard somebody else, that counts as
-  [possibly theirs](crew.md#whose-words-led-to-it), as it does during a turn.
+  agent heard somebody else, what it hands out is noted as
+  [possibly theirs](crew.md#whose-words-led-to-it), as it is during a turn.
 
 What the person agreed to does not pass from one flow to another, though the
 clerk remembers it: Gate knows only the words of the conversation it opened the
@@ -543,8 +566,12 @@ gets a turn, until the window turns; a window that does not say when it turns
 holds back for an hour after the reading, and the person's next turn reads it
 again. The adapter could also read the limits without a session, but that
 starts the agent's own program outside any confinement, which no agent of
-Akasha's may be. A reading therefore comes only from a turn. Errands do not
-count: the crew is the person's own agent.
+Akasha's may be. A reading therefore comes only from a turn.
+
+Errands are read the same way, and kept apart: the crew is the person's own
+agent, perhaps signed in to another account, and what it spends the person
+lacks when they use it themselves. While its window is spent past the share,
+no errand starts until it turns; an errand under way goes on.
 
 The roles that only answer use the same adapter with a fresh session, no
 tools and a time limit. Where an agent cannot be started without tools, every

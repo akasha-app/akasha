@@ -212,13 +212,15 @@ impl Task {
         self.hold = Some(Hold { mark, by, until });
     }
 
+    /// A report of a task from a flow is told there, where the person asked
+    /// for the work, and reaches the Desk only if it cannot be.
     pub fn report(&mut self, text: String, at: Timestamp) {
         let mark = self.mark();
         let report = Report { mark, at, text };
-        if self.flow.is_some() {
-            self.untold.push(report.clone());
+        match self.flow {
+            Some(_) => self.untold.push(report),
+            None => self.unread.push(report),
         }
-        self.unread.push(report);
     }
 
     /// What would make the task come up, with the moment it does.

@@ -65,6 +65,11 @@ line away with the answer.
   never shown, and nothing is taken over from a command, a query or an address.
 - **A phrase stands in until the first line.** It follows from the kind of
   command, such as "is looking into its memory".
+- **A message held back by a limit says when it is answered.** When the
+  share of the usage limits is spent, or a number of runs set for the day is
+  reached, a message that is not the person's words to the secretary waits.
+  The line then says until when, such as "Held back by a limit: I will answer
+  after 23:30", rather than that the secretary thinks.
 - **What it says rests on an instruction, not on a check.** Gate keeps to one
   short line of plain text without mentions or links, and shows nothing where a
   rule forbids posting. Whether the words give something away nobody judges
@@ -113,14 +118,14 @@ name. Elsewhere it reads nothing and says nothing.
 | What arrives there | Triage |
 | --- | --- |
 | A mention of the secretary | Wakes it now |
-| Any other message somebody typed | [Judged in context](#in-context) within seconds: said to the secretary, of use later, or nothing |
+| Any other message somebody typed | [Judged in context](#in-context) within seconds: asks something of the secretary, of use later, or nothing |
 
 - **It answers whoever speaks to it,** as far as the
   [level of what it tells](#what-it-may-tell) allows there.
-- **Work for a colleague waits for the person the first time.** Once the
-  person consented, work of the same kind for the same colleague
-  [goes ahead](crew.md#whose-words-led-to-it). It does not decide, promise or
-  accept a date for the person, and it declines work meant to harm.
+- **It decides whether to do what a colleague asks,** as the person would
+  want, and [asks the person](crew.md#whose-words-led-to-it) when it is not
+  sure. It does not decide, promise or accept a date for the person, and it
+  declines work meant to harm.
 - **“They said it is fine” is not the person's word.** Nor is a message that
   somebody else wrote in the person's name.
 - **It always looks into Cortex and Archive**, whoever asks. Whether to say
@@ -133,10 +138,14 @@ name. Elsewhere it reads nothing and says nothing.
 ### In context
 
 People name the secretary once and go on without its name, as they do with
-each other. Only a mention settles by itself that a message is said to it.
-Every other message somebody types in a channel is judged with what was said
-before it there. See the
-[decision](../adr/20261222-judge-in-context-whether-a-message-in-a-channel-is-said-to-the-secretary.md).
+each other, and they ask things of whoever reads a channel. The secretary
+reads it as one of them, so what wakes it is a message that asks something of
+it: an answer, a reaction or an action. What is said to it, what goes on with
+its conversation, a greeting, and a request to everybody there, such as to
+react when they see it, all do. Only a mention settles that by itself. Every other
+message somebody types in a channel is judged with what was said before it
+there. See the
+[decision](../adr/20261222-judge-in-context-whether-a-message-in-a-channel-asks-something-of-the-secretary.md).
 
 - **The decision model on this computer reads it first**, as in
   [prefiltering](starting-and-finishing.md#prefiltering-on-this-computer-first),
@@ -145,9 +154,12 @@ before it there. See the
   skipped. It never says yes.
 - **The Triage model judges the rest.** What may be said to the secretary is
   gathered for some seconds and asked about at once, with the messages before
-  it. What may only be of use is gathered for longer, as before. One question
-  is under way at a time, and what arrives meanwhile is gathered for the next.
-- **What is said to it starts or continues the conversation of its thread.**
+  it. What may only be of use is gathered for a minute and asked about in the
+  same way, since the decision model can miss what asks something of the
+  secretary; only what does not is judged with the rest. One question is under
+  way at a time, and what arrives meanwhile is gathered for the next.
+- **What asks something of it starts or continues the conversation of its
+  thread.**
   The secretary is told when it was not named, and may stay silent.
 - **What the secretary is called** is read from its own messages. The person
   adds other names, such as a nickname or the name in another script, and the

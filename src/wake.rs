@@ -59,7 +59,8 @@ pub struct Situation {
     pub working_on: HashSet<i64>,
     /// How many runs started on this day, and when the next day begins.
     pub today: u32,
-    pub per_day: u32,
+    /// How many may start on one day, if any number is set.
+    pub per_day: Option<u32>,
     pub tomorrow: Timestamp,
     /// When the items that could wait are read.
     pub later: Time,
@@ -101,8 +102,6 @@ pub enum Why {
     /// The last run moved nothing.
     RetryLater,
     SignedOut,
-    /// Somebody else's words are behind it, and the person has to agree.
-    Consent,
     NoCrew,
     /// It waits until no flow with the person's words to the secretary waits.
     Quiet,
@@ -327,7 +326,9 @@ impl Situation {
         let mut found = conversations(waiting, &mut rest, &mut kept);
         let mut turns = Turns {
             plan,
-            left: self.per_day.saturating_sub(self.today),
+            left: self
+                .per_day
+                .map_or(u32::MAX, |limit| limit.saturating_sub(self.today)),
             seats: Seats::new(&self.clerks, self.most_clerks, &self.items),
             kept,
         };
@@ -628,11 +629,13 @@ pub fn spent_until(usage: Option<&Usage>, share: f64, now: Timestamp) -> Option<
 }
 
 /// Which errands start now, the oldest first, and why the others wait.
+/// `spent` is until when the crew's usage limits are spent past the share.
 pub fn plan_errands(
     open: &[Errand],
     limits: Option<&config::Crew>,
     today: u32,
     tomorrow: Timestamp,
+    spent: Option<Timestamp>,
 ) -> (Vec<i64>, Vec<Waiting>) {
     let running = open.iter().filter(|one| one.state == Stage::Running);
     // Two at a time in one conversation would each miss what the other did.
@@ -643,12 +646,19 @@ pub fn plan_errands(
     for errand in open.iter().filter(|one| one.state != Stage::Running) {
         let mut until = None;
         let why = match limits {
-            _ if errand.state == Stage::Asking => Why::Consent,
             None => Why::NoCrew,
             Some(_) if errand.wish.continues.is_some_and(is_open) => Why::Running,
             Some(_) if talks.contains(&errand.talk) => Why::Running,
             Some(limits) if running + start.len() >= limits.parallel => Why::ParallelLimit,
-            Some(limits) if today as usize + start.len() >= limits.per_day as usize => {
+            Some(_) if spent.is_some() => {
+                until = spent;
+                Why::UsageShare
+            }
+            Some(limits)
+                if limits
+                    .per_day
+                    .is_some_and(|limit| today as usize + start.len() >= limit as usize) =>
+            {
                 until = Some(tomorrow);
                 Why::DailyLimit
             }
@@ -728,7 +738,7 @@ mod tests {
             most_clerks: 5,
             working_on: HashSet::new(),
             today: 0,
-            per_day: 10,
+            per_day: Some(10),
             tomorrow: "2026-12-22T00:00:00Z".parse().unwrap(),
             later: Time::constant(8, 0, 0, 0),
             zone: TimeZone::UTC,
@@ -1151,7 +1161,6 @@ mod tests {
         };
         let open = [
             errand(1, Stage::Running, None),
-            errand(2, Stage::Asking, None),
             errand(3, Stage::Waiting, Some(1)),
             errand(4, Stage::Waiting, None),
             errand(5, Stage::Waiting, Some(99)),
@@ -1160,7 +1169,7 @@ mod tests {
         ];
         let tomorrow = at("23:59:59");
         let plan = |crew: Option<config::Crew>, today| {
-            let (start, waiting) = plan_errands(&open, crew.as_ref(), today, tomorrow);
+            let (start, waiting) = plan_errands(&open, crew.as_ref(), today, tomorrow, None);
             let why: Vec<_> = waiting
                 .iter()
                 .map(|one| (one.errand.unwrap(), one.why.unwrap()))
@@ -1169,11 +1178,9 @@ mod tests {
         };
         let (start, why) = plan(Some(crew(3, 20)), 1);
         assert_eq!(start, [4, 5]);
-        let consent = (2, Why::Consent);
         assert_eq!(
             why,
             [
-                consent,
                 (3, Why::Running),
                 (6, Why::ParallelLimit),
                 (7, Why::Running),
@@ -1181,10 +1188,22 @@ mod tests {
         );
         let (start, why) = plan(Some(crew(9, 2)), 1);
         assert_eq!(start, [4]);
-        assert_eq!(why[2..], [5, 6, 7].map(|id| (id, Why::DailyLimit)));
+        assert_eq!(why[1..], [5, 6, 7].map(|id| (id, Why::DailyLimit)));
+        let unset: config::Crew = serde_json::from_str(r#"{"kind":"codex","parallel":9}"#).unwrap();
+        let (start, _) = plan(Some(unset), 1_000);
+        assert_eq!(start, [4, 5, 6], "no number holds them unless one is set");
+        let spent = at("15:00:00");
+        let (start, waiting) = plan_errands(&open, Some(&crew(9, 20)), 1, tomorrow, Some(spent));
+        assert!(start.is_empty(), "past the share none starts");
+        let held: Vec<_> = waiting
+            .iter()
+            .filter(|one| one.why == Some(Why::UsageShare))
+            .map(|one| (one.errand.unwrap(), one.until))
+            .collect();
+        assert_eq!(held, [4, 5, 6, 7].map(|id| (id, Some(spent))));
         let (start, why) = plan(None, 0);
         assert!(start.is_empty());
-        assert_eq!(why[1..], [3, 4, 5, 6, 7].map(|id| (id, Why::NoCrew)));
+        assert_eq!(why, [3, 4, 5, 6, 7].map(|id| (id, Why::NoCrew)));
     }
 
     #[test]

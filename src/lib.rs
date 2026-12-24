@@ -23,6 +23,7 @@ pub mod journal;
 pub mod judge;
 pub mod permission;
 pub mod places;
+pub mod planted;
 pub mod prefilter;
 pub mod process;
 pub mod program;

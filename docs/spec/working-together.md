@@ -100,8 +100,8 @@ as it is.
 The secretary acts on what it found without waiting to be asked, as far as
 its limits allow. What reaches others or cannot be undone needs the person's
 consent, unless the person asked for it or allowed it in advance. Whether they did is decided by
-[Gate](components.md#gate) and not by the secretary. For work of the crew
-[Akasha](akasha.md#errands) decides it once, before the work starts.
+[Gate](components.md#gate) and not by the secretary. Work of the crew is the
+secretary's to decide, which asks the person when it is not sure.
 
 When an action a run asked for in a conversation waits for the person, and the
 person spoke to the secretary there, Gate says so in that conversation and

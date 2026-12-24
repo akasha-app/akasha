@@ -5,8 +5,8 @@ use crate::error::{Error, Result};
 use crate::journal::{Kind, Writer};
 use crate::places::Places;
 use crate::program;
-use crate::records::{Ended, Outcome, Records, errand_subject};
-use crate::run::{asked_for, note_processes, spoken_outcome, standing, take_turn};
+use crate::records::{Ended, Outcome, Records, Whose, errand_subject};
+use crate::run::{asked_for, note_processes, spoken_outcome, standing, take_turn, usage};
 use acp_adapter::acp::schema::ProtocolVersion;
 use acp_adapter::acp::v1::ConnectionTo;
 use acp_adapter::acp::v1::schema::{
@@ -15,6 +15,7 @@ use acp_adapter::acp::v1::schema::{
     SelectedPermissionOutcome, SessionId, SessionNotification, ToolCallContent,
 };
 use acp_adapter::acp::{self, Agent, Client, ConnectTo};
+use acp_adapter::adapter::ext::UsageLimitsChangedNotification;
 use jiff::Timestamp;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -92,6 +93,7 @@ pub(crate) fn carry_out(
         own: None,
     };
     let shift = Shift {
+        places: places.clone(),
         records,
         crew: Arc::new(Mutex::new(crew)),
         errand: id,
@@ -129,6 +131,7 @@ fn folder(name: &str) -> Option<PathBuf> {
 }
 
 struct Shift<'a> {
+    places: Places,
     records: &'a Records,
     crew: Arc<Mutex<Crew>>,
     errand: i64,
@@ -177,6 +180,21 @@ impl Talk for Shift<'_> {
                         heard.lock().unwrap().update(notification.update);
                     }
                     Ok(())
+                },
+                acp::on_receive_notification!(),
+            )
+            .on_receive_notification(
+                {
+                    let (places, kind) = (self.places.clone(), self.kind);
+                    async move |told: UsageLimitsChangedNotification, _cx| {
+                        // Wake holds errands back by it. A reading that cannot
+                        // be kept leaves the last one in force.
+                        if let Ok(records) = Records::open(&places) {
+                            let usage = usage(&told.usage, Timestamp::now());
+                            let _ = records.note_usage(Whose::Crew, kind, &usage);
+                        }
+                        Ok(())
+                    }
                 },
                 acp::on_receive_notification!(),
             )
@@ -374,6 +392,7 @@ mod tests {
             let records = Records::open(&self.places).unwrap();
             let journal = Writer::new(Journal::open(&self.places).unwrap(), 2);
             let shift = Shift {
+                places: self.places.clone(),
                 records: &records,
                 crew: Arc::new(Mutex::new(self.crew())),
                 errand: 1,
@@ -450,6 +469,14 @@ mod tests {
                                     .respond(PromptResponse::new(StopReason::Cancelled));
                             }
                         };
+                        let usage = json!({
+                            "sessionId": "s-1", "agent": "codex",
+                            "limits": [{ "label": "5h", "window": { "type": "unknown" },
+                                         "percent": 40.0, "severity": "normal" }],
+                        });
+                        let usage: UsageLimitsChangedNotification =
+                            serde_json::from_value(usage).unwrap();
+                        link.send_notification(usage)?;
                         let chunk = ContentChunk::new(said.into());
                         link.send_notification(SessionNotification::new(
                             session,
@@ -480,6 +507,20 @@ mod tests {
         assert_eq!(said.unwrap().body["text"], "It said n");
         let records = Records::open(&lab.places).unwrap();
         assert!(records.is_of_crew("p/s-1.jsonl").unwrap());
+    }
+
+    #[test]
+    fn what_the_crew_tells_of_its_usage_limits_is_kept_apart_from_the_secretary_s() {
+        let lab = Lab::new();
+        let outcome = lab.carry_out(Duration::from_secs(60), |crew, id| {
+            assert!(crew.answer(id, "y").unwrap());
+        });
+        assert_eq!(outcome, Outcome::Finished);
+        let records = Records::open(&lab.places).unwrap();
+        let kept = records.usage(Whose::Crew, AgentKind::Codex).unwrap();
+        assert_eq!(kept.unwrap().limits[0].percent, 40.0);
+        let secretary = records.usage(Whose::Secretary, AgentKind::Codex).unwrap();
+        assert!(secretary.is_none());
     }
 
     #[test]

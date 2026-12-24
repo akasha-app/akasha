@@ -49,7 +49,8 @@ Work:
   read REPORT              the person read a report, such as 12.5
   told TASK                its reports were told in the flow it came from, or
                            those up to a report, such as 12.5
-  drop TASK                give it up
+                           [--unreached] they could not be, and wait to be read
+  drop TASK               give it up
   reopen TASK              take back done or drop [--next TEXT] [--at TIME]
 
 TASK is 12 to read and 12@3, as shown, to change.

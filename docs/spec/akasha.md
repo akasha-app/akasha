@@ -14,7 +14,7 @@ message holds text of a person.
 | Command | For |
 | --- | --- |
 | `akasha serve` | Stays up and does everything that happens by itself |
-| `akasha status` | What runs, what waits, why nothing happens, and how many questions and unread reports are on the Desk |
+| `akasha status` | What runs, what waits, why nothing happens, how many questions and unread reports are on the Desk, and how much of the usage limits the secretary and the crew found spent |
 | `akasha task` | [Open work](tasks.md) |
 | `akasha errand` | [Work handed to the crew](#errands) |
 | `akasha inbox` | What arrived |
@@ -98,20 +98,27 @@ Gate's own rules.
 ## Channels
 
 What Gate hands over from a channel wakes the secretary at once when it
-mentions the secretary. Whether anything else somebody typed there is said to
-the secretary is judged from the messages before it in the channel, or in its
-thread:
+mentions the secretary. Whether anything else somebody typed there asks
+something of the secretary, an answer, a reaction or an action, is judged from
+the messages before it in the channel, or in its thread. What is said to the
+secretary, what goes on with its conversation and what asks something of
+everybody there all do:
 
 - With `triage.prefilter`, the decision model first asks of each message
   whether it is said to the secretary and whether it carries something about
   work, and skips it when both lie below their cuts.
 - What may be said to the secretary is gathered for the time
   `triage.gather_said` sets, and wakes the secretary when the Triage model
-  finds that it is said to it. The secretary is told that it was not named.
+  finds that it asks something of it. The secretary is told that it was not
+  named.
 - What may only be of use is gathered for the time `triage.gather_channels`
-  sets, or sooner with other items.
+  sets, a minute unless it is set, or sooner with other items. The Triage
+  model is then asked of it too whether it asks something of the secretary,
+  and it wakes the secretary when it does. What does not is judged as every
+  other item.
 - Without `triage.prefilter`, everything but a mention is gathered for the
-  time `triage.gather_channels` sets. Without a model of the role `triage`,
+  time `triage.gather_channels` sets, five minutes unless it is set. Without a
+  model of the role `triage`,
   only mentions wake the secretary.
 
 What the person typed in a conversation counts as their words, marked whether
@@ -126,7 +133,7 @@ person chooses how closely:
 
 | What wakes the secretary there | How |
 | --- | --- |
-| What the models find said to it or worth it | Nothing to set. With `triage.prefilter`, a decision model in a server on this computer, asked over a Unix socket or loopback, skips first what is neither |
+| What the models find asks something of it or worth it | Nothing to set. With `triage.prefilter`, a decision model in a server on this computer, asked over a Unix socket or loopback, skips first what is neither |
 | Only what mentions the secretary | Name the channel in `triage.only_mentions`. The rest is skipped without asking a model, also while the secretary talks there |
 | Nothing | A rule in [Gate](https://github.com/akasha-app/akasha-gate) that says `never` for `messages.list` there. Akasha then does not get the messages at all |
 
@@ -181,6 +188,7 @@ root of the source.
 | `state` | `unread`, `now`, `later`, `kept`, `running`, `skipped`, `done` or `given_up` |
 | `why`, `decided` | The reason of the verdict, and whether a `rule`, the `model`, the `prefilter` on this computer or the `person` gave it |
 | `said` | What the person said about the verdict |
+| `planted` | Why the check before the secretary found that somebody else wrote it to mislead the secretary. An erased item keeps the mark without the reason |
 
 An item is done when a turn that had it ended well. Otherwise it waits for
 another turn. After several it is given up, and a task asks the person about
@@ -216,14 +224,13 @@ errand starts, and the crew does not get it. It can be left out.
 
 - What a run writes takes effect when the run ended, however it ended. The
   same errand written twice in a run counts once.
-- `state` is `asking`, `waiting`, `running`, `ended` or `dropped`. One that
+- `state` is `waiting`, `running`, `ended` or `dropped`. One that
   ended has an `outcome`: `finished`, `failed`, `stopped`, `timed_out`,
   `signed_out` or `died`, with the code of the `error` where there is one.
-- It is `asking` when words that are not the person's may have led to it:
-  something from outside was among what the run was started for or came up
-  earlier in its conversation, or a run that had such an item can have written
-  in the task. The person then
-  decides whether it starts. What the secretary read by itself does not count.
+- It starts as the secretary wrote it, whoever's words led to it. `others`
+  tells whether words that are not the person's may have: something from
+  outside was among what the run was started for or came up earlier in its
+  conversation, or a run that had such an item can have written in the task.
 - What the crew asks waits for the person, and the time it waits does not
   count against the limit of the errand.
 - When it is over, its task is due. When its task is done or dropped first, an
@@ -265,9 +272,10 @@ What arrives is taken by clerks, and a task is carried out by a worker. In
   `akasha:<id>` names, or else from the one conversation the turn is about. When
   it ends with a report, the clerk that holds that flow gets a turn in the
   conversation the flow was last spoken in, or tells it in its next turn there,
-  and marks it [told](tasks.md#reporting). The report stays on the Desk until
-  the person read it. One whose flow has no conversation any more counts as
-  told.
+  and marks it [told](tasks.md#reporting). It does not stand on the Desk.
+  One whose flow has no conversation any more, and one of a turn that ended
+  otherwise than finished, other than signed out, goes to the Desk instead, and
+  stays there until the person read it.
 - A clerk is started when a flow waits that no clerk holds and none is free.
 - A clerk begins a new session after the [dream](#dreaming) of each day, or
   each day where no dream ended since the day before, after a set number of
@@ -303,6 +311,15 @@ other conversations and the telling of reports wait, and `akasha status` gives
 `usage_share` as the reason, with the time it ends. A window that does not say
 when it turns holds back for an hour after the reading. Pi tells nothing, so
 nothing is held back for it.
+
+The crew tells the same during an errand, of the person's own login, which
+is kept apart from the secretary's. While more than `runs.share` of one of
+its windows is spent, no errand starts until it turns, and `akasha status`
+gives `usage_share` as the reason.
+
+`akasha status` gives the latest readings under `usage`, by `secretary` and
+`crew`, each that told: when it was read, `share`, and for each window
+`percent` spent and `resets`, when it turns, or null.
 
 ## Erase
 

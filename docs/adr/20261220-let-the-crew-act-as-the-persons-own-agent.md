@@ -1,7 +1,6 @@
 # Let the crew act as the person's own agent
 
-Status: Proposed. Amended by
-20261222-do-what-a-colleague-asks-once-the-person-consented-to-the-same-kind.md.
+Status: Proposed. Amended by 20261223-let-the-secretary-decide-whether-to-do-what-others-ask.md.
 
 ## Context
 

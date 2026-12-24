@@ -105,21 +105,24 @@ not say is a mistake on the caller's side.
 ## Reporting
 
 Whoever finishes a task can leave a **report**: what came of the work, for the
-person to read. It stays unread until the person says that they read it,
-whatever becomes of the task, and each occurrence of a repeating task leaves
-its own. The history keeps every report. Work that ends without one tells the
-person nothing. Whether they wait for the outcome, and whether they were
-already told, is for the caller to judge.
+person to read. Each occurrence of a repeating task leaves its own. The
+history keeps every report. Work that ends without one tells the person
+nothing. Whether they wait for the outcome, and whether they were already
+told, is for the caller to judge.
+
+A report of a task that names no flow is **unread** until the person says that
+they read it, whatever becomes of the task.
 
 Reading is no change to the work. It names the report instead of a version of
 the task and gives the task no new version. Only the person can say that they
 read something, so marking a report as read for them is a mistake on the
 caller's side.
 
-A report of a task that names its flow is also **untold** until somebody says
-that it was told there. Telling takes every untold report off the task at once,
-or those up to the report it names, and leaves them unread. Like reading, it
-names the task without a version and gives it no new one.
+A report of a task that names its flow is **untold** instead, until somebody
+says that it was told there, and is not unread. Telling takes every untold
+report off the task at once, or those up to the report it names. With
+`unreached` it says that they could not be told there, and they become unread.
+Like reading, it names the task without a version and gives it no new one.
 
 ## Repeating
 
@@ -186,7 +189,7 @@ akasha task <operation> - < request.json
 | `answer` | `task`, `answer` | the common ones |
 | `done` | `task` | `hold`, `report`, and the common ones |
 | `read` | `report` | the common ones |
-| `told` | `task` | the common ones |
+| `told` | `task` | `unreached`, and the common ones |
 | `drop` | `task` | the common ones |
 | `reopen` | `task` | `next`, `at`, `zone`, and the common ones |
 
@@ -196,7 +199,7 @@ person instead of as JSON.
 
 With `-` in place of the arguments, the request is one JSON object on
 stdin. Its fields are the arguments and options above, spelled with `_` for
-`-`. `brief`, `unread` and `untold` are booleans, `limit` and `log` are numbers and the
+`-`. `brief`, `unread`, `untold` and `unreached` are booleans, `limit` and `log` are numbers and the
 others are strings. A field the operation does not know is refused.
 
 A `task` is written as its number, `12`, to read it, and with the version

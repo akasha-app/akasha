@@ -133,7 +133,8 @@ pub struct Agent {
     /// serve`, such as the one with its token.
     #[serde(default)]
     pub env: Vec<String>,
-    /// How often the role may be started on one day.
+    /// How often the role may be started on one day, if a number is to hold
+    /// it besides the share of the usage limits.
     #[serde(default)]
     pub per_day: Option<u32>,
 }
@@ -150,13 +151,6 @@ impl Agent {
         hosts.extend(self.hosts.iter().cloned());
         hosts
     }
-
-    pub fn per_day(&self, role: Role) -> u32 {
-        self.per_day.unwrap_or(match role {
-            Role::Secretary => 40,
-            Role::Triage | Role::Gate => 300,
-        })
-    }
 }
 
 /// The person's own agent, which the secretary hands work to. It runs as the
@@ -169,9 +163,9 @@ pub struct Crew {
     pub program: Option<PathBuf>,
     #[serde(default)]
     pub model: Option<String>,
-    /// How many errands may start on one day.
-    #[serde(default = "Crew::per_day")]
-    pub per_day: u32,
+    /// How many errands may start on one day, if a number is to hold them.
+    #[serde(default)]
+    pub per_day: Option<u32>,
     /// How many are carried out at the same time.
     #[serde(default = "Crew::parallel")]
     pub parallel: usize,
@@ -181,10 +175,6 @@ pub struct Crew {
 }
 
 impl Crew {
-    fn per_day() -> u32 {
-        20
-    }
-
     fn parallel() -> usize {
         2
     }
@@ -216,9 +206,10 @@ pub struct Triage {
     /// How long items are gathered for one question.
     #[serde(with = "span")]
     pub gather: Duration,
-    /// The same for what is said in channels and may only be of use.
-    #[serde(with = "span")]
-    pub gather_channels: Duration,
+    /// The same for what is said in channels and may only be of use, as the
+    /// person set it.
+    #[serde(deserialize_with = "span::some")]
+    gather_channels: Option<Duration>,
     /// The same for what is said in channels and may be said to the
     /// secretary.
     #[serde(with = "span")]
@@ -268,13 +259,26 @@ impl Default for Triage {
     fn default() -> Self {
         Self {
             gather: Duration::from_secs(60),
-            gather_channels: Duration::from_secs(300),
+            gather_channels: None,
             gather_said: Duration::from_secs(10),
             later: Time::constant(8, 0, 0, 0),
             names: Vec::new(),
             only_mentions: Vec::new(),
             prefilter: None,
         }
+    }
+}
+
+impl Triage {
+    /// How long what is said in channels and may only be of use is gathered.
+    /// The prefilter already sends on at once what may be said to the
+    /// secretary, so the rest waits a minute rather than five.
+    pub fn gather_channels(&self) -> Duration {
+        let unset = match self.prefilter {
+            Some(_) => Duration::from_secs(60),
+            None => Duration::from_secs(300),
+        };
+        self.gather_channels.unwrap_or(unset)
     }
 }
 
@@ -563,6 +567,10 @@ mod span {
         parse(&text).ok_or_else(|| D::Error::custom("not a span such as 90s, 2m or 1h"))
     }
 
+    pub fn some<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Duration>, D::Error> {
+        deserialize(from).map(Some)
+    }
+
     pub fn parse(text: &str) -> Option<Duration> {
         let unit = match text.chars().last()? {
             's' => 1,
@@ -617,7 +625,7 @@ mod tests {
             secretary.hosts(),
             ["api.anthropic.com", "platform.claude.com"]
         );
-        assert_eq!(secretary.per_day(Role::Secretary), 40);
+        assert_eq!(secretary.per_day, None, "its usage limits hold it");
         assert!(config.models.of(Role::Triage).is_none());
         assert!(config.folders.write.is_empty());
         assert_eq!(config.web.origin(), "http://localhost:4173");
@@ -636,11 +644,9 @@ mod tests {
         "#;
         let models = Config::parse(text).unwrap().models;
         let triage = models.of(Role::Triage).unwrap();
-        assert_eq!(
-            (triage.kind, triage.per_day(Role::Triage)),
-            (AgentKind::Codex, 7)
-        );
-        assert_eq!(models.of(Role::Gate).unwrap().kind, AgentKind::Pi);
+        assert_eq!((triage.kind, triage.per_day), (AgentKind::Codex, Some(7)));
+        let gate = models.of(Role::Gate).unwrap();
+        assert_eq!((gate.kind, gate.per_day), (AgentKind::Pi, None));
     }
 
     #[test]
@@ -649,10 +655,13 @@ mod tests {
         let crew = |rest: &str| with(&format!("models.crew = {{ kind = \"codex\"{rest} }}"));
         let usual = crew("").unwrap().models.crew.unwrap();
         assert_eq!(usual.program(), Path::new("codex"));
-        assert_eq!((usual.per_day, usual.parallel), (20, 2));
+        assert_eq!((usual.per_day, usual.parallel), (None, 2));
         let set = crew(r#", per_day = 5, parallel = 1, limit = "30m""#).unwrap();
         let set = set.models.crew.unwrap();
-        assert_eq!((set.per_day, set.limit), (5, Duration::from_secs(1800)));
+        assert_eq!(
+            (set.per_day, set.limit),
+            (Some(5), Duration::from_secs(1800))
+        );
         for wrong in [
             r#", parallel = 0"#,
             r#", limit = "0s""#,
@@ -730,10 +739,20 @@ mod tests {
     #[test]
     fn channels_are_gathered_for_five_minutes_whatever_holds_for_the_rest() {
         let set = with("triage.gather = \"90s\"").unwrap().triage;
-        assert_eq!(set.gather_channels, Duration::from_secs(300));
+        assert_eq!(set.gather_channels(), Duration::from_secs(300));
         let set = with("triage.gather_channels = \"2m\"").unwrap().triage;
-        assert_eq!(set.gather_channels, Duration::from_secs(120));
+        assert_eq!(set.gather_channels(), Duration::from_secs(120));
         assert_eq!(set.gather, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn with_the_prefilter_channels_are_gathered_for_a_minute_unless_set() {
+        let prefilter = r#"triage.prefilter = { url = "unix:/run/d.sock", model = "d1-2B" }"#;
+        let set = with(prefilter).unwrap().triage;
+        assert_eq!(set.gather_channels(), Duration::from_secs(60));
+        let both = format!("{prefilter}\ntriage.gather_channels = \"3m\"");
+        let set = with(&both).unwrap().triage;
+        assert_eq!(set.gather_channels(), Duration::from_secs(180));
     }
 
     #[test]

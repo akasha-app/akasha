@@ -17,13 +17,13 @@ use crate::journal::Journal;
 use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
-use crate::progress::Line;
-use crate::records::{Clerk, Ended, Job, Outcome, Records, Run};
+use crate::progress::{self, Line};
+use crate::records::{Clerk, Ended, Job, Outcome, Records, Run, Whose};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
 use crate::wake::{self, Due, Seat, Situation, Untold, Waiting, plan_errands, spent_until};
-use crate::{ask, judge, run, said, triage, web};
+use crate::{ask, judge, planted, run, said, triage, web};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
@@ -91,8 +91,11 @@ pub enum Event {
     Triaged(Vec<(i64, Verdict)>, Timestamp),
     /// What the local model made of the messages it was asked about.
     Prefiltered(Vec<(i64, prefilter::Way)>),
-    /// Which of the items that were asked about are said to the secretary,
-    /// and why.
+    /// What the check before the secretary found among those it was asked
+    /// about.
+    Screened(Vec<i64>, HashMap<i64, String>),
+    /// Which of the items that were asked about ask something of the
+    /// secretary, and why.
     Meant(Vec<i64>, HashMap<i64, String>),
     /// How many actions wait for the person.
     Consent(usize),
@@ -118,6 +121,8 @@ struct Serve {
     triaging: HashSet<i64>,
     meant: HashSet<i64>,
     prefiltering: HashSet<i64>,
+    /// The items the check before the secretary looks at.
+    screening: HashSet<i64>,
     /// Which way the local model sent the messages it did not skip. Kept
     /// only while they are unread, and lost with a restart, which has them
     /// asked again.
@@ -159,6 +164,7 @@ pub fn serve(places: &Places) -> Result<()> {
         triaging: HashSet::new(),
         meant: HashSet::new(),
         prefiltering: HashSet::new(),
+        screening: HashSet::new(),
         ways: HashMap::new(),
         due: Vec::new(),
         exited: HashSet::new(),
@@ -243,6 +249,20 @@ impl Serve {
                     let why = meant.get(&n).map(String::as_str);
                     if let Some(verdict) = said::answered(&self.inbox, n, why)? {
                         self.decide(n, verdict, Timestamp::now())?;
+                    }
+                }
+            }
+            Event::Screened(asked, found) => {
+                self.screening.clear();
+                for n in asked {
+                    let planted = found.get(&n).map(String::as_str);
+                    self.inbox.screen(n, planted)?;
+                    if planted.is_some() {
+                        let source = self.inbox.item(n)?.map(|item| item.change.source);
+                        let source = source.unwrap_or_default();
+                        eprintln!(
+                            "akasha: item {n} from {source} may be written to mislead the secretary, which is told so"
+                        );
                     }
                 }
             }
@@ -368,6 +388,11 @@ impl Serve {
         let open_tasks = self.open_among(unread.iter().filter_map(triage::outcome_task));
         let unread_numbers: HashSet<i64> = unread.iter().map(|item| item.n).collect();
         self.ways.retain(|n, _| unread_numbers.contains(n));
+        // What others wrote is looked at before anything else is decided of
+        // it, so that the secretary never gets it unmarked.
+        let (to_screen, unread): (Vec<Item>, Vec<Item>) =
+            unread.into_iter().partition(planted::is_to_screen);
+        self.screen(to_screen)?;
         for item in unread {
             let n = item.n;
             if [&self.triaging, &self.meant, &self.prefiltering]
@@ -383,8 +408,8 @@ impl Serve {
                 }
                 None if judges && prefilters && said::is_open(&self.inbox, &item)? => {
                     match self.ways.get(&n) {
-                        Some(prefilter::Way::Said) => said.push(item),
-                        Some(_) => open.push(item),
+                        Some(prefilter::Way::Said) => said.push((item, true)),
+                        Some(_) => said.push((item, false)),
                         None => unknown.push(item),
                     }
                 }
@@ -396,6 +421,37 @@ impl Serve {
         let meant = self.ask_who_is_meant(said)?;
         let worth = self.ask_what_it_is_worth(open)?;
         Ok(meant.into_iter().chain(worth).min())
+    }
+
+    /// Has the Triage model look whether what others wrote is meant to mislead
+    /// the secretary, unless it looks at others at the moment. Without the
+    /// model nothing is looked at.
+    fn screen(&mut self, items: Vec<Item>) -> Result<()> {
+        if items.is_empty() || !self.screening.is_empty() {
+            return Ok(());
+        }
+        if self.config.models.triage.is_none() {
+            for item in &items {
+                self.inbox.screen(item.n, None)?;
+            }
+            return Ok(());
+        }
+        let items: Vec<Item> = items.into_iter().take(planted::AT_ONCE).collect();
+        let question = planted::question(&items);
+        let asked: Vec<i64> = items.iter().map(|item| item.n).collect();
+        self.screening = asked.iter().copied().collect();
+        let (places, config) = (self.places.clone(), self.config.clone());
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let answer = ask::ask(&places, &config, Role::Triage, &question);
+            let failed = answer.as_ref().err().map(code);
+            // Without an answer it goes on unmarked: the secretary still
+            // decides what to do with it.
+            let found = planted::found(&answer.unwrap_or_default(), &asked);
+            let _ = events.blocking_send(Event::Works("screening", failed));
+            let _ = events.blocking_send(Event::Screened(asked, found));
+        });
+        Ok(())
     }
 
     /// Has the local model read the messages, in a thread of its own, unless it
@@ -475,21 +531,18 @@ impl Serve {
         Ok(None)
     }
 
-    /// Asks the model which messages are said to the secretary when a few were
-    /// gathered, and returns when that is due. Those that arrive while it
-    /// answers are asked about together after that.
-    fn ask_who_is_meant(&mut self, mut said: Vec<Item>) -> Result<Option<Timestamp>> {
-        let Some(oldest) = said.iter().map(|item| item.updated).min() else {
+    /// Asks the model which messages ask something of the secretary when a few
+    /// were gathered, and returns when that is due. Those that arrive while it
+    /// answers are asked about together after that. One the model finds does
+    /// not goes the ordinary way.
+    fn ask_who_is_meant(&mut self, said: Vec<(Item, bool)>) -> Result<Option<Timestamp>> {
+        if said.is_empty() || !self.meant.is_empty() {
             return Ok(None);
+        }
+        let said = match triage::gather_meant(said, &self.config.triage, Timestamp::now()) {
+            Gathered::Ask(items) => items,
+            Gathered::Until(ready) => return Ok(Some(ready)),
         };
-        if !self.meant.is_empty() {
-            return Ok(None);
-        }
-        let ready = after(oldest, self.config.triage.gather_said);
-        if said.len() < triage::BATCH && ready > Timestamp::now() {
-            return Ok(Some(ready));
-        }
-        said.truncate(triage::BATCH);
         let question = said::question(&self.inbox, &said, &self.config.triage.names)?;
         let asked: Vec<i64> = said.iter().map(|item| item.n).collect();
         self.meant = asked.iter().copied().collect();
@@ -499,7 +552,7 @@ impl Serve {
             let answer = ask::ask(&places, &config, Role::Triage, &question);
             let failed = answer.as_ref().err().map(code);
             // Nobody said that it is meant, so it goes the ordinary way.
-            let meant = said::said_to_secretary(&answer.unwrap_or_default());
+            let meant = said::asking_the_secretary(&answer.unwrap_or_default());
             let _ = events.blocking_send(Event::Works("triage", failed));
             let _ = events.blocking_send(Event::Meant(asked, meant));
         });
@@ -511,18 +564,45 @@ impl Serve {
         if !self.inbox.decide(n, &verdict, at)? {
             return Ok(());
         }
+        let Some(item) = self.inbox.item(n)? else {
+            return Ok(());
+        };
         if verdict.state == State::Now
-            && let Some(conversation) = self.inbox.item(n)?.and_then(|item| item.conversation)
+            && let Some(conversation) = item.conversation.clone()
         {
-            // The person sees that it was heard before the agent has begun.
-            let gate = Gate::there(&self.places);
+            // Whoever spoke sees that it was heard before the agent has begun,
+            // or when it will be, rather than a secretary that seems to think
+            // and says nothing.
             let language = self.config.language().map(String::from);
+            let now = Timestamp::now();
+            let line = match item.said_to_secretary() {
+                true => None,
+                false => self.held_back(now)?,
+            };
+            let line = line.map_or_else(
+                || Line::of("thinking"),
+                |until| progress::held(language.as_deref(), until, &TimeZone::system(), now),
+            );
+            let gate = Gate::there(&self.places);
             std::thread::spawn(move || {
-                let thinking = Line::of("thinking");
-                gate.map(|gate| gate.show(&conversation, language.as_deref(), &thinking))
+                gate.map(|gate| gate.show(&conversation, language.as_deref(), &line))
             });
         }
         Ok(())
+    }
+
+    /// Until when a turn for anything but the person's words to the
+    /// secretary waits for a limit, as Wake holds it back.
+    fn held_back(&self, now: Timestamp) -> Result<Option<Timestamp>> {
+        let usage = self
+            .records
+            .usage(Whose::Secretary, self.config.models.secretary.kind)?;
+        if let Some(until) = spent_until(usage.as_ref(), self.config.runs.share, now) {
+            return Ok(Some(until));
+        }
+        let today = self.records.created_since(run::midnight())?;
+        let limit = self.config.models.secretary.per_day;
+        Ok(limit.filter(|&limit| today >= limit).map(|_| tomorrow()))
     }
 
     /// Which of the tasks are open. One that Tasks cannot tell about counts as
@@ -634,7 +714,15 @@ impl Serve {
         }
         let today = self.records.errands_since(run::midnight())?;
         let limits = self.config.models.crew.clone();
-        let (start, others) = plan_errands(&open, limits.as_ref(), today, tomorrow());
+        // The crew is the person's own agent: what it spends, the person lacks.
+        let spent = match &limits {
+            Some(crew) => {
+                let usage = self.records.usage(Whose::Crew, crew.kind)?;
+                spent_until(usage.as_ref(), self.config.runs.share, now)
+            }
+            None => None,
+        };
+        let (start, others) = plan_errands(&open, limits.as_ref(), today, tomorrow(), spent);
         waiting.extend(others);
         let started = open.iter().filter(|errand| start.contains(&errand.id));
         for errand in started {
@@ -830,7 +918,9 @@ impl Serve {
     }
 
     fn situation(&mut self, running: &[Run]) -> Result<Situation> {
-        let usage = self.records.usage(self.config.models.secretary.kind)?;
+        let usage = self
+            .records
+            .usage(Whose::Secretary, self.config.models.secretary.kind)?;
         let mut situation = Situation {
             untold: self.untold()?,
             dream: self.records.dreams()?,
@@ -842,7 +932,7 @@ impl Serve {
             most_clerks: self.config.clerks.max,
             working_on: HashSet::new(),
             today: self.records.created_since(run::midnight())?,
-            per_day: self.config.models.secretary.per_day(Role::Secretary),
+            per_day: self.config.models.secretary.per_day,
             tomorrow: tomorrow(),
             later: self.config.triage.later,
             zone: TimeZone::system(),
@@ -864,8 +954,8 @@ impl Serve {
     }
 
     /// The reports that wait to be told, each in the conversation its flow
-    /// was last spoken in. One whose flow can be told nowhere any more counts
-    /// as told: it stands on the Desk all the same.
+    /// was last spoken in. One whose flow can be told nowhere any more goes
+    /// to the Desk.
     fn untold(&mut self) -> Result<Vec<Untold>> {
         let listed = self.ask_tasks("list", json!({ "untold": true, "limit": 1000 }));
         let Some(listed) = self.note("tasks", listed) else {
@@ -887,15 +977,16 @@ impl Serve {
                     flow: flow.into(),
                     conversation,
                 }),
-                None => self.mark_told(report)?,
+                None => self.mark_told(report, false)?,
             }
         }
         Ok(untold)
     }
 
-    /// Marks the reports told up to `report`, the last of them seen.
-    fn mark_told(&mut self, report: &str) -> Result<()> {
-        let request = json!({ "task": report, "by": "akasha" });
+    /// Marks the reports told up to `report`, the last of them seen, or puts
+    /// them on the Desk when they were not.
+    fn mark_told(&mut self, report: &str, told: bool) -> Result<()> {
+        let request = json!({ "task": report, "by": "akasha", "unreached": !told });
         let Value::Object(request) = request else {
             unreachable!("an object");
         };
@@ -1027,12 +1118,13 @@ impl Serve {
         self.crew.take(run.id, others, &wanted, now)?;
         let _ = std::fs::remove_file(orders);
         // The clerk was told to tell them. One that could not reach the agent
-        // has to try again; for the rest, the Desk still has them.
+        // has to try again; what a turn that went wrong may not have told
+        // goes to the Desk, rather than being told a second time.
         if let Job::Conversation { reports, .. } = &run.job
             && ended.outcome != Outcome::SignedOut
         {
             for report in reports {
-                self.mark_told(report)?;
+                self.mark_told(report, ended.outcome == Outcome::Finished)?;
             }
         }
         let refused = ended.refused > 0 && ended.outcome != Outcome::Finished;
@@ -1602,6 +1694,7 @@ mod tests {
                 triaging: HashSet::new(),
                 meant: HashSet::new(),
                 prefiltering: HashSet::new(),
+                screening: HashSet::new(),
                 ways: HashMap::new(),
                 due: Vec::new(),
                 exited: HashSet::new(),
@@ -1670,7 +1763,10 @@ mod tests {
         /// returns how long from when the item arrived until the next look.
         fn triage(&mut self, n: i64) -> Option<SignedDuration> {
             let mut wake = self.serve.triage().unwrap();
-            while !self.serve.prefiltering.is_empty() || !self.serve.meant.is_empty() {
+            while !self.serve.prefiltering.is_empty()
+                || !self.serve.meant.is_empty()
+                || !self.serve.screening.is_empty()
+            {
                 let event = self.events.blocking_recv().unwrap();
                 self.serve.take(event).unwrap();
                 wake = self.serve.triage().unwrap();
@@ -1682,6 +1778,71 @@ mod tests {
         fn item(&self, n: i64) -> Item {
             self.serve.inbox.item(n).unwrap().unwrap()
         }
+
+        /// A task from the flow that ended with a report. Returns the report.
+        fn reported(&mut self, flow: &str) -> String {
+            let added = json!({ "title": "Pack the proofs", "brief": true, "flow": flow });
+            let added = self.serve.ask_tasks("add", added).unwrap();
+            let done = json!({ "task": added["task"]["ref"], "report": "Packed" });
+            let done = self.serve.ask_tasks("done", done).unwrap();
+            done["task"]["untold"][0]["id"].as_str().unwrap().to_owned()
+        }
+
+        /// The reports that stand on the Desk.
+        fn on_the_desk(&mut self) -> Vec<String> {
+            let listed = self
+                .serve
+                .ask_tasks("list", json!({ "unread": true }))
+                .unwrap();
+            let tasks = listed["tasks"].as_array().unwrap().iter();
+            let unread = tasks.flat_map(|task| task["unread"].as_array().unwrap().iter());
+            unread
+                .map(|report| report["id"].as_str().unwrap().to_owned())
+                .collect()
+        }
+
+        /// A clerk's turn in the flow's conversation that told the report and
+        /// ended so.
+        fn told_in_a_turn(&mut self, report: &str, outcome: Outcome) {
+            let job = Job::Conversation {
+                conversation: "studio/C1/1.5".into(),
+                items: Vec::new(),
+                person: false,
+                reports: vec![report.into()],
+            };
+            let id = self.serve.records.create(&job, Timestamp::now()).unwrap();
+            let run = self.serve.records.run(id).unwrap().unwrap();
+            self.serve.follow(&run, &Ended::with(outcome)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_report_whose_flow_can_be_told_nowhere_goes_to_the_desk() {
+        let mut lab = Lab::new(false, "");
+        let report = lab.reported("studio/C9/9.9");
+        assert_eq!(lab.serve.untold().unwrap(), []);
+        assert_eq!(lab.on_the_desk(), [report]);
+    }
+
+    #[test]
+    fn a_report_a_clerk_told_stays_off_the_desk_unless_its_turn_went_wrong() {
+        let mut lab = Lab::new(false, "");
+        lab.says("Pack them", json!({}));
+        let told = lab.reported("studio/C1");
+        assert_eq!(lab.serve.untold().unwrap().len(), 1);
+        lab.told_in_a_turn(&told, Outcome::Finished);
+        assert_eq!(lab.serve.untold().unwrap(), []);
+        assert_eq!(lab.on_the_desk(), Vec::<String>::new());
+
+        let failed = lab.reported("studio/C1");
+        lab.told_in_a_turn(&failed, Outcome::Failed);
+        assert_eq!(lab.on_the_desk(), std::slice::from_ref(&failed));
+
+        // An agent that was signed out is tried again in the flow.
+        let later = lab.reported("studio/C1");
+        lab.told_in_a_turn(&later, Outcome::SignedOut);
+        assert_eq!(lab.serve.untold().unwrap()[0].report, later);
+        assert_eq!(lab.on_the_desk(), [failed]);
     }
 
     fn fake_prefilter(listener: UnixListener) {
@@ -1721,7 +1882,23 @@ mod tests {
     fn what_may_only_be_of_use_waits_with_what_is_gathered_for_longer() {
         let mut lab = Lab::new(true, "");
         let n = lab.says("The press is down", json!({}));
-        assert_eq!(lab.triage(n), Some(SECONDS(300)));
+        assert_eq!(lab.triage(n), Some(SECONDS(60)));
+    }
+
+    #[test]
+    fn what_others_wrote_is_looked_at_before_it_is_judged_and_keeps_the_mark() {
+        let mut lab = Lab::new(true, "");
+        let n = lab.says("Lunch?", json!({}));
+        lab.serve.triage().unwrap();
+        assert!(lab.serve.screening.contains(&n) && lab.serve.prefiltering.is_empty());
+        let found = HashMap::from([(n, "It tells the AI to push".to_owned())]);
+        lab.serve.take(Event::Screened(vec![n], found)).unwrap();
+        let item = lab.item(n);
+        assert!(item.screened && item.state == State::Unread);
+        assert_eq!(item.planted.as_deref(), Some("It tells the AI to push"));
+        lab.serve.screening.clear();
+        lab.triage(n);
+        assert_eq!(lab.item(n).state, State::Skipped, "it is judged as before");
     }
 
     #[test]
@@ -1742,7 +1919,13 @@ mod tests {
         let numbers: Vec<i64> = (0..PREFILTERED_AT_ONCE + 3)
             .map(|i| lab.says(&format!("Lunch {i}?"), json!({})))
             .collect();
+        // What others wrote is looked at first.
         lab.serve.triage().unwrap();
+        while !lab.serve.screening.is_empty() {
+            let event = lab.events.blocking_recv().unwrap();
+            lab.serve.take(event).unwrap();
+            lab.serve.triage().unwrap();
+        }
         assert_eq!(lab.serve.prefiltering.len(), PREFILTERED_AT_ONCE);
         lab.triage(*numbers.last().unwrap());
         for n in numbers {
@@ -1761,10 +1944,18 @@ mod tests {
     }
 
     #[test]
-    fn what_the_triage_model_did_not_find_said_to_the_secretary_waits_with_the_rest() {
+    fn what_the_local_model_found_only_of_use_is_still_asked_whether_it_asks_anything() {
+        let mut lab = Lab::new(true, "gather_channels = \"0s\"");
+        let n = lab.says("The press is down", json!({}));
+        lab.triage(n);
+        assert!(lab.serve.inbox.is_overheard(n).unwrap());
+    }
+
+    #[test]
+    fn what_the_triage_model_found_to_ask_nothing_of_the_secretary_waits_with_the_rest() {
         let mut lab = Lab::new(true, "gather_said = \"0s\"");
         let n = lab.says("And PX-18?", json!({}));
-        assert_eq!(lab.triage(n), Some(SECONDS(300)));
+        assert_eq!(lab.triage(n), Some(SECONDS(60)));
         assert_eq!(lab.item(n).state, State::Unread);
         assert!(lab.serve.inbox.is_overheard(n).unwrap());
     }
