@@ -17,8 +17,11 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// How many memories are recalled for one text.
 const RECALLED: u32 = 4;
 
-/// The longest cue. More of a text finds nothing better.
-const CUE: usize = 600;
+/// The longest query. More of a text finds nothing better.
+const QUERY: usize = 600;
+
+/// The record a memory comes from, none for one's own, and what it says.
+pub type Memory = (Option<String>, String);
 
 /// What shows that a component works and changes nothing a person keeps.
 const QUESTIONS: [(&str, &[&str], &str); 3] = [
@@ -82,24 +85,20 @@ impl Components {
         Ok(needed.iter().all(|folder| folder.is_dir()))
     }
 
-    /// What Cortex recalls for the text, the record it comes from before
-    /// what it says. Nothing where there is no Cortex.
-    pub fn recall(&self, cue: &str) -> Vec<(Option<String>, String)> {
-        let cue: String = cue.chars().take(CUE).collect();
-        if cue.trim().is_empty() || program::find(Path::new("akasha-cortex")).is_err() {
-            return Vec::new();
+    /// What Cortex recalls for the text. Nothing where there is no Cortex.
+    pub fn recall(&self, about: &str) -> Result<Vec<Memory>> {
+        let query: String = about.chars().take(QUERY).collect();
+        if query.trim().is_empty() || program::find(Path::new("akasha-cortex")).is_err() {
+            return Ok(Vec::new());
         }
-        let request = json!({ "cue": cue, "limit": RECALLED, "fields": ["text"] });
-        // A memory that cannot be recalled is a clue less and no failure.
-        let answer = self
-            .ask("akasha-cortex", &["recall"], &request.to_string(), PATIENCE)
-            .unwrap_or_default();
+        let request = json!({ "query": query, "limit": RECALLED });
+        let answer = self.ask("akasha-cortex", &["recall"], &request.to_string(), PATIENCE)?;
         let items = answer["items"].as_array();
         let memory = |item: &Value| {
             let record = item["record"].as_str().map(String::from);
             Some((record, item["text"].as_str()?.to_owned()))
         };
-        items.into_iter().flatten().filter_map(memory).collect()
+        Ok(items.into_iter().flatten().filter_map(memory).collect())
     }
 
     pub(crate) fn ask(

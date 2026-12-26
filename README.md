@@ -52,8 +52,8 @@ what Akasha aims for. Nobody has asked the secretary anything.
 ## Set it up
 
 You need macOS, or Linux with [bubblewrap](https://github.com/containers/bubblewrap),
-and one of Claude Code, Codex and Pi. Cortex, Archive and Gate are used when
-their commands are installed.
+and one of Claude Code, Codex and Pi. Cortex (v0.6.0 or later), Archive and
+Gate are used when their commands are installed.
 
 1. Install the command, on macOS with Apple Silicon or Linux on x86_64 or
    ARM64. With [Homebrew](https://brew.sh), Cortex, Archive and Gate come
