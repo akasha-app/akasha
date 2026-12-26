@@ -39,5 +39,6 @@ pub mod skills;
 pub mod status;
 pub mod tasks;
 pub mod triage;
+pub mod variables;
 pub mod wake;
 pub mod web;

@@ -22,6 +22,7 @@ use crate::records::{Clerk, Ended, Job, Outcome, Records, Run, Whose};
 use crate::senses::{self, Engine, Watch};
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
+use crate::variables;
 use crate::wake::{self, Due, Seat, Situation, Untold, Waiting, plan_errands, spent_until};
 use crate::{ask, judge, planted, run, said, triage, web};
 use jiff::tz::TimeZone;
@@ -148,6 +149,7 @@ pub fn serve(places: &Places) -> Result<()> {
         Err(TryLockError::Error(error)) => return Err(error.into()),
     }
     let config = Config::read(&places.config())?;
+    variables::read(places)?;
     let process = Process::current().ok_or(Error::Io(std::io::ErrorKind::NotFound))?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -305,6 +307,8 @@ impl Serve {
         if let Some(config) = self.note("config", config) {
             self.config = config;
         }
+        let variables = variables::read(&self.places);
+        self.note(".env", variables);
         let limits = self.config.runs.clone();
         let mut alarm = Alarm::new();
 

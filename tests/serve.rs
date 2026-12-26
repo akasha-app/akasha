@@ -526,6 +526,62 @@ fn a_run_whose_task_was_erased_is_settled() {
 }
 
 #[test]
+fn a_file_of_variables_that_is_wrong_is_told_without_what_it_holds() {
+    let lab = Lab::new(1);
+    let file = lab.path("data/.env");
+    std::fs::write(&file, "SECRET").unwrap();
+    let mut serve = lab
+        .command(&["serve"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let patience = Instant::now() + Duration::from_secs(20);
+    while serve.try_wait().unwrap().is_none() && Instant::now() < patience {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // One that serves all the same would never close its output.
+    let _ = serve.kill();
+    let Output { status, stdout, .. } = serve.wait_with_output().unwrap();
+    assert_eq!(status.code(), Some(1));
+    let told = String::from_utf8(stdout).unwrap();
+    assert!(told.contains(".env") && told.contains("line 1"), "{told}");
+    assert!(!told.contains("SECRET"), "{told}");
+
+    std::fs::write(&file, "TOKEN=t").unwrap();
+    let lab = lab.start();
+    let status = lab.until(|status| status["questions"] == 0);
+    assert_eq!(status["problems"][".env"], Value::Null);
+    std::fs::write(&file, "SECRET").unwrap();
+    lab.add_task();
+    lab.until(|status| status["problems"][".env"] == "invalid_configuration");
+    let log = std::fs::read_to_string(lab.path("serve.log")).unwrap();
+    assert!(!log.contains("SECRET"), "{log}");
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn the_agent_gets_the_variable_its_role_names_from_the_file() {
+    let models = format!(
+        r#"secretary = {{ kind = "pi", program = {STAND_IN:?}, env = ["STAND_IN_TOKEN"] }}"#
+    );
+    // The system limits the length of a socket's path.
+    let lab = Lab::with(Path::new("/tmp"), &models);
+    std::fs::write(lab.path("data/.env"), "STAND_IN_TOKEN=t\n").unwrap();
+    let _shown = lab.open_gate();
+    lab.say(0);
+    let lab = lab.start();
+    assert_eq!(lab.until_answered(1)[0]["token"], "t");
+
+    std::fs::write(lab.path("data/.env"), "STAND_IN_TOKEN=u\n").unwrap();
+    lab.say(1);
+    assert_eq!(
+        lab.until_answered(2)[1]["token"],
+        "u",
+        "a clerk that waited has the old one"
+    );
+}
+
+#[test]
 fn nobody_is_told_that_nothing_waits_while_gate_was_not_heard() {
     let without = Lab::new(1).start();
     without.until(|status| status["questions"] == 0);
