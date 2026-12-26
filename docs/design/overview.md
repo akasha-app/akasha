@@ -135,7 +135,8 @@ still started with its own instructions.
 | Gate with Slack | Built for this Akasha; tried against a stand-in for Slack |
 | Cortex, Archive | Released as previews that can read [another record](several-secretaries.md) |
 | Changing settings on the Web page | Not built |
-| Installing the components together, starting at login | Not built |
+| Installing the components together | Built as the [Homebrew formula](releasing.md#homebrew) |
+| Starting at login | Not built |
 | `akasha erase` asking Cortex, Archive and Gate | Built; tried with stand-ins for the components |
 | Gate keeping the person's unnamed words, telling by level | Not built in Gate |
 

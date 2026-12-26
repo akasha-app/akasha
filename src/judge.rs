@@ -3,7 +3,7 @@
 //! leaves to a model.
 
 use crate::ask::{self, object, quoted};
-use crate::components::Components;
+use crate::components::Memory;
 use crate::config::{Config, Role};
 use crate::error::Result;
 use crate::places::Places;
@@ -15,14 +15,19 @@ pub struct Judgment {
     pub why: String,
 }
 
-/// The verdict on a request as Gate shows it. Without a usable one the
-/// person is asked.
-pub fn judge(places: &Places, config: &Config, request: &Value, policy: &str) -> Judgment {
+/// The verdict on a request as Gate shows it, with what `recall` finds for it.
+/// Without a usable one the person is asked.
+pub fn judge(
+    places: &Places,
+    config: &Config,
+    request: &Value,
+    policy: &str,
+    mut recall: impl FnMut(&str) -> Vec<Memory>,
+) -> Judgment {
     let shows = request["shows"].as_str().unwrap_or_default();
     let target = request["target"].to_string();
-    let components = Components::new(places);
-    let mut memories = components.recall(shows);
-    for memory in components.recall(&target) {
+    let mut memories = recall(shows);
+    for memory in recall(&target) {
         if !memories.contains(&memory) {
             memories.push(memory);
         }
@@ -31,7 +36,7 @@ pub fn judge(places: &Places, config: &Config, request: &Value, policy: &str) ->
     read(ask::ask(places, config, Role::Gate, &question))
 }
 
-fn question(request: &Value, policy: &str, memories: &[(Option<String>, String)]) -> String {
+fn question(request: &Value, policy: &str, memories: &[Memory]) -> String {
     let words = request["words"].as_array().into_iter().flatten();
     let words: Vec<Value> = words
         .map(|one| {

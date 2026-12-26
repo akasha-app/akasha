@@ -177,6 +177,8 @@ The question carries the items, what Cortex
 recalls for them, the titles of open Tasks, what the person said about
 earlier verdicts, and the time now and of the next reading. Without the two
 times the model cannot tell what may wait. All times are the person's own.
+When Cortex cannot recall, the question goes without memories, and the status
+names Cortex as a problem until it recalls again.
 The answer gives each item a verdict and one sentence of why. The items stand
 in the question as quoted data.
 

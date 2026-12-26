@@ -6,7 +6,7 @@
 //! moment and started again, it goes on from there.
 
 use crate::alarm::{Alarm, after, next_reading};
-use crate::components::Components;
+use crate::components::{Components, Memory};
 use crate::config::{Config, Role, Runs};
 use crate::confine::temporary;
 use crate::crew::{self, Crew, Order};
@@ -1428,6 +1428,25 @@ fn write(places: &Places, report: &Report) -> Result<()> {
     Ok(std::fs::rename(new, places.report())?)
 }
 
+/// Has `ask` recall what it needs. A memory that cannot be recalled is a clue
+/// less and holds nothing up, but the status says so.
+fn with_memories<T>(
+    places: &Places,
+    events: &Events,
+    ask: impl FnOnce(&mut dyn FnMut(&str) -> Vec<Memory>) -> T,
+) -> T {
+    let components = Components::new(places);
+    let mut failed = None;
+    let answer = ask(&mut |about| {
+        components.recall(about).unwrap_or_else(|error| {
+            failed = Some(code(&error));
+            Vec::new()
+        })
+    });
+    let _ = events.blocking_send(Event::Works("cortex", failed));
+    answer
+}
+
 fn ask_hosted(
     places: &Places,
     config: &Config,
@@ -1435,11 +1454,11 @@ fn ask_hosted(
     mut clues: triage::Clues,
     events: &Events,
 ) -> Vec<(i64, Verdict)> {
-    let components = Components::new(places);
-    for item in items {
-        let memories = components.recall(&triage::cue(item));
-        clues.memories.insert(item.n, memories);
-    }
+    with_memories(places, events, |recall| {
+        for item in items {
+            clues.memories.insert(item.n, recall(&triage::cue(item)));
+        }
+    });
     let question = triage::question(items, &clues);
     let answer = ask::ask(places, config, Role::Triage, &question);
     let failed = answer.as_ref().err().map(code);
@@ -1591,10 +1610,13 @@ fn judge_actions(places: &Places, events: &Events) {
                     continue;
                 }
                 let (places, gate, busy) = (places.clone(), gate.clone(), busy.clone());
+                let events = events.clone();
                 std::thread::spawn(move || {
                     let policy = gate.policy();
                     let judgment = match policy {
-                        Ok(policy) => judge::judge(&places, &config, &request, &policy),
+                        Ok(policy) => with_memories(&places, &events, |recall| {
+                            judge::judge(&places, &config, &request, &policy, recall)
+                        }),
                         // Without the policy something it forbids could pass.
                         Err(error) => judge::Judgment {
                             passes: false,

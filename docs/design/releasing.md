@@ -1,0 +1,62 @@
+# Releasing
+
+`akasha`, Cortex, Archive and Gate are released each on their own, from their
+own repositories and in the same way. This page describes the way they share
+and what concerns `akasha`. The `docs/release.md` of a component holds what
+concerns that component.
+
+## One release
+
+1. Choose a commit of `main` with green CI. For `akasha`, run
+   `just confinement` on macOS as well, since CI runs it on Linux alone.
+2. Write the notes by hand and publish a GitHub Release with a new tag, such
+   as `v0.5.0`. A tag alone starts nothing. The tag is the only record of the
+   version: the manifests hold `0.0.0`, and the workflow stamps a copy.
+3. `.github/workflows/release.yml` does the rest:
+
+   ```mermaid
+   flowchart LR
+     release([Release published]) --> linux[Linux archives] & macos[macOS archive, signed] & nix[Nix package, cached]
+     linux & macos & nix --> attach[Attach archives and checksums]
+     attach --> dispatch[Dispatch to the tap] --> formula[Formula moved]
+   ```
+
+A failed job can leave a published release without archives, or Homebrew on
+the version before. Rerun the failed jobs; the notes stay as they are. Never
+move a published tag.
+
+When a change needs a new version of a component, release the component first,
+then `akasha`, so that who upgrades meanwhile never has an `akasha` whose
+components are missing something.
+
+## macOS signing
+
+macOS keeps what the person allowed a program, such as a keychain item it may
+read without asking, only while every build is signed by the same
+certificate. All four are signed by one self-signed certificate, `akasha` as
+`app.akasha.akasha`. It gives a program a lasting identity. It does not give
+Apple's notarization.
+
+The certificate and its password are the organization secrets
+`MACOS_SIGNING_P12` and `MACOS_SIGNING_PASSWORD`. Only the signing step, which
+runs after the build in the `release` environment, receives them.
+
+## Homebrew
+
+[akasha-app/homebrew-tap](https://github.com/akasha-app/homebrew-tap) holds a
+formula for each. The formula of `akasha` installs the components with it
+unless told otherwise (`--without-akasha-gate`), and bubblewrap on Linux.
+Homebrew loads the formulas it depends on only from a trusted tap, so
+`brew trust akasha-app/tap` comes first.
+
+- A formula installs the attached archives, so Homebrew delivers the signed
+  program and nothing is built on the person's computer.
+- Pre-releases move the formula too, as every version so far is one. A tag
+  with a suffix, such as `v0.5.0-rc.1`, does not.
+- The dispatch needs the organization secret `HOMEBREW_TAP_DISPATCH_TOKEN`, a
+  fine-grained token that may write the contents of the tap and nothing else.
+  A workflow's own token cannot reach another repository. Without the secret
+  that job alone fails.
+- Homebrew replaces a program in place, unlike a Nix profile, which leaves the
+  version a running `akasha serve` began with. So start it again after an
+  upgrade.

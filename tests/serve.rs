@@ -1093,3 +1093,41 @@ fn akasha_adds_its_dream_once_and_leaves_it_ended_when_the_person_ended_it() {
     assert_eq!(dreams.len(), 1);
     assert_eq!(dreams[0]["state"], "dropped");
 }
+
+#[test]
+fn cortex_is_asked_by_query_and_shown_while_it_cannot_recall() {
+    let triage = r#"
+        secretary = { kind = "pi", program = "/usr/bin/false" }
+        triage = { kind = "pi", program = "/usr/bin/false" }
+        [triage]
+        gather = "1s"
+    "#;
+    let lab = Lab::with(&std::env::temp_dir(), triage);
+    let recalls = |lab: &Lab, answer: &str| {
+        let script = format!(
+            "#!/bin/sh\ncase $1 in recall) cat > {:?}; {answer};; *) echo '{{}}';; esac\n",
+            lab.path("request")
+        );
+        let new = lab.path("new-cortex");
+        std::fs::write(&new, script).unwrap();
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(new, lab.path("akasha-cortex")).unwrap();
+    };
+    recalls(
+        &lab,
+        r#"echo '{"error":{"code":"malformed_request"}}'; exit 1"#,
+    );
+    lab.receive(false);
+    let lab = lab.start();
+    lab.until(|status| status["problems"]["cortex"] == "malformed_request");
+    let request = std::fs::read(lab.path("request")).unwrap();
+    let request: Value = serde_json::from_slice(&request).unwrap();
+    assert!(request["query"].as_str().unwrap().contains("SECRET"));
+    // Cortex refuses a request with any key its `recall` does not know.
+    let mut keys: Vec<&String> = request.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["limit", "query"]);
+    recalls(&lab, r#"echo '{"items":[]}'"#);
+    lab.receive_as("a2", false, None);
+    lab.until(|status| status["problems"]["cortex"].is_null());
+}

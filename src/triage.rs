@@ -3,6 +3,7 @@
 
 use crate::alarm::after;
 use crate::ask::{object, quoted};
+use crate::components::Memory;
 use crate::config;
 use crate::inbox::{Decided, Item, State, Verdict};
 use jiff::{Timestamp, ZonedDateTime};
@@ -171,7 +172,7 @@ pub struct Clues {
     pub now: ZonedDateTime,
     pub next: ZonedDateTime,
     /// For each item by its number, the record and the text of each memory.
-    pub memories: HashMap<i64, Vec<(Option<String>, String)>>,
+    pub memories: HashMap<i64, Vec<Memory>>,
     /// The number and the title of each open task.
     pub tasks: Vec<(i64, String)>,
     /// Earlier items the person commented on.
