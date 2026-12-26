@@ -17,6 +17,7 @@ Each component has a folder of its own there. The top level is that of the
 ```text
 AKASHA_DIR/
 ├─ config.toml            settings of akasha
+├─ .env                   variables for its agents
 ├─ data/                  task, errands, inbox, journal
 ├─ cache/  local/
 ├─ cortex/
@@ -42,8 +43,8 @@ never writes in the folder of another.
 Pointing `AKASHA_DIR` at an empty directory gives a complete and separate
 Akasha, for a trial or a test.
 
-What a person may read or write is TOML. What no person does is JSON or a
-database.
+What a person may read or write is TOML, except `.env`. What no person does is
+JSON or a database.
 
 ## Data elsewhere, and references
 
@@ -81,7 +82,7 @@ Every program that reads the files is tested against them.
 | --- | --- |
 | Read and write | The data of Cortex, of Archive and of Tasks; the `cache` of Cortex and Archive, without the models installed there; the `local` of Archive |
 | Read | The `config.toml` of Akasha, Cortex and Archive; the references; the models |
-| Neither | The Inbox, the errands, the Journal, `gate/`, and the `local` of Akasha except for the agent's own state |
+| Neither | The `.env` of Akasha, the Inbox, the errands, the Journal, `gate/`, and the `local` of Akasha except for the agent's own state |
 
 It cannot write a `config.toml`, since Akasha opens to it what these files name.
 

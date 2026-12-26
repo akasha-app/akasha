@@ -395,6 +395,7 @@ struct Closed {
 impl Closed {
     fn of(places: &Places) -> Self {
         let mut to_both = vec![
+            places.variables(),
             places.inbox(),
             places.crew(),
             places.journal(),
@@ -507,6 +508,18 @@ mod tests {
         assert!(opens("real").is_err());
     }
 
+    #[test]
+    fn a_folder_that_holds_the_variables_through_a_link_is_not_opened() {
+        let (dir, places, _) = places();
+        let dir = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(dir.join("keys")).unwrap();
+        std::fs::write(dir.join("keys/env"), "").unwrap();
+        std::os::unix::fs::symlink(dir.join("keys/env"), places.variables()).unwrap();
+        let folder = dir.join("keys");
+        let opened = policy(&[folder.to_str().unwrap()], &[]);
+        assert!(opened.keep_closed(&Closed::of(&places)).is_err());
+    }
+
     fn places() -> (tempfile::TempDir, Places, Config) {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path().join("data")).unwrap();
@@ -574,6 +587,7 @@ mod tests {
             "also inside a folder to write"
         );
         for path in [
+            places.variables(),
             places.inbox(),
             places.crew(),
             places.journal(),

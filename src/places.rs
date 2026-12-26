@@ -77,6 +77,11 @@ impl Places {
         self.root.join("config.toml")
     }
 
+    /// The variables the person sets for the agents, with their tokens.
+    pub fn variables(&self) -> PathBuf {
+        self.root.join(".env")
+    }
+
     pub fn inbox(&self) -> PathBuf {
         self.root.join("data/inbox.sqlite3")
     }
