@@ -16,10 +16,15 @@ concerns that component.
 
    ```mermaid
    flowchart LR
-     release([Release published]) --> linux[Linux archives] & macos[macOS archive, signed] & nix[Nix package, cached]
+     release([Release published]) --> linux[Linux archives] & darwin[macOS archive, built on Linux] & nix[Nix package, cached]
+     darwin --> macos[Signed and started on a Mac]
      linux & macos & nix --> attach[Attach archives and checksums]
      attach --> dispatch[Dispatch to the tap] --> formula[Formula moved]
    ```
+
+The macOS archive is built on Linux, in `nix develop .#cross`, since runners
+with macOS are scarce. What needs a Mac stays on one: the signature, starting
+the program once before it is attached, and the Nix package.
 
 A failed job can leave a published release without archives, or Homebrew on
 the version before. Rerun the failed jobs; the notes stay as they are. Never
