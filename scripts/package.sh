@@ -27,3 +27,7 @@ tar -xzf "$archive" -C "$work/check"
 cd "$work/check/$name"
 export AKASHA_DIR="$work/data"
 test "$(./akasha --version)" = "akasha ${tag#v}"
+./akasha install skills "$work/skills-check"
+for name in akasha akasha-task; do
+  cmp "skills/$name/SKILL.md" "$work/skills-check/$name/SKILL.md"
+done
