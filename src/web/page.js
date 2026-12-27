@@ -42,6 +42,10 @@ if (main.dataset.live !== undefined) {
   again();
 }
 
+// Not `assign`: going back would lead to a page that leads here again.
+const onward = document.querySelector("#go-on");
+if (onward) location.replace(onward.href);
+
 const send = async (path, fields) => {
   const answer = await fetch(path, {
     method: "POST",

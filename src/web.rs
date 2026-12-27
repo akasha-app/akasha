@@ -1,6 +1,7 @@
 //! The page where the person sees what their secretary does and answers what
 //! it asks. It keeps nothing but who may open it.
 
+mod connect;
 mod doors;
 mod html;
 mod pages;
@@ -310,7 +311,7 @@ impl Page {
             true => visit.act(path, &doors, now)?,
             false => visit.show(path, &doors)?,
         };
-        if post {
+        if post || path == connect::PATH {
             let _ = self.events.blocking_send(Event::Changed);
         }
         Ok(reply)
@@ -515,6 +516,7 @@ impl Visit<'_> {
                 doors.remove_passkey(field("id")?)?;
                 Ok(Reply::go("/settings"))
             }
+            connect::PATH => self.begin_slack(),
             "/leave" => {
                 match field("do")? {
                     "all" => doors.leave_all()?,

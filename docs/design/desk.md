@@ -59,7 +59,7 @@ Web page shows the rest:
 | Tasks | What is open, who has it and what was tried |
 | Journal | What one run thought, did, was refused and used, also while it runs |
 | Sent | What left through Gate, and what allowed it: a rule, the model or the person |
-| Settings | What is set, at first only for reading |
+| Settings | What is set, at first only for reading, and connects Slack |
 
 On the Inbox the person can say “this was not worth it” or “you should have
 woken up for this”. Triage gets these as examples. “Look at this now” hands
@@ -111,6 +111,20 @@ tailscale serve --bg 4173
   message must not be able to press a button.
 - Every change carries a proof that it came from the page itself, so that
   another site in the same browser cannot send it.
+
+**Slack is connected on the page.** Making an app by hand, copying two keys and
+looking up one's own member ID put people off before the secretary has said a
+word. Gate makes the app instead, with a token the person generates at Slack and
+pastes once, and Slack leads back to the page when the person has allowed it.
+
+- The keys of the app never come here. The page passes on that token, which
+  lapses within 12 hours, and the code Slack leads back with, which is of no use
+  without a secret that Gate holds.
+- Slack leads back to `https` addresses and to `http://localhost`. It is the
+  browser of the person that follows, so the page needs no address others can
+  reach.
+- The code leaves the address bar at once, and what went wrong is told in words
+  of the page's own, since anybody can write a link to it.
 
 Settings that widen what the secretary may do show the difference and ask for
 the passkey again. They come last; until then they are written in the files.

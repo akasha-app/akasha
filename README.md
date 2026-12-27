@@ -148,9 +148,11 @@ Gate are used when their commands are installed.
    `tailscale serve --bg 4173` and name that address as `web.link` below.
    Then register a passkey on the Settings page.
 
-8. Connect Slack through
-   [Gate](https://github.com/akasha-app/akasha-gate#readme) when you want to
-   talk with the secretary there.
+8. To talk with the secretary in Slack, start
+   [Gate](https://github.com/akasha-app/akasha-gate#readme) with
+   `akasha-gate serve`, leave it running too, and press “Connect” under Slack on
+   the Settings page. You paste one token there and allow the app in Slack.
+   Begin with a workspace nobody else is in.
 
 The page shows what waits for you, what runs and why nothing happens. So do
 `akasha status --text` and `akasha log` in a terminal.
