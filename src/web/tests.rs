@@ -419,6 +419,24 @@ fn no_account(op: &str) -> Value {
     }
 }
 
+#[test]
+fn the_person_is_told_whose_name_an_action_goes_out_in() {
+    let (site, _) = beside_gate(|op| match op {
+        "pending" => json!({ "waiting": [{
+            "ref": "9@1", "action": "issue.comment", "account": "work-github",
+            "summary": "Comment on acme/press#12 in your name",
+            "target": { "id": "issue:55", "name": "acme/press#12" },
+            "shows": "It is printed anew.", "created": "2026-12-21T09:00:00Z",
+        }], "revision": 1 }),
+        _ => json!({}),
+    });
+    let desk = site.get(&site.enter(), "/").body;
+    assert!(
+        desk.contains("Comment on acme/press#12 in your name"),
+        "{desk}"
+    );
+}
+
 fn paste(site: &Site, origin: &str, token: &str) -> Reply {
     let form = format!("proof={}&setup=xoxe.xoxp-1", proof(token));
     site.ask(origin, token, "/connect/slack", Some(&form))

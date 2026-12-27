@@ -426,6 +426,11 @@ impl Visit<'_> {
             "" => Html::none(),
             reason => html!(r#"<p>The secretary's reason: <q>{}</q></p>"#, reason),
         };
+        // It says whose name others will see.
+        let summary = match word(&action["summary"]) {
+            "" => Html::none(),
+            summary => html!("<p>{}</p>", summary),
+        };
         let again = match action["target"]["name"].is_string() {
             true => html!(
                 r#"<label><input type="checkbox" name="again" value="1"> Do not ask about {} again, up to {} a day</label>"#,
@@ -442,7 +447,7 @@ impl Visit<'_> {
         html!(
             r#"<form method="post" action="/actions" class="action sheet">{}<input type="hidden" name="ref" value="{}">
             <div class="ends"><h3>{} to {}</h3>{}</div>
-            <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}
+            <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}{}
             <div class="row"><button class="main" name="do" value="send">Send</button>
             <button name="do" value="drop">Drop</button>{}</div></form>"#,
             self.hidden(),
@@ -453,6 +458,7 @@ impl Visit<'_> {
             word(&action["account"]),
             reach(&action["reach"]),
             told_time(&action["created"]),
+            summary,
             earlier,
             text,
             unseen,
@@ -1169,6 +1175,12 @@ mod tests {
             let shown = line(json!({ "link": link, "item": { "id": "issue:55" } }));
             assert_eq!(shown.matches("href=").count(), 1, "{link}: {shown}");
         }
+    }
+
+    #[test]
+    fn a_place_anybody_can_read_is_told_by_its_kind() {
+        let value = json!({ "kind": "repository anybody can read", "people": 0, "outside": 0 });
+        assert_eq!(reach(&value), "repository anybody can read");
     }
 
     #[test]

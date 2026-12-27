@@ -131,6 +131,11 @@ A memory says why something matters. It does not say what is true now.
 Before acting, the secretary checks the live source. A change shows a thing as
 it stood when Gate looked, and it can have changed again since.
 
+In such a service Gate acts with the person's account, so that others see the
+action under the person's name. The request says so in its `summary`, and the
+person's own words have to ask for it, or the person consents, once or by a
+rule.
+
 ## Telling others
 
 Whoever asks, the secretary consults Cortex and Archive. Whether to say what
