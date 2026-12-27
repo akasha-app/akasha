@@ -280,8 +280,8 @@ What arrives is taken by clerks, and a task is carried out by a worker. In
 - A clerk begins a new session after the [dream](#dreaming) of each day, or
   each day where no dream ended since the day before, after a set number of
   turns, and when an erased text was in its session.
-- It leaves when `akasha` or `config.toml` changed, or when `akasha serve` has
-  been gone for half a minute.
+- It leaves when `akasha`, `config.toml` or `.env` changed, or when
+  `akasha serve` has been gone for half a minute.
 
 ## Dreaming
 

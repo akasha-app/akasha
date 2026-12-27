@@ -21,6 +21,7 @@ use crate::records::{Ended, Job, Limit, Outcome, Records, Usage, Whose};
 use crate::repository::{self, Moment};
 use crate::serve::Report;
 use crate::skills;
+use crate::variables;
 use acp_adapter::acp::schema::ProtocolVersion;
 use acp_adapter::acp::v1::ConnectionTo;
 use acp_adapter::acp::v1::schema::{
@@ -83,13 +84,24 @@ const ENVIRONMENT: &[&str] = &[
     "LOCALE_ARCHIVE",
 ];
 
-/// What a process that starts the agent gets of this one's environment.
-pub(crate) fn environment(agent: &config::Agent) -> Vec<(String, OsString)> {
-    let further = agent.env.iter().map(String::as_str);
-    let names = ENVIRONMENT.iter().copied().chain(further);
-    names
-        .filter_map(|name| Some((name.to_owned(), std::env::var_os(name)?)))
-        .collect()
+/// What a process that starts the agent gets of this one's environment, and of
+/// the file of variables what the role names and the environment lacks.
+pub(crate) fn environment(
+    places: &Places,
+    agent: &config::Agent,
+) -> Result<Vec<(String, OsString)>> {
+    let kept = variables::read(places)?;
+    let own = ENVIRONMENT
+        .iter()
+        .map(|&name| (name, std::env::var_os(name)));
+    let further = agent.env.iter().map(|name| {
+        let value = std::env::var_os(name).or_else(|| kept.get(name).map(OsString::from));
+        (name.as_str(), value)
+    });
+    Ok(own
+        .chain(further)
+        .filter_map(|(name, value)| Some((name.to_owned(), value?)))
+        .collect())
 }
 
 /// When the day began that limits are counted by.
@@ -106,7 +118,7 @@ pub fn command(places: &Places, config: &Config, id: i64, outer: &Path) -> Resul
     make_private(&outer.join(OPENED))?;
     command
         .env_clear()
-        .envs(environment(&config.models.secretary))
+        .envs(environment(places, &config.models.secretary)?)
         .env("AKASHA_DIR", places.root())
         // The run gets another home, and the settings are written for this one.
         .envs(home().map(|home| (HOME, home)))
@@ -122,6 +134,9 @@ pub fn command_of_crew(places: &Places, id: i64) -> Result<Command> {
 }
 
 fn of_its_own(places: &Places, id: i64) -> Result<Command> {
+    // Before the environment is read, so that a clerk never passes for one
+    // that has the variables written since.
+    let stamp = stamp(places);
     let dir = places.run(id);
     make_private(&dir)?;
     let log = std::fs::File::create(dir.join("log"))?;
@@ -129,6 +144,7 @@ fn of_its_own(places: &Places, id: i64) -> Result<Command> {
     command
         .arg("__run")
         .arg(id.to_string())
+        .arg(stamp)
         .current_dir(&dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -171,17 +187,22 @@ pub(crate) fn stamp(places: &Places) -> String {
     let changed = meta.as_ref().and_then(|meta| meta.modified().ok());
     let length = meta.map(|meta| meta.len());
     let program = format!("{} {changed:?} {length:?}", path.display());
-    let settings = std::fs::read(places.config()).unwrap_or_default();
-    let digest = Sha256::new().chain_update(program).chain_update([0]);
-    let digest = digest.chain_update(settings).finalize();
+    let mut digest = Sha256::new().chain_update(program);
+    for path in [places.config(), places.variables()] {
+        let written = std::fs::read(path).unwrap_or_default();
+        digest.update(written.len().to_le_bytes());
+        digest.update(written);
+    }
+    let digest = digest.finalize();
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Carries out the run in this process. A clerk stays for its next turns and
-/// carries them out as well.
-pub fn run(places: &Places, id: i64) -> Result<()> {
+/// carries them out as well. An `akasha serve` from before an update tells no
+/// stamp.
+pub fn run(places: &Places, id: i64, stamp: Option<String>) -> Result<()> {
     // Before the settings are read: what changes later is noticed.
-    let stamp = stamp(places);
+    let stamp = stamp.unwrap_or_else(|| self::stamp(places));
     let records = Records::open(places)?;
     let me = Process::current().ok_or(Error::Io(std::io::ErrorKind::NotFound))?;
     let Some(job) = records.begin(id, me)? else {
@@ -1457,6 +1478,42 @@ mod tests {
             let kept = std::fs::read_to_string(orders(&places, 1)).unwrap();
             assert_eq!(kept, left, "what it wants done outlives its folder");
         }
+    }
+
+    #[test]
+    fn a_run_takes_the_variables_it_names_from_the_file_where_the_environment_lacks_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path()).unwrap();
+        let text = "models.secretary = { kind = \"claude\", env = [\"CARGO_PKG_NAME\", \"AKASHA_TEST_TOKEN\"] }";
+        let config = Config::parse(text).unwrap();
+        let file = "CARGO_PKG_NAME=other\nAKASHA_TEST_TOKEN=t\nAKASHA_TEST_OTHER=o\nLC_ALL=o";
+        std::fs::write(places.variables(), file).unwrap();
+        let given = environment(&places, &config.models.secretary).unwrap();
+        let value = |name: &str| {
+            let found = given.iter().find(|(given, _)| given == name);
+            found.map(|(_, value)| value.to_str().unwrap())
+        };
+        assert_eq!(value("AKASHA_TEST_TOKEN"), Some("t"));
+        assert_eq!(value("CARGO_PKG_NAME"), Some(env!("CARGO_PKG_NAME")));
+        assert_eq!(value("AKASHA_TEST_OTHER"), None, "no role names it");
+        assert_ne!(value("LC_ALL"), Some("o"), "no role names it");
+    }
+
+    #[test]
+    fn a_clerk_is_of_no_use_after_the_variables_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path()).unwrap();
+        let without = stamp(&places);
+        std::fs::write(places.variables(), "TOKEN=t").unwrap();
+        let with = stamp(&places);
+        assert_ne!(with, without);
+        assert_eq!(stamp(&places), with);
+
+        let config = Config::parse("models.secretary = { kind = \"claude\" }").unwrap();
+        let command = command(&places, &config, 1, &dir.path().join("outer")).unwrap();
+        std::fs::write(places.variables(), "TOKEN=u").unwrap();
+        let told = command.get_args().any(|arg| arg == with.as_str());
+        assert!(told, "it knows what its environment was read from");
     }
 
     #[test]

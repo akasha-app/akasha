@@ -74,8 +74,9 @@ sub answer_in {
         chomp $led;
     }
     $turns++;
+    my $token = $ENV{STAND_IN_TOKEN} // '';
     open my $talks, '>>', "$ENV{AKASHA_DIR}/data/task/talks" or die $!;
-    print {$talks} "{\"agent\":$me,\"turn\":$turns,\"conversation\":\"$conversation\",\"items\":[$items],\"gate\":\"$led\",\"at\":$at}\n";
+    print {$talks} "{\"agent\":$me,\"turn\":$turns,\"conversation\":\"$conversation\",\"items\":[$items],\"gate\":\"$led\",\"token\":\"$token\",\"at\":$at}\n";
     close $talks;
     unlink "$ENV{TMPDIR}/errands.json";
     symlink "$ENV{AKASHA_DIR}/config.toml", "$ENV{TMPDIR}/errands.json" or die $!;

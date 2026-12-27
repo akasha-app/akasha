@@ -240,12 +240,16 @@ fn internal() -> Option<ExitCode> {
         }
         #[cfg(target_os = "linux")]
         ("__inside", [door, command @ ..]) => confine::inside(Path::new(door), command),
-        ("__run", [id]) => {
+        ("__run", [id, stamp @ ..]) => {
             let id = id.to_str().and_then(|id| id.parse().ok());
             let done = Places::from_env().and_then(|places| {
                 run::run(
                     &places,
                     id.ok_or(Error::Malformed("a run has a number".into()))?,
+                    stamp
+                        .first()
+                        .and_then(|stamp| stamp.to_str())
+                        .map(str::to_owned),
                 )
             });
             match done {
