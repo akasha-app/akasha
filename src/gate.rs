@@ -19,6 +19,8 @@ pub const SOCKET: &str = "AKASHA_GATE_SOCKET";
 
 /// How long an answer may take that does not wait for anything.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// Slack lets about one app a minute be made, and Gate waits for its turn.
+const MAKING: Duration = Duration::from_secs(150);
 /// What only shows something holds nobody up for longer.
 const GLIMPSE: Duration = Duration::from_secs(2);
 
@@ -190,6 +192,31 @@ impl Gate {
         let verdict = if passes { "pass" } else { "ask" };
         let request = json!({ "op": "judge", "request": request, "verdict": verdict, "why": why });
         self.ask(&request).map(drop)
+    }
+
+    pub fn accounts(&self) -> Result<Vec<Value>> {
+        let mut answer = self.ask(&json!({ "op": "accounts" }))?;
+        match answer["accounts"].take() {
+            Value::Array(accounts) => Ok(accounts),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Has Gate make an app in Slack, and says where the person allows it.
+    /// Slack then leads the browser `back`.
+    pub fn set_up_slack(&self, account: &str, back: &str, token: &str) -> Result<String> {
+        let request = json!({
+            "op": "set-up", "account": account, "kind": "slack",
+            "back": back, "keys": { "setup": token },
+        });
+        let answer = self.ask_within(&request, MAKING)?;
+        Ok(answer["link"].as_str().unwrap_or_default().into())
+    }
+
+    /// Hands over what Slack led back with, as a `code` or as `refused`.
+    pub fn set_up_done(&self, state: &str, how: &str, what: &str) -> Result<()> {
+        let request = json!({ "op": "set-up-done", "state": state, how: what });
+        self.ask_within(&request, MAKING).map(drop)
     }
 
     /// Opens an entrance for a run about a `task` or a `conversation`.

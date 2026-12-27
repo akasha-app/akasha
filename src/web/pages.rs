@@ -2,7 +2,7 @@
 
 use super::doors::Doors;
 use super::html::{Html, html};
-use super::{Reply, Visit, version};
+use super::{Reply, Visit, connect, version};
 use crate::config::Role;
 use crate::crew::{Asked, Crew, Errand};
 use crate::error::{Error, Result};
@@ -152,6 +152,17 @@ pub fn erase(visit: &Visit, answer: Option<&Value>) -> Html {
     visit.frame("Erase", "/settings", Kept::Still, main)
 }
 
+/// Leads on to where the person allows the app. A form could not lead there
+/// itself: the policy of the page keeps forms from other sites.
+pub fn on_to_slack(visit: &Visit, link: &str) -> Html {
+    let main = html!(
+        r#"<p class="sheet">Slack asks next whether the app may be added. Press “Allow” there, and you come back here.</p>
+        <p><a id="go-on" href="{}">Go on to Slack</a></p>"#,
+        link
+    );
+    visit.frame("Connect Slack", "/settings", Kept::Still, main)
+}
+
 fn time(at: Timestamp) -> String {
     let at = at.to_zoned_datetime(TimeZone::system());
     let today = jiff::ZonedDateTime::now().date() == at.date();
@@ -248,6 +259,9 @@ fn decided(decision: &Value) -> String {
 
 impl Visit<'_> {
     pub(super) fn show(&self, path: &str, doors: &Doors) -> Result<Reply> {
+        if path == connect::PATH {
+            return self.finish_slack();
+        }
         let (page, id) = match path[1..].split_once('/') {
             Some((page, id)) => (page, Some(id)),
             None => (&path[1..], None),
@@ -270,7 +284,7 @@ impl Visit<'_> {
         page.map(Reply::page)
     }
 
-    fn hidden(&self) -> Html {
+    pub(super) fn hidden(&self) -> Html {
         html!(
             r#"<input type="hidden" name="proof" value="{}">"#,
             self.proof()
@@ -923,12 +937,13 @@ impl Visit<'_> {
             )
         });
         let main = html!(
-            r#"<h2>Models</h2>{}<h2>Files</h2><p class="faint">They are changed on the computer, not here.</p>{}{}
+            r#"{}<h2>Models</h2>{}<h2>Files</h2><p class="faint">They are changed on the computer, not here.</p>{}{}
             <h2>Passkeys</h2>{}<div class="row"><button type="button" id="passkey-register" data-proof="{}">Register this device</button>
             <span id="passkey-says" class="alarm" role="alert"></span></div>
             <h2>Sessions</h2><form method="post" action="/leave" class="row">{}
             <button name="do" value="this">Log out</button><button name="do" value="all">Log out everywhere</button></form>
             <h2>Erase</h2><p><a href="/erase">Remove for good what must not be kept</a></p>"#,
+            self.slack(),
             list(models, ""),
             files.collect::<Html>(),
             gate,

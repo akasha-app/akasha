@@ -1,6 +1,8 @@
 use super::passkey::tests::Device;
 use super::*;
 use serde_json::json;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
 use tokio::sync::mpsc;
 
 struct Site {
@@ -14,7 +16,10 @@ const PUBLISHED: &str = "https://desk.example.ts.net";
 
 impl Site {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::within(tempfile::tempdir().unwrap())
+    }
+
+    fn within(dir: tempfile::TempDir) -> Self {
         let places = Places::at(dir.path()).unwrap();
         let config = format!("models.secretary.kind = \"claude\"\nweb.link = \"{PUBLISHED}\"");
         std::fs::write(places.config(), config).unwrap();
@@ -379,4 +384,152 @@ fn logging_out_everywhere_closes_every_browser() {
     for token in [here, phone] {
         assert_eq!(site.get(&token, "/").to.as_deref(), Some("/login"));
     }
+}
+
+/// A page beside a Gate that answers each operation as told, and what that
+/// Gate was asked about accounts.
+fn beside_gate(answers: fn(&str) -> Value) -> (Site, Arc<Mutex<Vec<Value>>>) {
+    // The path of a socket has to be short.
+    let site = Site::within(tempfile::tempdir_in("/tmp").unwrap());
+    let entrances = site.page.places.component("gate").join("local/entrances");
+    std::fs::create_dir_all(&entrances).unwrap();
+    let listener = UnixListener::bind(entrances.join("akasha.sock")).unwrap();
+    let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let heard = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            let op = request["op"].as_str().unwrap().to_owned();
+            if op.starts_with("set-up") {
+                heard.lock().unwrap().push(request);
+            }
+            writeln!(&stream, "{}", answers(&op)).unwrap();
+        }
+    });
+    (site, asked)
+}
+
+fn no_account(op: &str) -> Value {
+    match op {
+        "accounts" => json!({ "accounts": [] }),
+        "set-up" => json!({ "link": "https://slack.com/oauth/v2/authorize?client_id=1&state=s1" }),
+        _ => json!({}),
+    }
+}
+
+fn paste(site: &Site, origin: &str, token: &str) -> Reply {
+    let form = format!("proof={}&setup=xoxe.xoxp-1", proof(token));
+    site.ask(origin, token, "/connect/slack", Some(&form))
+}
+
+#[test]
+fn slack_is_connected_with_one_token_and_the_consent_given_at_slack() {
+    let (site, asked) = beside_gate(no_account);
+    let token = site.enter();
+    let settings = site.get(&token, "/settings").body;
+    assert!(settings.contains(r#"action="/connect/slack""#));
+
+    let page = paste(&site, HERE, &token).body;
+    let link = "https://slack.com/oauth/v2/authorize?client_id=1&amp;state=s1";
+    assert!(page.contains(&format!(r#"href="{link}""#)), "{page}");
+    assert!(!page.contains("xoxp-1"));
+
+    let back = site.get(&token, "/connect/slack?code=c%2E1&state=s1");
+    assert_eq!(back.to.as_deref(), Some("/settings#slack"));
+    let expected = [
+        json!({
+            "op": "set-up", "account": "slack", "kind": "slack",
+            "back": "http://localhost:4173/connect/slack",
+            "keys": { "setup": "xoxe.xoxp-1" },
+        }),
+        json!({ "op": "set-up-done", "state": "s1", "code": "c.1" }),
+    ];
+    assert_eq!(*asked.lock().unwrap(), expected);
+}
+
+#[test]
+fn slack_leads_back_to_the_address_the_page_was_opened_under() {
+    let (site, asked) = beside_gate(no_account);
+    let token = site.enter();
+    paste(&site, PUBLISHED, &token);
+    let back = asked.lock().unwrap()[0]["back"].clone();
+    assert_eq!(back, format!("{PUBLISHED}/connect/slack"));
+
+    // The login of this address does not hold for `localhost`, the only
+    // address without HTTPS that Slack leads back to.
+    let settings = site
+        .ask("http://127.0.0.1:4173", &token, "/settings", None)
+        .body;
+    assert!(!settings.contains(r#"action="/connect/slack""#));
+    assert!(settings.contains(r#"href="http://localhost:4173/settings#slack""#));
+}
+
+#[test]
+fn nobody_connects_slack_without_a_login() {
+    let (site, asked) = beside_gate(no_account);
+    let back = site.get("", "/connect/slack?code=c1&state=s1");
+    assert_eq!(back.to.as_deref(), Some("/login"));
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_consent_that_was_refused_ends_the_attempt() {
+    let (site, asked) = beside_gate(no_account);
+    let token = site.enter();
+    let back = site.get(&token, "/connect/slack?error=access_denied&state=s1");
+    let to = back.to.unwrap();
+    assert!(site.get(&token, &to).body.contains("not allowed in Slack"));
+    let expected = json!({ "op": "set-up-done", "state": "s1", "refused": "access_denied" });
+    assert_eq!(*asked.lock().unwrap(), [expected]);
+}
+
+#[test]
+fn why_slack_was_not_connected_is_told_beside_the_form() {
+    let (site, _) = beside_gate(|op| match op {
+        "accounts" => json!({ "accounts": [] }),
+        "set-up" => json!({ "error": { "code": "service_refused", "message": "x" } }),
+        _ => json!({ "error": { "code": "unknown_setup", "message": "x" } }),
+    });
+    let token = site.enter();
+    let shown = |reply: Reply| site.get(&token, &reply.to.unwrap()).body;
+    let refused = shown(paste(&site, HERE, &token));
+    assert!(refused.contains("did not accept the token"));
+    assert!(refused.contains(r#"action="/connect/slack""#));
+    let over = shown(site.get(&token, "/connect/slack?code=c1&state=old"));
+    assert!(over.contains("This attempt is over"));
+    let foreign = site.get(&token, "/settings?slack=Call+me").body;
+    assert!(!foreign.contains("Call me"));
+}
+
+#[test]
+fn a_connected_slack_is_shown_and_not_offered_again() {
+    let (site, _) = beside_gate(|op| match op {
+        "accounts" => json!({ "accounts": [{
+            "name": "studio", "kind": "slack", "listening": true,
+            "signed_in": {
+                "workspace": "Paper Studio", "app": "akasha",
+                "person": { "id": "U1", "name": "haru" },
+            },
+        }] }),
+        _ => json!({}),
+    });
+    let token = site.enter();
+    let settings = site.get(&token, "/settings").body;
+    assert!(settings.contains("Paper Studio") && settings.contains("haru"));
+    assert!(!settings.contains(r#"action="/connect/slack""#));
+}
+
+#[test]
+fn a_gate_that_does_not_say_who_is_signed_in_leaves_no_gaps() {
+    let (site, _) = beside_gate(|op| match op {
+        "accounts" => {
+            json!({ "accounts": [{ "name": "studio", "kind": "slack", "listening": true }] })
+        }
+        _ => json!({}),
+    });
+    let token = site.enter();
+    let settings = site.get(&token, "/settings").body;
+    assert!(settings.contains(">Connected.<"), "{settings}");
 }
