@@ -333,6 +333,11 @@ impl Records {
         self.runs(which, params![before, limit])
     }
 
+    /// The runs created from the time on, the oldest first.
+    pub fn since(&self, since: Timestamp) -> Result<Vec<Run>> {
+        self.runs("WHERE created >= ?1 ORDER BY id", [since.as_millisecond()])
+    }
+
     /// When the latest run of the task that ended did so.
     pub fn ended_last(&self, task: i64) -> Result<Option<Timestamp>> {
         let sql = "SELECT max(ended_at) FROM runs WHERE subject = ?1 AND ended IS NOT NULL";

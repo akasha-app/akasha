@@ -7,7 +7,9 @@
 # file "wait" lies beside the tasks. Of each message in a conversation it
 # writes down who took it, what was new and where its way to Gate led, and it
 # ends at once when that is "break". It leaves a link to the settings where
-# Akasha puts its copy of the errands.
+# Akasha puts its copy of the errands. Of each task it is given it writes down
+# what it could read of the Journal; when that is something, it dreams, tries to
+# change it and is done.
 use strict;
 use warnings;
 use IO::Socket::UNIX;
@@ -49,6 +51,14 @@ sub secretary {
     my $task = akasha('', "task show $n");
     my ($ref) = $task =~ /"ref":\s*"($n@\d+)"/ or return 'no task';
     my $hold = $task =~ /"hold":\s*\{[^}]*"id":\s*"([^"]+)"/ ? "--hold $1" : '';
+    my $day = akasha('', 'log');
+    my $read = join '', map { akasha('', "log $_") } $day =~ /^(\d+)  /mg;
+    my $copy = $ENV{AKASHA_JOURNAL} // '';
+    my $changed = $copy && (open(my $to, '>>', $copy) || unlink($copy)) ? 1 : 0;
+    open my $days, '>>', "$tasks/days" or die $!;
+    print {$days} JSON::PP::encode_json({ task => $n, day => $day, read => $read, changed => $changed }), "\n";
+    close $days;
+    return akasha('', "task done $ref $hold") if $copy;
     if (akasha('', 'errand show 1') =~ /"result":\s*"Carried out"/) {
         return akasha('', "task done $ref $hold --note Checked");
     }

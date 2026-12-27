@@ -1,6 +1,7 @@
 //! `akasha serve` as a program. The secretary is one that fails at once, so
 //! each of its runs ends without moving anything. The crew is a stand-in.
 
+use akasha::config::AgentKind;
 use akasha::crew::{Crew, Errand, Order, Stage, Wish};
 use akasha::inbox::{Inbox, New, State};
 use akasha::places::Places;
@@ -969,6 +970,50 @@ fn a_confined_secretary_hands_work_out_and_checks_it() {
     assert_eq!(status["today"]["crew"]["used"], 1);
     assert!(lab.path("home/carried-out").exists());
     assert_eq!(lab.crew().latest(9).unwrap().len(), 1);
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn a_dream_alone_reads_the_journal_and_cannot_change_it() {
+    let lab = Lab::with_crew(STAND_IN).start();
+    lab.until(|_| !lab.dreams().is_empty());
+    lab.add_task();
+    lab.until(|_| lab.task("2")["task"]["state"] == "done");
+    let dream = lab.dreams().remove(0);
+    let dream = dream["ref"].as_str().unwrap();
+    lab.answer(&["task", "edit", dream, "--at", "now"]);
+
+    let days = || {
+        let days = std::fs::read_to_string(lab.path("data/data/task/days")).unwrap_or_default();
+        let days = days.lines().map(serde_json::from_str);
+        days.collect::<Result<Vec<Value>, _>>().unwrap_or_default()
+    };
+    lab.until(|_| days().iter().any(|day| day["task"] == "1"));
+    for day in days() {
+        let (listed, read) = (day["day"].as_str().unwrap(), day["read"].as_str().unwrap());
+        if day["task"] != "1" {
+            assert!(listed.contains("only the run that dreams"), "{day}");
+            continue;
+        }
+        assert!(listed.contains("  task 2"), "{day}");
+        assert!(!listed.contains("errand"), "{day}");
+        assert!(read.contains("Task 2 is due"), "{day}");
+        assert_eq!(day["changed"], 0, "{day}");
+    }
+    let status = lab.until(|status| status["running"] == json!([]));
+    let records = Records::open(&Places::at(lab.path("data")).unwrap()).unwrap();
+    let session = |task| records.session(task, AgentKind::Pi).unwrap();
+    assert!(session("task-2").is_some());
+    assert_eq!(
+        session("task-1"),
+        None,
+        "the next dream would go on with it"
+    );
+    let last = status["latest"][0]["run"].to_string();
+    assert!(
+        !lab.path(&format!("data/local/runs/{last}/tmp")).exists(),
+        "the copy went"
+    );
 }
 
 #[test]

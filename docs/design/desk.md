@@ -75,7 +75,8 @@ also for runs that went well, because what went wrong often shows later.
 
 The Journal holds what the person and others wrote. It is the one exception
 to the rule that records carry nobody's text, and lies apart from the others,
-where the secretary cannot read it.
+where the secretary cannot read it. Only its [dream](starting-and-finishing.md#dreaming)
+finds a copy of the last day.
 
 `akasha log <run>` prints one run, and `--follow` stays with it. There is no
 second display for the terminal.

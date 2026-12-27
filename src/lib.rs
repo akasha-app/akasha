@@ -13,6 +13,7 @@ pub mod components;
 pub mod config;
 pub mod confine;
 pub mod crew;
+pub mod dream;
 pub mod erase;
 pub mod error;
 pub mod folders;

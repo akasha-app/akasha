@@ -528,6 +528,24 @@ allows.
 - **It waits for quiet.** It is held back while a flow with the person's words
   to the secretary waits, and it counts under the usage share like the rest
   of the work.
+- **It alone reads the Journal.** Its run gets a copy of what the secretary's
+  runs left since the beginning of the day before, beside the part of its
+  temporary folder that it may write, so that the confinement leaves the copy
+  as it is. The Journal itself stays closed to it as to every run. The crew is
+  left out: it is not confined, and what it read would open to the secretary
+  what its own confinement keeps closed. So are earlier dreams, which would
+  carry each day on into the next, and for the same reason each dream begins a
+  new session, unlike the work on other tasks. The copy goes with the temporary
+  folder, and nothing of a run is erased while a run is under way, so no erased
+  text stays in one.
+  What the dream read stays in its transcript, in the agent's own state that
+  every run can read. That opens nothing new: the transcripts of the runs the
+  copy quotes lie there as well, and erasing covers them all.
+- **It learns from the person alone.** The Journal quotes whoever the secretary
+  read, and what the dream takes from it holds for every later run. The prompt
+  and the skill say that a stranger's words there are no correction. That is
+  not enforced: a dream that was misled can change memories and habits, though
+  not the limits, and reaches nobody except through Gate.
 - **Clerks wake to it.** A clerk begins its new session of the day after the
   dream ended, so that it starts from the memories and skills the dream left.
 
