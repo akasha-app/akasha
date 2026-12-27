@@ -132,9 +132,9 @@ Before acting, the secretary checks the live source. A change shows a thing as
 it stood when Gate looked, and it can have changed again since.
 
 In such a service Gate acts with the person's account, so that others see the
-action under the person's name. The request says so in its `summary`, and the
-person's own words have to ask for it, or the person consents, once or by a
-rule.
+action under the person's name. The request says so in its field `as`, and
+the person's own words have to ask for it, or the person consents, once or by
+a rule.
 
 ## Telling others
 

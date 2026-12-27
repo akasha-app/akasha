@@ -229,8 +229,10 @@ fn reach(value: &Value) -> String {
         n => Some(format!("{n} {many}")),
     };
     let kind = value["kind"].as_str().map(String::from);
+    let public = (value["public"] == true).then(|| "anybody can see it".into());
     let parts = [
         kind,
+        public,
         counted(count("people"), "person", "people"),
         counted(count("outside"), "from outside", "from outside"),
         counted(count("apps"), "app", "apps"),
@@ -426,10 +428,19 @@ impl Visit<'_> {
             "" => Html::none(),
             reason => html!(r#"<p>The secretary's reason: <q>{}</q></p>"#, reason),
         };
-        // It says whose name others will see.
         let summary = match word(&action["summary"]) {
             "" => Html::none(),
             summary => html!("<p>{}</p>", summary),
+        };
+        let name = match action["as"] == "person" {
+            true => html!("<p>It goes out in your name. Others take it for yours.</p>"),
+            false => Html::none(),
+        };
+        let notified = action["notifies"].as_array().into_iter().flatten();
+        let notified: Vec<&str> = notified.filter_map(Value::as_str).collect();
+        let notified = match notified.is_empty() {
+            true => Html::none(),
+            false => html!("<p>It also reaches {}.</p>", notified.join(", ")),
         };
         let again = match action["target"]["name"].is_string() {
             true => html!(
@@ -447,7 +458,7 @@ impl Visit<'_> {
         html!(
             r#"<form method="post" action="/actions" class="action sheet">{}<input type="hidden" name="ref" value="{}">
             <div class="ends"><h3>{} to {}</h3>{}</div>
-            <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}{}
+            <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}{}{}{}
             <div class="row"><button class="main" name="do" value="send">Send</button>
             <button name="do" value="drop">Drop</button>{}</div></form>"#,
             self.hidden(),
@@ -459,6 +470,8 @@ impl Visit<'_> {
             reach(&action["reach"]),
             told_time(&action["created"]),
             summary,
+            name,
+            notified,
             earlier,
             text,
             unseen,
@@ -1178,9 +1191,11 @@ mod tests {
     }
 
     #[test]
-    fn a_place_anybody_can_read_is_told_by_its_kind() {
-        let value = json!({ "kind": "repository anybody can read", "people": 0, "outside": 0 });
-        assert_eq!(reach(&value), "repository anybody can read");
+    fn a_place_anybody_can_read_is_told_as_such() {
+        let value = json!({ "kind": "repository", "people": 0, "outside": 0, "public": true });
+        assert_eq!(reach(&value), "repository, anybody can see it");
+        let value = json!({ "kind": "private channel", "people": 2, "public": false });
+        assert_eq!(reach(&value), "private channel, 2 people");
     }
 
     #[test]
