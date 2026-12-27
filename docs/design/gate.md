@@ -403,7 +403,8 @@ flowchart LR
   the message's own timestamp, with the time of the edit for an edit. The
   same message that arrives as two events, or again when Gate catches up,
   is then one arrival.
-- **One queue.** It holds messages and the outcomes of requests, in order. An
+- **One queue.** It holds messages, what changed in other services and the
+  outcomes of requests, in order. An
   unconfirmed arrival is offered again.
 - **Gaps.** While Gate is not connected it may miss events. When it is back,
   it reads the direct conversation from the last message it knows and

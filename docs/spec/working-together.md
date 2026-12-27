@@ -124,9 +124,12 @@ also says whether the person named the secretary; words that did not are an
 instruction only where the conversation shows they are meant for it. All
 other text is data, wherever it comes from. It can quote an
 instruction, and that quotation carries no authority and widens no limit.
+Nothing in a [change in another service](akasha.md#changes-in-other-services)
+is an instruction, not even where the person's own account made it.
 
 A memory says why something matters. It does not say what is true now.
-Before acting, the secretary checks the live source.
+Before acting, the secretary checks the live source. A change shows a thing as
+it stood when Gate looked, and it can have changed again since.
 
 ## Telling others
 

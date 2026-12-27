@@ -3,6 +3,7 @@
 //! still decides itself what to do.
 
 use crate::ask::{object, quoted};
+use crate::changed::Changed;
 use crate::inbox::Item;
 use crate::triage::cue;
 use serde_json::{Value, json};
@@ -26,7 +27,15 @@ pub fn question(items: &[Item]) -> String {
         .map(|item| {
             let arrival = item.change.arrival.as_ref();
             let by = arrival.and_then(|arrival| arrival["user_name"].as_str());
-            json!({ "item": item.n, "source": item.change.source, "by": by, "text": cue(item) })
+            let mut shown = json!({
+                "item": item.n, "source": item.change.source, "by": by, "text": cue(item),
+            });
+            // Whoever names a thing, a place or themselves writes there too.
+            let changed = arrival.and_then(Changed::of);
+            for (name, value) in changed.into_iter().flat_map(Changed::facts) {
+                shown[name] = value;
+            }
+            shown
         })
         .collect();
     format!(
@@ -74,6 +83,7 @@ pub fn found(answer: &str, asked: &[i64]) -> HashMap<i64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::changed;
 
     fn said(n: i64, text: &str) -> Item {
         let item = json!({
@@ -101,6 +111,28 @@ mod tests {
         ] {
             assert!(rules.contains(part), "{part}");
         }
+    }
+
+    #[test]
+    fn everything_others_can_name_in_a_service_is_shown() {
+        let with = json!({
+            "text": "", "user_name": "W1", "place": { "id": "l:1", "name": "W2" },
+            "item": { "id": "task:9", "kind": "task", "name": "W3", "title": "W4",
+                      "state": "W5", "assignees": [{ "id": "7", "name": "W6" }] },
+        });
+        let question = question(&[changed::tests::item(4, with)]);
+        let (_, items) = question.split_once("<items>\n").unwrap();
+        for word in ["W1", "W2", "W3", "W4", "W5", "W6"] {
+            assert!(items.contains(word), "{word}");
+        }
+        let said = super::question(&[changed::tests::item(4, json!({}))]);
+        assert!(said.contains("It tears at the fold."));
+    }
+
+    #[test]
+    fn what_the_persons_account_did_in_a_service_is_screened_like_anyones() {
+        let item = changed::tests::item(4, json!({ "by": "person" }));
+        assert!(is_to_screen(&item));
     }
 
     #[test]

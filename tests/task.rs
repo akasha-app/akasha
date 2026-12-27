@@ -413,6 +413,12 @@ fn what_needs_no_answer_and_what_came_of_a_task_give_a_task_no_flow() {
         in_a_turn(dir.path(), note, &add)["task"]["flow"],
         Value::Null
     );
+    let change = json!([{ "n": 6, "id": "gate-work-github:comment:991", "flow": "gate:work-github/issue:55" }]);
+    let keyed = [&add[..], &["--key", "akasha:gate-work-github:comment:991"]].concat();
+    assert_eq!(
+        in_a_turn(dir.path(), change, &keyed)["task"]["flow"],
+        Value::Null
+    );
     let outcome =
         json!([{ "n": 5, "id": "gate-5", "conversation": "slack:C1/9.1", "flow": "task:3" }]);
     let keyed = [&add[..], &["--key", "akasha:gate-5"]].concat();

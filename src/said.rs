@@ -311,6 +311,7 @@ mod tests {
             json!({ "by": "program" }),
             json!({ "own": "C1/1.5", "by": null }),
             json!({ "kind": "edit" }),
+            json!({ "kind": "change" }),
             json!({ "direct": true }),
         ] {
             let what = with.to_string();
