@@ -1,13 +1,16 @@
 use std::collections::BTreeSet;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional};
-use tokio::net::{TcpListener, TcpStream, UnixListener};
+use tokio::net::{TcpListener, TcpStream, UnixListener, lookup_host};
+use tokio::task::JoinSet;
 
 const LONGEST_HEAD: usize = 64 * 1024;
 const PATIENCE: Duration = Duration::from_secs(30);
+/// How long an address has to answer before the next one is tried beside it.
+const HEAD_START: Duration = Duration::from_millis(250);
 /// How many refused hosts are remembered: the agent chooses the names.
 const REMEMBERED: usize = 100;
 
@@ -107,8 +110,8 @@ impl Proxy {
             }
             Some(request) => {
                 let target = (request.target.0.as_str(), request.target.1);
-                match tokio::time::timeout(PATIENCE, TcpStream::connect(target)).await {
-                    Ok(Ok(server)) => {
+                match tokio::time::timeout(PATIENCE, connected(target)).await {
+                    Ok(Some(server)) => {
                         let _ = request.pass(client, server, &rest).await;
                         return;
                     }
@@ -198,9 +201,85 @@ impl Request {
     }
 }
 
+async fn connected(target: (&str, u16)) -> Option<TcpStream> {
+    let addresses = lookup_host(target).await.ok()?;
+    first(addresses.collect(), TcpStream::connect).await
+}
+
+/// The connection that is there first. An address is not waited for alone, as
+/// `TcpStream::connect` does with several: where IPv6 leads nowhere, the first
+/// one takes all the time there is.
+async fn first<S, F>(addresses: Vec<SocketAddr>, connect: impl Fn(SocketAddr) -> F) -> Option<S>
+where
+    S: Send + 'static,
+    F: Future<Output = std::io::Result<S>> + Send + 'static,
+{
+    let mut addresses = addresses.into_iter();
+    let mut tries = JoinSet::new();
+    loop {
+        match addresses.next() {
+            Some(address) => _ = tries.spawn(connect(address)),
+            None if tries.is_empty() => return None,
+            None => {}
+        }
+        tokio::select! {
+            Some(tried) = tries.join_next() => {
+                if let Ok(Ok(stream)) = tried {
+                    return Some(stream);
+                }
+            }
+            () = tokio::time::sleep(HEAD_START), if addresses.len() > 0 => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Connects to addresses by what their ports stand for, and returns the
+    /// port of the one it got.
+    async fn first_of(ports: &[u16]) -> Option<u16> {
+        let addresses = ports.iter().map(|&port| (Ipv4Addr::LOCALHOST, port).into());
+        let connect = |address: SocketAddr| async move {
+            match address.port() {
+                SILENT => std::future::pending().await,
+                REFUSES => return Err(std::io::ErrorKind::ConnectionRefused.into()),
+                SLOW => {
+                    tokio::time::sleep(HEAD_START * 3).await;
+                }
+                _ => {}
+            }
+            Ok(address.port())
+        };
+        let found = first(addresses.collect(), connect);
+        let limit = Duration::from_secs(5);
+        let found = tokio::time::timeout(limit, found).await;
+        found.expect("it waits for an address that does not answer")
+    }
+
+    const SILENT: u16 = 1;
+    const REFUSES: u16 = 2;
+    const SLOW: u16 = 3;
+    const ANSWERS: u16 = 4;
+
+    #[tokio::test]
+    async fn an_address_that_does_not_answer_holds_up_no_other() {
+        assert_eq!(first_of(&[SILENT, SILENT, ANSWERS]).await, Some(ANSWERS));
+        assert_eq!(
+            first_of(&[SLOW, SILENT]).await,
+            Some(SLOW),
+            "it is not given up"
+        );
+        assert_eq!(first_of(&[SILENT, REFUSES, ANSWERS]).await, Some(ANSWERS));
+    }
+
+    #[tokio::test]
+    async fn the_first_address_is_taken_where_it_answers_and_none_where_all_refuse() {
+        assert_eq!(first_of(&[ANSWERS, 5]).await, Some(ANSWERS));
+        assert_eq!(first_of(&[REFUSES, REFUSES]).await, None);
+        assert_eq!(first_of(&[]).await, None);
+    }
 
     #[test]
     fn hosts_are_named_with_or_without_a_port() {
