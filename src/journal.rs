@@ -54,7 +54,7 @@ pub enum Kind {
     End,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub n: i64,
     pub at: Timestamp,

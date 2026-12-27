@@ -18,7 +18,7 @@ message holds text of a person.
 | `akasha task` | [Open work](tasks.md) |
 | `akasha errand` | [Work handed to the crew](#errands) |
 | `akasha inbox` | What arrived |
-| `akasha log` | What one run thought, did and was refused |
+| `akasha log` | What one run thought, did and was refused. [The run that dreams](#dreaming) reads its copy with it, and any other run of the secretary is refused |
 | `akasha web login` | A code that opens the Web page once |
 | `akasha erase` | Removing a text for good |
 | `akasha agent` | Signing the agent of a role in |
@@ -296,6 +296,11 @@ it did.
   waits, and
   `akasha status` gives `quiet` as the reason.
 - It counts under `runs.share` like the rest of the work.
+- Its run finds a copy of the Journal that it cannot change: what the
+  secretary's runs left since the beginning of the day before. In that run
+  `akasha log` lists them, and `akasha log <run>` prints one. What the crew did
+  and earlier dreams are not in it. The copy goes when the run ends, and
+  the next dream begins a new session.
 
 ## Usage share
 

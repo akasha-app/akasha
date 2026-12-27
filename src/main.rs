@@ -4,7 +4,9 @@ use akasha::inbox::Inbox;
 use akasha::journal::{Journal, shown};
 use akasha::places::Places;
 use akasha::records::Records;
-use akasha::{ask, check, confine, crew, erase, install, run, serve, skills, status, tasks, web};
+use akasha::{
+    ask, check, confine, crew, dream, erase, install, run, serve, skills, status, tasks, web,
+};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::Write;
@@ -25,7 +27,8 @@ usage: akasha <command>
                            see akasha errand --help
   inbox [--text]           in a run, the items it was started for; otherwise the
                            latest that arrived
-  log [<run>] [--follow]   what a run thought, did and was refused
+  log [<run>] [--follow]   what a run thought, did and was refused; in the run
+                           that dreams, the runs of the day or one of them
   web login                a code that opens the page once
   erase                    remove for good what must not be kept, with
                            {\"find\":\"…\"} or {\"ids\":[\"…\"]} on stdin
@@ -135,16 +138,25 @@ fn listed(items: &Value) -> String {
 
 fn log(places: &Places, args: &[&str]) -> Result<()> {
     let wrong = || Error::Malformed("see akasha --help".into());
-    let (mut run, mut follow) = (None, false);
+    let (mut id, mut follow) = (None, false);
     for &arg in args {
         match (arg, arg.parse::<i64>()) {
             ("--follow", _) => follow = true,
-            (_, Ok(id)) if run.is_none() => run = Some(id),
+            (_, Ok(named)) if id.is_none() => id = Some(named),
             _ => return Err(wrong()),
         }
     }
+    if let Some(copy) = std::env::var_os(dream::JOURNAL) {
+        let _ = print(&dream::read(Path::new(&copy), id)?);
+        return Ok(());
+    }
+    if std::env::var_os(run::ITEMS).is_some() {
+        return Err(Error::Malformed(
+            "only the run that dreams can read the Journal".into(),
+        ));
+    }
     let records = Records::open(places)?;
-    let run = match run {
+    let run = match id {
         Some(id) => records.run(id)?,
         None => records.newest()?,
     };
