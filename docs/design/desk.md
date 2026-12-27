@@ -59,7 +59,7 @@ Web page shows the rest:
 | Tasks | What is open, who has it and what was tried |
 | Journal | What one run thought, did, was refused and used, also while it runs |
 | Sent | What left through Gate, and what allowed it: a rule, the model or the person |
-| Settings | What is set, at first only for reading, and connects Slack |
+| Settings | What is set, at first only for reading, and connects and disconnects Slack |
 
 On the Inbox the person can say “this was not worth it” or “you should have
 woken up for this”. Triage gets these as examples. “Look at this now” hands
@@ -125,6 +125,13 @@ pastes once, and Slack leads back to the page when the person has allowed it.
   reach.
 - The code leaves the address bar at once, and what went wrong is told in words
   of the page's own, since anybody can write a link to it.
+- It is connected again the same way, to another workspace too. The account that
+  is connected works until the new one is allowed, so that an attempt given up
+  halfway costs nothing. The rules of Gate go by the account's name and stay,
+  so the page warns that the channels they name are then those of the new
+  workspace.
+- Disconnecting removes the account and its keys from Gate. The app stays at
+  Slack, since nothing Gate keeps could delete it, and the page says so.
 
 Settings that widen what the secretary may do show the difference and ask for
 the passkey again. They come last; until then they are written in the files.

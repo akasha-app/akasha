@@ -205,10 +205,22 @@ impl Gate {
     /// Has Gate make an app in Slack, and says where the person allows it.
     /// Slack then leads the browser `back`.
     pub fn set_up_slack(&self, account: &str, back: &str, token: &str) -> Result<String> {
-        let request = json!({
+        self.set_up(json!({
             "op": "set-up", "account": account, "kind": "slack",
             "back": back, "keys": { "setup": token },
-        });
+        }))
+    }
+
+    /// The same for an account that is connected and works until the new one
+    /// takes its place.
+    pub fn set_up_slack_again(&self, account: &str, back: &str, token: &str) -> Result<String> {
+        self.set_up(json!({
+            "op": "set-up", "account": account, "kind": "slack", "replace": true,
+            "back": back, "keys": { "setup": token },
+        }))
+    }
+
+    fn set_up(&self, request: Value) -> Result<String> {
         let answer = self.ask_within(&request, MAKING)?;
         Ok(answer["link"].as_str().unwrap_or_default().into())
     }
@@ -217,6 +229,12 @@ impl Gate {
     pub fn set_up_done(&self, state: &str, how: &str, what: &str) -> Result<()> {
         let request = json!({ "op": "set-up-done", "state": state, how: what });
         self.ask_within(&request, MAKING).map(drop)
+    }
+
+    /// Removes the account and its keys.
+    pub fn disconnect(&self, account: &str) -> Result<()> {
+        self.ask(&json!({ "op": "disconnect", "account": account }))
+            .map(drop)
     }
 
     /// Opens an entrance for a run about a `task` or a `conversation`.

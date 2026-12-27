@@ -152,7 +152,8 @@ Gate are used when their commands are installed.
    [Gate](https://github.com/akasha-app/akasha-gate#readme) with
    `akasha-gate serve`, leave it running too, and press “Connect” under Slack on
    the Settings page. You paste one token there and allow the app in Slack.
-   Begin with a workspace nobody else is in.
+   Begin with a workspace nobody else is in. The same place connects Slack again
+   or disconnects it.
 
 The page shows what waits for you, what runs and why nothing happens. So do
 `akasha status --text` and `akasha log` in a terminal.
