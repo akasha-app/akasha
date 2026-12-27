@@ -402,7 +402,7 @@ fn beside_gate(answers: fn(&str) -> Value) -> (Site, Arc<Mutex<Vec<Value>>>) {
             BufReader::new(&stream).read_line(&mut line).unwrap();
             let request: Value = serde_json::from_str(&line).unwrap();
             let op = request["op"].as_str().unwrap().to_owned();
-            if op.starts_with("set-up") {
+            if op.starts_with("set-up") || op == "disconnect" {
                 heard.lock().unwrap().push(request);
             }
             writeln!(&stream, "{}", answers(&op)).unwrap();
@@ -503,9 +503,8 @@ fn why_slack_was_not_connected_is_told_beside_the_form() {
     assert!(!foreign.contains("Call me"));
 }
 
-#[test]
-fn a_connected_slack_is_shown_and_not_offered_again() {
-    let (site, _) = beside_gate(|op| match op {
+fn studio(op: &str) -> Value {
+    match op {
         "accounts" => json!({ "accounts": [{
             "name": "studio", "kind": "slack", "listening": true,
             "signed_in": {
@@ -513,12 +512,82 @@ fn a_connected_slack_is_shown_and_not_offered_again() {
                 "person": { "id": "U1", "name": "haru" },
             },
         }] }),
-        _ => json!({}),
-    });
+        op => no_account(op),
+    }
+}
+
+#[test]
+fn a_connected_slack_is_shown_with_whom_it_is_signed_in_as() {
+    let (site, _) = beside_gate(studio);
     let token = site.enter();
     let settings = site.get(&token, "/settings").body;
-    assert!(settings.contains("Paper Studio") && settings.contains("haru"));
-    assert!(!settings.contains(r#"action="/connect/slack""#));
+    assert!(settings.contains("Connected to Paper Studio as akasha, for haru."));
+}
+
+#[test]
+fn a_connected_slack_is_connected_again_in_place_of_itself() {
+    let (site, asked) = beside_gate(studio);
+    let token = site.enter();
+    let settings = site.get(&token, "/settings").body;
+    assert!(settings.contains(r#"action="/connect/slack""#));
+    assert!(settings.contains(r#"<input type="hidden" name="account" value="studio">"#));
+    assert!(settings.contains("The rules of Gate stay."));
+
+    let form = format!("proof={}&account=studio&setup=xoxe.xoxp-1", proof(&token));
+    site.ask(HERE, &token, "/connect/slack", Some(&form));
+    let expected = json!({
+        "op": "set-up", "account": "studio", "kind": "slack", "replace": true,
+        "back": "http://localhost:4173/connect/slack",
+        "keys": { "setup": "xoxe.xoxp-1" },
+    });
+    assert_eq!(*asked.lock().unwrap(), [expected]);
+}
+
+#[test]
+fn why_slack_was_not_connected_again_is_told_beside_what_stays() {
+    let (site, _) = beside_gate(studio);
+    let token = site.enter();
+    let settings = site.get(&token, "/settings?slack=refused").body;
+    assert!(settings.contains("not allowed in Slack"));
+    assert!(settings.contains("Connected to Paper Studio"));
+}
+
+#[test]
+fn slack_is_disconnected_on_the_page() {
+    let (site, asked) = beside_gate(studio);
+    let token = site.enter();
+    let settings = site.get(&token, "/settings").body;
+    assert!(settings.contains(r#"action="/disconnect/slack""#));
+
+    let form = format!("proof={}&account=studio", proof(&token));
+    let done = site.ask(HERE, &token, "/disconnect/slack", Some(&form));
+    assert_eq!(done.to.as_deref(), Some("/settings#slack"));
+    let expected = json!({ "op": "disconnect", "account": "studio" });
+    assert_eq!(*asked.lock().unwrap(), [expected]);
+}
+
+#[test]
+fn slack_is_not_disconnected_by_another_site_or_without_a_login() {
+    let (site, asked) = beside_gate(studio);
+    let token = site.enter();
+    site.ask(HERE, &token, "/disconnect/slack", Some("account=studio"));
+    let form = format!("proof={}&account=studio", proof(&token));
+    site.ask(HERE, "", "/disconnect/slack", Some(&form));
+    site.get(&token, "/disconnect/slack?account=studio");
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_gate_that_does_not_let_the_page_disconnect_is_told_of() {
+    let (site, _) = beside_gate(|op| match op {
+        "disconnect" => json!({ "error": { "code": "not_allowed", "message": "x" } }),
+        op => studio(op),
+    });
+    let token = site.enter();
+    let form = format!("proof={}&account=studio", proof(&token));
+    let done = site.ask(HERE, &token, "/disconnect/slack", Some(&form));
+    let settings = site.get(&token, &done.to.unwrap()).body;
+    assert!(settings.contains("update akasha-gate"), "{settings}");
 }
 
 #[test]

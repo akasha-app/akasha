@@ -1,4 +1,4 @@
-//! Connects Slack from the Settings page. Gate makes the app and keeps its
+//! Connects and disconnects Slack from the Settings page. Gate makes the app and keeps its
 //! keys; all that passes here is a token that lapses within the day and the
 //! code Slack gives for one use.
 
@@ -10,7 +10,10 @@ use serde_json::Value;
 /// Where the form goes, and where Slack leads back to.
 pub const PATH: &str = "/connect/slack";
 
-/// The name of the account in Gate and its rules.
+/// Where the form that removes the account goes.
+pub const OFF: &str = "/disconnect/slack";
+
+/// The name a new account gets in Gate and its rules.
 const ACCOUNT: &str = "slack";
 
 /// The person did not give the app what it asks for.
@@ -20,9 +23,10 @@ impl Visit<'_> {
     pub(super) fn begin_slack(&self) -> Result<Reply> {
         let setup = self.form.get("setup").unwrap_or("").trim();
         let back = format!("{}{PATH}", self.address.origin);
-        let link = self
-            .gate()
-            .and_then(|gate| gate.set_up_slack(ACCOUNT, &back, setup));
+        let link = self.gate().and_then(|gate| match self.form.get("account") {
+            Some(account) => gate.set_up_slack_again(account, &back, setup),
+            None => gate.set_up_slack(ACCOUNT, &back, setup),
+        });
         match link {
             Ok(link) => Ok(Reply::page(pages::on_to_slack(self, &link))),
             Err(error) => told(error),
@@ -45,6 +49,13 @@ impl Visit<'_> {
         done.map_or_else(told, |()| Ok(reply))
     }
 
+    pub(super) fn end_slack(&self) -> Result<Reply> {
+        let account = self.form.get("account").unwrap_or("");
+        self.gate()
+            .and_then(|gate| gate.disconnect(account))
+            .map_or_else(told, |()| Ok(Reply::go("/settings#slack")))
+    }
+
     pub(super) fn slack(&self) -> Html {
         let accounts = self.gate().and_then(|gate| gate.accounts());
         let shown = match accounts {
@@ -52,14 +63,43 @@ impl Visit<'_> {
             Err(Error::Component { code, .. }) if code == "not_running" => not_running(),
             Err(error) => html!(r#"<p class="alarm">{}</p>"#, error.to_string()),
             Ok(accounts) => match accounts.iter().find(|one| one["kind"] == "slack") {
-                Some(account) => connected(account),
-                None => self.slack_form(),
+                Some(account) => html!("{}{}", connected(account), self.change_slack(account)),
+                None => self.slack_form(None),
             },
         };
-        html!(r#"<h2 id="slack">Slack</h2>{}"#, shown)
+        let why = match self.query.get("slack") {
+            Some(code) => html!(r#"<p class="alarm" role="alert">{}</p>"#, words(code)),
+            None => Html::none(),
+        };
+        html!(r#"<h2 id="slack">Slack</h2>{}{}"#, why, shown)
     }
 
-    fn slack_form(&self) -> Html {
+    /// Both are folded, so that neither is done by one press.
+    fn change_slack(&self, account: &Value) -> Html {
+        let name = account["name"].as_str().unwrap_or_default();
+        let app = match account["signed_in"]["app"].as_str() {
+            Some(app) => format!("The app {app}"),
+            None => "The app".into(),
+        };
+        html!(
+            r#"<details id="slack-again"><summary>Connect again</summary>
+            <p>For another workspace, or when the connection does not work any more. The one you have works until you allow the new one, and {}</p>
+            <p>The rules of Gate stay. In another workspace a channel they name is the one of that name there, and one that is missing there stops everything in Gate until you mend the rules. Look through them before you change the workspace.</p>{}</details>
+            <details id="slack-off"><summary>Disconnect</summary>
+            <p>The secretary then neither hears nor answers you in Slack, and Gate forgets the keys. What waits to be sent there is not sent. {}</p>
+            <form method="post" action="{}">{}<input type="hidden" name="account" value="{}">
+            <button>Disconnect Slack</button></form></details>"#,
+            left(&app.replacen('T', "t", 1)),
+            self.slack_form(Some(name)),
+            left(&app),
+            OFF,
+            self.hidden(),
+            name
+        )
+    }
+
+    /// The form that connects a new account, or one in the place of `instead`.
+    fn slack_form(&self, instead: Option<&str>) -> Html {
         // `localhost` is the only name Gate has Slack lead back to without
         // HTTPS, and the login of one name does not hold for another.
         if self.address.host == "127.0.0.1" {
@@ -70,21 +110,21 @@ impl Visit<'_> {
                 here
             );
         }
-        let why = match self.query.get("slack") {
-            Some(code) => html!(r#"<p class="alarm" role="alert">{}</p>"#, words(code)),
+        let instead = match instead {
+            Some(name) => html!(r#"<input type="hidden" name="account" value="{}">"#, name),
             None => Html::none(),
         };
         html!(
-            r#"{}<form method="post" action="{}" class="sheet">{}
+            r#"<form method="post" action="{}" class="sheet">{}{}
             <ol><li>Open <a href="https://api.slack.com/apps" target="_blank" rel="noopener">your Slack apps</a>. At the end of the page, under “Your App Configuration Tokens”, press “Generate Token” and choose the workspace.</li>
             <li>Copy the access token and paste it here. It lapses within 12 hours and is not kept.</li>
             <li>Press “Connect”, then “Allow” in Slack.</li></ol>
             <label for="setup">Access token</label>
             <input type="password" id="setup" name="setup" autocomplete="off" required>
             <p><button class="main">Connect</button></p></form>"#,
-            why,
             PATH,
-            self.hidden()
+            self.hidden(),
+            instead
         )
     }
 }
@@ -92,6 +132,14 @@ impl Visit<'_> {
 fn not_running() -> Html {
     html!(
         "<p>Gate holds the connection. Start <code>akasha-gate serve</code> and open this page again.</p>"
+    )
+}
+
+/// Gate has no key that could remove the app at Slack.
+fn left(app: &str) -> Html {
+    html!(
+        r#"{} stays at Slack until you delete it among <a href="https://api.slack.com/apps" target="_blank" rel="noopener">your Slack apps</a>."#,
+        app
     )
 }
 
@@ -131,7 +179,7 @@ fn told(error: Error) -> Result<Reply> {
 /// Anybody can write a link to the page, so nothing of it is repeated.
 fn words(code: &str) -> &'static str {
     match code {
-        REFUSED => "The app was not allowed in Slack, so nothing is connected.",
+        REFUSED => "The app was not allowed in Slack, so nothing changed.",
         "service_refused" => {
             "Slack did not accept the token or the app. Wait a minute, generate a new token and try again."
         }
@@ -140,9 +188,11 @@ fn words(code: &str) -> &'static str {
         "malformed_request" => {
             "Gate did not take the token. Paste the access token, which begins with “xoxe.”, or update akasha-gate if it is older than this page."
         }
+        "not_allowed" => "This Gate does not let the page do that. Please update akasha-gate.",
+        "unknown_account" => "Slack is disconnected already.",
         "not_running" => "Gate stopped. Start `akasha-gate serve` and try again.",
         "account_exists" | "one_account_only" => "Slack is connected already.",
         "missing_permission" => "The app did not get every permission it needs. Try again.",
-        _ => "Slack could not be connected. `akasha-gate record --text` may tell why.",
+        _ => "That did not work. `akasha-gate record --text` may tell why.",
     }
 }

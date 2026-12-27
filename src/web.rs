@@ -517,6 +517,7 @@ impl Visit<'_> {
                 Ok(Reply::go("/settings"))
             }
             connect::PATH => self.begin_slack(),
+            connect::OFF => self.end_slack(),
             "/leave" => {
                 match field("do")? {
                     "all" => doors.leave_all()?,
