@@ -324,9 +324,9 @@ sequenceDiagram
 7. **Report.** The outcome comes back as an arrival, and the task that waited
    for it goes on.
 
-The person is told in a message that something waits, once until nothing does,
-and so is [the conversation](talking.md#when-something-waits-for-the-person) it
-was asked for in.
+[The conversation](talking.md#when-something-waits-for-the-person) it was asked
+for in is told that it waits. Where that is not the direct one, the person is
+told as well that something waits, once until nothing does.
 
 ### When nobody answers
 

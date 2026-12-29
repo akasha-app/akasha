@@ -45,9 +45,10 @@ question of a task instead of one for each document.
 
 **The chat only says that something waits.** One message holds the link, and
 none follows while anything still waits. It has no button that gives consent.
-It is taken back once nothing waits any more, so one that stands is true. The
-conversation an action was asked for in
-[learns of it as well](talking.md#when-something-waits-for-the-person).
+It is taken back once nothing of what it stands for waits any more, so one that
+stands is true. The conversation an action was asked for in
+[learns of it](talking.md#when-something-waits-for-the-person), and where that is
+the direct one, its message comes in the place of this one.
 
 ## Looking into a run
 

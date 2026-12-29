@@ -1481,7 +1481,7 @@ impl Serve {
     }
 
     /// Counts what waits for the person, and tells them once when something
-    /// begins to.
+    /// begins to that they do not learn of where they asked for it.
     fn tell_waiting(&mut self) {
         let asking = self.ask_tasks("list", json!({ "state": "asking" }));
         let asking = asking.map(|answer| answer["tasks"].as_array().map_or(0, Vec::len));
@@ -1501,8 +1501,12 @@ impl Serve {
         if self.telling {
             return;
         }
+        let known = self.consent.told_in_private();
+        let Some(known) = self.note("consent", known) else {
+            return;
+        };
         let told = self.consent.waiting_told();
-        match (self.note("consent", told), count) {
+        match (self.note("consent", told), count.saturating_sub(known)) {
             (Some(None), 1..) => self.tell_that_it_waits(),
             (Some(Some(mark)), 0) => self.take_back(&mark),
             _ => (),
@@ -2367,6 +2371,38 @@ mod tests {
         lab.asks(3);
         lab.count();
         assert_eq!(lab.told.all(), ["waits ja", "takes back D1/1", "waits ja"]);
+    }
+
+    #[test]
+    fn who_was_told_of_an_action_in_private_is_not_told_again_that_something_waits() {
+        let mut lab = Lab::new(false, "");
+        let (thread, now) = ("conversation:studio/D1/1.5", Timestamp::now());
+        let heard = consent::Said {
+            target: None,
+            conversation: Some(thread.into()),
+            ..said("1", Origin::Person, "Tell them.")
+        };
+        lab.serve.consent.hear(thread, &heard, now).unwrap();
+        let action = Action {
+            subject: thread.into(),
+            ..post("a")
+        };
+        (lab.serve.consent)
+            .ask(&action, &Studio::default(), now)
+            .unwrap();
+        (lab.serve.consent)
+            .verdict("a", 1, consent::Verdict::Ask, "so", now)
+            .unwrap();
+        assert_eq!(lab.count(), Some(1), "it waits all the same");
+        lab.tells(now);
+        assert_eq!(lab.count(), Some(1));
+        assert_eq!(lab.told.all(), ["asks studio/D1/1.5 a"]);
+        lab.asks(1);
+        assert_eq!(lab.count(), Some(2));
+        lab.drops(1);
+        assert_eq!(lab.count(), Some(1));
+        let told = ["waits -", "takes back D1/2"];
+        assert_eq!(lab.told.all()[1..], told);
     }
 
     #[test]

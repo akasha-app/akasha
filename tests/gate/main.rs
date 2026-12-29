@@ -7,6 +7,7 @@ mod ais;
 mod calls;
 mod desk;
 mod lab;
+mod notices;
 mod run;
 mod sweep;
 mod wire;
