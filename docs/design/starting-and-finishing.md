@@ -151,8 +151,9 @@ Rules come next, and what they decide costs nothing:
 | What came of any other action asked for in a conversation | kept |
 | What came of any other action | skipped |
 
-Gate has already told the conversation what came of an action, so a turn only
-to say it again would cost a turn for nothing. Whether the task of an outcome is
+Nobody told the conversation what came of an action. A turn follows at once only
+where something is to be said: when the person changed it or did not let it out.
+One that went out as it was is seen there, and is read with what can wait. Whether the task of an outcome is
 open is asked of Tasks; when Tasks cannot answer, the task counts as open,
 since a needless turn costs less than a task that waits for good. A clerk
 takes what came of an action like anything else that arrived, and writes into
@@ -447,13 +448,12 @@ changes a task for anything longer. See the
   clerk and continues its session, also when the clerk is still busy with the
   one before. A flow that nobody holds goes to a free clerk, which reads what
   was said before in the flow with `akasha inbox`.
-- **A turn is about one conversation at most.** Gate opens an entrance for one
-  conversation, and only a clerk's turn about it opens one. Items that need no
+- **A turn is about one conversation at most.** Gate lets a run in for one
+  conversation, and only a clerk's turn about it is let in so. Items that need no
   answer, such as mails and notes, are read together, several flows in one
   turn.
-- **The person's words pass on.** When the person adds to what they asked for,
-  the clerk passes their words on to the task, so that the worker's action
-  rests on them.
+- **The person's words pass on.** The worker's action rests on what the person
+  said in the conversation the task came from, also on what they added since.
 - **A turn has a limit.** When it comes near, the clerk makes a task of what is
   left and ends. A turn the limit cut off counts as an attempt, and its items
   wait again at the head of their flow.
@@ -483,8 +483,8 @@ changes a task for anything longer. See the
   [possibly theirs](crew.md#whose-words-led-to-it), as it is during a turn.
 
 What the person agreed to does not pass from one flow to another, though the
-clerk remembers it: Gate knows only the words of the conversation it opened the
-entrance for. "Yes, send it" written outside the thread may therefore still
+clerk remembers it: only the words of the conversation the turn is about
+count. "Yes, send it" written outside the thread may therefore still
 lead to a question on the Desk.
 
 Measured on 2026-12-22 on macOS with Codex 0.175.0 and gpt-6.2-sol, stand-ins

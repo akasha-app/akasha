@@ -279,8 +279,7 @@ What arrives is taken by clerks, and a task is carried out by a worker. In
 
 - The items of a flow go to the clerk that holds it, one turn after the other.
   One that arrives while that clerk works is taken in its next turn.
-- A turn is about one conversation at most, with an entrance to Gate for it
-  alone. Items that need no answer are read several flows at a time.
+- A turn is about one conversation at most, and reaches Gate for it alone. Items that need no answer are read several flows at a time.
 - Each turn is a run of its own in `akasha status` and `akasha log`, with its
   own outcome and limits.
 - A clerk that waits counts as no run and reaches nobody through Gate.

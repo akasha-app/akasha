@@ -65,8 +65,7 @@ flowchart LR
 
 | Program | Runs | Contains |
 | --- | --- | --- |
-| `akasha serve` | All the time | Senses, Triage, Wake, the Web page with the Desk |
-| `akasha-gate serve` | All the time, once an outside service is connected | Gate |
+| `akasha serve` | All the time | Senses, Triage, Wake, the Web page with the Desk, and Gate once the person set it up |
 | A run | For one piece of work | A process of `akasha` that starts the secretary confined, or the crew as it is, and writes the Journal |
 | `akasha task`, `akasha errand`, `akasha-cortex`, `akasha-archive` | When called | One answer each |
 
@@ -75,8 +74,7 @@ and Wake are functions that are called when something happened and keep
 nothing in between: what they decide from lies in the Inbox, the Tasks and
 the record of runs. A restart therefore loses nothing.
 
-Gate is a process of its own so far, because a part of Akasha could read the
-keys; it is [to become a part of `akasha serve`](gate.md#where-this-is-going).
+Gate is a [library of its own](gate.md#who-does-what) that `akasha serve` runs.
 Cortex and Archive stay commands of their own because the person also uses
 them from agents they start themselves, and because each brings a search
 model that Akasha does not need.
@@ -133,15 +131,16 @@ still started with its own instructions.
 | Reading the archive through Archive's refresh | Built; tried with a stand-in for Archive |
 | The crew | Built; tried with a stand-in for the agent, never with a real one |
 | Confined runs of Claude Code, Codex and Pi | Built. Claude Code and Codex ran signed in |
-| Gate with Slack | Built for this Akasha; tried against a stand-in for Slack |
+| Gate with Slack and GitHub | Built in Gate, and tried there against stand-ins for both |
 | Cortex, Archive | Released as previews that can read [another record](several-secretaries.md) |
 | Changing settings on the Web page | Not built |
 | Installing the components together | Built as the [Homebrew formula](releasing.md#homebrew) |
 | Starting at login | Not built |
 | `akasha erase` asking Cortex, Archive and Gate | Built; tried with stand-ins for the components |
-| Gate as a library inside `akasha serve`, asking Akasha as a hook | Not built; [where Gate is going](gate.md#where-this-is-going) |
-| Gate keeping the person's words that did not name the secretary | Built in Gate |
-| The Gate model judging the level of what is told, going by earlier consent for a colleague, refusing what is meant to harm, and telling whether words that did not name the secretary are meant for it | Not built |
+| Gate inside `akasha serve`, asking Akasha as a hook; the way of a run to it; accounts on the Desk | Built. Claude Code and Codex listed and called its tools, unconfined and with a stand-in for the model; no whole call to a service was tried |
+| Showing what a run does, and telling a conversation what waits | [Not built](talking.md#what-it-does-at-the-moment) since Gate runs inside Akasha |
+| The Gate model telling whether words that did not name the secretary are meant for it | Built |
+| The Gate model judging the level of what is told, going by earlier consent for a colleague, and refusing what is meant to harm | Not built |
 
 ## Repositories
 

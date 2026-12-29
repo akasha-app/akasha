@@ -32,7 +32,8 @@ move a published tag.
 
 When a change needs a new version of a component, release the component first,
 then `akasha`, so that who upgrades meanwhile never has an `akasha` whose
-components are missing something.
+components are missing something. Gate is a part of the program: a change in it
+reaches the person with a release of `akasha` that takes the new revision.
 
 ## macOS signing
 
@@ -49,8 +50,9 @@ runs after the build in the `release` environment, receives them.
 ## Homebrew
 
 [akasha-app/homebrew-tap](https://github.com/akasha-app/homebrew-tap) holds a
-formula for each. The formula of `akasha` installs the components with it
-unless told otherwise (`--without-akasha-gate`), and bubblewrap on Linux.
+formula for each. The formula of `akasha` installs Cortex and Archive with it
+unless told otherwise (`--without-akasha-archive`), and bubblewrap on Linux. It
+does not install `akasha-gate`, which is for those who use Gate without Akasha.
 Homebrew loads the formulas it depends on only from a trusted tap, so
 `brew trust akasha-app/tap` comes first.
 
