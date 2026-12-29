@@ -136,10 +136,10 @@ still started with its own instructions.
 | Changing settings on the Web page | Not built |
 | Installing the components together | Built as the [Homebrew formula](releasing.md#homebrew) |
 | Starting at login | Not built |
-| `akasha erase` asking Cortex, Archive and Gate | Built; tried with stand-ins for the components |
-| Gate inside `akasha serve`, asking Akasha as a hook; the way of a run to it; accounts on the Desk | Built. Claude Code and Codex listed and called its tools, unconfined and with a stand-in for the model; no whole call to a service was tried |
-| Showing what a run does, and telling a conversation what waits | [Built](talking.md#what-it-does-at-the-moment); never tried with Slack or a stand-in for it |
-| Letting other AIs in on the Desk | [Built](desk.md#other-ais); tried in a browser with a stand-in for the AI, without a call to a service |
+| `akasha erase` asking Cortex, Archive and Gate | Built; tried with stand-ins for Cortex and Archive, and with Gate itself |
+| Gate inside `akasha serve`, asking Akasha as a hook; the way of a run to it; accounts on the Desk | Built. Claude Code and Codex listed and called its tools, unconfined and with a stand-in for the model. Whole calls were tried with a stand-in for the agent and one for the service, never with a real account |
+| Showing what a run does, and telling a conversation what waits | [Built](talking.md#what-it-does-at-the-moment). Posting was tried with a stand-in for the service; the status line, and changing or removing a message, only against what Gate would be asked, never with a service |
+| Letting other AIs in on the Desk | [Built](desk.md#other-ais); tried in a browser, and with calls to a stand-in for a service; never with a real AI |
 | The Gate model telling whether words that did not name the secretary are meant for it | Built |
 | The Gate model judging the level of what is told, going by earlier consent for a colleague, and refusing what is meant to harm | Not built |
 
