@@ -747,6 +747,39 @@ fn words_from_where_the_person_forbade_to_read_are_no_grounds() {
 }
 
 #[test]
+fn what_the_model_let_pass_by_an_earlier_policy_is_judged_anew() {
+    let mut bench = Bench::new("");
+    let now = bench.now;
+    let policy = bench.places.policy();
+    let passes = || Judgment {
+        passes: true,
+        why: "They asked".into(),
+    };
+    bench.ask(&post("a"));
+    let meanwhile = |_: &Value, _: &str| {
+        std::fs::write(&policy, "Never a price.").unwrap();
+        passes()
+    };
+    bench.consent.put_before("a", || now, meanwhile).unwrap();
+    assert_eq!(bench.ask(&post("a")), Answer::Waiting);
+    assert_eq!(bench.state("a"), State::Judging);
+
+    let by_the_new_one = |_: &Value, policy: &str| {
+        assert_eq!(policy, "Never a price.");
+        passes()
+    };
+    let taken = bench.consent.put_before("a", || now, by_the_new_one);
+    assert_eq!(taken.unwrap(), Taken::Yes);
+    assert_eq!(bench.ask(&post("a")), Answer::Pass);
+
+    // The person knows their policy.
+    bench.ask(&post("b"));
+    bench.agree("b", None);
+    std::fs::write(bench.places.policy(), "Never a date.").unwrap();
+    assert_eq!(bench.ask(&post("b")), Answer::Pass);
+}
+
+#[test]
 fn every_change_of_the_persons_limits_is_told_once() {
     let mut bench = Bench::new("");
     let news = |bench: &mut Bench| bench.consent.news(&bench.studio).unwrap();

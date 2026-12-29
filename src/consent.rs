@@ -231,6 +231,8 @@ pub struct Asked {
     /// Why it stands so, as a bare code.
     pub why: Option<String>,
     pub decided: Option<Decided>,
+    /// Marks the policy the model went by.
+    policy: Option<String>,
     /// Grows when what there is to decide on changes, also where whoever
     /// carries it out does not ask anew. Whoever decides names the one they
     /// saw.
@@ -358,6 +360,8 @@ impl Consent {
             return Ok(stop("unknown_account"));
         }
         let limits = self.limits;
+        // One that cannot be read is not the one the model went by.
+        let policy = self.policy().ok().map(|text| digest(&text));
         let tx = self.begin()?;
         let answer = if action.caller == Caller::Akasha {
             // It can neither wait nor ask: the question may be about how the
@@ -377,7 +381,7 @@ impl Consent {
             forget_forbidden(&tx, &rules, directory, now)?;
             match find(&tx, &action.id)? {
                 Some(asked) if asked.action.round == action.round => {
-                    again(&tx, &rules, asked, action, now)?
+                    again(&tx, &rules, policy, asked, action, now)?
                 }
                 Some(asked) if asked.action.round > action.round => stop("asked_anew"),
                 Some(asked) => {
@@ -449,7 +453,7 @@ impl Consent {
             true => Verdict::Pass,
             false => Verdict::Ask,
         };
-        self.verdict(id, round, verdict, &judgment.why, now())
+        self.verdict_by(&policy, (id, round), verdict, &judgment.why, now())
     }
 
     /// Takes the model's verdict on what no rule decides.
@@ -461,11 +465,24 @@ impl Consent {
         why: &str,
         now: Timestamp,
     ) -> Result<Taken> {
+        let policy = self.policy()?;
+        self.verdict_by(&policy, (id, round), verdict, why, now)
+    }
+
+    fn verdict_by(
+        &mut self,
+        policy: &str,
+        (id, round): (&str, u32),
+        verdict: Verdict,
+        why: &str,
+        now: Timestamp,
+    ) -> Result<Taken> {
         let why: String = why.chars().take(LONGEST_WHY).collect();
         self.settle(id, round, now, |asked| {
             if asked.state != State::Judging {
                 return false;
             }
+            asked.policy = Some(digest(policy));
             let decided = Some(Decided::Model { why });
             match verdict {
                 Verdict::Pass => asked.put(State::Approved, None, decided),
@@ -1106,6 +1123,7 @@ fn first(
         state: State::Judging,
         why: None,
         decided: None,
+        policy: None,
         round,
         created: now,
         updated: now,
@@ -1177,6 +1195,7 @@ fn first(
 fn again(
     tx: &Transaction,
     rules: &[Pinned],
+    policy: Option<String>,
     mut asked: Asked,
     action: &Action,
     now: Timestamp,
@@ -1212,6 +1231,11 @@ fn again(
             asked.look_at(action);
             asked.round += 1;
             asked.put(State::Waiting, Some("it_changed"), None);
+        }
+        // The person wrote another one since, which can forbid it.
+        _ if !by_person && asked.policy != policy => {
+            asked.round += 1;
+            asked.put(State::Judging, None, None);
         }
         _ => asked.state = State::Passed,
     }
