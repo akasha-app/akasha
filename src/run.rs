@@ -10,7 +10,7 @@ use crate::confine::{self, Policy, prepare};
 use crate::crew::{self, Crew};
 use crate::dream;
 use crate::error::{Error, Result};
-use crate::gate::{self, Gate, Relay};
+use crate::gate::Gate;
 use crate::inbox::{Inbox, Item};
 use crate::journal::{Journal, Kind, Writer};
 use crate::places::{HOME, Places, home, make_private, write_anew};
@@ -281,10 +281,9 @@ fn processes(places: &Places, id: i64) -> PathBuf {
 }
 
 /// Ends what the run started and did not end itself, and removes its
-/// temporary folder and its entrance to Gate. The folder stays while what the
-/// run wants the crew to do cannot be taken out of it.
+/// temporary folder. The folder stays while what the run wants the crew to do
+/// cannot be taken out of it.
 pub fn clean_up(places: &Places, id: i64) -> Result<()> {
-    leave_gate(places, id);
     process::end(&confine::recorded(&processes(places, id)));
     if let Ok(outer) = std::fs::read_link(places.run(id).join("tmp")) {
         if let Ok(tmp) = outer.join(OPENED).canonicalize() {
@@ -306,44 +305,9 @@ fn take_orders(places: &Places, id: i64, tmp: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Closes the entrance to Gate that was opened for the run.
-fn leave_gate(places: &Places, id: i64) {
-    let entrance = places.run(id).join(ENTRANCE);
-    if let Ok(entered) = std::fs::read_to_string(&entrance)
-        && let Some(gate) = Gate::there(places)
-        && gate.close_run(&entered).is_ok()
-    {
-        let _ = std::fs::remove_file(entrance);
-    }
-}
-
 /// What the run wants the crew to do.
 pub(crate) fn orders(places: &Places, id: i64) -> PathBuf {
     places.run(id).join("errands.jsonl")
-}
-
-/// Where a run notes the entrance Gate opened for it.
-const ENTRANCE: &str = "entrance";
-
-/// Has Gate open an entrance for what the run is about. Without one the
-/// secretary works on and reaches nobody outside.
-fn enter_gate(places: &Places, job: &Job, dir: &Path) -> Option<gate::Entrance> {
-    let gate = Gate::there(places)?;
-    let opened = match job {
-        Job::Conversation { conversation, .. } => gate.open_run("conversation", conversation),
-        Job::Task { task, .. } => gate.open_run("task", &task.to_string()),
-        Job::Items { .. } | Job::Errand { .. } => return None,
-    };
-    match opened {
-        Ok(entrance) => {
-            let _ = std::fs::write(dir.join(ENTRANCE), &entrance.id);
-            Some(entrance)
-        }
-        Err(error) => {
-            eprintln!("akasha: {error}");
-            None
-        }
-    }
 }
 
 /// Shows what the run does where somebody waits for an answer.
@@ -405,38 +369,14 @@ fn work(
     let proxy = Proxy::new(hosts);
     let door = runtime.block_on(confine::open(&proxy, &outer))?;
     let record = dir.join(PROCESSES);
-    let entrance = enter_gate(places, job, dir);
-    let mut way = entrance
-        .as_ref()
-        .map(|entrance| (entrance.socket.clone(), entrance.directory.clone()));
-    let mut relay = None;
     let mut woken = None;
-    // A clerk reaches Gate in a later turn by the way it was confined with.
     if job.is_clerks() {
         let _runs = runtime.enter();
         // Before anybody can know of it: a signal nobody expects ends the
         // process.
         woken = Some(signal(SignalKind::user_defined1())?);
-        let dir = outer.join("gate");
-        let opened = Relay::open(&dir)?;
-        opened.lead_to(entrance.map(|entrance| entrance.socket));
-        way = Some((opened.socket.clone(), dir.canonicalize()?));
-        relay = Some(opened);
     }
-    if let Some((socket, _)) = &way {
-        // SAFETY: the runtime has one thread, which is this one, and what
-        // the skills were installed by has ended.
-        unsafe { std::env::set_var(gate::SOCKET, socket) };
-    }
-    let mut policy = Policy::of_run(
-        places,
-        &config,
-        &work,
-        &tmp,
-        way.map(|(_, directory)| directory),
-        door,
-        record.clone(),
-    )?;
+    let mut policy = Policy::of_run(places, &config, &work, &tmp, door, record.clone())?;
     let dreams = day.is_some();
     policy.read.extend(day);
     let program = program::find(&agent.program())?.path;
@@ -468,7 +408,7 @@ fn work(
         config: &config,
         records,
         seat: seat.clone(),
-        stays: relay.zip(woken),
+        stays: woken,
         outer: outer.clone(),
         proxy: proxy.clone(),
         subject: job.subject(),
@@ -515,9 +455,9 @@ struct Work<'a> {
     config: &'a Config,
     records: &'a Records,
     seat: Seat,
-    /// The way to Gate of an agent that stays for the next run, and what wakes
-    /// it. Without them it ends after the first.
-    stays: Option<(Relay, Signal)>,
+    /// What wakes an agent that stays for the next run. Without it it ends
+    /// after the first.
+    stays: Option<Signal>,
     outer: PathBuf,
     proxy: Proxy,
     subject: String,
@@ -610,12 +550,12 @@ impl Talk for Work<'_> {
                     if outcome != Outcome::Finished {
                         return Ok(outcome);
                     }
-                    let Some((relay, woken)) = &mut stays else {
+                    let Some(woken) = &mut stays else {
                         return Ok(outcome);
                     };
                     begun.store(false, Ordering::Relaxed);
-                    let next = match self.rest(relay) {
-                        Ok(()) => self.next(relay, woken, turns).await,
+                    let next = match self.rest() {
+                        Ok(()) => self.next(woken, turns).await,
                         Err(error) => Err(error),
                     };
                     match next {
@@ -666,11 +606,9 @@ pub(crate) fn standing(instructions: &str) -> Meta {
 impl Work<'_> {
     /// Ends the run under way as if its process had ended, except that the
     /// agent stays.
-    fn rest(&self, relay: &Relay) -> Result<()> {
+    fn rest(&self) -> Result<()> {
         let id = self.seat.current.load(Ordering::Relaxed);
         drop(self.progress.lock().unwrap().take());
-        relay.lead_to(None);
-        leave_gate(self.places, id);
         let tmp = self.outer.join(OPENED);
         take_orders(self.places, id, &tmp)?;
         let _ = std::fs::remove_file(crew::orders(&tmp));
@@ -708,7 +646,7 @@ impl Work<'_> {
     /// Waits for the next turn and returns its prompt. Nothing when it is time
     /// to leave, which `akasha serve` decides, unless it is gone or the
     /// session had its turns.
-    async fn next(&self, relay: &Relay, woken: &mut Signal, turns: u32) -> Result<Option<String>> {
+    async fn next(&self, woken: &mut Signal, turns: u32) -> Result<Option<String>> {
         let home = self.seat.home;
         let mut seen = Instant::now();
         let mut looked = seen;
@@ -723,7 +661,7 @@ impl Work<'_> {
                 return Ok(None);
             }
             if let Some(id) = me.next {
-                match self.begin(id, relay)? {
+                match self.begin(id)? {
                     Some(prompt) => return Ok(Some(prompt)),
                     // It was given up before.
                     None => self.wait_for_next()?,
@@ -744,7 +682,7 @@ impl Work<'_> {
 
     /// Takes over a run and lays out for it what one finds that has just
     /// been started.
-    fn begin(&self, id: i64, relay: &Relay) -> Result<Option<String>> {
+    fn begin(&self, id: i64) -> Result<Option<String>> {
         let Some(job) = self.records.begin(id, self.seat.process)? else {
             return Ok(None);
         };
@@ -761,8 +699,6 @@ impl Work<'_> {
         }
         *self.journal.lock().unwrap() = Writer::new(Journal::open(self.places)?, id);
         let items = lay_out(self.places, self.config, &job, &self.outer.join(OPENED))?;
-        let entrance = enter_gate(self.places, &job, &dir);
-        relay.lead_to(entrance.map(|entrance| entrance.socket));
         let prompt = prompt(&job, &items, self.limit);
         let note = json!({ "text": prompt });
         self.journal.lock().unwrap().note(Kind::Prompt, &note);
@@ -982,7 +918,7 @@ fn what_waits(job: &Job, items: &[Item]) -> String {
             let told = to_tell(reports);
             if items.is_empty() {
                 return format!(
-                    "Nothing new was said in the conversation `{conversation}`, and what you say reaches it through `akasha-gate`.{told}"
+                    "Nothing new was said in the conversation `{conversation}`, and nothing you say reaches it: no way leads outside from here. Whatever your person has to know, ask or tell them in a task.{told}"
                 );
             }
             format!("{}{told}", said_in(conversation, items))
@@ -1014,7 +950,7 @@ fn said_in(conversation: &str, items: &[Item]) -> String {
         .filter_map(|item| item.change.arrival.as_ref()?["text"].as_str())
         .collect();
     let place = format!(
-        "in the conversation `{conversation}`. `akasha inbox` shows all that is new there, and what you say reaches it through `akasha-gate`."
+        "in the conversation `{conversation}`. `akasha inbox` shows all that is new there, and nothing you say reaches it: no way leads outside from here. Whatever your person has to know, ask or tell them in a task."
     );
     let says = |item: &Item, name: &str, value: serde_json::Value| {
         let arrival = item.change.arrival.as_ref();
@@ -1344,7 +1280,7 @@ mod tests {
             );
             assert!(text.contains(&tell), "{text}");
         }
-        assert!(text.contains("`studio/C1/1.5`") && text.contains("akasha-gate"));
+        assert!(text.contains("`studio/C1/1.5`") && text.contains("no way leads outside"));
         assert!(!text.contains("akasha inbox"), "{text}");
         assert!(text.ends_with("write into a task and end the turn."));
 

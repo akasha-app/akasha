@@ -179,7 +179,6 @@ fn policy(dir: &Path) -> (PathBuf, PathBuf) {
         protect: Vec::new(),
         tmp: dir.join("tmp"),
         door,
-        gate: None,
         record: dir.join("processes"),
     };
     let file = dir.join("policy.json");

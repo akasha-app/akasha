@@ -110,9 +110,6 @@ fn arguments(
         bind("--ro-bind", path);
     }
     bind("--ro-bind", door);
-    if let Some(gate) = &policy.gate {
-        bind("--ro-bind", gate);
-    }
     for (target, path) in links {
         args.extend(["--symlink".into(), target.into(), path.into()]);
     }
@@ -213,7 +210,6 @@ mod tests {
             write: vec!["/home/me/state".into()],
             protect: vec!["/home/me/state/settings.json".into()],
             tmp: "/tmp/akasha-x".into(),
-            gate: None,
             door: Door::Socket("/run/door".into()),
             record: "/r".into(),
         }

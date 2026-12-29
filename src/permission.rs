@@ -18,14 +18,13 @@ const READERS: [&str; 14] = [
 ];
 
 /// What every run works with.
-const OWN: [&str; 7] = [
+const OWN: [&str; 6] = [
     "akasha task",
     "akasha errand",
     "akasha inbox",
     "akasha log",
     "akasha-cortex",
     "akasha-archive",
-    "akasha-gate",
 ];
 
 /// What only the person decides: to lose something for good.

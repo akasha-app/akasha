@@ -351,8 +351,7 @@ impl Lab {
         }));
     }
 
-    /// Stands in for Gate. The entrance of a run tells which conversation it
-    /// is for. Returns what Gate is asked to show or to say.
+    /// Stands in for Gate. Returns what Gate is asked to show or to say.
     fn open_gate(&self) -> Receiver<Value> {
         let entrances = self.path("data/gate/local/entrances");
         std::fs::create_dir_all(&entrances).unwrap();
@@ -363,7 +362,7 @@ impl Lab {
         std::thread::spawn(move || {
             let _lock = lock;
             for stream in gate.incoming().flatten() {
-                let (told, entrances) = (told.clone(), entrances.clone());
+                let told = told.clone();
                 let arrivals = arrivals.clone();
                 std::thread::spawn(move || {
                     let mut line = String::new();
@@ -379,13 +378,6 @@ impl Lab {
                             std::thread::sleep(Duration::from_millis(10));
                         }
                         answer["arrivals"] = std::mem::take(&mut *arrivals.lock().unwrap()).into();
-                    }
-                    if asked["op"] == "open-run" {
-                        answer["run"] = open_entrance(&entrances, &asked["conversation"]);
-                    }
-                    if asked["op"] == "close-run" {
-                        let run = entrances.join(asked["run"].as_str().unwrap());
-                        std::fs::remove_dir_all(run).unwrap();
                     }
                     if asked["op"] == "notify" {
                         let _ = told.send(asked);
@@ -411,23 +403,6 @@ impl Drop for Lab {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-fn open_entrance(entrances: &Path, conversation: &Value) -> Value {
-    let entrances = entrances.canonicalize().unwrap();
-    let directory = tempfile::tempdir_in(entrances).unwrap().keep();
-    let socket = directory.join("gate.sock");
-    let entrance = UnixListener::bind(&socket).unwrap();
-    let name = format!("{}\n", conversation.as_str().unwrap_or_default());
-    std::thread::spawn(move || {
-        for stream in entrance.incoming().flatten() {
-            let mut line = String::new();
-            let _ = BufReader::new(&stream).read_line(&mut line);
-            let _ = (&stream).write_all(name.as_bytes());
-        }
-    });
-    let id = directory.file_name().unwrap().to_str();
-    json!({ "id": id, "socket": socket, "directory": directory })
 }
 
 fn runs(status: &Value) -> &Value {
@@ -1151,7 +1126,6 @@ fn a_clerk_stays_for_the_next_message_of_its_flow() {
     let lab = lab.start();
     let first = lab.until_answered(1).remove(0);
     assert_eq!(first["items"], json!([1]));
-    assert_eq!(first["gate"], "studio/D1/0.5");
     let status = lab.answer(&["status"]);
     assert_eq!(status["running"], json!([]));
     let stays = lab.clerks().remove(0).process;
@@ -1167,7 +1141,6 @@ fn a_clerk_stays_for_the_next_message_of_its_flow() {
     assert_eq!(second["agent"], first["agent"]);
     assert_eq!(second["turn"], 2);
     assert_eq!(second["conversation"], "studio/D1/1.5");
-    assert_eq!(second["gate"], "studio/D1/1.5");
     assert_eq!(second["items"], json!([2]));
     let now = std::fs::read(lab.path("data/config.toml")).unwrap();
     assert!(now == settings, "the agent had Akasha write for it");
@@ -1238,7 +1211,6 @@ fn a_clerk_leaves_in_time_and_its_death_loses_nothing() {
     // A new clerk begins a new session for a flow nobody holds any more.
     lab.say(4);
     let fourth = lab.until_answered(5).remove(4);
-    assert_eq!(fourth["gate"], "studio/D1/4.5");
     assert_eq!(fourth["turn"], 1);
     lab.until(|_| lab.clerks().is_empty());
 }

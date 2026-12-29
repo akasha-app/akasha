@@ -12,7 +12,6 @@
 # change it and is done.
 use strict;
 use warnings;
-use IO::Socket::UNIX;
 use JSON::PP;
 use Time::HiRes;
 
@@ -75,18 +74,10 @@ sub answer_in {
     my $at = Time::HiRes::time();
     my $inbox = eval { JSON::PP::decode_json(akasha('', 'inbox')) } // {};
     my $items = join ',', map { $_->{n} } @{ $inbox->{items} // [] };
-    my $gate = IO::Socket::UNIX->new(Peer => $ENV{AKASHA_GATE_SOCKET});
-    my $led = '';
-    if ($gate) {
-        print {$gate} "{}\n";
-        $gate->flush;
-        $led = <$gate> // '';
-        chomp $led;
-    }
     $turns++;
     my $token = $ENV{STAND_IN_TOKEN} // '';
     open my $talks, '>>', "$ENV{AKASHA_DIR}/data/task/talks" or die $!;
-    print {$talks} "{\"agent\":$me,\"turn\":$turns,\"conversation\":\"$conversation\",\"items\":[$items],\"gate\":\"$led\",\"token\":\"$token\",\"at\":$at}\n";
+    print {$talks} "{\"agent\":$me,\"turn\":$turns,\"conversation\":\"$conversation\",\"items\":[$items],\"token\":\"$token\",\"at\":$at}\n";
     close $talks;
     unlink "$ENV{TMPDIR}/errands.json";
     symlink "$ENV{AKASHA_DIR}/config.toml", "$ENV{TMPDIR}/errands.json" or die $!;
