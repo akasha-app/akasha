@@ -5,7 +5,7 @@ use super::html::{Html, html};
 use super::{Reply, Visit, ais, version};
 use crate::changed::Changed;
 use crate::config::Role;
-use crate::consent::{self, News};
+use crate::consent::{self, Consent, Decision, News};
 use crate::crew::{Asked, Crew, Errand};
 use crate::error::{Error, Result};
 use crate::folders::{self, WITH_REFERENCES};
@@ -380,7 +380,8 @@ impl Visit<'_> {
                 self.hidden()
             ),
         };
-        let trouble = self.trouble(&mut consent)?;
+        let flaws = self.flaws(&mut consent)?;
+        let lost = lost(&flaws.lost, &mut consent)?;
         let news = consent.news()?;
         let several = actions.len() > 1;
         let none_waits = actions.is_empty() && asking.is_empty() && crews.is_empty();
@@ -391,9 +392,10 @@ impl Visit<'_> {
             false => Html::none(),
         };
         let main = html!(
-            "{}{}{}{}{}{}{}{}{}",
+            "{}{}{}{}{}{}{}{}{}{}",
             outside.unwrap_or_else(Html::none),
-            trouble.map_or_else(Html::none, mended),
+            flaws.stops.map_or_else(Html::none, mended),
+            lost,
             self.news(news, &forgotten),
             nothing,
             actions
@@ -1170,6 +1172,37 @@ fn mended(why: String) -> Html {
         r#"<p class="alarm">Nothing goes out until the rules are mended: {}</p>"#,
         why
     )
+}
+
+/// The rules whose action is gone, and what holds in their place.
+fn lost(places: &[usize], consent: &mut Consent) -> Result<Html> {
+    if places.is_empty() {
+        return Ok(Html::none());
+    }
+    let today = jiff::ZonedDateTime::now().date();
+    let rules = consent.rules_named()?;
+    let rules = places.iter().filter_map(|at| rules.get(*at));
+    let rules = rules.filter(|one| one.rule.until.is_none_or(|until| today <= until));
+    let told = rules.map(|named| {
+        let holds = match named.rule.decision {
+            Decision::Never => "Until you change it, it forbids everything there.",
+            Decision::Ask => {
+                "Until you change it, you are asked about everything there, and the secretary cannot look anything up there."
+            }
+            Decision::Allow => "It allows nothing.",
+        };
+        let who = match named.rule.account.as_str() {
+            "*" => "An account has",
+            _ => "The account has",
+        };
+        html!(
+            r#"<p class="alarm">{} no action of the name in your rule “{}”. {} See the <a href="/settings#rules">rules</a>.</p>"#,
+            who,
+            named.describe(),
+            holds
+        )
+    });
+    Ok(told.collect())
 }
 
 pub fn list(lines: impl Iterator<Item = Html>, none: &'static str) -> Html {

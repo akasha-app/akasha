@@ -55,6 +55,11 @@ fn saying(id: &str, text: &str) -> Action {
 /// Knows the studio, and the names it was given.
 pub(crate) struct Studio {
     names: Vec<(&'static str, &'static str)>,
+    tools: Vec<&'static str>,
+    /// By connection, what it has not of those.
+    without: Vec<(&'static str, &'static str)>,
+    /// Nobody can tell which tools there are.
+    unlisted: bool,
     /// By name and connection, and whether it was disconnected.
     accounts: Vec<(&'static str, &'static str, bool)>,
     away: bool,
@@ -64,6 +69,9 @@ impl Default for Studio {
     fn default() -> Self {
         Self {
             names: vec![("#proofs", PROOFS), (PROOFS, PROOFS), ("#payroll", "C9")],
+            tools: vec!["message.post", "messages.list"],
+            without: Vec::new(),
+            unlisted: false,
             accounts: vec![("studio", "c1", false)],
             away: false,
         }
@@ -81,8 +89,9 @@ impl Directory for Studio {
         accounts.map(account).collect()
     }
 
-    fn has_tool(&self, _: &str, tool: &str) -> bool {
-        ["message.post", "messages.list"].contains(&tool)
+    fn has_tool(&self, connection: &str, tool: &str) -> Option<bool> {
+        let has = self.tools.contains(&tool) && !self.without.contains(&(connection, tool));
+        (!self.unlisted).then_some(has)
     }
 
     fn find(&self, connection: &str, name: &str) -> Result<Option<String>> {
@@ -344,7 +353,6 @@ fn nothing_passes_while_the_rules_cannot_be_used() {
     for rules in [
         "[[rule",
         &rule("never", "message.post", "#nowhere"),
-        &rule("never", "message.burn", "#proofs"),
         &rule("never", "*", "#proofs").replace("studio", "cellar"),
         &format!("{}who = \"ai2\"\n", rule("never", "*", "#proofs")),
     ] {
@@ -407,7 +415,7 @@ fn a_rule_for_an_account_that_is_gone_stops_nothing_and_holds_for_the_next_one()
         rule("ask", "message.post", "#cellar"),
     ] {
         bench.write(&rules);
-        let why = bench.consent.trouble(Some(&bench.studio)).unwrap();
+        let why = bench.consent.flaws(Some(&bench.studio)).unwrap().stops;
         assert_eq!(why, None, "{rules}");
     }
     assert_eq!(
@@ -427,6 +435,110 @@ fn a_rule_for_an_account_that_is_gone_stops_nothing_and_holds_for_the_next_one()
         bench.ask(&post_at("e", ("studio", "c2"), PROOFS)),
         Answer::Waiting
     );
+}
+
+#[test]
+fn a_rule_whose_action_is_gone_holds_for_all_that_is_done_there() {
+    let elsewhere = |id: &str| post_at(id, ("studio", "c1"), "C9");
+    let lost = |bench: &mut Bench| bench.consent.flaws(Some(&bench.studio)).unwrap().lost;
+    let mut bench = Bench::new(&rule("never", "message.burn", "#proofs"));
+    assert_eq!(bench.ask(&post("a")), stop("rule"));
+    assert_eq!(bench.ask(&reading("b", PROOFS)), stop("rule"));
+    assert_eq!(bench.ask(&elsewhere("c")), Answer::Waiting);
+    assert_eq!(lost(&mut bench), [0]);
+
+    bench.write(&rule("ask", "message.burn", "#proofs"));
+    assert_eq!(bench.ask(&post("d")), Answer::Waiting);
+    let asked = bench.consent.asked("d").unwrap().unwrap();
+    assert_eq!(asked.why.as_deref(), Some("rule"));
+
+    // Consent is for the action it names.
+    bench.write(&ALLOW.replace("message.post", "message.burn"));
+    bench.ask(&saying("e", "Another text"));
+    assert_eq!(bench.state("e"), State::Judging);
+    assert_eq!(lost(&mut bench), [0]);
+
+    bench.write(&rule("never", "message.burn", "#proofs"));
+    bench.studio.tools.push("message.burn");
+    bench.ask(&saying("f", "A third text"));
+    assert_eq!(bench.state("f"), State::Judging);
+    assert!(lost(&mut bench).is_empty());
+}
+
+#[test]
+fn a_rule_for_every_account_is_lost_only_where_the_action_was() {
+    let other = |id: &str, account| {
+        let mut action = post_at(id, account, PROOFS);
+        action.tool = "message.send".into();
+        action
+    };
+    let (studio, press) = (("studio", "c1"), ("press", "c3"));
+    let mut bench = Bench::new(&rule("never", "message.post", "#proofs").replace("studio", "*"));
+    bench.studio.accounts.push(("press", "c3", false));
+    bench.studio.accounts.push(("garden", "c4", false));
+    // One that never had it is no part of what the rule forbids.
+    bench.studio.without = vec![("c4", "message.post")];
+    let lost = |bench: &mut Bench| bench.consent.flaws(Some(&bench.studio)).unwrap().lost;
+    assert!(lost(&mut bench).is_empty());
+    assert_eq!(bench.ask(&other("a", press)), Answer::Waiting);
+
+    bench.studio.without.push(("c3", "message.post"));
+    bench.restart();
+    assert_eq!(lost(&mut bench), [0]);
+    assert_eq!(bench.ask(&other("b", press)), stop("rule"));
+    assert_eq!(bench.ask(&other("c", studio)), Answer::Waiting);
+    assert_eq!(bench.ask(&post("d")), stop("rule"));
+    let garden = other("e", ("garden", "c4"));
+    assert_eq!(bench.ask(&garden), Answer::Waiting);
+
+    bench.studio.unlisted = true;
+    assert_eq!(bench.ask(&other("f", press)), stop("rule"));
+
+    bench.studio.unlisted = false;
+    bench.studio.without.pop();
+    assert!(lost(&mut bench).is_empty());
+}
+
+#[test]
+fn another_account_with_the_action_lifts_nothing_where_it_is_gone() {
+    let mut bench = Bench::new(&rule("never", "message.burn", "#proofs").replace("studio", "*"));
+    assert_eq!(bench.ask(&post("a")), stop("rule"));
+    bench.studio.accounts.push(("press", "c3", false));
+    bench.studio.tools.push("message.burn");
+    bench.studio.without = vec![("c1", "message.burn")];
+    assert_eq!(bench.ask(&post("b")), stop("rule"));
+}
+
+#[test]
+fn what_a_lost_rule_may_have_kept_back_is_neither_stored_nor_lost() {
+    let mut bench = Bench::new("");
+    let now = bench.now;
+    let one = said("1", Origin::Person, "Post it.");
+    bench.consent.hear("task:4", &one, now).unwrap();
+    let burn = rule("never", "message.burn", "#proofs");
+    bench.write(&burn);
+    let keeps = |bench: &mut Bench| {
+        bench
+            .consent
+            .keeps(&one.place(), &bench.studio, now)
+            .unwrap()
+    };
+    assert_eq!(keeps(&mut bench), Keeps::NotKnown);
+    let action = Action {
+        subject: "task:4".into(),
+        ..post_at("a", ("studio", "c1"), "C9")
+    };
+    assert_eq!(bench.ask(&action), Answer::Waiting);
+    let shown = bench.consent.pending(State::Judging).unwrap().remove(0);
+    assert_eq!(shown["words"].as_array().unwrap().len(), 1);
+    // Another rule leaves no doubt.
+    for rules in [
+        burn.clone() + &rule("never", "messages.list", "#proofs"),
+        rule("never", "messages.list", "#proofs") + &burn,
+    ] {
+        bench.write(&rules);
+        assert_eq!(keeps(&mut bench), Keeps::No);
+    }
 }
 
 #[test]
@@ -917,8 +1029,8 @@ fn what_the_person_changes_on_the_desk_is_no_news_and_hides_none() {
 fn the_person_learns_why_nothing_goes_out() {
     let mut bench = Bench::new(ALLOW);
     let trouble = |bench: &mut Bench| {
-        let known = bench.consent.trouble(Some(&bench.studio)).unwrap();
-        (known, bench.consent.trouble(None).unwrap())
+        let known = bench.consent.flaws(Some(&bench.studio)).unwrap().stops;
+        (known, bench.consent.flaws(None).unwrap().stops)
     };
     assert_eq!(trouble(&mut bench), (None, None));
     bench.write("[[rule");
@@ -1622,7 +1734,7 @@ fn a_copy_that_stopped_halfway_is_no_lack_of_rules_and_goes_on() {
         bench.restart();
     }
     assert!(bench.places.rules().exists());
-    assert!(bench.consent.trouble(None).unwrap().is_some());
+    assert!(bench.consent.flaws(None).unwrap().stops.is_some());
     assert_eq!(bench.news(), (None, false));
     std::fs::remove_dir(bench.places.policy()).unwrap();
     assert_eq!(bench.ask(&post("a")), stop("rule"));

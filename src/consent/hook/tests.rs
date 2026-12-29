@@ -44,7 +44,7 @@ impl Directory for Stand {
         self.studio.accounts()
     }
 
-    fn has_tool(&self, connection: &str, tool: &str) -> bool {
+    fn has_tool(&self, connection: &str, tool: &str) -> Option<bool> {
         self.studio.has_tool(connection, tool)
     }
 

@@ -101,7 +101,7 @@ impl Directory for Asked {
         self.0.accounts()
     }
 
-    fn has_tool(&self, connection: &str, tool: &str) -> bool {
+    fn has_tool(&self, connection: &str, tool: &str) -> Option<bool> {
         self.0.has_tool(connection, tool)
     }
 
@@ -1055,6 +1055,29 @@ fn the_desk_says_why_nothing_goes_out_and_asks_the_service_once_for_the_same() {
     assert_eq!(near.1.load(Ordering::Relaxed), 1);
     std::fs::write(site.page.places.rules(), "").unwrap();
     assert!(!desk().contains("Nothing goes out"));
+}
+
+#[test]
+fn a_rule_whose_action_is_gone_is_told_of_with_what_holds_until_it_is_changed() {
+    let site = Site::beside(Near::default());
+    let token = site.enter();
+    let desk = |rules: &str| {
+        std::fs::write(site.page.places.rules(), rules).unwrap();
+        site.ask(PUBLISHED, &token, "/", None).body
+    };
+    let rule = crate::consent::tests::rule;
+    let there = desk(&rule("never", "message.post", "#proofs"));
+    assert!(!there.contains("has no action"), "{there}");
+    let burn = rule("never", "message.burn", "#proofs");
+    let told = desk(&burn);
+    let why = "in your rule “never message.burn to #proofs on studio”";
+    assert!(
+        told.contains(why) && told.contains("forbids everything there"),
+        "{told}"
+    );
+    assert!(!told.contains("Nothing goes out"));
+    let over = desk(&format!("{burn}until = 2026-01-01\n"));
+    assert!(!over.contains("has no action"), "{over}");
 }
 
 #[test]

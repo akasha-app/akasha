@@ -349,11 +349,9 @@ impl Directory for Reaching {
 
     /// Of an account that is out of order nobody can tell, and a rule for it
     /// is not wrong for that.
-    fn has_tool(&self, connection: &str, tool: &str) -> bool {
-        let tools = self
-            .gate()
-            .and_then(|gate| Ok(gate.tools(&AccountId::from(connection))?));
-        tools.map_or(true, |tools| tools.iter().any(|one| one.name == tool))
+    fn has_tool(&self, connection: &str, tool: &str) -> Option<bool> {
+        let tools = self.gate().ok()?.tools(&AccountId::from(connection));
+        Some(tools.ok()?.iter().any(|one| one.name == tool))
     }
 
     fn find(&self, connection: &str, name: &str) -> Result<Option<String>> {
