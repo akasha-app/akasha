@@ -345,7 +345,7 @@ fn what(notice: &Notice, japanese: bool) -> String {
         (UPDATE, false) => "a change to a message",
         (REMOVE, true) => "メッセージの削除",
         (REMOVE, false) => "the removal of a message",
-        (tool, _) => tool,
+        (tool, _) => &plain(tool),
     };
     let names: Vec<String> = notice.targets.iter().map(|name| plain(name)).collect();
     match names.is_empty() {
@@ -354,7 +354,7 @@ fn what(notice: &Notice, japanese: bool) -> String {
     }
 }
 
-/// Somebody else chose the name, so it must neither notify anybody nor lead
+/// Somebody else chose the name, also of a tool, so it must neither notify anybody nor lead
 /// anywhere.
 fn plain(name: &str) -> String {
     let is_plain = |one: &char| !one.is_control() && !"<>&@".contains(*one);

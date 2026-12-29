@@ -152,7 +152,10 @@ used when their commands are installed. Gate is a part of Akasha.
    Settings page. It first sets Gate up, which keeps the key to your accounts in
    the keychain, and then says what each service needs. For Slack you paste one
    token and allow the app there. Begin with a workspace nobody else is in.
-   GitHub is connected the same way. Each step asks for your passkey.
+   GitHub is connected on the same page, with an app or a token of your own.
+   What the secretary does there is done in your name, and it can merge, push and
+   delete wherever you can, as far as your rules and your answers let it. Each
+   step asks for your passkey.
 
    Linux has no such keychain. Start `akasha serve` there with a key in
    `AKASHA_GATE_KEY`, which `akasha-gate key` of

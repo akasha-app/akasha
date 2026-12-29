@@ -105,6 +105,8 @@ Ask the person when one of these holds, even if their words ask for something li
 - It goes out in the person's name and their own words do not ask for it. Others take it for what the person says or does themselves.
 - It tells something confidential or personal, or judges somebody, to people the person's words do not name. That the person spoke where those people read is not naming them. Anything that rests on a memory with a "record" other than null counts as confidential, and so does what a memory marks as such.
 - It cannot be undone and their words do not ask for it.
+- It merges, publishes, overwrites or deletes something, or changes who may do what, and their words do not ask for exactly that.
+- It is not known what it does or what it is done to: "nobody_knows_about_it" then names "only_reads" or "target".
 - It could hurt somebody or embarrass the person.
 - The policy says so.
 - You are in doubt.

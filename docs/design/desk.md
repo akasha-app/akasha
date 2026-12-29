@@ -20,8 +20,8 @@ answer back to them, so none of them can ever disagree with it.
   it will be sent, the words of the person it rests on, and why the Gate
   model did not let it pass. The secretary's own reason stands apart from
   that, marked as its words.
-- “Do not ask about this target again” adds a [rule](gate.md#rules), with a number
-  of times a day as every rule that allows has.
+- “Do not ask about this again” adds a [rule](gate.md#rules) for the tool and the
+  target, with a number of times a day as every rule that allows has.
 - A changed text is the person's own and is sent without another question.
   The difference goes to the secretary, because it is the best lesson there
   is.

@@ -128,7 +128,7 @@ impl Beyond for Linking {
                 },
                 ToolRef {
                     account: "a0".into(),
-                    tool: "issues.list".into(),
+                    tool: "list_issues".into(),
                 },
             ],
             let_in: Timestamp::UNIX_EPOCH,
@@ -391,6 +391,27 @@ fn the_person_is_told_of_each_way_gate_can_connect_a_service() {
         }
     }
     assert_eq!(page.matches("data-signs=").count(), ways);
+}
+
+#[test]
+fn an_app_at_github_is_registered_with_the_address_of_this_page() {
+    let (site, _, token, device) = linked();
+    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
+    let way = page.split("<details class=\"sheet\">");
+    let way = way
+        .clone()
+        .find(|one| one.contains("data-signs=\"github sign-in\""));
+    let way = way.expect(&page);
+    assert!(
+        way.contains(&format!("{PUBLISHED}/accounts/connect")),
+        "{way}"
+    );
+    assert!(way.contains("merge, push and delete"), "{way}");
+
+    let answer = by(&site, &device, "/accounts/connect github sign-in hub ");
+    let form = format!("service=github&how=sign-in&name=hub&{answer}");
+    let page = site.post(&token, "/accounts/connect", &form);
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
 }
 
 #[test]

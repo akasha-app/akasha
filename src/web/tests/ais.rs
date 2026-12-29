@@ -120,7 +120,7 @@ fn what_an_ai_is_shown_changes_only_with_a_passkey_in_either_direction() {
     );
     assert!(page.contains(r#"value="a1/message.post">"#), "{page}");
     // What it is shown of an account that is gone is not lost in silence.
-    assert!(page.contains(r#"value="a0/issues.list" checked"#), "{page}");
+    assert!(page.contains(r#"value="a0/list_issues" checked"#), "{page}");
 
     let change = |form: &str| site.post(&token, "/ais/change", form);
     for (form, purpose) in [

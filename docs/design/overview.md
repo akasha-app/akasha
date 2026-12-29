@@ -131,7 +131,7 @@ still started with its own instructions.
 | Reading the archive through Archive's refresh | Built; tried with a stand-in for Archive |
 | The crew | Built; tried with a stand-in for the agent, never with a real one |
 | Confined runs of Claude Code, Codex and Pi | Built. Claude Code and Codex ran signed in |
-| Gate with Slack and GitHub | Built in Gate, and tried there against stand-ins for both |
+| Gate with Slack and GitHub | Built in Gate, and tried there against stand-ins for both. For GitHub it hands on the tools of GitHub's own MCP server, never tried with the real one |
 | Cortex, Archive | Released as previews that can read [another record](several-secretaries.md) |
 | Changing settings on the Web page | Not built |
 | Installing the components together | Built as the [Homebrew formula](releasing.md#homebrew) |
