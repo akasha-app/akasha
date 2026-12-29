@@ -1335,3 +1335,220 @@ fn where_something_said_is_not_heard_yet_the_person_decides() {
     let shown = bench.consent.pending(State::Waiting).unwrap().remove(0);
     assert_eq!(shown["why"], "unheard");
 }
+
+/// The folder of a Gate that still judged, with a rule for a channel that was
+/// renamed since its name was looked up.
+fn gate_before(places: &Places) -> PathBuf {
+    let gate = places.component("gate");
+    std::fs::create_dir_all(gate.join("data")).unwrap();
+    std::fs::write(gate.join("rules.toml"), rule("never", "*", "#money")).unwrap();
+    std::fs::write(gate.join("policy.md"), "Never a price.").unwrap();
+    let database = Connection::open(gate.join("data/gate.sqlite3")).unwrap();
+    database
+        .execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE pins(connection TEXT NOT NULL, name TEXT NOT NULL,
+               target TEXT NOT NULL, PRIMARY KEY(connection,name));
+             INSERT INTO pins VALUES('c1','#money','C1');
+             PRAGMA user_version=5;",
+        )
+        .unwrap();
+    gate
+}
+
+#[test]
+fn the_limits_gate_kept_hold_here_from_the_first_question() {
+    let mut bench = Bench::new("");
+    let gate = gate_before(&bench.places);
+    let originals = || {
+        let text = |name: &str| std::fs::read_to_string(gate.join(name)).unwrap();
+        (text("rules.toml"), text("policy.md"))
+    };
+    let before = originals();
+    assert_eq!(bench.ask(&post("a")), stop("rule"), "by the name it had");
+    assert_eq!(bench.consent.policy().unwrap(), "Never a price.");
+    assert_eq!(originals(), before);
+    // From then on only the files here count.
+    bench.write("");
+    std::fs::write(bench.places.policy(), "").unwrap();
+    bench.restart();
+    assert_eq!(bench.ask(&saying("b", "2")), Answer::Waiting);
+    assert_eq!(bench.consent.policy().unwrap(), "");
+}
+
+#[test]
+fn a_copy_that_stopped_halfway_is_no_lack_of_rules_and_goes_on() {
+    let mut bench = Bench::new("");
+    let gate = gate_before(&bench.places);
+    // The policy cannot be written, so it stops after the rules.
+    std::fs::create_dir(bench.places.policy()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(bench.ask(&post("a")), stop("rules_unusable"));
+        assert!(bench.consent.rules_written().is_err());
+        assert!(bench.consent.policy().is_err());
+        bench.restart();
+    }
+    assert!(bench.places.rules().exists());
+    let told = bench.consent.news(&bench.studio).unwrap();
+    assert!(matches!(told.as_slice(), [News::Unusable(_)]), "{told:?}");
+    std::fs::remove_dir(bench.places.policy()).unwrap();
+    assert_eq!(bench.ask(&post("a")), stop("rule"));
+    assert_eq!(bench.consent.policy().unwrap(), "Never a price.");
+    let told = bench.consent.news(&bench.studio).unwrap();
+    assert!(matches!(told.as_slice(), [News::Rules(_), News::Policy]));
+    assert!(bench.consent.news(&bench.studio).unwrap().is_empty());
+    assert!(gate.join("rules.toml").exists());
+}
+
+#[test]
+fn what_gate_kept_and_cannot_be_read_stops_everything() {
+    let spoil: [fn(&Path); 5] = [
+        |gate| std::fs::write(gate.join("data/gate.sqlite3"), "no database").unwrap(),
+        |gate| {
+            let database = Connection::open(gate.join("data/gate.sqlite3")).unwrap();
+            database.execute_batch("DROP TABLE pins").unwrap();
+        },
+        |gate| std::fs::write(gate.join("rules.toml"), [0xff, 0xfe]).unwrap(),
+        |gate| {
+            std::fs::remove_file(gate.join("rules.toml")).unwrap();
+            std::os::unix::fs::symlink("nowhere", gate.join("rules.toml")).unwrap();
+        },
+        |gate| {
+            std::fs::remove_dir_all(gate).unwrap();
+            std::os::unix::fs::symlink("nowhere", gate).unwrap();
+        },
+    ];
+    for (at, spoil) in spoil.into_iter().enumerate() {
+        let mut bench = Bench::new("");
+        let gate = gate_before(&bench.places);
+        spoil(&gate);
+        assert_eq!(bench.ask(&post("a")), stop("rules_unusable"), "{at}");
+    }
+}
+
+#[test]
+fn rules_that_stand_here_already_are_not_replaced() {
+    let mut bench = Bench::new(ALLOW);
+    let gate = gate_before(&bench.places);
+    assert_eq!(bench.ask(&post("a")), stop("rules_unusable"));
+    let kept = std::fs::read_to_string(bench.places.rules()).unwrap();
+    assert_eq!(kept, ALLOW);
+    // The person made one file of both.
+    std::fs::remove_file(gate.join("rules.toml")).unwrap();
+    assert_eq!(bench.ask(&post("a")), Answer::Pass);
+}
+
+#[test]
+fn a_gate_that_never_judged_leaves_nothing_to_take_over() {
+    let mut bench = Bench::new("");
+    assert_eq!(bench.ask(&post("a")), Answer::Waiting);
+    // It is set up only now, and what lies there is no concern of the rules.
+    gate_before(&bench.places);
+    assert_eq!(bench.ask(&saying("b", "2")), Answer::Waiting);
+
+    let mut bench = Bench::new("");
+    let gate = gate_before(&bench.places);
+    std::fs::remove_dir_all(gate.join("data")).unwrap();
+    std::fs::remove_file(gate.join("rules.toml")).unwrap();
+    assert_eq!(bench.ask(&post("a")), Answer::Waiting);
+    assert_eq!(bench.consent.policy().unwrap(), "Never a price.");
+}
+
+#[test]
+fn a_rules_file_that_is_a_broken_link_is_no_empty_one() {
+    let mut bench = Bench::new("");
+    std::os::unix::fs::symlink("nowhere", bench.places.rules()).unwrap();
+    assert_eq!(bench.ask(&post("a")), stop("rules_unusable"));
+}
+
+/// The same folder once a newer Gate ran on it: it wrote the names down and
+/// has no table for them any more.
+fn newer_gate_before(places: &Places, names: &str) -> PathBuf {
+    let gate = gate_before(places);
+    let database = Connection::open(gate.join("data/gate.sqlite3")).unwrap();
+    database.execute_batch("DROP TABLE pins").unwrap();
+    std::fs::write(gate.join("rules-names.json"), names).unwrap();
+    gate
+}
+
+#[test]
+fn the_names_a_newer_gate_wrote_down_keep_their_places() {
+    let names = r##"[{"connection":"c1","name":"#money","id":"C1"}]"##;
+    let mut bench = Bench::new("");
+    let gate = newer_gate_before(&bench.places, names);
+    assert_eq!(bench.ask(&post("a")), stop("rule"));
+    let kept = std::fs::read_to_string(gate.join("rules-names.json")).unwrap();
+    assert_eq!(kept, names, "the original stays");
+
+    // The file is what Gate said last, also where the table is still there.
+    let mut bench = Bench::new("");
+    let gate = gate_before(&bench.places);
+    let moved = names.replace("C1", "C9");
+    std::fs::write(gate.join("rules-names.json"), moved).unwrap();
+    assert_eq!(bench.ask(&post("a")), Answer::Waiting);
+}
+
+#[test]
+fn names_that_are_written_down_wrong_stop_everything() {
+    for names in [
+        "",
+        "{}",
+        "[{",
+        r##"[{"connection":"c1","name":"#money"}]"##,
+        r##"[{"connection":"c1","name":"#money","id":""}]"##,
+        r##"[{"connection":"c1","name":"#money","id":"C1"},
+            {"connection":"c1","name":"#money","id":"C2"}]"##,
+    ] {
+        // The table would do, but the file is newer and says something else.
+        for newer in [true, false] {
+            let mut bench = Bench::new("");
+            match newer {
+                true => newer_gate_before(&bench.places, names),
+                false => {
+                    let gate = gate_before(&bench.places);
+                    std::fs::write(gate.join("rules-names.json"), names).unwrap();
+                    gate
+                }
+            };
+            assert_eq!(bench.ask(&post("a")), stop("rules_unusable"), "{names}");
+        }
+    }
+}
+
+#[test]
+fn rules_whose_names_are_gone_stop_everything_until_the_person_moves_them() {
+    let lose: [fn(&Path); 2] = [
+        |gate| std::fs::remove_file(gate.join("rules-names.json")).unwrap(),
+        |gate| {
+            std::fs::remove_file(gate.join("rules-names.json")).unwrap();
+            std::fs::remove_dir_all(gate.join("data")).unwrap();
+        },
+    ];
+    for lose in lose {
+        let mut bench = Bench::new("");
+        // By now the name means another channel.
+        bench.studio.names.push(("#money", "C9"));
+        let gate = newer_gate_before(&bench.places, "[]");
+        lose(&gate);
+        assert_eq!(bench.ask(&post("a")), stop("rules_unusable"));
+        bench.restart();
+        assert_eq!(bench.ask(&post("a")), stop("rules_unusable"));
+        // They looked at the copy, and it says what they mean.
+        std::fs::remove_file(gate.join("rules.toml")).unwrap();
+        assert_eq!(bench.ask(&post("a")), Answer::Waiting);
+    }
+}
+
+#[test]
+fn a_newer_gate_without_rules_needs_no_names() {
+    for rules in [None, Some("# None yet\n")] {
+        let mut bench = Bench::new("");
+        let gate = newer_gate_before(&bench.places, "[]");
+        std::fs::remove_file(gate.join("rules-names.json")).unwrap();
+        match rules {
+            Some(rules) => std::fs::write(gate.join("rules.toml"), rules).unwrap(),
+            None => std::fs::remove_file(gate.join("rules.toml")).unwrap(),
+        }
+        assert_eq!(bench.ask(&post("a")), Answer::Waiting, "{rules:?}");
+    }
+}

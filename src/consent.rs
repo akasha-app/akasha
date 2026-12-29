@@ -6,6 +6,7 @@
 //! carries one out.
 
 mod action;
+mod carried;
 pub mod gate;
 mod hook;
 mod rules;
@@ -22,6 +23,7 @@ use crate::error::{Error, Result};
 use crate::inbox::create_schema;
 use crate::judge::Judgment;
 use crate::places::Places;
+use carried::Before;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -293,6 +295,7 @@ pub struct Consent {
     rules: PathBuf,
     policy: PathBuf,
     limits: Limits,
+    before: Before,
 }
 
 impl Consent {
@@ -302,12 +305,27 @@ impl Consent {
         connection.pragma_update(None, "secure_delete", true)?;
         create_schema(&connection, SCHEMA)?;
         create_schema(&connection, words::SCHEMA)?;
+        create_schema(&connection, carried::SCHEMA)?;
         Ok(Self {
             connection,
             rules: places.rules(),
             policy: places.policy(),
             limits,
+            before: Before::new(places),
         })
+    }
+
+    /// Makes sure that what Gate kept of the person's limits is here. Until
+    /// then the files here say less than the person did, so nothing may go by
+    /// them.
+    pub fn carry_over(&mut self) -> Result<()> {
+        if carried::is_done(&self.connection)? {
+            return Ok(());
+        }
+        let before = self.before.clone();
+        let tx = self.begin()?;
+        before.carry(&tx).map_err(Error::configuration)?;
+        Ok(tx.commit()?)
     }
 
     fn begin(&mut self) -> Result<Transaction<'_>> {
@@ -649,7 +667,7 @@ impl Consent {
 
     /// The rules as the person wrote them, in the order of the file. It shows
     /// them also where one names a place nobody knows any more.
-    pub fn rules_written(&self) -> Result<Vec<Rule>> {
+    pub fn rules_written(&mut self) -> Result<Vec<Rule>> {
         rules::parse(&self.rules_text()?).map_err(Error::Malformed)
     }
 
@@ -670,7 +688,8 @@ impl Consent {
         Ok(true)
     }
 
-    fn rules_text(&self) -> Result<String> {
+    fn rules_text(&mut self) -> Result<String> {
+        self.carry_over()?;
         read(&self.rules).map_err(|_| Error::Malformed("the rules cannot be read".into()))
     }
 
@@ -809,8 +828,10 @@ impl Consent {
     /// change is told once, also one made while nothing ran.
     pub fn news(&mut self, directory: &impl Directory) -> Result<Vec<News>> {
         let mut news = Vec::new();
+        let rules = self.rules(directory);
+        let policy = self.policy();
         let text = read(&self.rules).unwrap_or_default();
-        let found = match self.rules(directory) {
+        let found = match rules {
             Ok(rules) => {
                 let lines = rules.iter().map(|one| one.rule.describe()).collect();
                 Some((digest(&text), News::Rules(lines)))
@@ -829,8 +850,10 @@ impl Consent {
         {
             news.push(one);
         }
-        let policy = self.policy()?;
-        if self.is_new("policy", &digest(&policy), policy.is_empty())? {
+        // Where it cannot be read, what is known of the rules is told first.
+        if let Ok(policy) = policy
+            && self.is_new("policy", &digest(&policy), policy.is_empty())?
+        {
             news.push(News::Policy);
         }
         Ok(news)
@@ -849,13 +872,18 @@ impl Consent {
     }
 
     /// The sentences the person wrote for the model.
-    pub fn policy(&self) -> Result<String> {
+    pub fn policy(&mut self) -> Result<String> {
+        self.carry_over()?;
         read(&self.policy).map_err(|_| Error::configuration("policy.md cannot be read"))
     }
 
     /// The rules now in force. An older copy could be looser than what the
     /// person just wrote, so the file is read each time.
     fn rules(&mut self, directory: &impl Directory) -> Result<Vec<Pinned>, Trouble> {
+        self.carry_over().map_err(|error| match error {
+            Error::Configuration(why) => Trouble::File(why),
+            other => Trouble::Failed(other),
+        })?;
         let text = read(&self.rules).map_err(|_| Trouble::File("it cannot be read".into()))?;
         let (rules, used) = self.pin(&text, directory)?;
         let tx = self.begin()?;
@@ -1479,7 +1507,10 @@ fn digest(text: &str) -> String {
 /// The text of a file the person may not have written yet.
 fn read(path: &Path) -> std::io::Result<String> {
     match std::fs::read_to_string(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
+        // A link that leads nowhere is no file the person never wrote.
+        Err(error) if error.kind() == ErrorKind::NotFound && path.symlink_metadata().is_err() => {
+            Ok(String::new())
+        }
         text => text,
     }
 }
