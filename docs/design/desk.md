@@ -150,7 +150,11 @@ Accounts are connected, given new keys and disconnected under Settings. Making
 an app by hand, copying two keys and looking up one's own member ID put people
 off before the secretary has said a word. So where a service allows it, Gate
 makes the app, with a token the person generates there and pastes once, and the
-service leads back to the page when the person has allowed it.
+service leads back to the page when the person has allowed it. Whoever wants to
+make the app at Slack themselves gets there with all of it filled in.
+
+Gate tells which services there are and how each can be connected, and the page
+has the words for it. A way it has no words for is offered all the same.
 
 - **Each step needs the answer of a passkey**, given for that account and that
   step. A login alone changes no account.

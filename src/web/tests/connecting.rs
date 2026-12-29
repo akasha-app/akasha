@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::outside::Connecting;
-use akasha_gate::SignedInAs;
+use akasha_gate::{By, SignedInAs};
 
 #[derive(Clone, Default)]
 pub(super) struct Linking {
@@ -39,6 +39,11 @@ impl Beyond for Linking {
     }
 
     fn look_again(&self) {}
+
+    fn services(&self) -> Result<Vec<Connector>> {
+        let made_up = akasha_gate::testing::Board::new().connector();
+        Ok([akasha_gate::connectors(), vec![made_up]].concat())
+    }
 
     fn accounts(&self) -> Result<Vec<Account>> {
         Ok(vec![Account {
@@ -365,12 +370,46 @@ fn accounts_are_changed_only_where_gate_and_a_passkey_can_be_had() {
 }
 
 #[test]
-fn the_person_is_told_how_to_connect_each_service_gate_knows() {
-    let (site, _, token, _) = linked();
+fn the_person_is_told_of_each_way_gate_can_connect_a_service() {
+    let (site, gate, token, _) = linked();
     let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
-    for one in akasha_gate::connectors() {
-        let signs = format!(r#"data-signs="{} keys""#, one.service());
-        assert!(page.contains(&signs), "{signs}: {page}");
+    let mut ways = 0;
+    for service in gate.services().unwrap() {
+        for way in service.ways() {
+            ways += 1;
+            let how = match way.by {
+                By::SignIn => "sign-in",
+                By::Keys => "keys",
+            };
+            let signs = format!(r#"data-signs="{} {how}""#, service.service());
+            let form = page.split("<details class=\"sheet\">");
+            let form = form.clone().find(|one| one.contains(&signs));
+            let form = form.unwrap_or_else(|| panic!("{signs}: {page}"));
+            assert!(form.contains("<li>"), "{form}");
+            let asks = form.contains(r#"name="person""#);
+            assert_eq!(asks, way.needs_person, "{form}");
+        }
     }
-    assert!(page.contains(r#"data-signs="slack sign-in""#));
+    assert_eq!(page.matches("data-signs=").count(), ways);
+}
+
+#[test]
+fn whoever_has_no_app_at_slack_is_led_to_one_that_is_filled_in() {
+    let (site, gate, token, _) = linked();
+    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
+    let link = "https://api.slack.com/apps?new_app=1&amp;manifest_json=";
+    let (_, rest) = page.split_once(link).expect(&page);
+    let coded = rest.split('"').next().unwrap();
+    let mut bytes = Vec::new();
+    let mut parts = coded.split('%');
+    bytes.extend(parts.next().unwrap().bytes());
+    for part in parts {
+        bytes.push(u8::from_str_radix(&part[..2], 16).unwrap());
+        bytes.extend(part[2..].bytes());
+    }
+    let services = gate.services().unwrap();
+    let slack = services.iter().find(|one| one.service() == "slack");
+    let definition = slack.unwrap().app_definition().unwrap();
+    let whole = |text: &[u8]| serde_json::from_slice::<Value>(text).unwrap();
+    assert_eq!(whole(&bytes), whole(definition.as_bytes()));
 }

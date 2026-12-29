@@ -5,8 +5,8 @@ use super::{Outside, connected};
 use crate::consent::Directory;
 use crate::error::{Error, Result};
 use akasha_gate::{
-    Account, AccountId, Ai, AiId, CallView, Confirmed, Entry, Filter, Gate, Grant, GrantAnswer,
-    KeyForm, LedgerFilter, NewAccount, Redirect, SignInAnswer, Tool, ToolRef,
+    Account, AccountId, Ai, AiId, CallView, Confirmed, Connector, Entry, Filter, Gate, Grant,
+    GrantAnswer, KeyForm, LedgerFilter, NewAccount, Redirect, SignInAnswer, Tool, ToolRef,
 };
 use axum::Router;
 use std::sync::Arc;
@@ -30,6 +30,9 @@ pub trait Beyond: Send + Sync {
 
     /// The person decided on something that waits.
     fn look_again(&self);
+
+    /// What accounts can be connected of.
+    fn services(&self) -> Result<Vec<Connector>>;
 
     /// Those that are connected.
     fn accounts(&self) -> Result<Vec<Account>>;
@@ -115,6 +118,10 @@ impl Beyond for Outside {
         if let Some(up) = self.up() {
             up.hook.look_again();
         }
+    }
+
+    fn services(&self) -> Result<Vec<Connector>> {
+        Ok(self.up().ok_or_else(not_running)?.services)
     }
 
     fn accounts(&self) -> Result<Vec<Account>> {

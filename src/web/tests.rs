@@ -4,8 +4,8 @@ use crate::consent::tests::{Studio, post};
 use crate::consent::{Action, Answer as Told, Caller, Directory, State, Verdict};
 use crate::outside::Connecting;
 use akasha_gate::{
-    Account, AccountId, Ai, AiId, CallView, Confirmed, Entry, Grant, GrantAnswer, KeyForm,
-    LedgerFilter, Redirect, SignInAnswer, Tool, ToolRef,
+    Account, AccountId, Ai, AiId, CallView, Confirmed, Connector, Entry, Grant, GrantAnswer,
+    KeyForm, LedgerFilter, Redirect, SignInAnswer, Tool, ToolRef,
 };
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -62,6 +62,10 @@ impl Beyond for Away {
     }
 
     fn look_again(&self) {}
+
+    fn services(&self) -> Result<Vec<Connector>> {
+        Err(outside::not_running())
+    }
 
     fn accounts(&self) -> Result<Vec<Account>> {
         Err(outside::not_running())
@@ -130,6 +134,10 @@ impl Beyond for Near {
 
     fn look_again(&self) {
         self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn services(&self) -> Result<Vec<Connector>> {
+        Ok(Vec::new())
     }
 
     fn accounts(&self) -> Result<Vec<Account>> {
