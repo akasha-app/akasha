@@ -27,6 +27,7 @@ use crate::triage::Gathered;
 use crate::variables;
 use crate::wake::{self, Due, Seat, Situation, Untold, Waiting, plan_errands, spent_until};
 use crate::{ask, planted, run, said, triage, web};
+use akasha_gate::Connector;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
@@ -170,8 +171,8 @@ struct Serve {
 }
 
 /// Runs until it is asked to end. The runs it started go on, and the clerks
-/// leave after theirs.
-pub fn serve(places: &Places, key: Key) -> Result<()> {
+/// leave after theirs. `services` are those Gate can lead to.
+pub fn serve(places: &Places, key: Key, services: Vec<Connector>) -> Result<()> {
     akasha_gate::harden();
     let lock = File::create(places.lock())?;
     match lock.try_lock() {
@@ -236,7 +237,7 @@ pub fn serve(places: &Places, key: Key) -> Result<()> {
     }
     {
         let (outside, places) = (outside.clone(), places.clone());
-        std::thread::spawn(move || outside.keep(&places, &events, &key));
+        std::thread::spawn(move || outside.keep(&places, &events, &key, &services));
     }
     let ended = runtime.block_on(serve.stay(received));
     outside.stop();

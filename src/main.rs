@@ -213,7 +213,7 @@ fn task(args: Vec<String>) -> ExitCode {
 fn answer(args: &[&str], key: Key) -> Result<Value> {
     match args {
         ["serve"] => {
-            serve::serve(&Places::from_env()?, key)?;
+            serve::serve(&Places::from_env()?, key, akasha_gate::connectors())?;
             Ok(json!({}))
         }
         ["errand", rest @ ..] => crew::command(&Places::from_env()?, rest),

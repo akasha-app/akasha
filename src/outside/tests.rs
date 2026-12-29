@@ -23,7 +23,9 @@ pub(crate) fn run_in(places: &Places, events: &Events) -> Outside {
     let outside = Outside::default();
     {
         let (outside, places, events) = (outside.clone(), places.clone(), events.clone());
-        std::thread::spawn(move || outside.keep(&places, &events, &key()));
+        std::thread::spawn(move || {
+            outside.keep(&places, &events, &key(), &akasha_gate::connectors())
+        });
     }
     outside.there().unwrap();
     outside
@@ -60,7 +62,7 @@ impl Lab {
     pub fn start(&self) -> JoinHandle<()> {
         let (outside, places) = (self.outside.clone(), self.places.clone());
         let (events, key) = (self.events.clone(), self.key.clone());
-        std::thread::spawn(move || outside.keep(&places, &events, &key))
+        std::thread::spawn(move || outside.keep(&places, &events, &key, &akasha_gate::connectors()))
     }
 
     /// Returns once this is told of Gate, and what was told before.
