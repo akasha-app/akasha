@@ -106,7 +106,22 @@ impl Lab {
         command
     }
 
+    /// Sets Gate up and keeps the one within `akasha serve` from starting, as
+    /// another Gate would: it would ask the keychain of whoever runs this.
+    fn lock_gate(&self) -> std::fs::File {
+        let local = self.path("data/gate/local");
+        std::fs::create_dir_all(&local).unwrap();
+        let lock = std::fs::File::create(local.join("lock")).unwrap();
+        // The test itself may hold it.
+        let _ = lock.try_lock();
+        lock
+    }
+
     fn start(mut self) -> Self {
+        if self.path("data/gate").exists() {
+            let lock = std::fs::File::open(self.path("data/gate/local/lock")).unwrap();
+            assert!(lock.try_lock().is_err(), "Gate would reach the keychain");
+        }
         let log = std::fs::File::create(self.path("serve.log")).unwrap();
         let serve = self
             .command(&["serve"])
@@ -342,9 +357,11 @@ impl Lab {
         let entrances = self.path("data/gate/local/entrances");
         std::fs::create_dir_all(&entrances).unwrap();
         let gate = UnixListener::bind(entrances.join("akasha.sock")).unwrap();
+        let lock = self.lock_gate();
         let (told, received) = std::sync::mpsc::channel();
         let arrivals = self.arrivals.clone();
         std::thread::spawn(move || {
+            let _lock = lock;
             for stream in gate.incoming().flatten() {
                 let (told, entrances) = (told.clone(), entrances.clone());
                 let arrivals = arrivals.clone();
@@ -583,22 +600,38 @@ fn the_agent_gets_the_variable_its_role_names_from_the_file() {
 }
 
 #[test]
-fn nobody_is_told_that_nothing_waits_while_gate_was_not_heard() {
-    let without = Lab::new(1).start();
-    without.until(|status| status["questions"] == 0);
-    // The system limits the length of a socket's path.
-    let lab = Lab::below(Path::new("/tmp"), 1);
-    std::fs::create_dir_all(lab.path("data/gate")).unwrap();
+fn everything_else_runs_where_gate_cannot_start_and_the_status_says_so() {
+    let lab = Lab::new(1);
+    let _lock = lab.lock_gate();
+    lab.add_task();
     let lab = lab.start();
-    let status = lab.until(|status| status["problems"]["gate"] == "not_running");
-    assert_eq!(status["questions"], Value::Null);
+    let status =
+        lab.until(|status| *runs(status) == 1 && status["problems"]["gate"] == "already_running");
+    assert_eq!(status["questions"], 0);
+    let Output { stdout, .. } = lab.command(&["status", "--text"]).output().unwrap();
+    let text = String::from_utf8(stdout).unwrap();
+    assert!(text.contains("Gate does not run"), "{text}");
+}
+
+#[test]
+fn no_agent_is_handed_the_key_of_gate() {
+    let lab = Lab::with(
+        &std::env::temp_dir(),
+        r#"secretary = { kind = "pi", program = "/usr/bin/env" }"#,
+    );
+    let mut agent = lab.command(&["agent"]);
+    agent.env("AKASHA_GATE_KEY", "a key").env("KEPT", "yes");
+    let shown = String::from_utf8(agent.output().unwrap().stdout).unwrap();
+    // Not shown when it fails: it is the environment of whoever runs this.
+    assert!(shown.contains("KEPT=yes"));
+    assert!(!shown.contains("AKASHA_GATE_KEY"));
 }
 
 #[test]
 fn the_person_is_told_once_gate_is_back() {
     // The system limits the length of a socket's path.
     let lab = Lab::below(Path::new("/tmp"), 1);
-    std::fs::create_dir_all(lab.path("data/gate")).unwrap();
+    let _lock = lab.lock_gate();
     let mut tasks = Tasks::open(&lab.path("data/data/task")).unwrap();
     for (op, request) in [
         ("add", json!({ "title": "x", "why": "x", "next": "y" })),
@@ -613,7 +646,7 @@ fn the_person_is_told_once_gate_is_back() {
     let settings = std::fs::read_to_string(&config).unwrap();
     std::fs::write(&config, format!("language = \"ja\"\n{settings}")).unwrap();
     let lab = lab.start();
-    lab.until(|status| status["problems"]["gate"] == "not_running");
+    lab.until(|status| status["problems"]["arrivals"] == "not_running");
     let waiting = lab.open_gate();
     let told: Value = waiting.recv_timeout(Duration::from_secs(30)).unwrap();
     assert_eq!(

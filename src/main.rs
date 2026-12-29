@@ -2,6 +2,7 @@ use akasha::config::{Config, Role};
 use akasha::error::{Error, Result};
 use akasha::inbox::Inbox;
 use akasha::journal::{Journal, shown};
+use akasha::outside::Key;
 use akasha::places::Places;
 use akasha::records::Records;
 use akasha::{
@@ -53,6 +54,8 @@ const PACE: Duration = Duration::from_millis(300);
 const LATEST: u32 = 50;
 
 fn main() -> ExitCode {
+    // SAFETY: nothing started a thread yet.
+    let key = unsafe { Key::take() };
     if let Some(code) = internal() {
         return code;
     }
@@ -85,7 +88,7 @@ fn main() -> ExitCode {
                 Err(error) => tell(Err(error)),
             };
         }
-        _ => answer(&args),
+        _ => answer(&args, key),
     };
     match answer {
         // A check that found a way out says so beside what it found.
@@ -204,10 +207,10 @@ fn task(args: Vec<String>) -> ExitCode {
     }
 }
 
-fn answer(args: &[&str]) -> Result<Value> {
+fn answer(args: &[&str], key: Key) -> Result<Value> {
     match args {
         ["serve"] => {
-            serve::serve(&Places::from_env()?)?;
+            serve::serve(&Places::from_env()?, key)?;
             Ok(json!({}))
         }
         ["errand", rest @ ..] => crew::command(&Places::from_env()?, rest),

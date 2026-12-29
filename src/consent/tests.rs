@@ -1434,6 +1434,21 @@ fn a_copy_that_stopped_halfway_is_no_lack_of_rules_and_goes_on() {
 }
 
 #[test]
+fn nothing_is_taken_over_while_the_gate_of_before_still_goes_by_it() {
+    let mut bench = Bench::new("");
+    let gate = gate_before(&bench.places);
+    std::fs::create_dir_all(gate.join("local")).unwrap();
+    let lock = std::fs::File::create(gate.join("local/lock")).unwrap();
+    lock.lock().unwrap();
+    assert!(bench.consent.carry_over().is_err());
+    assert_eq!(bench.ask(&post("a")), stop("rules_unusable"));
+    std::fs::write(gate.join("policy.md"), "Never a date.").unwrap();
+    drop(lock);
+    assert_eq!(bench.consent.policy().unwrap(), "Never a date.");
+    assert_eq!(bench.ask(&post("a")), stop("rule"));
+}
+
+#[test]
 fn what_gate_kept_and_cannot_be_read_stops_everything() {
     let spoil: [fn(&Path); 5] = [
         |gate| std::fs::write(gate.join("data/gate.sqlite3"), "no database").unwrap(),

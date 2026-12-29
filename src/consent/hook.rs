@@ -32,6 +32,9 @@ pub trait Around: Directory + Send + Sync + 'static {
     /// may take as long as it needs.
     fn judge(&self, shown: &Value, policy: &str) -> Judgment;
 
+    /// More or fewer actions than before wait for the person.
+    fn changed(&self) {}
+
     fn now(&self) -> Timestamp {
         Timestamp::now()
     }
@@ -155,6 +158,7 @@ impl<A: Around> Akasha<A> {
                     State::Judging => self.judge(&asked.action, asked.round, heard).await,
                     State::Waiting => {
                         wait.later();
+                        self.around.changed();
                         self.wait_for_person(&action.id, asked.expires, &mut decided)
                             .await
                     }
@@ -177,6 +181,7 @@ impl<A: Around> Akasha<A> {
             consent.withdraw(&subject, (&id, round), Some(&why), around.now())
         })
         .await?;
+        self.around.changed();
         Ok(super::stop("withdrawn"))
     }
 

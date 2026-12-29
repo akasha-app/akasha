@@ -110,4 +110,13 @@ impl From<TaskError> for Error {
     }
 }
 
+impl From<akasha_gate::GateError> for Error {
+    fn from(error: akasha_gate::GateError) -> Self {
+        Self::Component {
+            command: "Gate".into(),
+            code: error.code().into(),
+        }
+    }
+}
+
 pub type Result<T, E = Error> = std::result::Result<T, E>;

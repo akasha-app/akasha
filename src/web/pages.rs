@@ -10,6 +10,7 @@ use crate::error::{Error, Result};
 use crate::folders::{self, WITH_REFERENCES};
 use crate::inbox::{Decided, Inbox, Item, State};
 use crate::journal::{Entry, Journal, Kind, shown_words};
+use crate::outside;
 use crate::records::{Job, Outcome, Records};
 use crate::status::{self, about, explain, what_waits};
 use crate::tasks::Tasks;
@@ -334,6 +335,12 @@ impl Visit<'_> {
                 ),
             ),
         };
+        let outside = status::report(&self.page.places)
+            .and_then(|report| report.problems.get(outside::PART).cloned())
+            .map(|code| {
+                let words = status::trouble(outside::PART, &code);
+                html!(r#"<p class="alarm">{}</p>"#, words)
+            });
         let asking = self.task("list", json!({ "state": "asking" }))?;
         let asking = asking["tasks"].as_array().cloned().unwrap_or_default();
         let reported = Tasks::open(&self.page.places.tasks())?.unread(Timestamp::now())?;
@@ -367,7 +374,8 @@ impl Visit<'_> {
             false => Html::none(),
         };
         let main = html!(
-            "{}{}{}{}{}{}{}",
+            "{}{}{}{}{}{}{}{}",
+            outside.unwrap_or_else(Html::none),
             trouble,
             nothing,
             actions
@@ -552,13 +560,10 @@ impl Visit<'_> {
             Some(since) => html!("<p>Akasha runs since {}.</p>", time(since)),
             None => html!(r#"<p class="alarm">Akasha does not run, so nothing starts.</p>"#),
         };
-        let problems = status.problems.iter().map(|(what, code)| {
-            html!(
-                r#"<p class="alarm">Problem with {}: {}</p>"#,
-                what.as_str(),
-                code.as_str()
-            )
-        });
+        let problems = status
+            .problems
+            .iter()
+            .map(|(what, code)| html!(r#"<p class="alarm">{}</p>"#, status::trouble(what, code)));
         let running = status.running.iter().map(|run| {
             html!(
                 r#"<li><a href="/journal/{}">Run {}</a> for {}, since {}</li>"#,

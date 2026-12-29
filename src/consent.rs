@@ -325,6 +325,8 @@ impl Consent {
         }
         let before = self.before.clone();
         let tx = self.begin()?;
+        // Until it is written down that this is done.
+        let _alone = before.alone()?;
         before.carry(&tx).map_err(Error::configuration)?;
         Ok(tx.commit()?)
     }
@@ -425,6 +427,13 @@ impl Consent {
             shown.push(show(&tx, &asked)?);
         }
         Ok(shown)
+    }
+
+    /// How many actions wait for the person, once what waited too long is
+    /// ended.
+    pub fn waiting(&mut self, now: Timestamp) -> Result<usize> {
+        self.tidy(now)?;
+        Ok(in_state(&self.begin()?, State::Waiting)?.len())
     }
 
     pub fn asked(&mut self, id: &str) -> Result<Option<Asked>> {
@@ -898,6 +907,7 @@ impl Consent {
     fn rules(&mut self, directory: &impl Directory) -> Result<Vec<Pinned>, Trouble> {
         self.carry_over().map_err(|error| match error {
             Error::Configuration(why) => Trouble::File(why),
+            Error::Component { .. } => Trouble::File("another Gate still goes by them".into()),
             other => Trouble::Failed(other),
         })?;
         let text = read(&self.rules).map_err(|_| Trouble::File("it cannot be read".into()))?;

@@ -24,6 +24,7 @@ pub mod inbox;
 pub mod install;
 pub mod journal;
 pub mod judge;
+pub mod outside;
 pub mod permission;
 pub mod places;
 pub mod planted;
