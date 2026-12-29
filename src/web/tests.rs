@@ -1,8 +1,10 @@
 use super::passkey::tests::Device;
 use super::*;
+use crate::consent::tests::{Studio, post};
+use crate::consent::{Action, Answer as Told, Caller, Directory, State, Verdict};
+use akasha_gate::{Account, CallView, Entry, LedgerFilter};
 use serde_json::json;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
 struct Site {
@@ -11,15 +13,73 @@ struct Site {
     _events: mpsc::Receiver<Event>,
 }
 
+/// A Gate that does not run.
+struct Away;
+
+impl Beyond for Away {
+    fn directory(&self) -> Option<Arc<dyn Directory>> {
+        None
+    }
+
+    fn look_again(&self) {}
+
+    fn accounts(&self) -> Result<Vec<Account>> {
+        Err(outside::not_running())
+    }
+
+    fn calls(&self) -> Result<Vec<CallView>> {
+        Err(outside::not_running())
+    }
+
+    fn ledger(&self, _: LedgerFilter) -> Result<(Vec<Entry>, bool)> {
+        Err(outside::not_running())
+    }
+}
+
+/// A Gate that knows the studio, and counts how often its hook looks again.
+#[derive(Clone, Default)]
+struct Near(Arc<AtomicUsize>);
+
+impl Beyond for Near {
+    fn directory(&self) -> Option<Arc<dyn Directory>> {
+        Some(Arc::new(Studio::default()))
+    }
+
+    fn look_again(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn accounts(&self) -> Result<Vec<Account>> {
+        Ok(Vec::new())
+    }
+
+    fn calls(&self) -> Result<Vec<CallView>> {
+        Ok(Vec::new())
+    }
+
+    fn ledger(&self, filter: LedgerFilter) -> Result<(Vec<Entry>, bool)> {
+        let entry = |n| Entry {
+            n,
+            at: Timestamp::UNIX_EPOCH,
+            event: "called".into(),
+            call: Some("12".into()),
+            detail: json!({ "why": "<b>" }),
+        };
+        let first = filter.before.unwrap_or(9) - 2;
+        Ok((vec![entry(first), entry(first + 1)], first > 1))
+    }
+}
+
 const HERE: &str = "http://localhost:4173";
 const PUBLISHED: &str = "https://desk.example.ts.net";
 
 impl Site {
     fn new() -> Self {
-        Self::within(tempfile::tempdir().unwrap())
+        Self::beside(Away)
     }
 
-    fn within(dir: tempfile::TempDir) -> Self {
+    fn beside(outside: impl Beyond + 'static) -> Self {
+        let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path()).unwrap();
         let config = format!("models.secretary.kind = \"claude\"\nweb.link = \"{PUBLISHED}\"");
         std::fs::write(places.config(), config).unwrap();
@@ -27,6 +87,7 @@ impl Site {
         let page = Page {
             places,
             events,
+            outside: Box::new(outside),
             challenges: Mutex::default(),
         };
         Self {
@@ -308,8 +369,13 @@ fn the_person_decides_on_the_desk_what_the_crew_may_do() {
 }
 
 fn signed(site: &Site, device: &Device, act: Act, origin: &str) -> String {
-    let challenge: Value =
-        serde_json::from_str(&site.ask(origin, "", "/passkey/challenge", Some("")).body).unwrap();
+    signed_to(site, device, act, origin, "")
+}
+
+fn signed_to(site: &Site, device: &Device, act: Act, origin: &str, purpose: &str) -> String {
+    let form = format!("purpose={}", coded(purpose));
+    let asked = site.ask(origin, "", "/passkey/challenge", Some(&form));
+    let challenge: Value = serde_json::from_str(&asked.body).unwrap();
     let challenge = challenge["challenge"].as_str().unwrap().to_owned();
     let (answer, signature) = device.answer(
         &Expected {
@@ -386,262 +452,300 @@ fn logging_out_everywhere_closes_every_browser() {
     }
 }
 
-/// A page beside a Gate that answers each operation as told, and what that
-/// Gate was asked about accounts.
-fn beside_gate(answers: fn(&str) -> Value) -> (Site, Arc<Mutex<Vec<Value>>>) {
-    // The path of a socket has to be short.
-    let site = Site::within(tempfile::tempdir_in("/tmp").unwrap());
-    let entrances = site.page.places.component("gate").join("local/entrances");
-    std::fs::create_dir_all(&entrances).unwrap();
-    let listener = UnixListener::bind(entrances.join("akasha.sock")).unwrap();
-    let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let heard = asked.clone();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut line = String::new();
-            BufReader::new(&stream).read_line(&mut line).unwrap();
-            let request: Value = serde_json::from_str(&line).unwrap();
-            let op = request["op"].as_str().unwrap().to_owned();
-            if op.starts_with("set-up") || op == "disconnect" {
-                heard.lock().unwrap().push(request);
-            }
-            writeln!(&stream, "{}", answers(&op)).unwrap();
-        }
-    });
-    (site, asked)
+/// A value as a browser puts it into a form.
+fn coded(text: &str) -> String {
+    text.bytes().map(|byte| format!("%{byte:02x}")).collect()
 }
 
-fn no_account(op: &str) -> Value {
-    match op {
-        "accounts" => json!({ "accounts": [] }),
-        "set-up" => json!({ "link": "https://slack.com/oauth/v2/authorize?client_id=1&state=s1" }),
-        _ => json!({}),
+impl Site {
+    fn consent(&self) -> Consent {
+        Consent::open(&self.page.places, Limits::default()).unwrap()
+    }
+
+    /// Has the action wait for the person, whom the model left it to.
+    fn waits(&self, action: &Action) {
+        let (mut consent, now) = (self.consent(), Timestamp::now());
+        let asked = consent.ask(action, &Studio::default(), now).unwrap();
+        assert_eq!(asked, Told::Waiting);
+        let why = "Nobody asked for <it>";
+        consent
+            .verdict(&action.id, 1, Verdict::Ask, why, now)
+            .unwrap();
+    }
+
+    fn ask_again(&self, action: &Action) -> Told {
+        let mut consent = self.consent();
+        let answer = consent.ask(action, &Studio::default(), Timestamp::now());
+        answer.unwrap()
+    }
+
+    fn post(&self, token: &str, path: &str, form: &str) -> Reply {
+        let form = format!("proof={}&{form}", proof(token));
+        self.ask(PUBLISHED, token, path, Some(&form))
+    }
+
+    /// Registers the device, and returns a login.
+    fn register(&self, device: &Device) -> String {
+        let token = self.enter();
+        let form = signed(self, device, Act::Create, PUBLISHED);
+        let done = self.post(&token, "/passkey/register", &form);
+        assert_eq!(done.to.as_deref(), Some("/settings"));
+        self.reset();
+        token
+    }
+
+    /// The device of the tests counts no further.
+    fn reset(&self) {
+        let doors = Doors::open(&self.page.places).unwrap();
+        let key = doors.passkeys().unwrap().pop().unwrap();
+        doors.keep_passkey(&Passkey { counter: 1, ..key }).unwrap();
+    }
+
+    fn rules(&self) -> String {
+        std::fs::read_to_string(self.page.places.rules()).unwrap_or_default()
+    }
+}
+
+fn saying(id: &str, text: &str) -> Action {
+    Action {
+        arguments: json!({ "channel": "C1", "text": text }),
+        shows: Some(text.into()),
+        ..post(id)
     }
 }
 
 #[test]
-fn the_person_is_told_whose_name_an_action_goes_out_in_and_whom_it_reaches() {
-    let (site, _) = beside_gate(|op| match op {
-        "pending" => json!({ "waiting": [{
-            "ref": "9@1", "action": "task.comment", "account": "work-tasks",
-            "summary": "Comment on a task", "as": "person",
-            "target": { "id": "task:9", "name": "Order paper" },
-            "notifies": ["Mika", "everyone who has the <public> link"],
-            "shows": "It is ordered.", "created": "2026-12-21T09:00:00Z",
-        }], "revision": 1 }),
-        _ => json!({}),
-    });
-    let desk = site.get(&site.enter(), "/").body;
+fn the_person_sees_all_there_is_to_decide_on() {
+    let site = Site::new();
+    let token = site.enter();
+    let by_other = Action {
+        caller: Caller::Ai {
+            id: "ai1".into(),
+            name: "Draft <helper>".into(),
+        },
+        acts_as: Some(crate::consent::ActsAs::Person),
+        notifies: Some(vec![
+            "Mika".into(),
+            "everyone with the <public> link".into(),
+        ]),
+        reach: None,
+        ..post("9")
+    };
+    let mut consent = site.consent();
+    let now = Timestamp::now();
+    let asked = consent.ask(&by_other, &Studio::default(), now).unwrap();
+    assert_eq!(asked, Told::Waiting);
+    let desk = site.get(&token, "/").body;
     for part in [
-        "Comment on a task",
+        "message.post to #proofs",
+        "The proofs are dry.",
+        "It calls itself <q>Draft &lt;helper&gt;</q>",
         "It goes out in your name",
-        "It also reaches Mika, everyone who has the &lt;public&gt; link",
+        "It also reaches Mika, everyone with the &lt;public&gt; link",
+        "Nobody could find out who can see it",
+        "no rule of yours allows that",
     ] {
         assert!(desk.contains(part), "{part}: {desk}");
     }
-}
+    consent.refuse("9", 1, now).unwrap();
 
-#[test]
-fn an_action_in_the_secretarys_name_is_not_said_to_be_in_the_persons() {
-    let (site, _) = beside_gate(|op| {
-        let action = |reference: &str, named: Value| {
-            json!({
-                "ref": reference, "action": "message.post", "account": "studio", "as": named,
-                "target": { "id": "C1", "name": "#proofs" }, "notifies": [],
-                "shows": "It is here.", "created": "2026-12-21T09:00:00Z",
-            })
-        };
-        let waiting = [action("9@1", json!("app")), action("10@1", Value::Null)];
-        match op {
-            "pending" => json!({ "waiting": waiting, "revision": 1 }),
-            _ => json!({}),
-        }
-    });
-    let desk = site.get(&site.enter(), "/").body;
-    assert_eq!(desk.matches("It is here.").count(), 2, "{desk}");
+    site.waits(&saying("10", "One."));
+    site.waits(&saying("11", "Two."));
+    let desk = site.get(&token, "/").body;
+    assert_eq!(
+        desk.matches("Nobody asked for &lt;it&gt;").count(),
+        2,
+        "{desk}"
+    );
     assert!(!desk.contains("in your name") && !desk.contains("It also reaches"));
-}
-
-fn paste(site: &Site, origin: &str, token: &str) -> Reply {
-    let form = format!("proof={}&setup=xoxe.xoxp-1", proof(token));
-    site.ask(origin, token, "/connect/slack", Some(&form))
+    assert!(!desk.contains("Nobody could find out"));
 }
 
 #[test]
-fn slack_is_connected_with_one_token_and_the_consent_given_at_slack() {
-    let (site, asked) = beside_gate(no_account);
+fn what_the_person_decides_is_what_happens_also_while_gate_is_away() {
+    let near = Near::default();
+    let site = Site::beside(near.clone());
     let token = site.enter();
-    let settings = site.get(&token, "/settings").body;
-    assert!(settings.contains(r#"action="/connect/slack""#));
+    let actions = [saying("a", "One.\nTwo."), saying("b", "Three."), post("c")];
+    actions.iter().for_each(|action| site.waits(action));
 
-    let page = paste(&site, HERE, &token).body;
-    let link = "https://slack.com/oauth/v2/authorize?client_id=1&amp;state=s1";
-    assert!(page.contains(&format!(r#"href="{link}""#)), "{page}");
-    assert!(!page.contains("xoxp-1"));
+    // A browser sends the ends of lines as two characters.
+    let form = format!("ref=a%401&do=send&text={}", coded("One.\r\nTwo."));
+    assert_eq!(
+        site.post(&token, "/actions", &form).to.as_deref(),
+        Some("/")
+    );
+    let form = format!("ref=b%401&do=send&text={}", coded("Four."));
+    assert_eq!(
+        site.post(&token, "/actions", &form).to.as_deref(),
+        Some("/")
+    );
+    site.post(&token, "/actions", "ref=c%401&do=drop");
 
-    let back = site.get(&token, "/connect/slack?code=c%2E1&state=s1");
-    assert_eq!(back.to.as_deref(), Some("/settings#slack"));
-    let expected = [
-        json!({
-            "op": "set-up", "account": "slack", "kind": "slack",
-            "back": "http://localhost:4173/connect/slack",
-            "keys": { "setup": "xoxe.xoxp-1" },
-        }),
-        json!({ "op": "set-up-done", "state": "s1", "code": "c.1" }),
-    ];
-    assert_eq!(*asked.lock().unwrap(), expected);
+    assert_eq!(near.0.load(Ordering::Relaxed), 3, "each at once");
+    assert_eq!(site.ask_again(&actions[0]), Told::Pass);
+    let arguments = json!({ "channel": "C1", "text": "Four." });
+    assert_eq!(site.ask_again(&actions[1]), Told::Rewrite { arguments });
+    assert!(matches!(site.ask_again(&actions[2]), Told::Stop { .. }));
+    assert!(site.get(&token, "/").body.contains("Nothing waits"));
 }
 
 #[test]
-fn slack_leads_back_to_the_address_the_page_was_opened_under() {
-    let (site, asked) = beside_gate(no_account);
+fn nothing_goes_out_that_the_person_did_not_see_so() {
+    let site = Site::new();
     let token = site.enter();
-    paste(&site, PUBLISHED, &token);
-    let back = asked.lock().unwrap()[0]["back"].clone();
-    assert_eq!(back, format!("{PUBLISHED}/connect/slack"));
-
-    // The login of this address does not hold for `localhost`, the only
-    // address without HTTPS that Slack leads back to.
-    let settings = site
-        .ask("http://127.0.0.1:4173", &token, "/settings", None)
-        .body;
-    assert!(!settings.contains(r#"action="/connect/slack""#));
-    assert!(settings.contains(r#"href="http://localhost:4173/settings#slack""#));
-}
-
-#[test]
-fn nobody_connects_slack_without_a_login() {
-    let (site, asked) = beside_gate(no_account);
-    let back = site.get("", "/connect/slack?code=c1&state=s1");
-    assert_eq!(back.to.as_deref(), Some("/login"));
-    assert!(asked.lock().unwrap().is_empty());
-}
-
-#[test]
-fn a_consent_that_was_refused_ends_the_attempt() {
-    let (site, asked) = beside_gate(no_account);
-    let token = site.enter();
-    let back = site.get(&token, "/connect/slack?error=access_denied&state=s1");
-    let to = back.to.unwrap();
-    assert!(site.get(&token, &to).body.contains("not allowed in Slack"));
-    let expected = json!({ "op": "set-up-done", "state": "s1", "refused": "access_denied" });
-    assert_eq!(*asked.lock().unwrap(), [expected]);
-}
-
-#[test]
-fn why_slack_was_not_connected_is_told_beside_the_form() {
-    let (site, _) = beside_gate(|op| match op {
-        "accounts" => json!({ "accounts": [] }),
-        "set-up" => json!({ "error": { "code": "service_refused", "message": "x" } }),
-        _ => json!({ "error": { "code": "unknown_setup", "message": "x" } }),
-    });
-    let token = site.enter();
-    let shown = |reply: Reply| site.get(&token, &reply.to.unwrap()).body;
-    let refused = shown(paste(&site, HERE, &token));
-    assert!(refused.contains("did not accept the token"));
-    assert!(refused.contains(r#"action="/connect/slack""#));
-    let over = shown(site.get(&token, "/connect/slack?code=c1&state=old"));
-    assert!(over.contains("This attempt is over"));
-    let foreign = site.get(&token, "/settings?slack=Call+me").body;
-    assert!(!foreign.contains("Call me"));
-}
-
-fn studio(op: &str) -> Value {
-    match op {
-        "accounts" => json!({ "accounts": [{
-            "name": "studio", "kind": "slack", "listening": true,
-            "signed_in": {
-                "workspace": "Paper Studio", "app": "akasha",
-                "person": { "id": "U1", "name": "haru" },
-            },
-        }] }),
-        op => no_account(op),
+    site.waits(&post("a"));
+    for form in [
+        "ref=a%402&do=send",
+        "ref=a&do=send",
+        "ref=b%401&do=send",
+        "ref=a%401&do=else",
+    ] {
+        let reply = site.post(&token, "/actions", form);
+        assert!(reply.status.is_client_error(), "{form}");
+        let state = site.consent().asked("a").unwrap().unwrap().state;
+        assert_eq!(state, State::Waiting, "{form}");
     }
 }
 
 #[test]
-fn a_connected_slack_is_shown_with_whom_it_is_signed_in_as() {
-    let (site, _) = beside_gate(studio);
+fn several_that_were_marked_are_settled_and_a_stale_one_is_told_of() {
+    let site = Site::new();
     let token = site.enter();
-    let settings = site.get(&token, "/settings").body;
-    assert!(settings.contains("Connected to Paper Studio as akasha, for haru."));
+    let actions = [
+        saying("a", "One."),
+        saying("b", "Two."),
+        saying("c", "Six."),
+    ];
+    actions.iter().for_each(|action| site.waits(action));
+    let reply = site.post(&token, "/actions", "ref=a%401&ref=b%407&ref=c%401&do=send");
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let answers = actions.each_ref().map(|action| site.ask_again(action));
+    assert_eq!(answers, [Told::Pass, Told::Waiting, Told::Pass]);
 }
 
 #[test]
-fn a_connected_slack_is_connected_again_in_place_of_itself() {
-    let (site, asked) = beside_gate(studio);
-    let token = site.enter();
-    let settings = site.get(&token, "/settings").body;
-    assert!(settings.contains(r#"action="/connect/slack""#));
-    assert!(settings.contains(r#"<input type="hidden" name="account" value="studio">"#));
-    assert!(settings.contains("The rules of Gate stay."));
-
-    let form = format!("proof={}&account=studio&setup=xoxe.xoxp-1", proof(&token));
-    site.ask(HERE, &token, "/connect/slack", Some(&form));
-    let expected = json!({
-        "op": "set-up", "account": "studio", "kind": "slack", "replace": true,
-        "back": "http://localhost:4173/connect/slack",
-        "keys": { "setup": "xoxe.xoxp-1" },
-    });
-    assert_eq!(*asked.lock().unwrap(), [expected]);
+fn the_like_passes_from_now_on_only_by_a_passkey_answered_for_that_action() {
+    let site = Site::beside(Near::default());
+    let device = Device::new();
+    site.waits(&post("a"));
+    let token = site.register(&device);
+    let again = |answer: &str| {
+        let form = format!("ref=a%401&do=send&again=1&{answer}");
+        site.post(&token, "/actions", &form).status
+    };
+    let signed = |purpose: &str| signed_to(&site, &device, Act::Get, PUBLISHED, purpose);
+    for answer in [
+        String::new(),
+        signed(""),
+        signed("/actions b@1"),
+        signed("/rules a@1"),
+    ] {
+        assert_eq!(again(&answer), StatusCode::FORBIDDEN);
+        assert_eq!(site.rules(), "");
+        assert_eq!(site.ask_again(&post("a")), Told::Waiting);
+    }
+    let answer = signed("/actions a@1");
+    assert_eq!(again(&answer), StatusCode::SEE_OTHER);
+    assert!(site.rules().contains("per_day = 20"));
+    assert_eq!(site.ask_again(&post("a")), Told::Pass);
+    assert_eq!(site.ask_again(&saying("b", "Another.")), Told::Pass);
+    site.reset();
+    assert_eq!(again(&answer), StatusCode::FORBIDDEN, "used");
 }
 
 #[test]
-fn why_slack_was_not_connected_again_is_told_beside_what_stays() {
-    let (site, _) = beside_gate(studio);
-    let token = site.enter();
-    let settings = site.get(&token, "/settings?slack=refused").body;
-    assert!(settings.contains("not allowed in Slack"));
-    assert!(settings.contains("Connected to Paper Studio"));
+fn where_no_rule_can_be_made_nothing_is_sent_either() {
+    let site = Site::new();
+    let device = Device::new();
+    site.waits(&post("a"));
+    let token = site.register(&device);
+    let answer = signed_to(&site, &device, Act::Get, PUBLISHED, "/actions a@1");
+    let form = format!("ref=a%401&do=send&again=1&{answer}");
+    let reply = site.post(&token, "/actions", &form);
+    assert!(reply.body.contains("not_running"), "{}", reply.body);
+    assert_eq!(site.rules(), "");
+    assert_eq!(site.ask_again(&post("a")), Told::Waiting);
 }
 
 #[test]
-fn slack_is_disconnected_on_the_page() {
-    let (site, asked) = beside_gate(studio);
-    let token = site.enter();
-    let settings = site.get(&token, "/settings").body;
-    assert!(settings.contains(r#"action="/disconnect/slack""#));
+fn a_rule_is_shown_and_taken_back_only_with_a_passkey() {
+    let site = Site::new();
+    let rule = |to: &str| {
+        format!(
+            "[[rule]]\naccount = \"studio\"\naction = \"*\"\nto = [\"{to}\"]\ndecision = \"never\"\n"
+        )
+    };
+    let both = format!("{}\n{}", rule("#proofs"), rule("#payroll"));
+    std::fs::write(site.page.places.rules(), &both).unwrap();
+    std::fs::write(site.page.places.policy(), "Never <promise> a date.").unwrap();
+    let settings = |token: &str| site.ask(PUBLISHED, token, "/settings", None).body;
+    let before = settings(&site.enter());
+    let seen = "never * to #payroll on studio";
+    assert!(before.contains(seen) && before.contains("Never &lt;promise&gt; a date."));
+    assert!(!before.contains("Take back"), "it could not be done here");
 
-    let form = format!("proof={}&account=studio", proof(&token));
-    let done = site.ask(HERE, &token, "/disconnect/slack", Some(&form));
-    assert_eq!(done.to.as_deref(), Some("/settings#slack"));
-    let expected = json!({ "op": "disconnect", "account": "studio" });
-    assert_eq!(*asked.lock().unwrap(), [expected]);
+    let device = Device::new();
+    let token = site.register(&device);
+    assert!(settings(&token).contains("Take back"));
+    let drop = |at: usize, answer: &str| {
+        let form = format!("at={at}&rule={}&{answer}", coded(seen));
+        site.post(&token, "/rules", &form).status
+    };
+    let signed = || {
+        let answer = signed_to(
+            &site,
+            &device,
+            Act::Get,
+            PUBLISHED,
+            &format!("/rules {seen}"),
+        );
+        site.reset();
+        answer
+    };
+    assert_eq!(drop(1, ""), StatusCode::FORBIDDEN);
+    assert_eq!(drop(0, &signed()), StatusCode::NOT_FOUND, "another rule");
+    assert_eq!(site.rules(), both);
+    site.reset();
+    assert_eq!(drop(1, &signed()), StatusCode::SEE_OTHER);
+    assert_eq!(site.rules().trim_end(), rule("#proofs").trim_end());
 }
 
 #[test]
-fn slack_is_not_disconnected_by_another_site_or_without_a_login() {
-    let (site, asked) = beside_gate(studio);
-    let token = site.enter();
-    site.ask(HERE, &token, "/disconnect/slack", Some("account=studio"));
-    let form = format!("proof={}&account=studio", proof(&token));
-    site.ask(HERE, "", "/disconnect/slack", Some(&form));
-    site.get(&token, "/disconnect/slack?account=studio");
-    assert!(asked.lock().unwrap().is_empty());
+fn rules_that_are_wrong_are_told_of_and_the_page_still_opens() {
+    let site = Site::new();
+    std::fs::write(site.page.places.rules(), "[[rule]]\nsecret = 1\n").unwrap();
+    let settings = site.get(&site.enter(), "/settings").body;
+    assert!(settings.contains("Nothing goes out until the rules are mended"));
 }
 
 #[test]
-fn a_gate_that_does_not_let_the_page_disconnect_is_told_of() {
-    let (site, _) = beside_gate(|op| match op {
-        "disconnect" => json!({ "error": { "code": "not_allowed", "message": "x" } }),
-        op => studio(op),
-    });
+fn the_page_says_what_gate_cannot_do_and_that_it_does_not_run() {
+    let site = Site::new();
     let token = site.enter();
-    let form = format!("proof={}&account=studio", proof(&token));
-    let done = site.ask(HERE, &token, "/disconnect/slack", Some(&form));
-    let settings = site.get(&token, &done.to.unwrap()).body;
-    assert!(settings.contains("update akasha-gate"), "{settings}");
+    let settings = || site.get(&token, "/settings").body;
+    assert!(settings().contains("Gate is not set up"));
+    std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
+    let shown = settings();
+    assert!(shown.contains("not_running") && shown.contains("cannot connect or disconnect"));
+    for path in ["/sent", "/ledger"] {
+        let reply = site.get(&token, path);
+        assert!(reply.body.contains("not_running"), "{path}");
+    }
 }
 
 #[test]
-fn a_gate_that_does_not_say_who_is_signed_in_leaves_no_gaps() {
-    let (site, _) = beside_gate(|op| match op {
-        "accounts" => {
-            json!({ "accounts": [{ "name": "studio", "kind": "slack", "listening": true }] })
-        }
-        _ => json!({}),
-    });
+fn what_gate_did_is_shown_latest_first_and_page_by_page() {
+    let site = Site::beside(Near::default());
+    std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
     let token = site.enter();
-    let settings = site.get(&token, "/settings").body;
-    assert!(settings.contains(">Connected.<"), "{settings}");
+    let page = site.get(&token, "/ledger?call=12").body;
+    assert!(page.contains("why: &lt;b&gt;"), "{page}");
+    assert!(
+        page.contains(r#"href="/ledger?before=7&amp;call=12""#),
+        "{page}"
+    );
+    let page = site.get(&token, "/ledger?before=3&call=%22%3E").body;
+    assert!(!page.contains("Older") && !page.contains("\">\""));
+    assert!(site.get(&token, "/sent").body.contains("Nothing left"));
 }

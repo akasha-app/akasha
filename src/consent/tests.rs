@@ -3,7 +3,7 @@ use super::*;
 const PROOFS: &str = "C1";
 
 /// A message to `#proofs`, as whoever sends it would describe it.
-pub(super) fn post(id: &str) -> Action {
+pub(crate) fn post(id: &str) -> Action {
     Action {
         id: id.into(),
         round: 1,
@@ -53,7 +53,7 @@ fn saying(id: &str, text: &str) -> Action {
 }
 
 /// Knows the studio, and the names it was given.
-pub(super) struct Studio {
+pub(crate) struct Studio {
     names: Vec<(&'static str, &'static str)>,
     connection: &'static str,
     away: bool,
@@ -447,7 +447,9 @@ fn what_waits_survives_a_restart_and_is_settled_once() {
     assert_eq!(bench.model("a", Verdict::Ask), Taken::Yes);
     bench.restart();
     assert_eq!(bench.ask(&post("a")), Answer::Waiting);
-    assert_eq!(bench.consent.pending(State::Waiting).unwrap().len(), 1);
+    let shown = bench.consent.pending(State::Waiting).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0]["doubt"], "so", "the person learns why");
     assert_eq!(bench.agree("a", None), Taken::Yes);
     let now = bench.now;
     assert_eq!(bench.consent.refuse("a", 1, now).unwrap(), Taken::TooLate);

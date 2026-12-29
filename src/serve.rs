@@ -184,11 +184,15 @@ pub fn serve(places: &Places, key: Key) -> Result<()> {
         written: None,
     };
     // Each has connections of its own and ends with this process.
-    for part in [watch_sources, web::listen] {
-        let (places, events) = (places.clone(), events.clone());
-        std::thread::spawn(move || part(&places, &events));
-    }
     let outside = Outside::default();
+    {
+        let (places, events) = (places.clone(), events.clone());
+        std::thread::spawn(move || watch_sources(&places, &events));
+    }
+    {
+        let (outside, places, events) = (outside.clone(), places.clone(), events.clone());
+        std::thread::spawn(move || web::listen(&outside, &places, &events));
+    }
     {
         let (outside, places, events) = (outside.clone(), places.clone(), events.clone());
         std::thread::spawn(move || outside::take_arrivals(&outside, &places, &events));

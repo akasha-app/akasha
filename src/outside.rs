@@ -3,8 +3,10 @@
 //! then.
 
 mod arrival;
+mod desk;
 mod pump;
 
+pub use desk::*;
 pub use pump::take_arrivals;
 
 use crate::config::Config;

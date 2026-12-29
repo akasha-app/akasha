@@ -1,7 +1,7 @@
 //! The page where the person sees what their secretary does and answers what
 //! it asks. It keeps nothing but who may open it.
 
-mod connect;
+mod accounts;
 mod doors;
 mod html;
 mod pages;
@@ -9,10 +9,11 @@ mod passkey;
 mod request;
 
 use crate::config::Config;
+use crate::consent::{Consent, Limits, Taken};
 use crate::crew::Crew;
 use crate::error::{Error, Result};
-use crate::gate::Gate;
 use crate::inbox::Inbox;
+use crate::outside::{self, Beyond, Outside};
 use crate::places::Places;
 use crate::serve::{Event, Events};
 use crate::tasks::{Moment, Tasks};
@@ -51,12 +52,13 @@ pub fn login(places: &Places) -> Result<Value> {
 }
 
 /// Serves the page for as long as it can be.
-pub fn listen(places: &Places, events: &Events) {
+pub fn listen(outside: &Outside, places: &Places, events: &Events) {
     serve::keep_at("web", events, || {
         let config = Config::read(&places.config())?;
         let page = Arc::new(Page {
             places: places.clone(),
             events: events.clone(),
+            outside: Box::new(outside.clone()),
             challenges: Mutex::default(),
         });
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -197,8 +199,17 @@ impl Address {
 struct Page {
     places: Places,
     events: Events,
+    outside: Box<dyn Beyond>,
     /// What the passkeys were asked to sign, each for one answer.
-    challenges: Mutex<Vec<(String, Instant)>>,
+    challenges: Mutex<Vec<Challenge>>,
+}
+
+struct Challenge {
+    challenge: String,
+    /// What the answer is good for. An answer that was given to open the page
+    /// must not let anything out.
+    purpose: String,
+    at: Instant,
 }
 
 /// One question of somebody who was let in.
@@ -282,13 +293,15 @@ impl Page {
                 });
             }
             (true, "/passkey/challenge") => {
-                return Ok(Reply::json(&json!({ "challenge": self.challenge() })));
+                let purpose = form.get("purpose").unwrap_or("");
+                return Ok(Reply::json(
+                    &json!({ "challenge": self.challenge(purpose) }),
+                ));
             }
             (true, "/passkey/login") => {
-                let token = self.recognize(&doors, &address, &form, now)?;
-                return Ok(match token {
-                    Some(token) => self.let_in(&address, &token, "/"),
-                    None => Reply::words(StatusCode::FORBIDDEN, "The passkey was not accepted"),
+                return Ok(match self.recognizes(&doors, &address, &form, "")? {
+                    true => self.let_in(&address, &doors.begin(now)?, "/"),
+                    false => not_accepted(),
                 });
             }
             _ => {}
@@ -311,7 +324,7 @@ impl Page {
             true => visit.act(path, &doors, now)?,
             false => visit.show(path, &doors)?,
         };
-        if post || path == connect::PATH {
+        if post {
             let _ = self.events.blocking_send(Event::Changed);
         }
         Ok(reply)
@@ -324,25 +337,38 @@ impl Page {
         }
     }
 
-    fn challenge(&self) -> String {
+    fn challenge(&self, purpose: &str) -> String {
         let challenge = hex(&random::<32>());
         let mut open = self.challenges.lock().unwrap();
-        open.retain(|(_, at)| at.elapsed() < PATIENCE);
+        open.retain(|one| one.at.elapsed() < PATIENCE);
         if open.len() >= ASKED {
             open.remove(0);
         }
-        open.push((challenge.clone(), Instant::now()));
+        open.push(Challenge {
+            challenge: challenge.clone(),
+            purpose: digest(purpose),
+            at: Instant::now(),
+        });
         challenge
     }
 
-    /// The answer of a passkey with its counter, if this page asked for it.
-    fn heard(&self, address: &Address, form: &Form, act: Act) -> Option<(Answer, u32)> {
+    /// The answer of a passkey with its counter, if this page asked for it to
+    /// that purpose.
+    fn heard(
+        &self,
+        address: &Address,
+        form: &Form,
+        act: Act,
+        purpose: &str,
+    ) -> Option<(Answer, u32)> {
         let challenge = form.get("challenge")?;
         {
             let mut open = self.challenges.lock().unwrap();
-            open.retain(|(_, at)| at.elapsed() < PATIENCE);
-            let at = open.iter().position(|(asked, _)| asked == challenge)?;
-            open.remove(at);
+            open.retain(|one| one.at.elapsed() < PATIENCE);
+            let at = open.iter().position(|one| one.challenge == challenge)?;
+            if open.remove(at).purpose != digest(purpose) {
+                return None;
+            }
         }
         let answer = Answer {
             client_data: unhex(form.get("client_data")?)?,
@@ -357,28 +383,33 @@ impl Page {
         Some((answer, counter))
     }
 
-    fn recognize(
+    /// Whether a registered passkey answered to that purpose.
+    fn recognizes(
         &self,
         doors: &Doors,
         address: &Address,
         form: &Form,
-        now: Timestamp,
-    ) -> Result<Option<String>> {
-        let Some((answer, counter)) = self.heard(address, form, Act::Get) else {
-            return Ok(None);
+        purpose: &str,
+    ) -> Result<bool> {
+        let Some((answer, counter)) = self.heard(address, form, Act::Get, purpose) else {
+            return Ok(false);
         };
         let id = form.get("id").unwrap_or("");
         let signature = form.get("signature").and_then(unhex).unwrap_or_default();
         let known = doors.passkeys()?.into_iter().find(|key| key.id == id);
         let Some(key) = known.filter(|key| key.host == address.host) else {
-            return Ok(None);
+            return Ok(false);
         };
         if !answer.signed(&key.key, &signature) || !passkey::advances(key.counter, counter) {
-            return Ok(None);
+            return Ok(false);
         }
         doors.keep_passkey(&Passkey { counter, ..key })?;
-        doors.begin(now).map(Some)
+        Ok(true)
     }
+}
+
+fn not_accepted() -> Reply {
+    Reply::words(StatusCode::FORBIDDEN, "The passkey was not accepted")
 }
 
 fn cookie(headers: &HeaderMap) -> Option<String> {
@@ -397,8 +428,16 @@ impl Visit<'_> {
         proof(&self.token)
     }
 
-    fn gate(&self) -> Result<Gate> {
-        Gate::there(&self.page.places).ok_or(Error::Unknown("Gate"))
+    fn consent(&self) -> Result<Consent> {
+        Consent::open(&self.page.places, Limits::default())
+    }
+
+    /// Whether the person answered with a passkey for this very form. `what` it
+    /// is about stands in the challenge, as the page computes it.
+    fn is_signed(&self, doors: &Doors, path: &str, what: &str) -> Result<bool> {
+        let purpose = format!("{path} {what}");
+        self.page
+            .recognizes(doors, &self.address, &self.form, &purpose)
     }
 
     fn inbox(&self) -> Result<Inbox> {
@@ -420,9 +459,14 @@ impl Visit<'_> {
         let number = || field("item")?.parse::<i64>().map_err(|_| wrong());
         match path {
             "/actions" => {
-                self.settle_actions(field("do")? == "send")?;
-                Ok(Reply::go("/"))
+                let send = match field("do")? {
+                    "send" => true,
+                    "drop" => false,
+                    _ => return Err(wrong()),
+                };
+                self.settle_actions(send, doors, now)
             }
+            "/rules" => self.drop_rule(field("at")?, field("rule")?, doors),
             "/tasks" => {
                 let by = "person";
                 if field("do")? == "read" {
@@ -495,13 +539,10 @@ impl Visit<'_> {
                 Ok(Reply::page(pages::erase(self, Some(&answer))))
             }
             "/passkey/register" => {
-                let heard = self.page.heard(&self.address, &self.form, Act::Create);
+                let heard = self.page.heard(&self.address, &self.form, Act::Create, "");
                 let key = unhex(field("key")?).filter(|key| passkey::is_key(key));
                 let (Some((_, counter)), Some(key)) = (heard, key) else {
-                    return Ok(Reply::words(
-                        StatusCode::FORBIDDEN,
-                        "The passkey was not accepted",
-                    ));
+                    return Ok(not_accepted());
                 };
                 doors.keep_passkey(&Passkey {
                     id: field("id")?.to_owned(),
@@ -516,8 +557,6 @@ impl Visit<'_> {
                 doors.remove_passkey(field("id")?)?;
                 Ok(Reply::go("/settings"))
             }
-            connect::PATH => self.begin_slack(),
-            connect::OFF => self.end_slack(),
             "/leave" => {
                 match field("do")? {
                     "all" => doors.leave_all()?,
@@ -532,39 +571,76 @@ impl Visit<'_> {
         }
     }
 
-    /// Sends or drops the actions that are named. One that changed since the
-    /// person read it is refused by Gate, which knows its version.
-    fn settle_actions(&self, send: bool) -> Result<()> {
-        let gate = self.gate()?;
-        let pending = gate.pending(None, Duration::ZERO)?.waiting;
-        for reference in self.form.all("ref") {
-            let request = pending.iter().find(|request| request["ref"] == *reference);
-            if !send {
-                gate.ask(&json!({ "op": "refuse", "request": reference }))?;
-                continue;
-            }
-            let request = request.ok_or(Error::Unknown("action, or it changed meanwhile"))?;
-            let mut approve = json!({ "op": "approve", "request": reference });
-            // Browsers send every end of a line as two characters.
-            let text = self.form.get("text").map(|text| text.replace("\r\n", "\n"));
-            let shows = request["shows"]
-                .as_str()
-                .map(|shows| shows.replace("\r\n", "\n"));
-            if let Some(text) = text.filter(|text| Some(text) != shows.as_ref()) {
-                approve["text"] = text.into();
-            }
-            gate.ask(&approve)?;
-            if self.form.get("again").is_some() {
-                gate.ask(&json!({
-                    "op": "allow",
-                    "account": request["account"],
-                    "action": request["action"],
-                    "to": [request["target"]["name"]],
-                    "per_day": pages::PER_DAY,
-                }))?;
+    /// Sends or drops the actions that are named, each as the person saw it.
+    fn settle_actions(&self, send: bool, doors: &Doors, now: Timestamp) -> Result<Reply> {
+        let named = self.form.all("ref");
+        let again = send && self.form.get("again").is_some();
+        if again {
+            let [reference] = named[..] else {
+                return Err(Error::Malformed("one action is let pass at a time".into()));
+            };
+            if !self.is_signed(doors, "/actions", reference)? {
+                return Ok(not_accepted());
             }
         }
-        Ok(())
+        let mut consent = self.consent()?;
+        let settled: Result<Vec<Taken>> = named
+            .iter()
+            .map(|reference| self.settle_action(&mut consent, reference, send, again, now))
+            .collect();
+        // Also where one of them failed: the others stand.
+        self.page.outside.look_again();
+        match settled?.iter().all(|taken| *taken == Taken::Yes) {
+            true => Ok(Reply::go("/")),
+            false => Err(Error::Unknown("action, or it changed meanwhile")),
+        }
+    }
+
+    fn settle_action(
+        &self,
+        consent: &mut Consent,
+        reference: &str,
+        send: bool,
+        again: bool,
+        now: Timestamp,
+    ) -> Result<Taken> {
+        let named = reference.rsplit_once('@');
+        let named = named.and_then(|(id, round)| Some((id, round.parse::<u32>().ok()?)));
+        let (id, round) = named.ok_or(Error::Unknown("action"))?;
+        if !send {
+            return consent.refuse(id, round, now);
+        }
+        let asked = consent.asked(id)?.ok_or(Error::Unknown("action"))?;
+        if asked.round != round {
+            return Ok(Taken::Stale);
+        }
+        if again {
+            let directory = self.page.outside.directory();
+            let directory = directory.ok_or_else(outside::not_running)?;
+            // First: where that is not possible, nothing is sent, and the
+            // person decides again.
+            consent.allow_always(id, pages::PER_DAY, None, &*directory, now)?;
+        }
+        // Browsers send every end of a line as two characters.
+        let plain = |text: &str| text.replace("\r\n", "\n");
+        let shows = asked.action.shows.as_deref().map(plain);
+        let text = self.form.get("text").map(plain);
+        let text = text.filter(|text| Some(text) != shows.as_ref());
+        consent.agree(id, round, text.as_deref(), now)
+    }
+
+    /// Takes a rule back, if it is still the one the person saw there.
+    fn drop_rule(&self, at: &str, seen: &str, doors: &Doors) -> Result<Reply> {
+        if !self.is_signed(doors, "/rules", seen)? {
+            return Ok(not_accepted());
+        }
+        let mut consent = self.consent()?;
+        let mut rules = consent.rules_written()?.into_iter().enumerate();
+        let rule = rules.find(|(place, rule)| place.to_string() == at && rule.describe() == seen);
+        match rule {
+            Some((at, rule)) if consent.drop_rule(at, &rule)? => Ok(Reply::go("/settings#rules")),
+            _ => Err(Error::Unknown("rule, or the rules changed meanwhile")),
+        }
     }
 }
 
