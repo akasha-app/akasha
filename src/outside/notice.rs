@@ -49,10 +49,8 @@ impl Tells for Outside {
     }
 }
 
-/// Shows in a conversation what is being done for it. A message cannot be
-/// written anew or taken back through Gate yet, and every line would stay
-/// there for good, so none is shown until it can. A run is a process of its
-/// own, and will have to go through `akasha serve` for it.
+/// Shows in a conversation what is being done for it. Nothing yet: a run is a
+/// process of its own, and only `akasha serve` reaches Gate for Akasha.
 pub fn show(_conversation: &str, _language: Option<&str>, _line: &Line) {}
 
 fn post(up: &Up, account: &str, arguments: Value, key: Option<String>) -> Result<State> {

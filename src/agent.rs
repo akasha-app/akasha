@@ -3,7 +3,9 @@
 
 use crate::config::{self, AgentKind};
 use crate::error::Result;
+use crate::outside::SERVER;
 use crate::program;
+use acp_adapter::acp::v1::schema::{McpServer, McpServerHttp};
 use acp_adapter::acp::{self, Client, ConnectTo};
 use acp_adapter::{claude, codex, pi};
 use std::ffi::OsString;
@@ -25,6 +27,8 @@ pub struct Launch {
     /// Where the agent finds itself. The person's own agent is nowhere else
     /// than usual.
     pub own: Option<Own>,
+    /// The address of Gate's tools, where the agent has a way there.
+    pub gate: Option<String>,
 }
 
 /// What an agent of Akasha's has apart from the person's.
@@ -51,6 +55,7 @@ impl Launch {
             model: agent.model.clone(),
             program: wrapper,
             own: Some(own),
+            gate: None,
         }
     }
 
@@ -66,6 +71,9 @@ impl Launch {
                 std::fs::write(&instructions, ONLY_ANSWER)?;
             }
             args = arguments(self.kind, own.tools, &instructions);
+            if let Some(address) = &self.gate {
+                args.extend(for_gate(self.kind, address));
+            }
             env.push(("HOME".into(), own.home.into()));
             state = Some(own.state);
         }
@@ -158,6 +166,42 @@ fn arguments(kind: AgentKind, tools: bool, instructions: &Path) -> Vec<OsString>
     args
 }
 
+/// Whether the agent can be given tools of others. The adapter hands none on to
+/// Pi and does not say so, and Pi would take itself for led to Gate.
+pub fn takes_servers(kind: AgentKind) -> bool {
+    kind != AgentKind::Pi
+}
+
+/// The servers a session is opened with, for the tools of Gate at the address.
+/// Codex has them in its settings already, and what its session is told would
+/// stand in their place.
+pub fn servers(kind: AgentKind, gate: Option<&str>) -> Vec<McpServer> {
+    let gate = gate.filter(|_| kind != AgentKind::Codex);
+    let server = gate.map(|address| McpServer::Http(McpServerHttp::new(SERVER, address)));
+    server.into_iter().collect()
+}
+
+/// The settings by which Codex finds the tools of Gate. By its own it would
+/// have each call confirmed in a form that nobody fills in here, while Gate has
+/// the person asked itself.
+fn for_gate(kind: AgentKind, address: &str) -> Vec<OsString> {
+    if kind != AgentKind::Codex {
+        return Vec::new();
+    }
+    let set = |name: &str, value: &str| {
+        // JSON writes a text as TOML reads it.
+        let value = serde_json::json!(value);
+        [
+            "-c".into(),
+            format!("mcp_servers.{SERVER}.{name}={value}").into(),
+        ]
+    };
+    let address = set("url", address).into_iter();
+    address
+        .chain(set("default_tools_approval_mode", "approve"))
+        .collect()
+}
+
 /// What Codex would put before a question, or offer beside it, that no answer
 /// needs. These are settings and not `--disable`, because a version of Codex
 /// that does not know one ignores a setting and refuses to start on the other.
@@ -234,6 +278,39 @@ mod tests {
         let file = settings["model_instructions_file"].as_str();
         assert_eq!(file, Some("/tmp/a \"b\"/instructions.md"));
         assert_eq!(settings["agents"]["enabled"].as_bool(), Some(false));
+    }
+
+    #[test]
+    fn no_agent_asks_again_about_what_gate_decides() {
+        let address = "http://127.0.0.1:41870/mcp";
+        let args = for_gate(AgentKind::Codex, address).into_iter();
+        let args: Vec<String> = args.map(|arg| arg.into_string().unwrap()).collect();
+        let gate = &settings(&args)["mcp_servers"][SERVER];
+        assert_eq!(gate["url"].as_str(), Some(address));
+        assert_eq!(
+            gate["default_tools_approval_mode"].as_str(),
+            Some("approve")
+        );
+        for kind in [AgentKind::Claude, AgentKind::Pi] {
+            assert!(for_gate(kind, address).is_empty());
+        }
+    }
+
+    #[test]
+    fn an_agent_is_told_once_where_gate_is_and_nothing_that_lets_it_in() {
+        let address = Some("http://127.0.0.1:41870/mcp");
+        let told = serde_json::to_value(servers(AgentKind::Claude, address)).unwrap();
+        let gate = serde_json::json!([{
+            "type": "http", "name": "gate", "url": "http://127.0.0.1:41870/mcp", "headers": [],
+        }]);
+        assert_eq!(told, gate);
+        assert!(servers(AgentKind::Codex, address).is_empty());
+        assert!(servers(AgentKind::Claude, None).is_empty());
+        assert!(takes_servers(AgentKind::Claude) && takes_servers(AgentKind::Codex));
+        assert!(
+            !takes_servers(AgentKind::Pi),
+            "it is told that it has no way"
+        );
     }
 
     #[test]

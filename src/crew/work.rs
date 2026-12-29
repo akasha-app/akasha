@@ -91,6 +91,7 @@ pub(crate) fn carry_out(
         model: settings.model.clone(),
         program: program::find(&settings.program())?.path,
         own: None,
+        gate: None,
     };
     let shift = Shift {
         places: places.clone(),

@@ -8,7 +8,7 @@ use crate::confine::{self, Policy, prepare, temporary};
 use crate::error::{Error, Result};
 use crate::places::Places;
 use crate::program;
-use crate::proxy::{Hosts, Proxy};
+use crate::proxy::{Desk, Hosts, Proxy};
 use crate::records::Records;
 use crate::run::{OPENED, environment, midnight, note_processes, serve_home};
 use acp_adapter::acp::schema::ProtocolVersion;
@@ -100,7 +100,7 @@ fn carry_out(role: &str, outer: &Path) -> Result<String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let proxy = Proxy::new(hosts);
+    let proxy = Proxy::new(hosts, Desk::of(&config.web));
     let door = runtime.block_on(confine::open(&proxy, outer))?;
     let record = outer.join(PROCESSES);
     let policy = Policy::of_answer(&places, agent, &work, &tmp, door, record.clone())?;

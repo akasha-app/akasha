@@ -17,6 +17,18 @@ fn key() -> Key {
     Key::Given(MasterKey::parse(&MasterKey::generate()).unwrap())
 }
 
+/// A Gate for whoever has places of their own.
+pub(crate) fn run_in(places: &Places, events: &Events) -> Outside {
+    std::fs::create_dir_all(places.component("gate")).unwrap();
+    let outside = Outside::default();
+    {
+        let (outside, places, events) = (outside.clone(), places.clone(), events.clone());
+        std::thread::spawn(move || outside.keep(&places, &events, &key()));
+    }
+    outside.there().unwrap();
+    outside
+}
+
 impl Lab {
     fn new() -> Self {
         // The system limits the length of a socket's path.

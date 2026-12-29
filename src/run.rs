@@ -3,7 +3,7 @@
 //! `akasha serve`, and its crash ends one run only. An errand of the crew is
 //! a run as well, with an agent that is the person's own and not confined.
 
-use crate::agent::{Launch, Own, PI_STATE, Talk};
+use crate::agent::{Launch, Own, PI_STATE, Talk, servers, takes_servers};
 use crate::components::Components;
 use crate::config::{self, AgentKind, Config};
 use crate::confine::{self, Policy, prepare};
@@ -17,7 +17,7 @@ use crate::places::{HOME, Places, home, make_private, write_anew};
 use crate::process::{self, Process};
 use crate::program;
 use crate::progress::Progress;
-use crate::proxy::{Hosts, Proxy};
+use crate::proxy::{Desk, Hosts, MCP, Proxy};
 use crate::records::{Ended, Job, Limit, Outcome, Records, Usage, Whose};
 use crate::repository::{self, Moment};
 use crate::serve::Report;
@@ -284,6 +284,7 @@ fn processes(places: &Places, id: i64) -> PathBuf {
 /// temporary folder. The folder stays while what the run wants the crew to do
 /// cannot be taken out of it.
 pub fn clean_up(places: &Places, id: i64) -> Result<()> {
+    let _ = outside::take_way(places, id);
     process::end(&confine::recorded(&processes(places, id)));
     if let Ok(outer) = std::fs::read_link(places.run(id).join("tmp")) {
         if let Ok(tmp) = outer.join(OPENED).canonicalize() {
@@ -332,6 +333,7 @@ fn work(
     journal: &Notes,
     seat: &Seat,
 ) -> Result<Ended> {
+    let way = outside::take_way(places, seat.home);
     let config = Config::read(&places.config())?;
     let agent = &config.models.secretary;
     let hosts = Hosts::new(&agent.hosts())
@@ -366,8 +368,11 @@ fn work(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let proxy = Proxy::new(hosts);
+    let proxy = Proxy::new(hosts, Desk::of(&config.web));
     let door = runtime.block_on(confine::open(&proxy, &outer))?;
+    let led = way.as_ref().filter(|_| takes_servers(agent.kind));
+    let address = led.map(|_| address_of_gate(door.port()));
+    proxy.lead_as(way);
     let record = dir.join(PROCESSES);
     let mut woken = None;
     if job.is_clerks() {
@@ -386,10 +391,13 @@ fn work(
         home,
         tools: true,
     };
-    let launch = Launch::confined(agent, wrapper, own);
+    let launch = Launch {
+        gate: address.clone(),
+        ..Launch::confined(agent, wrapper, own)
+    };
 
     let limit = turn_limit(&config, job);
-    let mut prompt = prompt(job, &items, limit);
+    let mut prompt = prompt(job, &items, limit, address.is_some());
     if let Job::Task { task, .. } = job
         && !Crew::open(places)?.of_task(*task)?.is_empty()
     {
@@ -417,6 +425,7 @@ fn work(
         limit,
         kind: agent.kind,
         work: policy.work.clone(),
+        gate: address,
         instructions: instructions(&skills, config.reads().as_deref()),
         prompt,
         refused: refused.clone(),
@@ -467,6 +476,8 @@ struct Work<'a> {
     limit: Duration,
     kind: AgentKind,
     work: PathBuf,
+    /// The address of Gate's tools, if the agent learned of them.
+    gate: Option<String>,
     instructions: String,
     prompt: String,
     refused: Arc<AtomicU32>,
@@ -608,6 +619,7 @@ impl Work<'_> {
     /// agent stays.
     fn rest(&self) -> Result<()> {
         let id = self.seat.current.load(Ordering::Relaxed);
+        self.proxy.lead_as(None);
         drop(self.progress.lock().unwrap().take());
         let tmp = self.outer.join(OPENED);
         take_orders(self.places, id, &tmp)?;
@@ -687,6 +699,9 @@ impl Work<'_> {
             return Ok(None);
         };
         self.seat.current.store(id, Ordering::Relaxed);
+        let way = outside::take_way(self.places, id);
+        let is_led = way.is_some() && self.gate.is_some();
+        self.proxy.lead_as(way);
         let dir = self.places.run(id);
         make_private(&dir)?;
         log_to(&dir)?;
@@ -699,7 +714,7 @@ impl Work<'_> {
         }
         *self.journal.lock().unwrap() = Writer::new(Journal::open(self.places)?, id);
         let items = lay_out(self.places, self.config, &job, &self.outer.join(OPENED))?;
-        let prompt = prompt(&job, &items, self.limit);
+        let prompt = prompt(&job, &items, self.limit, is_led);
         let note = json!({ "text": prompt });
         self.journal.lock().unwrap().note(Kind::Prompt, &note);
         *self.progress.lock().unwrap() = show_progress(self.config, &job);
@@ -711,10 +726,12 @@ impl Work<'_> {
         cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
             .block_task()
             .await?;
+        let servers = servers(self.kind, self.gate.as_deref());
         let mut session = None;
         let earlier = self.records.session(&self.subject, self.kind);
         if let Some(earlier) = earlier.ok().flatten().filter(|_| self.continues) {
             let request = LoadSessionRequest::new(earlier.clone(), self.work.clone())
+                .mcp_servers(servers.clone())
                 .meta(standing(&self.instructions));
             match cx.send_request(request).block_task().await {
                 Ok(_) => session = Some(SessionId::new(earlier)),
@@ -727,8 +744,9 @@ impl Work<'_> {
         let session = match session {
             Some(session) => session,
             None => {
-                let request =
-                    NewSessionRequest::new(self.work.clone()).meta(standing(&self.instructions));
+                let request = NewSessionRequest::new(self.work.clone())
+                    .mcp_servers(servers)
+                    .meta(standing(&self.instructions));
                 cx.send_request(request).block_task().await?.session_id
             }
         };
@@ -739,6 +757,12 @@ impl Work<'_> {
         }
         Ok(session)
     }
+}
+
+/// Where the agent finds Gate's tools. The proxy adds what lets the run in, so
+/// that nothing here is a secret.
+fn address_of_gate(proxy: u16) -> String {
+    format!("http://127.0.0.1:{proxy}{MCP}")
 }
 
 /// What the agent wanted, for the log of the run.
@@ -809,8 +833,11 @@ fn lay_out(places: &Places, config: &Config, job: &Job, tmp: &Path) -> Result<Ve
 /// alone: in the place where an agent expects its person to speak, a
 /// stranger's words would pass for the person's. It ends with the role the
 /// agent has this turn.
-fn prompt(job: &Job, items: &[Item], limit: Duration) -> String {
+fn prompt(job: &Job, items: &[Item], limit: Duration, is_led: bool) -> String {
     let mut text = what_waits(job, items);
+    if !is_led && !matches!(job, Job::Errand { .. }) {
+        text.push_str(NO_WAY);
+    }
     text.push_str(&warned(items));
     match job {
         Job::Items { .. } | Job::Conversation { .. } => {
@@ -828,6 +855,10 @@ fn prompt(job: &Job, items: &[Item], limit: Duration) -> String {
     }
     text
 }
+
+/// What a run is told that was not let in at Gate, or whose agent did not learn
+/// of it when its session began.
+const NO_WAY: &str = " No way leads to Gate this turn, so nothing you say or do reaches anybody outside: write into a task what you would have said or done, and ask or tell your person there.";
 
 /// Names what the check before the secretary marked. Why it did is in the
 /// item: the model's words can quote the stranger's.
@@ -918,7 +949,7 @@ fn what_waits(job: &Job, items: &[Item]) -> String {
             let told = to_tell(reports);
             if items.is_empty() {
                 return format!(
-                    "Nothing new was said in the conversation `{conversation}`, and nothing you say reaches it: no way leads outside from here. Whatever your person has to know, ask or tell them in a task.{told}"
+                    "Nothing new was said in the conversation `{conversation}`, and what you say reaches it through Gate alone.{told}"
                 );
             }
             format!("{}{told}", said_in(conversation, items))
@@ -950,7 +981,7 @@ fn said_in(conversation: &str, items: &[Item]) -> String {
         .filter_map(|item| item.change.arrival.as_ref()?["text"].as_str())
         .collect();
     let place = format!(
-        "in the conversation `{conversation}`. `akasha inbox` shows all that is new there, and nothing you say reaches it: no way leads outside from here. Whatever your person has to know, ask or tell them in a task."
+        "in the conversation `{conversation}`. `akasha inbox` shows all that is new there, and what you say reaches it through Gate alone."
     );
     let says = |item: &Item, name: &str, value: serde_json::Value| {
         let arrival = item.change.arrival.as_ref();
@@ -1164,6 +1195,29 @@ mod tests {
 
     const LIMIT: Duration = Duration::from_secs(300);
 
+    fn prompt(job: &Job, items: &[Item], limit: Duration) -> String {
+        super::prompt(job, items, limit, true)
+    }
+
+    #[test]
+    fn who_was_not_let_in_at_gate_is_told_so() {
+        let reading = Job::Items {
+            items: vec![1],
+            sources: vec!["notes".into()],
+        };
+        let task = Job::Task {
+            task: 12,
+            hold: "12.2".into(),
+            items: Vec::new(),
+        };
+        for job in [conversation(true), reading, task] {
+            let items = [message(1, "Is PX-17 dry?", true)];
+            assert!(!prompt(&job, &items, LIMIT).contains("No way leads to Gate"));
+            let text = super::prompt(&job, &items, LIMIT, false);
+            assert!(text.contains("No way leads to Gate this turn"), "{text}");
+        }
+    }
+
     fn conversation(person: bool) -> Job {
         Job::Conversation {
             conversation: "studio/C1/1.5".into(),
@@ -1281,7 +1335,7 @@ mod tests {
             );
             assert!(text.contains(&tell), "{text}");
         }
-        assert!(text.contains("`studio/C1/1.5`") && text.contains("no way leads outside"));
+        assert!(text.contains("`studio/C1/1.5`") && text.contains("through Gate alone"));
         assert!(!text.contains("akasha inbox"), "{text}");
         assert!(text.ends_with("write into a task and end the turn."));
 

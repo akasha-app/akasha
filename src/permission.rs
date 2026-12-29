@@ -4,6 +4,7 @@
 //! This stops an agent early and is no protection: an agent may do things
 //! without asking. The confinement holds then.
 
+use crate::outside::SERVER;
 use acp_adapter::acp::v1::schema::{
     PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
     SelectedPermissionOutcome, ToolKind,
@@ -47,6 +48,10 @@ pub struct Rules {
 impl Rules {
     fn allows(&self, request: &RequestPermissionRequest) -> bool {
         let fields = &request.tool_call.fields;
+        // Gate asks the person itself about what needs their consent.
+        if fields.kind == Some(ToolKind::Other) && fields.title.as_deref().is_some_and(is_of_gate) {
+            return true;
+        }
         let input = fields.raw_input.as_ref();
         // Whoever allows a question to be asked would answer it.
         if input.is_some_and(|input| input.get("questions").is_some()) {
@@ -110,6 +115,13 @@ impl Rules {
             None => (RequestPermissionOutcome::Cancelled, false),
         }
     }
+}
+
+/// Whether an agent calls a tool of Gate's so.
+fn is_of_gate(tool: &str) -> bool {
+    let server = tool.strip_prefix("mcp__");
+    let server = server.and_then(|tool| tool.strip_prefix(SERVER));
+    server.is_some_and(|tool| tool.starts_with("__"))
 }
 
 /// Whether the command erases, or could, because the shell decides on its
@@ -435,6 +447,32 @@ mod tests {
         assert!(!Rules::default().allows(&request(ToolKind::Fetch, json!({}))));
         let all = self::rules(r#"{"commands":["*"]}"#);
         assert!(runs(&all, "sh -c \"$(cat x)\""));
+    }
+
+    #[test]
+    fn what_goes_through_gate_is_left_to_gate() {
+        let calls = |tool: &str, kind| {
+            let fields = ToolCallUpdateFields::new()
+                .kind(kind)
+                .title(tool)
+                .raw_input(json!({ "questions": [], "text": "Dry." }));
+            let mut asked = request(kind, json!({}));
+            asked.tool_call = ToolCallUpdate::new("call", fields);
+            Rules::default().allows(&asked)
+        };
+        assert!(calls("mcp__gate__studio__message_post", ToolKind::Other));
+        for tool in [
+            "mcp__gateway__send",
+            "mcp__gate",
+            "mcp__other__gate__send",
+            "gate__call",
+        ] {
+            assert!(!calls(tool, ToolKind::Other), "{tool}");
+        }
+        assert!(
+            !calls("mcp__gate__x", ToolKind::Execute),
+            "a command's own title"
+        );
     }
 
     #[test]

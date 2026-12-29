@@ -242,6 +242,11 @@ CREATE TABLE IF NOT EXISTS standby (
   gone INTEGER
 );
 CREATE TABLE IF NOT EXISTS holds (flow TEXT PRIMARY KEY, clerk INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ways (
+  run INTEGER PRIMARY KEY,
+  gate TEXT NOT NULL,
+  closed INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS marks (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 ";
 
@@ -522,6 +527,35 @@ impl Records {
     pub fn pass_holds(&self, from: i64, to: i64) -> Result<()> {
         let sql = "UPDATE holds SET clerk = ?2 WHERE clerk = ?1";
         self.0.execute(sql, [from, to])?;
+        Ok(())
+    }
+
+    /// Notes that the run is let in at Gate, and under what identity there.
+    pub fn note_way(&self, run: i64, gate: &str) -> Result<()> {
+        let sql = "INSERT INTO ways (run, gate) VALUES (?1, ?2)";
+        self.0.execute(sql, params![run, gate])?;
+        Ok(())
+    }
+
+    /// Whether the run was let in at Gate, also after it ended.
+    pub fn has_way(&self, run: i64) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM ways WHERE run = ?1)";
+        Ok(self.0.query_row(sql, [run], |row| row.get(0))?)
+    }
+
+    /// The runs that ended and are still let in at Gate, with their identity
+    /// there.
+    pub fn ways_left(&self) -> Result<Vec<(i64, String)>> {
+        let sql = "SELECT w.run, w.gate FROM ways w JOIN runs r ON r.id = w.run
+                   WHERE w.closed = 0 AND r.ended IS NOT NULL ORDER BY w.run";
+        let mut statement = self.0.prepare(sql)?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn close_way(&self, run: i64) -> Result<()> {
+        let sql = "UPDATE ways SET closed = 1 WHERE run = ?1";
+        self.0.execute(sql, [run])?;
         Ok(())
     }
 

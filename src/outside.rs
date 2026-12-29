@@ -6,10 +6,12 @@ mod arrival;
 mod desk;
 mod notice;
 mod pump;
+mod way;
 
 pub use desk::*;
 pub use notice::*;
 pub use pump::take_arrivals;
+pub use way::*;
 
 use crate::config::Config;
 use crate::consent::{self, Akasha, Around, Consent, Directory, Limits};

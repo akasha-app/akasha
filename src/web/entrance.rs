@@ -11,6 +11,7 @@ pub(super) fn leads_to_gate(path: &str) -> bool {
 mod tests {
     use super::super::*;
     use crate::outside::tests::Lab;
+    use crate::proxy::{Desk, Hosts, Proxy};
     use akasha_gate::Subject;
     use std::io::{Read, Write};
     use std::net::TcpStream;
@@ -19,7 +20,7 @@ mod tests {
     struct Site {
         lab: Lab,
         port: u16,
-        _runtime: tokio::runtime::Runtime,
+        runtime: tokio::runtime::Runtime,
     }
 
     impl Site {
@@ -38,11 +39,7 @@ mod tests {
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
             runtime.spawn(async move { axum::serve(listener, app(page)).await });
             drop(_within);
-            Self {
-                lab,
-                port,
-                _runtime: runtime,
-            }
+            Self { lab, port, runtime }
         }
 
         /// The status and the whole answer.
@@ -82,6 +79,97 @@ mod tests {
         assert_eq!(site.tools("guessed").0, 401);
         up.gate.close_run(&run).unwrap();
         assert_eq!(site.tools(token.expose()).0, 401);
+    }
+
+    /// The proxy of a run beside the site, and the port the secretary has of it.
+    fn proxy(site: &Site) -> (Proxy, u16) {
+        let config = Config::read(&site.lab.places.config()).unwrap();
+        let desk = format!("127.0.0.1:{}", site.port);
+        let proxy = Proxy::new(Hosts::new(&[desk]).unwrap(), Desk::of(&config.web));
+        let port = site.runtime.block_on(proxy.listen()).unwrap();
+        proxy.is_known_as(port);
+        (proxy, port)
+    }
+
+    fn sent(port: u16, request: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    }
+
+    fn list_tools(at: &str, port: u16) -> String {
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
+        format!(
+            "POST {at} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-11-25\r\nAuthorization: Bearer guessed\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[test]
+    fn a_run_reaches_gate_through_its_proxy_without_knowing_its_token() {
+        let site = Site::open();
+        let up = site.lab.outside.up().unwrap();
+        let (run, token) = up.gate.open_run(Subject::Task("12".into())).unwrap();
+        let (proxy, port) = proxy(&site);
+        assert!(sent(port, &list_tools("/mcp", port)).starts_with("HTTP/1.1 503"));
+
+        proxy.lead_as(Some(token.expose().into()));
+        let whole = format!("http://127.0.0.1:{port}/mcp");
+        let tunnel = format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n");
+        for request in [
+            list_tools("/mcp", port),
+            list_tools(&whole, port),
+            format!("{tunnel}{}", list_tools("/mcp", port)),
+        ] {
+            let answer = sent(port, &request);
+            assert!(answer.contains("gate__withdraw"), "{answer}");
+            assert!(!answer.contains(token.expose()), "{answer}");
+        }
+
+        up.gate.close_run(&run).unwrap();
+        assert!(sent(port, &list_tools("/mcp", port)).starts_with("HTTP/1.1 401"));
+    }
+
+    #[test]
+    fn a_run_reaches_nothing_of_the_desk_but_gate() {
+        let site = Site::open();
+        let up = site.lab.outside.up().unwrap();
+        let (_, token) = up.gate.open_run(Subject::Task("12".into())).unwrap();
+        let (proxy, port) = proxy(&site);
+        proxy.lead_as(Some(token.expose().into()));
+        for path in [
+            "/",
+            "/login",
+            "/settings",
+            "/gate/keys/any",
+            "/mcp/../login",
+            "/mcp?x",
+        ] {
+            let whole = format!("http://127.0.0.1:{port}{path}");
+            for at in [path, &whole] {
+                let answer = sent(port, &list_tools(at, port));
+                assert!(answer.starts_with("HTTP/1.1 404"), "{at}: {answer}");
+            }
+        }
+        // Not even where the person let the secretary reach that address.
+        for name in ["127.0.0.1", "localhost"] {
+            let desk = format!("{name}:{}", site.port);
+            for request in [
+                format!("GET http://{desk}/login HTTP/1.1\r\nHost: {desk}\r\n\r\n"),
+                format!("CONNECT {desk} HTTP/1.1\r\n\r\n"),
+            ] {
+                let answer = sent(port, &request);
+                assert!(!answer.starts_with("HTTP/1.1 200"), "{answer}");
+            }
+        }
+        // What follows a call in the same connection reaches nobody.
+        let more = format!(
+            "{}GET /login HTTP/1.1\r\nHost: x\r\n\r\n",
+            list_tools("/mcp", port)
+        );
+        assert_eq!(sent(port, &more).matches("HTTP/1.1 ").count(), 1);
     }
 
     #[test]
