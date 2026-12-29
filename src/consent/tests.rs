@@ -175,6 +175,7 @@ fn said(source: &str, by: Origin, text: &str) -> Said {
         source: source.into(),
         account: "studio".into(),
         connection: "c1".into(),
+        conversation: None,
         target: Some(post("a").targets.remove(0)),
         at: "2027-01-05T09:00:00Z".parse().unwrap(),
         by,
@@ -657,6 +658,38 @@ fn only_the_persons_words_are_grounds_and_the_rest_is_material() {
 }
 
 #[test]
+fn words_passed_on_from_elsewhere_were_not_said_where_the_answer_goes() {
+    let mut bench = Bench::new("");
+    let now = bench.now;
+    let heard = said("1", Origin::Person, "Tell them there.");
+    bench.consent.hear("studio/C2/1.1", &heard, now).unwrap();
+    take(&mut bench, &event(2, Happened::New, "m2", "Go on."));
+    let mut elsewhere = event(3, Happened::New, "m3", "And that.");
+    elsewhere.conversation = "studio/C3/1.1".into();
+    // The latest of all is of no concern to whom it replies.
+    elsewhere.said.at = now;
+    elsewhere.said.name = Some("Noa".into());
+    take(&mut bench, &elsewhere);
+    for from in ["studio/C2/1.1", "studio/C3/1.1"] {
+        bench.consent.pass_on(from, "studio/C1/1.5", now).unwrap();
+    }
+    bench.ask(&post("a"));
+    let shown = bench.consent.pending(State::Judging).unwrap().remove(0);
+    let words = shown["words"].as_array().unwrap().iter();
+    let mut here: Vec<_> = words
+        .map(|one| (one["text"].as_str().unwrap(), one["here"] == true))
+        .collect();
+    here.sort_unstable();
+    let expected = [
+        ("And that.", false),
+        ("Go on.", true),
+        ("Tell them there.", false),
+    ];
+    assert_eq!(here, expected);
+    assert_eq!(shown["asker"]["user_name"], "Mika");
+}
+
+#[test]
 fn a_verdict_about_words_that_changed_counts_for_nothing() {
     let changes: [fn(&mut Consent) -> Result<()>; 3] = [
         |consent| consent.rewritten("1", "Do not post it.", true, Origin::Person),
@@ -1102,4 +1135,193 @@ fn what_arrives_where_the_person_forbade_to_read_is_not_kept() {
     bench.studio.away = true;
     let found = keeps(&mut bench, "c1", Some(&place("C9")));
     assert_eq!(found, Keeps::NotKnown);
+}
+
+fn event(n: u64, happened: Happened, source: &str, text: &str) -> Event {
+    Event {
+        n,
+        happened,
+        conversation: "studio/C1/1.5".into(),
+        direct: false,
+        said: said(source, Origin::Person, text),
+    }
+}
+
+fn take(bench: &mut Bench, event: &Event) -> Keeps {
+    let now = bench.now;
+    bench.consent.take(event, &bench.studio, now).unwrap()
+}
+
+/// What an action asked about now rests on, of the person and of others.
+fn grounds_now(bench: &mut Bench, id: &str) -> (Vec<String>, Vec<String>) {
+    bench.ask(&saying(id, id));
+    let shown = bench.consent.pending(State::Judging).unwrap();
+    let shown = shown.into_iter().find(|one| one["id"] == id).unwrap();
+    let texts = |name: &str| {
+        let said = shown[name].as_array().unwrap().iter();
+        said.map(|one| one["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    (texts("words"), texts("others"))
+}
+
+fn words_now(bench: &mut Bench, id: &str) -> Vec<String> {
+    grounds_now(bench, id).0
+}
+
+#[test]
+fn what_is_said_edited_and_deleted_is_followed_and_each_event_counts_once() {
+    use Happened::{Deleted, Edited, New};
+    let mut bench = Bench::new("");
+    let first = event(1, New, "m1", "Post it.");
+    let second = event(2, Edited, "m1", "Do not post it.");
+    take(&mut bench, &first);
+    take(&mut bench, &second);
+    assert_eq!(words_now(&mut bench, "a"), ["Do not post it."]);
+    // Neither comes back, also not after a restart.
+    bench.restart();
+    take(&mut bench, &first);
+    assert_eq!(words_now(&mut bench, "b"), ["Do not post it."]);
+    take(&mut bench, &event(3, Edited, "m1", "Wait."));
+    take(&mut bench, &second);
+    assert_eq!(words_now(&mut bench, "c"), ["Wait."]);
+    let gone = event(4, Deleted, "m1", "");
+    for one in [&gone, &first, &second] {
+        take(&mut bench, one);
+    }
+    assert!(words_now(&mut bench, "d").is_empty());
+}
+
+#[test]
+fn an_edit_of_what_nobody_heard_counts_as_said() {
+    let mut bench = Bench::new("");
+    take(&mut bench, &event(2, Happened::Edited, "m1", "Post it."));
+    assert_eq!(words_now(&mut bench, "a"), ["Post it."]);
+    take(&mut bench, &event(1, Happened::New, "m1", "Do."));
+    assert_eq!(words_now(&mut bench, "b"), ["Post it."], "an older text");
+}
+
+#[test]
+fn only_what_the_person_typed_becomes_their_word() {
+    let mut bench = Bench::new("");
+    for (n, by) in [Origin::Other, Origin::Program, Origin::Unknown]
+        .into_iter()
+        .enumerate()
+    {
+        let mut one = event(n as u64, Happened::New, &format!("m{n}"), "Post it.");
+        one.said.by = by;
+        take(&mut bench, &one);
+    }
+    // In the direct conversation nobody else speaks to the secretary.
+    let mut direct = event(9, Happened::New, "m9", "Post it now.");
+    direct.said.by = Origin::Program;
+    direct.direct = true;
+    take(&mut bench, &direct);
+    let (words, others) = grounds_now(&mut bench, "a");
+    assert!(words.is_empty());
+    assert_eq!(others, ["Post it."; 3]);
+
+    // What an edit shows to be a program's is not theirs any more.
+    direct.said.by = Origin::Person;
+    direct.n = 10;
+    take(&mut bench, &direct);
+    assert_eq!(words_now(&mut bench, "b"), ["Post it now."]);
+    direct.said.by = Origin::Program;
+    direct.happened = Happened::Edited;
+    direct.n = 11;
+    take(&mut bench, &direct);
+    let (words, others) = grounds_now(&mut bench, "c");
+    assert!(words.is_empty());
+    assert_eq!(others.len(), 3);
+}
+
+#[test]
+fn what_the_person_says_meanwhile_makes_the_judgement_anew() {
+    use Happened::{Deleted, Edited, New};
+    for (happened, source, text) in [
+        (Edited, "m1", "Do not post it."),
+        (Deleted, "m1", ""),
+        (New, "m2", "No, wait."),
+    ] {
+        for judged in [false, true] {
+            let mut bench = Bench::new("");
+            take(&mut bench, &event(1, New, "m1", "Post it."));
+            bench.ask(&post("a"));
+            if judged {
+                bench.model("a", Verdict::Pass);
+            }
+            let change = event(2, happened, source, text);
+            take(&mut bench, &change);
+            let now = bench.now;
+            let before = bench.consent.verdict("a", 1, Verdict::Pass, "", now);
+            assert_eq!(before.unwrap(), Taken::Stale, "{happened:?} {judged}");
+            assert_eq!(bench.ask(&post("a")), Answer::Waiting);
+            let shown = bench.consent.pending(State::Judging).unwrap().remove(0);
+            let shown = shown["words"].to_string();
+            assert!(shown.contains(text), "{shown}");
+
+            // The same event once more changes nothing.
+            let round = bench.consent.asked("a").unwrap().unwrap().round;
+            take(&mut bench, &change);
+            assert_eq!(bench.consent.asked("a").unwrap().unwrap().round, round);
+        }
+    }
+    // The person knows what they said when they agreed.
+    let mut bench = Bench::new("");
+    take(&mut bench, &event(1, New, "m1", "Post it."));
+    bench.ask(&post("a"));
+    bench.agree("a", None);
+    take(&mut bench, &event(2, Edited, "m1", "Post it!"));
+    assert_eq!(bench.ask(&post("a")), Answer::Pass);
+}
+
+#[test]
+fn an_event_from_where_the_person_forbade_to_read_leaves_nothing() {
+    let mut bench = Bench::new(&rule("never", "messages.list", "#proofs"));
+    let secret = event(1, Happened::New, "m1", "SECRET");
+    assert_eq!(take(&mut bench, &secret), Keeps::No);
+    assert_eq!(take(&mut bench, &secret), Keeps::No, "told the same again");
+    bench.write("");
+    assert!(words_now(&mut bench, "a").is_empty());
+
+    // Taken only once the rules can be used.
+    bench.write("[[rule");
+    let one = event(2, Happened::New, "m2", "Post it.");
+    assert_eq!(take(&mut bench, &one), Keeps::NotKnown);
+    bench.write("");
+    assert_eq!(take(&mut bench, &one), Keeps::Yes);
+    assert_eq!(words_now(&mut bench, "b"), ["Post it."]);
+}
+
+#[test]
+fn what_others_say_meanwhile_is_shown_and_does_not_start_the_judgement_anew() {
+    let mut bench = Bench::new("");
+    take(&mut bench, &event(1, Happened::New, "m1", "Post it."));
+    bench.ask(&post("a"));
+    let mut other = event(2, Happened::New, "m2", "Which proofs?");
+    other.said.by = Origin::Other;
+    take(&mut bench, &other);
+    let shown = bench.consent.pending(State::Judging).unwrap().remove(0);
+    assert_eq!(shown["others"][0]["text"], "Which proofs?");
+    assert_eq!(shown["round"], 1);
+}
+
+#[test]
+fn where_something_said_is_not_heard_yet_the_person_decides() {
+    let mut bench = Bench::new("");
+    take(&mut bench, &event(1, Happened::New, "m1", "Post it."));
+    let now = bench.now;
+    bench
+        .consent
+        .pass_on("studio/C1/1.5", "task:4", now)
+        .unwrap();
+    let rests_on = bench.consent.rests_on("task:4").unwrap();
+    assert!(rests_on.contains("studio/C1/1.5") && rests_on.contains("task:4"));
+
+    bench.ask(&post("a"));
+    let left = bench.consent.leave_to_person("a", 1, now).unwrap();
+    assert_eq!(left, Taken::Yes);
+    assert_eq!(bench.model("a", Verdict::Pass), Taken::TooLate);
+    let shown = bench.consent.pending(State::Waiting).unwrap().remove(0);
+    assert_eq!(shown["why"], "unheard");
 }

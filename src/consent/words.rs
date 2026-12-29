@@ -18,6 +18,10 @@ CREATE TABLE IF NOT EXISTS words(
   kept INTEGER NOT NULL,
   body TEXT NOT NULL,
   PRIMARY KEY(subject,source));
+CREATE TABLE IF NOT EXISTS heard(
+  source TEXT PRIMARY KEY,
+  n INTEGER NOT NULL,
+  kept INTEGER NOT NULL);
 ";
 
 /// How much whoever judges is shown, of the person and of others each.
@@ -44,6 +48,8 @@ pub struct Said {
     /// reading there takes it back.
     pub account: String,
     pub connection: String,
+    /// The conversation it was said in, also where it counts for other work.
+    pub conversation: Option<String>,
     /// Unset in the direct conversation, which no rule keeps from the
     /// secretary.
     pub target: Option<Target>,
@@ -53,6 +59,39 @@ pub struct Said {
     pub text: String,
     /// Whether it named the secretary.
     pub named: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Happened {
+    New,
+    Edited,
+    Deleted,
+}
+
+/// Something that happened to a message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    /// Grows with each event of an account.
+    pub n: u64,
+    pub happened: Happened,
+    /// The piece of work it was said for.
+    pub conversation: String,
+    /// Whether it is in the direct conversation of the person and the
+    /// secretary.
+    pub direct: bool,
+    /// The message as it is now.
+    pub said: Said,
+}
+
+/// Whether this event is later than all that was heard of the message. One
+/// that comes again, or after a later one, has nothing to say any more.
+pub(super) fn is_news(tx: &Transaction, event: &Event, now: Timestamp) -> Result<bool> {
+    let changed = tx.execute(
+        "INSERT INTO heard(source,n,kept) VALUES(?1,?2,?3)
+         ON CONFLICT(source) DO UPDATE SET n=?2, kept=?3 WHERE n<?2",
+        params![event.said.source, event.n as i64, now.as_millisecond()],
+    )?;
+    Ok(changed > 0)
 }
 
 /// Adds it to what was said for the subject.
@@ -146,7 +185,7 @@ pub(super) fn drop_subject(tx: &Transaction, subject: &str) -> Result<()> {
     Ok(())
 }
 
-fn holding(tx: &Transaction, source: &str) -> Result<Vec<(String, Said)>> {
+pub(super) fn holding(tx: &Transaction, source: &str) -> Result<Vec<(String, Said)>> {
     let mut statement = tx.prepare("SELECT subject,body FROM words WHERE source=?")?;
     let rows = statement.query_map([source], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

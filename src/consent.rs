@@ -13,7 +13,7 @@ mod words;
 
 pub use action::{Action, ActsAs, Caller, Class, Facts, Reach, Target};
 pub use rules::{Decision, Rule};
-pub use words::{Origin, Said};
+pub use words::{Event, Happened, Origin, Said};
 
 use crate::error::{Error, Result};
 use crate::inbox::create_schema;
@@ -694,13 +694,86 @@ impl Consent {
         Ok(tx.commit()?)
     }
 
+    /// Takes what happened to a message, and says whether it may be stored.
+    /// The same event can come again at any time: it counts once.
+    pub fn take(
+        &mut self,
+        event: &Event,
+        directory: &impl Directory,
+        now: Timestamp,
+    ) -> Result<Keeps> {
+        let said = &event.said;
+        let keeps = self.keeps(&said.place(), directory, now)?;
+        if keeps == Keeps::NotKnown {
+            return Ok(keeps);
+        }
+        let tx = self.begin()?;
+        if words::is_news(&tx, event, now)? {
+            let by_person = said.by == Origin::Person;
+            let says = keeps == Keeps::Yes
+                && event.happened != Happened::Deleted
+                && !said.text.is_empty()
+                // In the direct conversation nobody else speaks.
+                && (by_person || !event.direct);
+            let had: BTreeSet<String> = {
+                let holding = words::holding(&tx, &said.source)?;
+                holding.into_iter().map(|(subject, _)| subject).collect()
+            };
+            let mut changed = match says {
+                true => words::change(&tx, &said.source, (&said.text, said.named, said.by))?,
+                false => words::remove(&tx, &said.source)?,
+            };
+            if says && !had.contains(&event.conversation) {
+                let said = Said {
+                    conversation: Some(event.conversation.clone()),
+                    ..said.clone()
+                };
+                words::add(&tx, &event.conversation, &said, now)?;
+                let joined = join_grounds(&tx, &event.conversation, &said, now)?;
+                // The question came before it: the model is shown it, and what it
+                // said already stands.
+                if by_person {
+                    changed.extend(joined);
+                }
+            }
+            reconsider(&tx, &changed)?;
+        }
+        tx.commit()?;
+        Ok(keeps)
+    }
+
+    /// The conversations in which was said what a piece of work rests on.
+    pub fn rests_on(&mut self, subject: &str) -> Result<BTreeSet<String>> {
+        let tx = self.begin()?;
+        let mut found = BTreeSet::from([subject.to_owned()]);
+        for person in [true, false] {
+            let said = words::of(&tx, subject, person)?;
+            found.extend(said.into_iter().filter_map(|one| one.conversation));
+        }
+        Ok(found)
+    }
+
+    /// Something said where an action comes from cannot be read yet, so the
+    /// model would judge without it.
+    pub fn leave_to_person(&mut self, id: &str, round: u32, now: Timestamp) -> Result<Taken> {
+        self.settle(id, round, now, |asked| {
+            let judging = asked.state == State::Judging;
+            if judging {
+                asked.put(State::Waiting, Some("unheard"), None);
+            }
+            judging
+        })
+    }
+
     /// Lets one piece of work rest on what the person said for another. What
     /// others said is never passed on. Returns how much there was.
     pub fn pass_on(&mut self, from: &str, to: &str, now: Timestamp) -> Result<usize> {
         let tx = self.begin()?;
         let said = words::of(&tx, from, true)?;
         for one in &said {
-            words::add(&tx, to, one, now)?;
+            let mut one = one.clone();
+            one.conversation.get_or_insert_with(|| from.into());
+            words::add(&tx, to, &one, now)?;
         }
         tx.commit()?;
         Ok(said.len())
@@ -725,6 +798,7 @@ impl Consent {
         }
         let before = before.as_millisecond();
         tx.execute("DELETE FROM words WHERE kept<?", [before])?;
+        tx.execute("DELETE FROM heard WHERE kept<?", [before])?;
         Ok(tx.commit()?)
     }
 
@@ -859,6 +933,16 @@ fn pins(tx: &Transaction) -> Result<Pins> {
     let mut statement = tx.prepare("SELECT connection,name,id FROM pins")?;
     let rows = statement.query_map([], |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+impl Said {
+    fn place(&self) -> Place<'_> {
+        Place {
+            account: &self.account,
+            connection: &self.connection,
+            target: self.target.as_ref(),
+        }
+    }
 }
 
 impl Asked {
@@ -1188,12 +1272,7 @@ fn forget_forbidden(
     now: Timestamp,
 ) -> Result<()> {
     for said in words::all(tx)? {
-        let place = Place {
-            account: &said.account,
-            connection: &said.connection,
-            target: said.target.as_ref(),
-        };
-        if is_forbidden(rules, &place, directory, now)? {
+        if is_forbidden(rules, &said.place(), directory, now)? {
             reconsider(tx, &words::remove(tx, &said.source)?)?;
         }
     }
@@ -1228,12 +1307,41 @@ fn is_forbidden(
     Ok(found.is_some_and(|one| one.rule.decision == Decision::Never))
 }
 
+/// Lets what the model has yet to judge rest on what was said since.
+/// Returns the subjects it was added to.
+fn join_grounds(
+    tx: &Transaction,
+    conversation: &str,
+    said: &Said,
+    now: Timestamp,
+) -> Result<BTreeSet<String>> {
+    let mut changed = BTreeSet::new();
+    for asked in with_the_model(tx)? {
+        if asked.action.subject == conversation {
+            let grounds = grounds(&asked.action.id);
+            words::add(tx, &grounds, said, now)?;
+            changed.insert(grounds);
+        }
+    }
+    Ok(changed)
+}
+
+/// What the model has yet to judge, or let pass while nobody was told yet.
+fn with_the_model(tx: &Transaction) -> Result<Vec<Asked>> {
+    let mut found = in_state(tx, State::Judging)?;
+    let approved = in_state(tx, State::Approved)?;
+    let by_model = |one: &Asked| matches!(one.decided, Some(Decided::Model { .. }));
+    found.extend(approved.into_iter().filter(by_model));
+    Ok(found)
+}
+
 /// What the person said is no longer what it was. A verdict on an action that
 /// rested on it is then one about something else, while the person knows what
 /// they said.
 fn reconsider(tx: &Transaction, subjects: &BTreeSet<String>) -> Result<()> {
-    for mut asked in in_state(tx, State::Judging)? {
+    for mut asked in with_the_model(tx)? {
         if subjects.contains(&grounds(&asked.action.id)) {
+            asked.put(State::Judging, None, None);
             asked.round += 1;
             let since = asked.updated;
             save(tx, &mut asked, since)?;
@@ -1253,24 +1361,29 @@ fn show(tx: &Transaction, asked: &Asked) -> Result<Value> {
     let grounds = grounds(&action.id);
     let words = words::of(tx, &grounds, true)?;
     let others = words::of(tx, &grounds, false)?;
-    // Everything a run for a conversation was given was said in it.
-    let here = action.replies_in.as_ref() == Some(&action.subject);
+    let answers = action.replies_in.as_ref() == Some(&action.subject);
+    // What a run for a conversation was given was said in it, unless it was
+    // passed on from another one.
+    let is_here = |one: &Said| {
+        let elsewhere = one.conversation.as_ref();
+        answers && elsewhere.is_none_or(|one| *one == action.subject)
+    };
     // Who typed last there is whom an answer replies to.
-    let asker = here.then(|| {
+    let asker = answers.then(|| {
         let everybody = words.iter().chain(&others);
         let latest = everybody
-            .filter(|one| one.by != Origin::Secretary)
+            .filter(|one| one.by != Origin::Secretary && is_here(one))
             .max_by_key(|one| one.at);
         json!({
             "by": latest.map(|one| one.by),
             "user_name": latest.and_then(|one| one.name.as_deref()),
         })
     });
-    let words = words
-        .iter()
-        .map(|one| json!({ "at": one.at, "text": one.text, "named": one.named, "here": here }));
+    let words = words.iter().map(
+        |one| json!({ "at": one.at, "text": one.text, "named": one.named, "here": is_here(one) }),
+    );
     let others = others.iter().map(|one| {
-        json!({ "at": one.at, "text": one.text, "by": one.by, "user_name": one.name, "here": here })
+        json!({ "at": one.at, "text": one.text, "by": one.by, "user_name": one.name, "here": is_here(one) })
     });
     let mut shown = action.shown();
     shown["words"] = words.collect();
