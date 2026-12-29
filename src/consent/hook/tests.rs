@@ -516,7 +516,7 @@ async fn what_the_connector_does_not_know_is_no_harmless_act() {
     ] {
         assert!(unknown.contains(&json!(name)), "{name}");
     }
-    assert_eq!(shown["editable"], false);
+    assert_eq!(shown["text"], json!(null));
     asked.abort();
 }
 

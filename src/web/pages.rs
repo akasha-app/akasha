@@ -468,14 +468,23 @@ impl Visit<'_> {
             ),
             false => Html::none(),
         };
-        let text = match action["editable"] == true {
-            true => html!(
+        let own = action["text"].as_str();
+        let whole = match own {
+            Some(text) if text == shows => Html::none(),
+            _ if action["changed"] == true => html!(
+                "<pre>{}</pre><p>Your own text goes out in the place of the one above:</p>",
+                shows
+            ),
+            _ => html!("<pre>{}</pre>", shows),
+        };
+        let text = own.map_or_else(Html::none, |text| {
+            html!(
                 r#"<textarea name="text" aria-label="The text as it will be sent">{}</textarea>"#,
                 // A browser drops the first end of a line in there.
-                format!("\n{shows}")
-            ),
-            false => html!("<pre>{}</pre>", shows),
-        };
+                format!("\n{text}")
+            )
+        });
+        let text = html!("{}{}", whole, text);
         let said = action["words"]
             .as_array()
             .into_iter()
@@ -547,7 +556,7 @@ impl Visit<'_> {
             nowhere if nowhere.is_empty() => nowhere,
             there => format!(" to {there}"),
         };
-        let unseen = hidden_characters(shows);
+        let unseen = hidden_characters(&format!("{shows}{}", own.unwrap_or_default()));
         let earlier = match action["class"] == "final" {
             true => html!(r#"<p class="alarm">This cannot be undone.</p>"#),
             false => Html::none(),

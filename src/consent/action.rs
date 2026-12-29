@@ -248,9 +248,14 @@ impl Action {
             "shows": shows,
             "reason": self.reason,
             "may_have_happened": self.may_have_happened,
-            // Without the text itself what is shown are all the arguments.
-            "editable": self.wording.is_some() && self.shows.is_some(),
+            "text": self.text(),
         })
+    }
+
+    /// The text the person can write anew. What is shown can hold more.
+    pub fn text(&self) -> Option<&str> {
+        let place = self.arguments.pointer(self.wording.as_ref()?)?;
+        place.as_str()
     }
 }
 
@@ -299,7 +304,7 @@ mod tests {
         ];
         assert_eq!(shown["unknown"], json!(unknown));
         assert!(shown["shows"].as_str().unwrap().contains("everything"));
-        assert_eq!(shown["editable"], false);
+        assert_eq!(shown["text"], "everything");
         assert_eq!(post("a").shown()["unknown"], json!([]));
     }
 }

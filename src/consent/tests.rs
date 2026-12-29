@@ -631,6 +631,46 @@ fn the_persons_text_takes_the_place_of_the_first() {
     }
 }
 
+/// An issue, of which more is shown than the text that can be changed.
+pub(crate) fn issue(id: &str) -> Action {
+    Action {
+        tool: "issue.create".into(),
+        arguments: json!({ "title": "Paper", "body": "Order 90 g." }),
+        shows: Some("title: Paper\nbody: Order 90 g.".into()),
+        wording: Some("/body".into()),
+        ..post(id)
+    }
+}
+
+#[test]
+fn a_text_that_is_changed_hides_nothing_of_what_goes_with_it() {
+    let mut bench = Bench::new("");
+    bench.ask(&issue("a"));
+    bench.agree("a", Some("Order 80 g."));
+    let expected = Answer::Rewrite {
+        arguments: json!({ "title": "Paper", "body": "Order 80 g." }),
+    };
+    assert_eq!(bench.ask(&issue("a")), expected);
+
+    // More people see it by now, so the person is asked about their text again,
+    // which can be all that was shown before.
+    let all = issue("b").shows.unwrap();
+    for text in ["Order 80 g.", &all] {
+        let mut bench = Bench::new("");
+        bench.ask(&issue("b"));
+        bench.agree("b", Some(text));
+        let mut wider = issue("b");
+        wider.reach.as_mut().unwrap().public = true;
+        let now = "Now called: Card\ntitle: Paper\nbody: Order 90 g.";
+        wider.shows = Some(now.into());
+        assert_eq!(bench.ask(&wider), Answer::Waiting);
+        let shown = bench.consent.pending(State::Waiting).unwrap().remove(0);
+        assert_eq!(shown["text"], text);
+        assert_eq!(shown["shows"], now);
+        assert_eq!(shown["changed"], true);
+    }
+}
+
 #[test]
 fn what_waits_survives_a_restart_and_is_settled_once() {
     let mut bench = Bench::new("");

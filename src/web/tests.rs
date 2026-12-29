@@ -1,6 +1,6 @@
 use super::passkey::tests::Device;
 use super::*;
-use crate::consent::tests::{Studio, post};
+use crate::consent::tests::{Studio, issue, post};
 use crate::consent::{Action, Answer as Told, Caller, Directory, State, Verdict};
 use crate::outside::Connecting;
 use akasha_gate::{
@@ -889,6 +889,45 @@ fn what_the_person_decides_is_what_happens_also_while_gate_is_away() {
     assert_eq!(site.ask_again(&actions[1]), Told::Rewrite { arguments });
     assert!(matches!(site.ask_again(&actions[2]), Told::Stop { .. }));
     assert!(site.get(&token, "/").body.contains("Nothing waits"));
+}
+
+#[test]
+fn the_text_is_changed_apart_from_what_is_shown_with_it() {
+    let site = Site::new();
+    site.waits(&issue("a"));
+    let desk = site.get(&site.enter(), "/").body;
+    assert!(
+        desk.contains("<pre>title: Paper\nbody: Order 90 g.</pre>"),
+        "{desk}"
+    );
+    let (_, there) = desk.split_once("<textarea").unwrap();
+    let there = there.split("</textarea>").next().unwrap();
+    assert!(there.ends_with(">\nOrder 90 g."), "{there}");
+
+    let mut consent = site.consent();
+    let now = Timestamp::now();
+    consent.agree("a", 1, Some("Order 80 g."), now).unwrap();
+    let mut wider = issue("a");
+    wider.reach.as_mut().unwrap().public = true;
+    assert_eq!(site.ask_again(&wider), Told::Waiting);
+    let desk = site.get(&site.enter(), "/").body;
+    assert!(
+        desk.contains("Your own text goes out in the place of the one above"),
+        "{desk}"
+    );
+    assert!(desk.contains(">\nOrder 80 g.</textarea>"), "{desk}");
+
+    // The browser sends the text along whether it was changed or not.
+    let send = |text: &str| {
+        let site = Site::new();
+        site.waits(&issue("a"));
+        let form = format!("ref=a%401&do=send&text={}", coded(text));
+        site.post(&site.enter(), "/actions", &form);
+        site.ask_again(&issue("a"))
+    };
+    assert_eq!(send("Order 90 g."), Told::Pass);
+    let arguments = json!({ "title": "Paper", "body": "Order 80 g." });
+    assert_eq!(send("Order 80 g."), Told::Rewrite { arguments });
 }
 
 #[test]

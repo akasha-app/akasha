@@ -782,9 +782,9 @@ impl Visit<'_> {
         }
         // Browsers send every end of a line as two characters.
         let plain = |text: &str| text.replace("\r\n", "\n");
-        let shows = asked.action.shows.as_deref().map(plain);
+        let there = asked.action.text().map(plain);
         let text = self.form.get("text").map(plain);
-        let text = text.filter(|text| Some(text) != shows.as_ref());
+        let text = text.filter(|text| Some(text) != there.as_ref());
         consent.agree(id, round, text.as_deref(), now)
     }
 

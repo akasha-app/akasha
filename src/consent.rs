@@ -1200,7 +1200,13 @@ impl Asked {
         if arguments == action.arguments {
             action.shows = shows;
         } else {
-            action.shows = Some(text.into());
+            // What shows more than the text stays as it is: the rest can stand
+            // nowhere else.
+            let was = arguments.pointer(pointer).and_then(Value::as_str);
+            action.shows = match shows.as_deref() == was {
+                true => Some(text.into()),
+                false => shows.clone(),
+            };
             self.before = Some((shows, arguments));
         }
         true
@@ -1431,7 +1437,9 @@ impl Asked {
         let mut now = action.clone();
         if let Some((shows, _)) = &mut self.before {
             shows.clone_from(&now.shows);
-            now.shows = self.action.shows.take();
+            if now.shows.is_some() && now.shows.as_deref() == now.text() {
+                now.shows = self.action.text().map(str::to_owned);
+            }
             now.arguments = self.action.arguments.take();
         }
         self.action = now;
@@ -1637,6 +1645,7 @@ fn show(tx: &Transaction, asked: &Asked) -> Result<Value> {
     shown["others"] = others.collect();
     shown["asker"] = json!(asker);
     shown["state"] = json!(asked.state);
+    shown["changed"] = asked.before.is_some().into();
     shown["why"] = json!(asked.why);
     shown["doubt"] = json!(asked.doubt);
     shown["created"] = json!(asked.created);
