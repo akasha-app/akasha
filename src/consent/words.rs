@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS heard(
   source TEXT PRIMARY KEY,
   n INTEGER NOT NULL,
   kept INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS followed(
+  conversation TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  kept INTEGER NOT NULL,
+  PRIMARY KEY(conversation,subject));
 ";
 
 /// How much whoever judges is shown, of the person and of others each.
@@ -197,6 +202,45 @@ pub(super) fn remove(tx: &Transaction, source: &str) -> Result<BTreeSet<String>>
     let subjects = holding(tx, source)?;
     tx.execute("DELETE FROM words WHERE source=?", [source])?;
     Ok(subjects.into_iter().map(|(subject, _)| subject).collect())
+}
+
+/// Has the subject rest on what the person says in the conversation from now
+/// on. Words cannot tell of it: they may all be taken back.
+pub(super) fn follow(
+    tx: &Transaction,
+    conversation: &str,
+    subject: &str,
+    now: Timestamp,
+) -> Result<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO followed(conversation,subject,kept) VALUES(?,?,?)",
+        params![conversation, subject, now.as_millisecond()],
+    )?;
+    Ok(())
+}
+
+/// The subjects that follow the conversation.
+pub(super) fn following(tx: &Transaction, conversation: &str) -> Result<BTreeSet<String>> {
+    texts(
+        tx,
+        "SELECT subject FROM followed WHERE conversation=?",
+        conversation,
+    )
+}
+
+/// The conversations the subject follows.
+pub(super) fn followed(tx: &Transaction, subject: &str) -> Result<BTreeSet<String>> {
+    texts(
+        tx,
+        "SELECT conversation FROM followed WHERE subject=?",
+        subject,
+    )
+}
+
+fn texts(tx: &Transaction, sql: &str, of: &str) -> Result<BTreeSet<String>> {
+    let mut statement = tx.prepare(sql)?;
+    let rows = statement.query_map([of], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub(super) fn drop_subject(tx: &Transaction, subject: &str) -> Result<()> {
