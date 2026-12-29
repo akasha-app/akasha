@@ -338,13 +338,13 @@ impl Reaching {
 
 impl Directory for Reaching {
     fn accounts(&self) -> Vec<consent::Account> {
-        let known = self.known().into_iter();
-        known
-            .map(|one| consent::Account {
-                name: one.name,
-                connection: one.id.as_str().to_owned(),
-            })
-            .collect()
+        let known = self.gate().map(|gate| gate.accounts()).unwrap_or_default();
+        let known = known.into_iter().map(|one| consent::Account {
+            name: one.name,
+            connection: one.id.as_str().to_owned(),
+            ended: one.ended.is_some(),
+        });
+        known.collect()
     }
 
     /// Of an account that is out of order nobody can tell, and a rule for it

@@ -202,6 +202,9 @@ decision = "never"
 - A rule file that cannot be read stops every action, and so does a rule that
   names an account, a target or an AI nobody knows. The Desk says why. The last
   good copy could be looser than what the person just tried to write.
+- A rule for an account that was disconnected waits for the next one connected
+  under this name, and its targets are looked up there anew. Of what was said in
+  the old one, Akasha forgets whatever any rule that forbids can be about.
 
 Rules look at who and what, not at whether a text is wise. A run that was
 misled can still write something foolish to a target it is allowed to

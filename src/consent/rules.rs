@@ -289,7 +289,8 @@ impl Pinned {
 pub(super) struct Act<'a> {
     pub caller: &'a Caller,
     pub account: &'a str,
-    pub tool: &'a str,
+    /// None where it can be any.
+    pub tool: Option<&'a str>,
 }
 
 /// The strictest rule that matches one target. `used_up` says whether a rule
@@ -307,7 +308,7 @@ fn strictest<'a, E>(
         let rule = &pinned.rule;
         let matches = (rule.account == ANY || rule.account == act.account)
             && rule.holds_by(act.caller)
-            && (rule.action == ANY || rule.action == act.tool)
+            && (rule.action == ANY || act.tool.is_none_or(|tool| rule.action == tool))
             && pinned.holds_for(target)
             && rule.until.is_none_or(|until| today <= until);
         if !matches {
@@ -412,7 +413,7 @@ mod tests {
         let act = Act {
             caller: &Caller::Secretary,
             account: "studio",
-            tool: "message.post",
+            tool: Some("message.post"),
         };
         let found = judge(&rules, act, targets, day, |_| Ok::<_, Infallible>(used));
         found.unwrap().map(|found| found.rule.decision)

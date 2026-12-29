@@ -106,6 +106,7 @@ fn stop(why: &str) -> Answer {
 
 /// The accounts and places the rules name, as the services know them.
 pub trait Directory {
+    /// Those that were disconnected too.
     fn accounts(&self) -> Vec<Account>;
 
     /// Whether the account has a tool of this name.
@@ -116,7 +117,8 @@ pub trait Directory {
     fn find(&self, connection: &str, name: &str) -> Result<Option<String>>;
 
     /// The tool that reads what is said there. A rule that forbids it for a
-    /// place keeps back what was said there as well.
+    /// place keeps back what was said there as well. None where nobody can tell,
+    /// as for an account that was disconnected.
     fn reading(&self, connection: &str) -> Option<String>;
 
     /// The ids of the AIs the person let in.
@@ -128,6 +130,8 @@ pub struct Account {
     pub name: String,
     /// Another account under the same name has another one.
     pub connection: String,
+    /// It was disconnected, or another one took its place.
+    pub ended: bool,
 }
 
 /// Where something was said.
@@ -360,10 +364,9 @@ impl Consent {
         };
         // The names in the rules stand for what they mean at the account that
         // is connected now, so they say nothing about one it replaced.
-        let known = directory
-            .accounts()
-            .iter()
-            .any(|one| one.name == action.account && one.connection == action.connection);
+        let known = directory.accounts().iter().any(|one| {
+            !one.ended && one.name == action.account && one.connection == action.connection
+        });
         if !known {
             return Ok(stop("unknown_account"));
         }
@@ -1024,15 +1027,19 @@ impl Consent {
                 return Err(wrong("no AI that was let in has the id in `who`"));
             }
             let any = rule.account == "*";
-            let meant: Vec<&str> = accounts
+            let named = accounts
                 .iter()
-                .filter(|one| any || one.name == rule.account)
-                .map(|one| one.connection.as_str())
-                .collect();
-            if meant.is_empty() && !any {
+                .filter(|one| any || one.name == rule.account);
+            let (gone, meant): (Vec<&Account>, Vec<&Account>) = named.partition(|one| one.ended);
+            let connection = |one: &Account| one.connection.clone();
+            let gone: Vec<String> = gone.into_iter().map(connection).collect();
+            let meant: Vec<String> = meant.into_iter().map(connection).collect();
+            if meant.is_empty() && gone.is_empty() && !any {
                 return Err(wrong("no account has this name"));
             }
-            let has = |one: &&str| directory.has_tool(one, &rule.action);
+            // The rule waits for the next account of this name.
+            let waits = meant.is_empty() && !any;
+            let has = |one: &String| directory.has_tool(one, &rule.action);
             if rule.action != "*" && !meant.is_empty() && !meant.iter().any(has) {
                 return Err(wrong("the account has no action of this name"));
             }
@@ -1040,7 +1047,7 @@ impl Consent {
             for name in &rule.to {
                 let before = targets.len();
                 for connection in &meant {
-                    let key = ((*connection).to_owned(), name.clone());
+                    let key = (connection.clone(), name.clone());
                     let id = match known.get(&key) {
                         Some(id) => Some(id.clone()),
                         None => directory
@@ -1052,6 +1059,18 @@ impl Consent {
                         used.insert(key, id.clone());
                         targets.push(id);
                     }
+                }
+                // The service cannot be asked about these any more.
+                for connection in gone.iter().filter(|_| waits || any) {
+                    let key = (connection.clone(), name.clone());
+                    if let Some(id) = known.get(&key) {
+                        used.insert(key, id.clone());
+                        targets.push(id.clone());
+                    }
+                }
+                if targets.len() == before && waits {
+                    // Without any target it would stand for every one.
+                    targets.push(name.clone());
                 }
                 // Passing over a `never` in silence would leave the person
                 // believing that it holds.
@@ -1374,7 +1393,7 @@ fn act(action: &Action) -> Act<'_> {
     Act {
         caller: &action.caller,
         account: &action.account,
-        tool: &action.tool,
+        tool: Some(&action.tool),
     }
 }
 
@@ -1447,12 +1466,12 @@ fn is_forbidden(
     let accounts = directory.accounts();
     target.unsure |= !accounts
         .iter()
-        .any(|one| one.connection == place.connection);
-    let tool = directory.reading(place.connection).unwrap_or_default();
+        .any(|one| !one.ended && one.connection == place.connection);
+    let tool = directory.reading(place.connection);
     let act = Act {
         caller: &Caller::Secretary,
         account: place.account,
-        tool: &tool,
+        tool: tool.as_deref(),
     };
     let unused = |_: &Pinned| Ok::<_, Error>(false);
     let found = rules::judge(rules, act, &[target], day_of(now), unused)?;

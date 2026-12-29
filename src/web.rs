@@ -526,7 +526,9 @@ impl Visit<'_> {
             return Ok(known);
         };
         let accounts = directory.accounts().into_iter();
-        let accounts: Vec<_> = accounts.map(|one| (one.name, one.connection)).collect();
+        let accounts: Vec<_> = accounts
+            .map(|one| (one.name, one.connection, one.ended))
+            .collect();
         let rules: Vec<_> = consent.rules_written()?;
         let about = digest(&format!("{accounts:?} {:?} {rules:?}", directory.ais()));
         {

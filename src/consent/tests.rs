@@ -55,7 +55,8 @@ fn saying(id: &str, text: &str) -> Action {
 /// Knows the studio, and the names it was given.
 pub(crate) struct Studio {
     names: Vec<(&'static str, &'static str)>,
-    connection: &'static str,
+    /// By name and connection, and whether it was disconnected.
+    accounts: Vec<(&'static str, &'static str, bool)>,
     away: bool,
 }
 
@@ -63,7 +64,7 @@ impl Default for Studio {
     fn default() -> Self {
         Self {
             names: vec![("#proofs", PROOFS), (PROOFS, PROOFS), ("#payroll", "C9")],
-            connection: "c1",
+            accounts: vec![("studio", "c1", false)],
             away: false,
         }
     }
@@ -71,26 +72,32 @@ impl Default for Studio {
 
 impl Directory for Studio {
     fn accounts(&self) -> Vec<Account> {
-        vec![Account {
-            name: "studio".into(),
-            connection: self.connection.into(),
-        }]
+        let accounts = self.accounts.iter();
+        let account = |(name, connection, ended): &(&str, &str, bool)| Account {
+            name: (*name).into(),
+            connection: (*connection).into(),
+            ended: *ended,
+        };
+        accounts.map(account).collect()
     }
 
     fn has_tool(&self, _: &str, tool: &str) -> bool {
         ["message.post", "messages.list"].contains(&tool)
     }
 
-    fn find(&self, _: &str, name: &str) -> Result<Option<String>> {
-        if self.away {
+    fn find(&self, connection: &str, name: &str) -> Result<Option<String>> {
+        let is_there = |one: &&(&str, &str, bool)| one.1 == connection && !one.2;
+        if self.away || !self.accounts.iter().any(|one| is_there(&one)) {
             return Err(Error::Io(ErrorKind::TimedOut));
         }
         let found = self.names.iter().find(|(known, _)| *known == name);
         Ok(found.map(|(_, id)| (*id).into()))
     }
 
-    fn reading(&self, _: &str) -> Option<String> {
-        Some("messages.list".into())
+    fn reading(&self, connection: &str) -> Option<String> {
+        let is_there = |one: &(&str, &str, bool)| one.1 == connection && !one.2;
+        let there = self.accounts.iter().any(is_there);
+        there.then(|| "messages.list".into())
     }
 
     fn ais(&self) -> Vec<String> {
@@ -368,13 +375,58 @@ fn a_rule_keeps_meaning_the_place_it_was_written_for() {
     bench.studio.names = vec![("#proofs", "C7")];
     assert_eq!(bench.ask(&post("b")), stop("rule"));
     // Another account under the name of this one has places of its own.
-    bench.studio.connection = "c2";
+    bench.studio.accounts = vec![("studio", "c2", false)];
     assert_eq!(bench.ask(&post("c")), stop("unknown_account"));
     let other = Action {
         connection: "c2".into(),
         ..post("d")
     };
     assert_eq!(bench.ask(&other), Answer::Waiting);
+}
+
+/// The post to that place of another account.
+fn post_at(id: &str, (account, connection): (&str, &str), place: &str) -> Action {
+    let mut action = post(id);
+    action.account = account.into();
+    action.connection = connection.into();
+    action.targets[0].id = place.into();
+    action
+}
+
+#[test]
+fn a_rule_for_an_account_that_is_gone_stops_nothing_and_holds_for_the_next_one() {
+    let mut bench = Bench::new(&rule("never", "*", "#proofs"));
+    assert_eq!(bench.ask(&post("a")), stop("rule"));
+
+    bench.studio.accounts = vec![("studio", "c1", true), ("press", "c3", false)];
+    bench.studio.names = Vec::new();
+    let everywhere = rule("never", "*", "#proofs").replace("studio", "*");
+    for rules in [
+        everywhere,
+        rule("never", "*", "#proofs"),
+        rule("ask", "message.post", "#cellar"),
+    ] {
+        bench.write(&rules);
+        let why = bench.consent.trouble(Some(&bench.studio)).unwrap();
+        assert_eq!(why, None, "{rules}");
+    }
+    assert_eq!(
+        bench.ask(&post_at("b", ("press", "c3"), PROOFS)),
+        Answer::Waiting
+    );
+    assert_eq!(bench.ask(&post("c")), stop("unknown_account"));
+
+    bench.write(&rule("never", "*", "#proofs"));
+    bench.studio.accounts.push(("studio", "c2", false));
+    // What it is called there must not be passed over in silence.
+    let next = post_at("d", ("studio", "c2"), "C7");
+    assert_eq!(bench.ask(&next), stop("rules_unusable"));
+    bench.studio.names = vec![("#proofs", "C7")];
+    assert_eq!(bench.ask(&next), stop("rule"));
+    assert_eq!(
+        bench.ask(&post_at("e", ("studio", "c2"), PROOFS)),
+        Answer::Waiting
+    );
 }
 
 #[test]
@@ -1256,6 +1308,18 @@ fn what_arrives_where_the_person_forbade_to_read_is_not_kept() {
         assert_eq!(found, expected, "{rules}");
         // No rule keeps back what the person says to the secretary.
         assert_eq!(keeps(&mut bench, "c1", None), Keeps::Yes);
+    }
+    // What reads there cannot be told any more, so any rule that forbids can be
+    // about it.
+    bench.studio.accounts = vec![("studio", "c1", true)];
+    for (rules, expected) in [
+        (rule("never", "messages.list", "#payroll"), Keeps::No),
+        (rule("never", "message.post", "#payroll"), Keeps::No),
+        (rule("ask", "messages.list", "#payroll"), Keeps::Yes),
+    ] {
+        bench.write(&rules);
+        let found = keeps(&mut bench, "c1", Some(&place("C9")));
+        assert_eq!(found, expected, "{rules}");
     }
     let mut bench = Bench::new(&rule("never", "*", "#payroll"));
     bench.studio.away = true;
