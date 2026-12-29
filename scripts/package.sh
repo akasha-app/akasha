@@ -22,6 +22,7 @@ if [[ $target != "$host" ]]; then
 fi
 cargo "${build[@]}" --release --locked --bin akasha \
   --manifest-path "$work/Cargo.toml" --target-dir "$PWD/target"
+bash scripts/check-keychain.sh "$out/akasha"
 dir=$work/$name
 mkdir -p "$dir" dist
 cp "$out/akasha" LICENSE README.md "$dir/"

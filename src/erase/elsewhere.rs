@@ -24,6 +24,8 @@ pub type Unreached = Map<String, Value>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Erased,
+    /// Still needed there, so that it was left as it is.
+    UnderWay,
     Unknown,
     Unreached,
 }
@@ -166,7 +168,7 @@ impl Elsewhere {
             let names: Vec<String> = of_gate.iter().map(|(_, name)| (*name).into()).collect();
             let asked = match &self.gate {
                 Some(gate) => akasha_gate::erase::remove(gate, &names)
-                    .map(|removed| json!({ "erased": removed.erased }))
+                    .map(|removed| json!(removed))
                     .map_err(|error| code(&error.into())),
                 None => Err("not_installed".into()),
             };
@@ -208,8 +210,8 @@ impl Elsewhere {
     }
 }
 
-/// Each ID asked of a component is erased, unknown to it, or not reached,
-/// with the component's code.
+/// Each ID asked of a component is erased, still under way, unknown to it, or
+/// not reached, with the component's code.
 fn settle<'a>(
     asked: Result<Value, String>,
     of: Vec<(&'a str, &str)>,
@@ -219,12 +221,15 @@ fn settle<'a>(
 ) {
     match asked {
         Ok(answer) => {
-            let erased = answer["erased"].as_array().cloned().unwrap_or_default();
             for (id, name) in of {
-                let gone = erased.iter().any(|one| one.as_str() == Some(name));
-                let outcome = match gone {
-                    true => Outcome::Erased,
-                    false => Outcome::Unknown,
+                let among = |list: &str| {
+                    let mut names = answer[list].as_array().into_iter().flatten();
+                    names.any(|one| one.as_str() == Some(name))
+                };
+                let outcome = match () {
+                    () if among("erased") => Outcome::Erased,
+                    () if among("under_way") => Outcome::UnderWay,
+                    () => Outcome::Unknown,
                 };
                 outcomes.push((id, outcome));
             }
