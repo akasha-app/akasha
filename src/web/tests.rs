@@ -2,10 +2,15 @@ use super::passkey::tests::Device;
 use super::*;
 use crate::consent::tests::{Studio, post};
 use crate::consent::{Action, Answer as Told, Caller, Directory, State, Verdict};
-use akasha_gate::{Account, CallView, Entry, LedgerFilter};
+use crate::outside::Connecting;
+use akasha_gate::{
+    Account, AccountId, CallView, Confirmed, Entry, KeyForm, LedgerFilter, SignInAnswer,
+};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
+
+mod connecting;
 
 struct Site {
     _dir: tempfile::TempDir,
@@ -36,6 +41,18 @@ impl Beyond for Away {
     }
 
     fn ledger(&self, _: LedgerFilter) -> Result<(Vec<Entry>, bool)> {
+        Err(outside::not_running())
+    }
+
+    fn connect(&self, _: Connecting, _: &str, _: Confirmed) -> Result<KeyForm> {
+        Err(outside::not_running())
+    }
+
+    fn finish_sign_in(&self, _: &str, _: SignInAnswer) -> Result<Option<AccountId>> {
+        Err(outside::not_running())
+    }
+
+    fn disconnect(&self, _: &AccountId, _: Confirmed) -> Result<bool> {
         Err(outside::not_running())
     }
 }
@@ -101,6 +118,18 @@ impl Beyond for Near {
         };
         let first = filter.before.unwrap_or(9) - 2;
         Ok((vec![entry(first), entry(first + 1)], first > 1))
+    }
+
+    fn connect(&self, _: Connecting, _: &str, _: Confirmed) -> Result<KeyForm> {
+        Err(outside::not_running())
+    }
+
+    fn finish_sign_in(&self, _: &str, _: SignInAnswer) -> Result<Option<AccountId>> {
+        Err(outside::not_running())
+    }
+
+    fn disconnect(&self, _: &AccountId, _: Confirmed) -> Result<bool> {
+        Err(outside::not_running())
     }
 }
 
@@ -996,14 +1025,13 @@ fn the_desk_says_why_nothing_goes_out_and_asks_the_service_once_for_the_same() {
 }
 
 #[test]
-fn the_page_says_what_gate_cannot_do_and_that_it_does_not_run() {
+fn the_page_says_that_gate_does_not_run() {
     let site = Site::new();
     let token = site.enter();
     let settings = || site.get(&token, "/settings").body;
-    assert!(settings().contains("Gate is not set up"));
+    assert!(settings().contains("No account is connected"));
     std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
-    let shown = settings();
-    assert!(shown.contains("not_running") && shown.contains("cannot connect or disconnect"));
+    assert!(settings().contains("not_running"));
     for path in ["/sent", "/ledger"] {
         let reply = site.get(&token, path);
         assert!(reply.body.contains("not_running"), "{path}");

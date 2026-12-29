@@ -263,6 +263,9 @@ fn not_known(name: &str) -> &str {
 
 impl Visit<'_> {
     pub(super) fn show(&self, path: &str, doors: &Doors) -> Result<Reply> {
+        if path == "/accounts/connect" {
+            return self.connect_page(doors);
+        }
         let (page, id) = match path[1..].split_once('/') {
             Some((page, id)) => (page, Some(id)),
             None => (&path[1..], None),
@@ -319,7 +322,7 @@ impl Visit<'_> {
     }
 
     /// Whether a passkey can be asked for under this address.
-    fn has_passkey(&self, doors: &Doors) -> Result<bool> {
+    pub(super) fn has_passkey(&self, doors: &Doors) -> Result<bool> {
         let keys = doors.passkeys()?;
         Ok(keys.iter().any(|key| key.host == self.address.host))
     }
@@ -1123,7 +1126,7 @@ impl Visit<'_> {
             <h2>Sessions</h2><form method="post" action="/leave" class="row">{}
             <button name="do" value="this">Log out</button><button name="do" value="all">Log out everywhere</button></form>
             <h2>Erase</h2><p><a href="/erase">Remove for good what must not be kept</a></p>"#,
-            self.accounts(),
+            self.accounts(doors)?,
             self.rules(doors)?,
             list(models, ""),
             files.collect::<Html>(),

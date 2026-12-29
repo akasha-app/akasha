@@ -2,6 +2,7 @@
 //! it asks. It keeps nothing but who may open it.
 
 mod accounts;
+mod connect;
 mod doors;
 mod entrance;
 mod html;
@@ -124,6 +125,8 @@ struct Reply {
     body: String,
     to: Option<String>,
     cookie: Option<String>,
+    /// Whether a form on the page is answered by leading to another site.
+    leads_out: bool,
 }
 
 impl Reply {
@@ -134,6 +137,7 @@ impl Reply {
             body: body.into(),
             to: None,
             cookie: None,
+            leads_out: false,
         }
     }
 
@@ -161,7 +165,15 @@ impl Reply {
     }
 
     fn into_response(self) -> http::Response<Body> {
-        let policy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+        // A browser holds what a form is answered with to it as well. Which
+        // sites a service leads through until the person can sign in is its own.
+        let forms = match self.leads_out {
+            true => "'self' https:",
+            false => "'self'",
+        };
+        let policy = format!(
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action {forms}; base-uri 'none'; frame-ancestors 'none'"
+        );
         let mut response = http::Response::builder()
             .status(self.status)
             .header(header::CONTENT_TYPE, self.kind)
@@ -680,6 +692,10 @@ impl Visit<'_> {
                 doors.remove_passkey(id)?;
                 Ok(Reply::go("/settings"))
             }
+            "/accounts/set-up" => self.set_up_gate(doors),
+            "/accounts/connect" => self.connect_account(doors),
+            "/accounts/rekey" => self.rekey_account(doors),
+            "/accounts/disconnect" => self.disconnect_account(doors),
             "/leave" => {
                 match field("do")? {
                     "all" => doors.leave_all()?,
