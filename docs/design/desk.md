@@ -143,6 +143,12 @@ pastes once, and Slack leads back to the page when the person has allowed it.
 - Disconnecting removes the account and its keys from Gate. The app stays at
   Slack, since nothing Gate keeps could delete it, and the page says so.
 
+**A change of the rules or the policy is told on the Desk** until the person has
+read it, and not in the chat. Whoever wrote the files knows of it, and for
+whoever did not it belongs where they decide on what goes out. Why nothing goes
+out, such as a rule that names a place nobody knows, stands there for as long as
+it lasts.
+
 Settings that widen what the secretary may do show the difference and ask for
 the passkey again. They come last; until then they are written in the files.
 

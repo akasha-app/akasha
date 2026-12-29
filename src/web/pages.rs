@@ -5,7 +5,7 @@ use super::html::{Html, html};
 use super::{Reply, Visit, version};
 use crate::changed::Changed;
 use crate::config::Role;
-use crate::consent::{self, Named};
+use crate::consent::{self, News};
 use crate::crew::{Asked, Crew, Errand};
 use crate::error::{Error, Result};
 use crate::folders::{self, WITH_REFERENCES};
@@ -361,15 +361,20 @@ impl Visit<'_> {
                 self.hidden()
             ),
         };
+        let trouble = self.trouble(&mut consent)?;
+        let news = consent.news()?;
         let several = actions.len() > 1;
         let none_waits = actions.is_empty() && asking.is_empty() && crews.is_empty();
-        let nothing = match none_waits && reports.is_empty() {
+        let is_read = news.rules.is_none() && news.policy.is_none();
+        let nothing = match none_waits && reports.is_empty() && is_read {
             true => html!("<p>Nothing waits for you.</p>"),
             false => Html::none(),
         };
         let main = html!(
-            "{}{}{}{}{}{}{}",
+            "{}{}{}{}{}{}{}{}{}",
             outside.unwrap_or_else(Html::none),
+            trouble.map_or_else(Html::none, mended),
+            self.news(news),
             nothing,
             actions
                 .iter()
@@ -384,6 +389,38 @@ impl Visit<'_> {
             reports.into_iter().collect::<Html>(),
         );
         Ok(self.frame("Desk", "/", Kept::Live, main))
+    }
+
+    /// What changed in the person's limits, until they have read it.
+    fn news(&self, news: News) -> Html {
+        let mark = |name: &'static str, mark: String| {
+            html!(r#"<input type="hidden" name="{}" value="{}">"#, name, mark)
+        };
+        let rules = news.rules.map(|(at, rules)| {
+            let lines = rules
+                .iter()
+                .map(|rule| html!("<li>{}</li>", rule.describe()));
+            html!(
+                "<p>Your rules changed. These hold now:</p>{}{}",
+                list(lines, "No rules."),
+                mark("rules", at)
+            )
+        });
+        let policy = news.policy.map(|at| {
+            html!(
+                r#"<p>Your <a href="/settings#rules">policy</a> changed.</p>{}"#,
+                mark("policy", at)
+            )
+        });
+        let told: Vec<Html> = rules.into_iter().chain(policy).collect();
+        match told.is_empty() {
+            true => Html::none(),
+            false => html!(
+                r#"<form method="post" action="/news" class="sheet">{}{}<div class="row"><button>Read</button></div></form>"#,
+                self.hidden(),
+                told.into_iter().collect::<Html>()
+            ),
+        }
     }
 
     fn action(&self, action: &Value, several: bool, passkey: bool) -> Html {
@@ -887,10 +924,7 @@ impl Visit<'_> {
                 let rules = rules.map(|(at, rule)| self.rule(at, rule, passkey));
                 list(rules, "No rules.")
             }
-            Err(error) => html!(
-                r#"<p class="alarm">Nothing goes out until the rules are mended: {}</p>"#,
-                error.to_string()
-            ),
+            Err(error) => mended(error.to_string()),
         };
         let hint = match passkey {
             true => Html::none(),
@@ -918,7 +952,7 @@ impl Visit<'_> {
         ))
     }
 
-    fn rule(&self, at: usize, named: &Named, passkey: bool) -> Html {
+    fn rule(&self, at: usize, named: &consent::Named, passkey: bool) -> Html {
         // What the person signs is the rule. What it is called is a remark.
         let rule = named.rule.describe();
         let button = match passkey {
@@ -1045,6 +1079,13 @@ impl Visit<'_> {
         );
         Ok(self.frame("Settings", "/settings", Kept::Still, main))
     }
+}
+
+fn mended(why: String) -> Html {
+    html!(
+        r#"<p class="alarm">Nothing goes out until the rules are mended: {}</p>"#,
+        why
+    )
 }
 
 pub fn list(lines: impl Iterator<Item = Html>, none: &'static str) -> Html {

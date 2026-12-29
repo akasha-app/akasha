@@ -38,11 +38,37 @@ impl Beyond for Away {
 
 /// A Gate that knows the studio, and counts how often its hook looks again.
 #[derive(Clone, Default)]
-struct Near(Arc<AtomicUsize>);
+struct Near(Arc<AtomicUsize>, Arc<AtomicUsize>);
+
+/// The studio, which counts how often it is asked for a name.
+struct Asked(Studio, Arc<AtomicUsize>);
+
+impl Directory for Asked {
+    fn accounts(&self) -> Vec<crate::consent::Account> {
+        self.0.accounts()
+    }
+
+    fn has_tool(&self, connection: &str, tool: &str) -> bool {
+        self.0.has_tool(connection, tool)
+    }
+
+    fn find(&self, connection: &str, name: &str) -> Result<Option<String>> {
+        self.1.fetch_add(1, Ordering::Relaxed);
+        self.0.find(connection, name)
+    }
+
+    fn reading(&self, connection: &str) -> Option<String> {
+        self.0.reading(connection)
+    }
+
+    fn ais(&self) -> Vec<String> {
+        self.0.ais()
+    }
+}
 
 impl Beyond for Near {
     fn directory(&self) -> Option<Arc<dyn Directory>> {
-        Some(Arc::new(Studio::default()))
+        Some(Arc::new(Asked(Studio::default(), self.1.clone())))
     }
 
     fn look_again(&self) {
@@ -89,6 +115,7 @@ impl Site {
             events,
             outside: Box::new(outside),
             challenges: Mutex::default(),
+            checked: Mutex::default(),
         };
         Self {
             _dir: dir,
@@ -800,6 +827,49 @@ fn rules_that_are_wrong_are_told_of_and_the_page_still_opens() {
     std::fs::write(site.page.places.rules(), "[[rule]]\nsecret = 1\n").unwrap();
     let settings = site.get(&site.enter(), "/settings").body;
     assert!(settings.contains("Nothing goes out until the rules are mended"));
+}
+
+#[test]
+fn a_change_of_the_rules_or_the_policy_stays_on_the_desk_until_it_is_read() {
+    let site = Site::new();
+    let token = site.enter();
+    let desk = || site.ask(PUBLISHED, &token, "/", None).body;
+    assert!(desk().contains("Nothing waits for you") && !desk().contains("/news"));
+    let rules = crate::consent::tests::rule("never", "*", "<b>");
+    std::fs::write(site.page.places.rules(), rules).unwrap();
+    std::fs::write(site.page.places.policy(), "Never a price.").unwrap();
+    let mut told = desk();
+    for _ in 0..2 {
+        told = desk();
+        assert!(told.contains("never * to &lt;b&gt; on studio"));
+        assert!(told.contains("policy</a> changed") && !told.contains("Nothing waits"));
+    }
+    let mark = |name: &str| {
+        let field = format!("name=\"{name}\" value=\"");
+        let (_, rest) = told.split_once(&field).unwrap();
+        rest.split('"').next().unwrap().to_owned()
+    };
+    std::fs::write(site.page.places.policy(), "Never a date.").unwrap();
+    let form = format!("rules={}&policy={}", mark("rules"), mark("policy"));
+    assert_eq!(site.post(&token, "/news", &form).to.as_deref(), Some("/"));
+    let left = desk();
+    assert!(!left.contains("never *") && left.contains("policy</a> changed"));
+}
+
+#[test]
+fn the_desk_says_why_nothing_goes_out_and_asks_the_service_once_for_the_same() {
+    let near = Near::default();
+    let site = Site::beside(near.clone());
+    let token = site.enter();
+    let desk = || site.ask(PUBLISHED, &token, "/", None).body;
+    let gone = crate::consent::tests::rule("never", "*", "#gone");
+    std::fs::write(site.page.places.rules(), &gone).unwrap();
+    for _ in 0..3 {
+        assert!(desk().contains("the service knows no target of this name"));
+    }
+    assert_eq!(near.1.load(Ordering::Relaxed), 1);
+    std::fs::write(site.page.places.rules(), "").unwrap();
+    assert!(!desk().contains("Nothing goes out"));
 }
 
 #[test]

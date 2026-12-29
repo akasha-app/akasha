@@ -35,6 +35,10 @@ const LONGEST: usize = 4 << 20;
 /// How long the browser may take to ask the person for their passkey.
 const PATIENCE: Duration = Duration::from_secs(300);
 
+/// How long the names in the same rules count as looked up. The Desk is read
+/// again every few seconds, and a name nobody knows is asked for at the service.
+const CHECKED: Duration = Duration::from_secs(5 * 60);
+
 /// How many questions for a passkey are open at once.
 const ASKED: usize = 64;
 
@@ -60,6 +64,7 @@ pub fn listen(outside: &Outside, places: &Places, events: &Events) {
             events: events.clone(),
             outside: Box::new(outside.clone()),
             challenges: Mutex::default(),
+            checked: Mutex::default(),
         });
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -202,6 +207,15 @@ struct Page {
     outside: Box<dyn Beyond>,
     /// What the passkeys were asked to sign, each for one answer.
     challenges: Mutex<Vec<Challenge>>,
+    checked: Mutex<Option<Checked>>,
+}
+
+/// What came of looking whether the names in the rules are known.
+struct Checked {
+    /// The rules and accounts it was about.
+    about: String,
+    at: Instant,
+    trouble: Option<String>,
 }
 
 struct Challenge {
@@ -440,6 +454,33 @@ impl Visit<'_> {
             .recognizes(doors, &self.address, &self.form, &purpose)
     }
 
+    /// Why nothing goes out until the rules are mended.
+    fn trouble(&self, consent: &mut Consent) -> Result<Option<String>> {
+        let known = consent.trouble(None)?;
+        let Some(directory) = self.page.outside.directory().filter(|_| known.is_none()) else {
+            return Ok(known);
+        };
+        let accounts = directory.accounts().into_iter();
+        let accounts: Vec<_> = accounts.map(|one| (one.name, one.connection)).collect();
+        let rules: Vec<_> = consent.rules_written()?;
+        let about = digest(&format!("{accounts:?} {rules:?}"));
+        {
+            let checked = self.page.checked.lock().unwrap();
+            let same = |one: &&Checked| one.about == about && one.at.elapsed() < CHECKED;
+            if let Some(checked) = checked.as_ref().filter(same) {
+                return Ok(checked.trouble.clone());
+            }
+        }
+        // Nobody else waits for the service meanwhile.
+        let trouble = consent.trouble(Some(&*directory))?;
+        *self.page.checked.lock().unwrap() = Some(Checked {
+            about,
+            at: Instant::now(),
+            trouble: trouble.clone(),
+        });
+        Ok(trouble)
+    }
+
     fn inbox(&self) -> Result<Inbox> {
         Inbox::open(&self.page.places.inbox())
     }
@@ -465,6 +506,11 @@ impl Visit<'_> {
                     _ => return Err(wrong()),
                 };
                 self.settle_actions(send, doors, now)
+            }
+            "/news" => {
+                let mark = |name| self.form.get(name);
+                self.consent()?.read_news(mark("rules"), mark("policy"))?;
+                Ok(Reply::go("/"))
             }
             "/rules" => self.drop_rule(field("at")?, field("rule")?, doors),
             "/tasks" => {
