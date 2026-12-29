@@ -94,7 +94,7 @@ change.
 text, such as the title of an issue or the name of the repository it is in,
 except the person's words said to the secretary. Of a text Gate cut, only what
 it handed over can be compared. `paths` and `tools` cover this computer alone.
-Beyond that, what Gate hands over is limited by Gate's own rules.
+Beyond that, the person's rules limit what Akasha keeps of what Gate hands over.
 
 ## Channels
 
@@ -136,7 +136,7 @@ person chooses how closely:
 | --- | --- |
 | What the models find asks something of it or worth it | Nothing to set. With `triage.prefilter`, a decision model in a server on this computer, asked over a Unix socket or loopback, skips first what is neither |
 | Only what mentions the secretary | Name the channel in `triage.only_mentions`. The rest is skipped without asking a model, also while the secretary talks there |
-| Nothing | A rule in [Gate](https://github.com/akasha-app/akasha-gate) that says `never` for `messages.list` there. Akasha then does not get the messages at all |
+| Nothing | A rule that says `never` for `messages.list` there. Akasha then keeps nothing of the messages, and the secretary cannot read them there either |
 
 A channel is named by its ID or by its name with `#`, as Gate hands them over.
 The name stops working when the channel gets another one, or when Gate cannot

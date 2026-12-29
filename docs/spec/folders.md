@@ -18,6 +18,7 @@ Each component has a folder of its own there. The top level is that of the
 AKASHA_DIR/
 ├─ config.toml            settings of akasha
 ├─ .env                   variables for its agents
+├─ rules.toml  policy.md  what the person allows
 ├─ data/                  task, errands, inbox, journal
 ├─ cache/  local/
 ├─ cortex/
@@ -27,7 +28,7 @@ AKASHA_DIR/
 │  ├─ config.toml
 │  └─ data/  cache/  local/
 └─ gate/
-   ├─ config.toml  rules.toml  policy.md
+   ├─ config.toml
    └─ data/  local/
 ```
 
@@ -82,7 +83,7 @@ Every program that reads the files is tested against them.
 | --- | --- |
 | Read and write | The data of Cortex, of Archive and of Tasks; the `cache` of Cortex and Archive, without the models installed there; the `local` of Archive |
 | Read | The `config.toml` of Akasha, Cortex and Archive; the references; the models; in the run that dreams alone, a [copy of a part of the Journal](akasha.md#dreaming) |
-| Neither | The `.env` of Akasha, the Inbox, the errands, the Journal itself, `gate/`, and the `local` of Akasha except for the agent's own state |
+| Neither | The `.env`, `rules.toml` and `policy.md` of Akasha, the Inbox, the errands, the Journal itself, `gate/`, and the `local` of Akasha except for the agent's own state |
 
 It cannot write a `config.toml`, since Akasha opens to it what these files name.
 

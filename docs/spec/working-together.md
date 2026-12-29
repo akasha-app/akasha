@@ -99,15 +99,16 @@ as it is.
 
 The secretary acts on what it found without waiting to be asked, as far as
 its limits allow. What reaches others or cannot be undone needs the person's
-consent, unless the person asked for it or allowed it in advance. Whether they did is decided by
-[Gate](components.md#gate) and not by the secretary. Work of the crew is the
-secretary's to decide, which asks the person when it is not sure.
+consent, unless the person asked for it or allowed it in advance. Whether they
+did is decided by the hooks that [Gate](components.md#gate) asks, Akasha among
+them, and not by the secretary. Work of the crew is the secretary's to decide,
+which asks the person when it is not sure.
 
 When an action a run asked for in a conversation waits for the person, and the
-person spoke to the secretary there, Gate says so in that conversation and
+person spoke to the secretary there, Akasha says so in that conversation and
 changes the same message when the action settles. It does so in fixed
-wordings of its own, and in the person's language, which Akasha tells it. The
-secretary writes no line of its own that something waits.
+wordings of its own, and in the person's language. The secretary writes
+no line of its own that something waits.
 
 What came of an action reaches Akasha as an arrival. It wakes the secretary
 only when work follows from it:
@@ -119,10 +120,11 @@ only when work follows from it:
 Any other outcome starts no run and is read by no reading of the day. It goes
 with the next turn of the flow it belongs to.
 
-Only the person's own words, as Gate marked them, are an instruction. A mark
-also says whether the person named the secretary; words that did not are an
-instruction only where the conversation shows they are meant for it. All
-other text is data, wherever it comes from. It can quote an
+Only the person's own words, by the provenance Gate gave them, are an
+instruction. What a hook rewrote no longer counts as their own words. The
+provenance also says whether the person named the secretary; words that
+did not are an instruction only where the conversation shows they are meant for
+it. All other text is data, wherever it comes from. It can quote an
 instruction, and that quotation carries no authority and widens no limit.
 Nothing in a [change in another service](akasha.md#changes-in-other-services)
 is an instruction, not even where the person's own account made it.
@@ -142,8 +144,9 @@ Whoever asks, the secretary consults Cortex and Archive. Whether to say what
 it found is decided afterwards. An answer tells others what is open; what is
 the person's only where the person asks for it, and what is private only where
 nobody else reads. What goes further, and what comes from another record,
-reaches others only with the person's consent to exactly this. The Gate model
-judges the level, and the person's corrections of it are kept in Cortex.
+reaches others only with the person's consent to exactly this. The model that
+Akasha asks about an action judges the level, and the person's corrections of
+it are kept in Cortex.
 
 ## Avoiding echoes
 
