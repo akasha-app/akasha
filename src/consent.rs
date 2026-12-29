@@ -7,6 +7,7 @@
 
 mod action;
 mod carried;
+mod erasing;
 mod hook;
 mod rules;
 #[cfg(test)]

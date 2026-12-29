@@ -535,7 +535,10 @@ impl Visit<'_> {
                     "find" => json!({ "find": field("text")? }),
                     _ => json!({ "ids": self.form.all("id") }),
                 };
-                let answer = erase::erase(&self.page.places, &request)?;
+                let answer = erase::erase(&self.page.places, &request);
+                // An action that waited may have ended with its texts.
+                self.page.outside.look_again();
+                let answer = answer?;
                 Ok(Reply::page(pages::erase(self, Some(&answer))))
             }
             "/passkey/register" => {

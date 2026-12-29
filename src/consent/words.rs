@@ -143,6 +143,25 @@ pub(super) fn all(tx: &Transaction) -> Result<Vec<Said>> {
     rows.map(|body| Ok(serde_json::from_str(&body?)?)).collect()
 }
 
+/// The messages that hold the text, or whose writer or place is called so.
+pub(super) fn holding_text(tx: &Transaction, text: &str) -> Result<BTreeSet<String>> {
+    let mut statement = tx.prepare("SELECT body FROM words")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let mut found = BTreeSet::new();
+    for body in rows {
+        let said: Said = serde_json::from_str(&body?)?;
+        let place = said.target.map(|one| one.name).unwrap_or_default();
+        let name = said.name.unwrap_or_default();
+        if [said.text, name, place]
+            .iter()
+            .any(|one| one.contains(text))
+        {
+            found.insert(said.source);
+        }
+    }
+    Ok(found)
+}
+
 /// Whoever wrote the message wrote it anew. Returns the subjects it changed
 /// something for. Words of one speaker never become another's: where that
 /// differs, they are taken out.

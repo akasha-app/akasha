@@ -134,7 +134,7 @@ pub fn erase(visit: &Visit, answer: Option<&Value>) -> Html {
     let unreached = unreached.into_iter().flatten();
     let unreached = unreached.map(|(name, code)| format!("{name}: {}", word(code)).into());
     let main = html!(
-        r#"<p>This removes for good what must not be kept, from the Inbox, the Tasks, the errands, the Journal and what the agent left, and has Cortex and Gate erase it from what they hold.</p>
+        r#"<p>This removes for good what must not be kept, from the Inbox, the Tasks, the errands, the Journal, what was asked before something went outside and what the agent left, and has Cortex, Archive and Gate erase it from what they hold. An action that waits for you and holds it does not happen.</p>
         <form method="post" action="/erase" class="sheet">{}<label for="text">Text to find</label>
         <input type="text" id="text" name="text" autocomplete="off" required>
         <p><button name="do" value="find">Find</button></p></form>{}{}{}{}{}"#,

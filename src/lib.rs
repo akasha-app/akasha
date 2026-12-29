@@ -19,7 +19,6 @@ pub mod dream;
 pub mod erase;
 pub mod error;
 pub mod folders;
-pub mod gate;
 pub mod inbox;
 pub mod install;
 pub mod journal;
