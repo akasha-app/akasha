@@ -454,7 +454,7 @@ fn a_registered_device_opens_the_page_once_for_each_challenge() {
     let doors = Doors::open(&site.page.places).unwrap();
     let back = || {
         let key = doors.passkeys().unwrap().pop().unwrap();
-        doors.keep_passkey(&Passkey { counter: 1, ..key }).unwrap();
+        doors.note_counter(&key.id, 1).unwrap();
     };
     back();
     let form = get();
@@ -527,7 +527,7 @@ fn only_a_passkey_lets_another_one_in_or_removes_one() {
     let count = |device: &Device, purpose: &str| {
         let doors = Doors::open(&site.page.places).unwrap();
         for key in doors.passkeys().unwrap() {
-            doors.keep_passkey(&Passkey { counter: 1, ..key }).unwrap();
+            doors.note_counter(&key.id, 1).unwrap();
         }
         signed_to(&site, device, Act::Get, PUBLISHED, purpose)
     };
@@ -544,6 +544,80 @@ fn only_a_passkey_lets_another_one_in_or_removes_one() {
     assert_eq!(kept().collect::<Vec<_>>(), ["ab"]);
 }
 
+/// The code a page shows.
+fn shown_code(page: &str) -> String {
+    let (_, rest) = page.split_once("<code class=\"code\">").expect("a code");
+    rest.split('<').next().unwrap().to_owned()
+}
+
+#[test]
+fn a_passkey_at_one_address_lets_in_one_at_another_and_a_login_does_not() {
+    let site = Site::new();
+    let (here, phone) = (Device::new(), Device::another());
+    let token = site.register(&here);
+    let ask = |origin: &str, token: &str, path: &str, form: &str| {
+        let form = format!("proof={}&{form}", proof(token));
+        site.ask(origin, token, path, Some(&form))
+    };
+    let new = |id: &str| {
+        let form = signed(&site, &phone, Act::Create, HERE);
+        form.replace("id=ab", &format!("id={id}"))
+    };
+    let register = |token: &str, id: &str| ask(HERE, token, "/passkey/register", &new(id)).status;
+
+    let refused = ask(PUBLISHED, &token, "/passkey/invite", "");
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "a login alone");
+    let other = signed(&site, &here, Act::Get, PUBLISHED);
+    let refused = ask(PUBLISHED, &token, "/passkey/invite", &other);
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "given to log in");
+
+    let invite = || {
+        site.reset();
+        let answer = signed_to(&site, &here, Act::Get, PUBLISHED, "/passkey/invite ");
+        shown_code(&ask(PUBLISHED, &token, "/passkey/invite", &answer).body)
+    };
+    // Where nobody is logged in it does that as well.
+    let code = invite();
+    let entered = site.ask(HERE, "", "/login", Some(&format!("code={code}")));
+    assert_eq!(entered.to.as_deref(), Some("/settings#passkeys"));
+    let there = self::token(&entered);
+    let settings = site.ask(HERE, &there, "/settings", None).body;
+    assert!(settings.contains("id=\"passkey-register\"") && !settings.contains("data-further"));
+    let again = site.ask(HERE, "", "/login", Some(&format!("code={code}")));
+    assert_eq!(again.to.as_deref(), Some("/login?wrong"));
+    assert_eq!(
+        register(&token, "cd"),
+        StatusCode::FORBIDDEN,
+        "another login"
+    );
+    assert_eq!(register(&there, "cd"), StatusCode::SEE_OTHER);
+    assert_eq!(register(&there, "ef"), StatusCode::FORBIDDEN, "only one");
+
+    let doors = Doors::open(&site.page.places).unwrap();
+    let keys = || doors.passkeys().unwrap().into_iter().map(|key| key.host);
+    assert_eq!(
+        keys().collect::<Vec<_>>(),
+        ["desk.example.ts.net", "localhost"]
+    );
+    doors.remove_passkey("cd").unwrap();
+
+    // Whoever is logged in there types it on the Settings page.
+    let there = site.enter();
+    let claim = |code: &str| ask(HERE, &there, "/passkey/claim", &format!("code={code}")).to;
+    assert_eq!(register(&there, "cd"), StatusCode::FORBIDDEN);
+    assert!(
+        site.ask(HERE, &there, "/settings", None)
+            .body
+            .contains("/passkey/claim")
+    );
+    assert_eq!(
+        claim("AAAAA-AAAAA").as_deref(),
+        Some("/settings?wrong#passkeys")
+    );
+    assert_eq!(claim(&invite()).as_deref(), Some("/settings#passkeys"));
+    assert_eq!(register(&there, "cd"), StatusCode::SEE_OTHER);
+}
+
 #[test]
 fn the_page_offers_with_passkeys_only_what_can_be_done_here() {
     let site = Site::new();
@@ -554,9 +628,11 @@ fn the_page_offers_with_passkeys_only_what_can_be_done_here() {
     let token = site.register(&Device::new());
     let known = at(PUBLISHED, &token);
     assert!(known.contains("data-further") && known.contains("/passkey/remove"));
+    // The passkey may lie on another device than this one.
+    assert!(known.contains("/passkey/invite") && known.contains("/passkey/claim"));
     let elsewhere = at(HERE, &token);
     assert!(!elsewhere.contains("id=\"passkey-register\""));
-    assert!(!elsewhere.contains("/passkey/remove"));
+    assert!(!elsewhere.contains("/passkey/remove") && !elsewhere.contains("/passkey/invite"));
     assert!(elsewhere.contains("They belong to desk.example.ts.net"));
 }
 
@@ -606,7 +682,7 @@ impl Site {
     fn reset(&self) {
         let doors = Doors::open(&self.page.places).unwrap();
         let key = doors.passkeys().unwrap().pop().unwrap();
-        doors.keep_passkey(&Passkey { counter: 1, ..key }).unwrap();
+        doors.note_counter(&key.id, 1).unwrap();
     }
 
     fn rules(&self) -> String {

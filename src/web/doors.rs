@@ -5,13 +5,14 @@ use crate::error::Result;
 use crate::inbox::create_schema;
 use crate::places::Places;
 use jiff::Timestamp;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 const SCHEMA: &str = "
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS codes(digest TEXT PRIMARY KEY,expires INTEGER NOT NULL,wrong INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS invites(digest TEXT PRIMARY KEY,expires INTEGER NOT NULL,wrong INTEGER NOT NULL DEFAULT 0,session TEXT);
 CREATE TABLE IF NOT EXISTS sessions(digest TEXT PRIMARY KEY,used INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS passkeys(id TEXT PRIMARY KEY,host TEXT NOT NULL,key TEXT NOT NULL,counter INTEGER NOT NULL,created INTEGER NOT NULL);
 ";
@@ -37,6 +38,16 @@ pub struct Passkey {
     pub created: Timestamp,
 }
 
+/// What lets a new passkey in.
+pub enum By<'a> {
+    /// The login alone, where there is none yet.
+    First,
+    /// The answer of the one with this id.
+    Passkey(&'a str),
+    /// The code this session gave.
+    Invite,
+}
+
 pub struct Doors(Connection);
 
 impl Doors {
@@ -49,13 +60,40 @@ impl Doors {
 
     /// A code that opens the page once. An earlier one is void.
     pub fn new_code(&self, now: Timestamp) -> Result<String> {
+        self.issue("codes", now)
+    }
+
+    /// A code that is good for one passkey more, at any address, and that opens
+    /// the page there as well. An earlier one is void.
+    /// Nothing where the passkey that answered, or the login, ended meanwhile.
+    pub fn invite(&self, by: &str, token: &str, now: Timestamp) -> Result<Option<String>> {
+        let tx = self.step()?;
+        if !self.knows(by)? || !self.lasts(token, now)? {
+            return Ok(None);
+        }
+        let code = self.issue("invites", now)?;
+        tx.commit()?;
+        Ok(Some(code))
+    }
+
+    /// What is looked at and written as one, whatever else ends meanwhile.
+    fn step(&self) -> Result<Transaction<'_>> {
+        let how = TransactionBehavior::Immediate;
+        Ok(Transaction::new_unchecked(&self.0, how)?)
+    }
+
+    fn knows(&self, passkey: &str) -> Result<bool> {
+        Ok(self.passkeys()?.iter().any(|key| key.id == passkey))
+    }
+
+    fn issue(&self, table: &str, now: Timestamp) -> Result<String> {
         let code: String = random::<10>()
             .iter()
             .map(|byte| char::from(LETTERS[usize::from(byte % 32)]))
             .collect();
-        self.0.execute("DELETE FROM codes", [])?;
+        self.0.execute(&format!("DELETE FROM {table}"), [])?;
         self.0.execute(
-            "INSERT INTO codes(digest,expires) VALUES(?,?)",
+            &format!("INSERT INTO {table}(digest,expires) VALUES(?,?)"),
             params![digest(&code), now.as_second() + CODE],
         )?;
         Ok(format!("{}-{}", &code[..5], &code[5..]))
@@ -63,19 +101,57 @@ impl Doors {
 
     /// Takes a code and begins a session.
     pub fn enter(&self, code: &str, now: Timestamp) -> Result<Option<String>> {
-        let plain = |c: &char| c.is_ascii_alphanumeric();
-        let code: String = code.to_ascii_uppercase().chars().filter(plain).collect();
+        let tx = self.step()?;
+        let token = self.begin(now)?;
         let sql = "DELETE FROM codes WHERE digest=? AND expires>?";
-        let taken = self
-            .0
-            .execute(sql, params![digest(&code), now.as_second()])?;
-        if taken == 0 {
-            self.0.execute("UPDATE codes SET wrong=wrong+1", [])?;
-            self.0
-                .execute("DELETE FROM codes WHERE wrong>=?", [TRIES])?;
+        let of_code = params![digest(&plain(code)), now.as_second()];
+        let is_let_in = self.0.execute(sql, of_code)? > 0 || {
+            self.miss("codes")?;
+            self.claim(code, &token, now)?
+        };
+        if !is_let_in {
+            self.leave(&token)?;
+        }
+        tx.commit()?;
+        Ok(is_let_in.then_some(token))
+    }
+
+    /// Begins a session for the passkey that answered, if it is still there.
+    pub fn begin_by(&self, passkey: &str, now: Timestamp) -> Result<Option<String>> {
+        let tx = self.step()?;
+        if !self.knows(passkey)? {
             return Ok(None);
         }
-        self.begin(now).map(Some)
+        let token = self.begin(now)?;
+        tx.commit()?;
+        Ok(Some(token))
+    }
+
+    /// Gives this session, and no other, the passkey the code is good for.
+    pub fn claim(&self, code: &str, token: &str, now: Timestamp) -> Result<bool> {
+        let sql = "UPDATE invites SET session=? WHERE digest=? AND expires>? AND session IS NULL";
+        let of_code = params![digest(token), digest(&plain(code)), now.as_second()];
+        if self.0.execute(sql, of_code)? > 0 {
+            return Ok(true);
+        }
+        self.miss("invites")?;
+        Ok(false)
+    }
+
+    fn miss(&self, table: &str) -> Result<()> {
+        self.0
+            .execute(&format!("UPDATE {table} SET wrong=wrong+1"), [])?;
+        self.0
+            .execute(&format!("DELETE FROM {table} WHERE wrong>=?"), [TRIES])?;
+        Ok(())
+    }
+
+    /// Whether this session may register one passkey more.
+    pub fn is_invited(&self, token: &str, now: Timestamp) -> Result<bool> {
+        let sql = "SELECT count(*) FROM invites WHERE session=? AND expires>?";
+        let of_session = params![digest(token), now.as_second()];
+        let found: i64 = self.0.query_row(sql, of_session, |row| row.get(0))?;
+        Ok(found > 0)
     }
 
     pub fn begin(&self, now: Timestamp) -> Result<String> {
@@ -115,6 +191,7 @@ impl Doors {
     /// Ends every session, such as that of a lost phone.
     pub fn leave_all(&self) -> Result<()> {
         self.0.execute("DELETE FROM sessions", [])?;
+        self.0.execute("DELETE FROM invites", [])?;
         Ok(())
     }
 
@@ -133,40 +210,53 @@ impl Doors {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn keep_passkey(&self, passkey: &Passkey) -> Result<()> {
-        self.0.execute(
-            "INSERT OR REPLACE INTO passkeys(id,host,key,counter,created) VALUES(?,?,?,?,?)",
+    /// Keeps a new passkey, if what lets it in still does. All of it is one
+    /// step: the login or the passkey may be ended meanwhile.
+    pub fn register(&self, new: &Passkey, by: By, token: &str, now: Timestamp) -> Result<bool> {
+        let tx = self.step()?;
+        let is_let_in = match by {
+            By::First => self.passkeys()?.is_empty(),
+            By::Passkey(id) => self.knows(id)?,
+            By::Invite => {
+                let sql = "DELETE FROM invites WHERE session=? AND expires>?";
+                tx.execute(sql, params![digest(token), now.as_second()])? > 0
+            }
+        };
+        if !is_let_in || !self.lasts(token, now)? {
+            return Ok(false);
+        }
+        let kept = tx.execute(
+            "INSERT OR IGNORE INTO passkeys(id,host,key,counter,created) VALUES(?,?,?,?,?)",
             params![
-                passkey.id,
-                passkey.host,
-                hex(&passkey.key),
-                passkey.counter,
-                passkey.created.as_second()
+                new.id,
+                new.host,
+                hex(&new.key),
+                new.counter,
+                new.created.as_second()
             ],
         )?;
-        Ok(())
-    }
-
-    /// Keeps the first passkey, and none where there is one already.
-    pub fn keep_first_passkey(&self, passkey: &Passkey) -> Result<bool> {
-        let kept = self.0.execute(
-            "INSERT INTO passkeys(id,host,key,counter,created)
-             SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM passkeys)",
-            params![
-                passkey.id,
-                passkey.host,
-                hex(&passkey.key),
-                passkey.counter,
-                passkey.created.as_second()
-            ],
-        )?;
+        tx.commit()?;
         Ok(kept > 0)
     }
 
+    /// Notes how often a passkey answered. False where it was removed.
+    pub fn note_counter(&self, id: &str, counter: u32) -> Result<bool> {
+        let sql = "UPDATE passkeys SET counter=? WHERE id=?";
+        Ok(self.0.execute(sql, params![counter, id])? > 0)
+    }
+
+    /// What it may just have let in ends with it.
     pub fn remove_passkey(&self, id: &str) -> Result<()> {
         self.0.execute("DELETE FROM passkeys WHERE id=?", [id])?;
+        self.0.execute("DELETE FROM invites", [])?;
         Ok(())
     }
+}
+
+/// The code as it was made, however it was typed.
+fn plain(code: &str) -> String {
+    let code = code.to_ascii_uppercase();
+    code.chars().filter(char::is_ascii_alphanumeric).collect()
 }
 
 /// What a form has to carry to prove that it came from the session's page.
@@ -235,6 +325,76 @@ mod tests {
             assert!(doors.enter("AAAAA-AAAAA", at(1)).unwrap().is_none());
         }
         assert!(doors.enter(&code, at(1)).unwrap().is_none());
+    }
+
+    fn key(id: &str) -> Passkey {
+        Passkey {
+            id: id.into(),
+            host: "localhost".into(),
+            key: vec![1],
+            counter: 1,
+            created: at(0),
+        }
+    }
+
+    #[test]
+    fn a_way_to_one_passkey_is_short_and_ends_with_any_that_is_removed() {
+        let (_dir, doors) = doors();
+        let token = doors.begin(at(0)).unwrap();
+        let register =
+            |id: &str, by: By, now: i64| doors.register(&key(id), by, &token, at(now)).unwrap();
+        assert!(!register("b", By::Passkey("a"), 0));
+        assert!(!register("a", By::First, SESSION + 1), "the login is over");
+        assert!(register("a", By::First, 0) && !register("b", By::First, 0));
+
+        let claim = |code: &str, now: i64| doors.claim(code, &token, at(now)).unwrap();
+        let code = doors.invite("a", &token, at(0)).unwrap().unwrap();
+        assert!(!claim(&code, CODE) && !doors.is_invited(&token, at(0)).unwrap());
+        assert!(claim(&code, 1) && !claim(&code, 1));
+        assert!(!register("b", By::Invite, CODE), "over");
+        assert!(register("b", By::Invite, 2) && !register("c", By::Invite, 2));
+
+        let code = doors.invite("a", &token, at(0)).unwrap().unwrap();
+        doors.remove_passkey("b").unwrap();
+        assert!(!claim(&code, 1));
+        let code = doors.invite("a", &token, at(0)).unwrap().unwrap();
+        for _ in 0..TRIES {
+            assert!(!claim("AAAAA-AAAAA", 1));
+        }
+        assert!(!claim(&code, 1));
+        let code = doors.invite("a", &token, at(0)).unwrap().unwrap();
+        doors.leave_all().unwrap();
+        let entered = doors.enter(&code, at(1)).unwrap();
+        assert!(entered.is_none());
+    }
+
+    #[test]
+    fn an_answer_lets_nothing_in_once_its_passkey_or_login_is_gone() {
+        let (_dir, doors) = doors();
+        let token = doors.begin(at(0)).unwrap();
+        doors.register(&key("a"), By::First, &token, at(0)).unwrap();
+        doors
+            .register(&key("b"), By::Passkey("a"), &token, at(0))
+            .unwrap();
+        let invite = |by: &str| doors.invite(by, &token, at(0)).unwrap();
+        assert!(invite("a").is_some() && doors.begin_by("a", at(0)).unwrap().is_some());
+        doors.remove_passkey("a").unwrap();
+        assert!(invite("a").is_none() && doors.begin_by("a", at(0)).unwrap().is_none());
+        assert!(invite("b").is_some());
+        doors.leave_all().unwrap();
+        assert!(invite("b").is_none());
+    }
+
+    #[test]
+    fn a_removed_passkey_is_not_written_anew_by_its_last_answer() {
+        let (_dir, doors) = doors();
+        let token = doors.begin(at(0)).unwrap();
+        doors.register(&key("a"), By::First, &token, at(0)).unwrap();
+        assert!(doors.note_counter("a", 5).unwrap());
+        assert_eq!(doors.passkeys().unwrap()[0].counter, 5);
+        doors.remove_passkey("a").unwrap();
+        assert!(!doors.note_counter("a", 6).unwrap());
+        assert!(doors.passkeys().unwrap().is_empty());
     }
 
     #[test]

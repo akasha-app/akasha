@@ -112,9 +112,12 @@ tailscale serve --bg 4173
   has to know the address it is published under.
 - The code is enough for the first passkey alone. Another is added, and any is
   removed, only with the answer of one there is: whoever sits at a browser that
-  is logged in could otherwise register a device of their own. A phone that is
-  to be added answers with a passkey that is synchronized or lies on another
-  device, as its browser offers.
+  is logged in could otherwise register a device of their own.
+- A passkey at one address cannot answer at another. It yields a code there
+  instead, which is good for one passkey at any address, for ten minutes, and
+  stands for the login as well where nobody is logged in. It belongs to the
+  first browser it is typed in, and ends with any passkey that is removed. A
+  login alone never yields one.
 - Opening the page confirms the person. Single answers do not ask again.
 - The confined agent cannot reach it: the proxy refuses `localhost`.
 - What others wrote is shown as text and never as a page of its own. A

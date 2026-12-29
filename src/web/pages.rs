@@ -1,6 +1,6 @@
 //! What each page shows.
 
-use super::doors::Doors;
+use super::doors::{self, Doors};
 use super::html::{Html, html};
 use super::{Reply, Visit, version};
 use crate::changed::Changed;
@@ -972,6 +972,29 @@ impl Visit<'_> {
         )
     }
 
+    /// The code for a passkey elsewhere, shown this once.
+    pub fn invited(&self, code: &str) -> Html {
+        let origin = self.config.web.origin();
+        let there = match origin == self.address.origin {
+            true => Html::none(),
+            false => html!(
+                r#" The page is published at <a href="{}/login">{}</a>."#,
+                origin.as_str(),
+                origin.as_str()
+            ),
+        };
+        let main = html!(
+            r#"<p>Open the page on the other device, or at the other address, and type this code where it asks for one:</p>
+            <p class="sheet"><code class="code">{}</code></p>
+            <p class="faint">It registers one passkey, within {} minutes. If you are logged in there, type it on the Settings page.{}</p>
+            <p><a href="/settings#passkeys">Back to the Settings</a></p>"#,
+            code,
+            (doors::CODE / 60).to_string(),
+            there
+        );
+        self.frame("A code for another device", "/settings", Kept::Still, main)
+    }
+
     fn settings(&self, doors: &Doors) -> Result<Html> {
         let places = &self.page.places;
         let models = Role::ALL.iter().map(|&role| {
@@ -1019,30 +1042,49 @@ impl Visit<'_> {
         });
         let keys = doors.passkeys()?;
         let known = self.has_passkey(doors)?;
-        let register = match (keys.first(), known) {
-            (Some(first), false) => html!(
-                r#"<p class="faint">They belong to {}. Open the page there to remove one. A device is registered under this address once none is left.</p>"#,
-                first.host.as_str()
+        let invited = doors.is_invited(&self.token, Timestamp::now())?;
+        let button = |further: Html| {
+            html!(
+                r#"<div class="row"><button type="button" id="passkey-register" data-proof="{}"{}>Register this device</button>
+                <span id="passkey-says" class="alarm" role="alert"></span></div>"#,
+                self.proof(),
+                further
+            )
+        };
+        let claim = || {
+            let wrong = match self.query.get("wrong") {
+                Some(_) => {
+                    html!(r#"<p class="alarm" role="alert">That code is wrong or over.</p>"#)
+                }
+                None => Html::none(),
+            };
+            html!(
+                r#"{}<form method="post" action="/passkey/claim" class="row">{}<label for="code">Code</label>
+                <input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" required>
+                <button>Go on</button></form>"#,
+                wrong,
+                self.hidden()
+            )
+        };
+        let register = match keys.first() {
+            None => button(Html::none()),
+            Some(_) if invited => html!(
+                r#"<p class="faint">Your code lets one device in here, for a few minutes.</p>{}"#,
+                button(Html::none())
             ),
-            (first, _) => {
-                let further = match first {
-                    Some(_) => html!(" data-further"),
-                    None => Html::none(),
-                };
-                let hint = match first {
-                    Some(_) => html!(
-                        r#"<p class="faint">Another is added, and one is removed, with a passkey that is registered here.</p>"#
-                    ),
-                    None => Html::none(),
-                };
-                html!(
-                    r#"{}<div class="row"><button type="button" id="passkey-register" data-proof="{}"{}>Register this device</button>
-                    <span id="passkey-says" class="alarm" role="alert"></span></div>"#,
-                    hint,
-                    self.proof(),
-                    further
-                )
-            }
+            Some(_) if known => html!(
+                r#"<p class="faint">Another is added, and one is removed, with a passkey that is registered here. A device that has none, or another address, such as that for the phone, needs a code instead.</p>{}
+                <form method="post" action="/passkey/invite" class="row" data-signs="" data-always>{}
+                <button>Get a code for another device</button><span class="says alarm" role="alert"></span></form>{}"#,
+                button(html!(" data-further")),
+                self.hidden(),
+                claim()
+            ),
+            Some(first) => html!(
+                r#"<p class="faint">They belong to {}. To register this device here as well, get a code on the Settings page there.</p>{}"#,
+                first.host.as_str(),
+                claim()
+            ),
         };
         let keys = keys.iter().map(|key| {
             let remove = match known {

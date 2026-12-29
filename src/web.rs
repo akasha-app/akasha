@@ -20,7 +20,7 @@ use crate::tasks::{Moment, Tasks};
 use crate::{erase, serve};
 use axum::body::{Body, to_bytes};
 use axum::http::{self, HeaderMap, StatusCode, header};
-use doors::{Doors, Passkey, digest, hex, proof, random, unhex};
+use doors::{By, Doors, Passkey, digest, hex, proof, random, unhex};
 use jiff::Timestamp;
 use passkey::{Act, Answer, Expected};
 use request::Form;
@@ -302,6 +302,9 @@ impl Page {
             (true, "/login") => {
                 let code = form.get("code").unwrap_or("");
                 return Ok(match doors.enter(code, now)? {
+                    Some(token) if doors.is_invited(&token, now)? => {
+                        self.let_in(&address, &token, "/settings#passkeys")
+                    }
                     Some(token) => self.let_in(&address, &token, "/"),
                     None => Reply::go("/login?wrong"),
                 });
@@ -313,10 +316,13 @@ impl Page {
                 ));
             }
             (true, "/passkey/login") => {
-                return Ok(match self.recognizes(&doors, &address, &form, "")? {
-                    true => self.let_in(&address, &doors.begin(now)?, "/"),
-                    false => not_accepted(),
-                });
+                let token = match self.recognizes(&doors, &address, &form, "")? {
+                    true => doors.begin_by(form.get("id").unwrap_or(""), now)?,
+                    false => None,
+                };
+                return Ok(
+                    token.map_or_else(not_accepted, |token| self.let_in(&address, &token, "/"))
+                );
             }
             _ => {}
         }
@@ -417,8 +423,7 @@ impl Page {
         if !answer.signed(&key.key, &signature) || !passkey::advances(key.counter, counter) {
             return Ok(false);
         }
-        doors.keep_passkey(&Passkey { counter, ..key })?;
-        Ok(true)
+        doors.note_counter(&key.id, counter)
     }
 }
 
@@ -602,14 +607,31 @@ impl Visit<'_> {
                 };
                 // A login alone would let whoever sits at this browser in for
                 // good. The first came with the code from the computer.
-                if !doors.keep_first_passkey(&new)? {
-                    let by = self.form.under("by_");
-                    if !(self.page).recognizes(doors, &self.address, &by, path)? {
-                        return Ok(not_accepted());
-                    }
-                    doors.keep_passkey(&new)?;
+                let register = |by| doors.register(&new, by, &self.token, now);
+                if register(By::First)? || register(By::Invite)? {
+                    return Ok(Reply::go("/settings"));
                 }
-                Ok(Reply::go("/settings"))
+                let by = self.form.under("by_");
+                let known = (self.page).recognizes(doors, &self.address, &by, path)?;
+                let id = by.get("id").unwrap_or("");
+                Ok(match known && register(By::Passkey(id))? {
+                    true => Reply::go("/settings"),
+                    false => not_accepted(),
+                })
+            }
+            "/passkey/invite" => {
+                if !self.is_signed(doors, path, "")? {
+                    return Ok(not_accepted());
+                }
+                let code = doors.invite(field("id")?, &self.token, now)?;
+                Ok(code.map_or_else(not_accepted, |code| Reply::page(self.invited(&code))))
+            }
+            "/passkey/claim" => {
+                let to = match doors.claim(field("code")?, &self.token, now)? {
+                    true => "/settings#passkeys",
+                    false => "/settings?wrong#passkeys",
+                };
+                Ok(Reply::go(to))
             }
             "/passkey/remove" => {
                 // Without any left, the next one would be the first again.
