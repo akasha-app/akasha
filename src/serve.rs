@@ -9,12 +9,12 @@ use crate::alarm::{Alarm, after, next_reading};
 use crate::components::{Components, Memory};
 use crate::config::{Config, Role, Runs};
 use crate::confine::temporary;
-use crate::consent::{self, Consent, Limits};
+use crate::consent::{self, Consent, Limits, Notice, Stands};
 use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
 use crate::inbox::{Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
-use crate::outside::{self, Key, Outside, Posted, Posting, Tells};
+use crate::outside::{self, Key, Outside, Posted, Posting, Settling, Tells};
 use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
@@ -53,6 +53,9 @@ const SIGNED_OUT: Duration = Duration::from_secs(3600);
 /// How long after the person could not be told that something waits it is
 /// tried again.
 const AGAIN: Duration = Duration::from_secs(60);
+/// How often it is tried once more to tell a conversation, with twice the
+/// pause each time.
+const NOTICE_TRIES: u32 = 5;
 /// How often it is tried to take a message back.
 const TRIES: usize = 3;
 /// How long nothing starts while Gate does: a turn that begins without a way
@@ -110,8 +113,17 @@ pub enum Event {
     Told(Posting),
     /// It was taken back.
     TakenBack,
+    /// What became of telling conversations about actions that wait or
+    /// settled.
+    Noticed(Vec<(Notice, Noticed)>),
     /// The process of a run ended.
     Ended(i64),
+}
+
+#[derive(Debug)]
+pub enum Noticed {
+    Asked(Posting),
+    Settled(Settling),
 }
 
 pub type Events = mpsc::Sender<Event>;
@@ -147,6 +159,10 @@ struct Serve {
     tells: Arc<dyn Tells>,
     /// The person is being told that something waits.
     telling: bool,
+    /// The same for the conversations actions were asked for in.
+    noticing: bool,
+    /// When each action is told of again that could not be.
+    notice_later: HashMap<String, Timestamp>,
     shown: Shown,
     cleaned: Option<Timestamp>,
     report: Report,
@@ -192,6 +208,8 @@ pub fn serve(places: &Places, key: Key) -> Result<()> {
         accounts_since: Timestamp::MIN,
         tells: Arc::new(outside.clone()),
         telling: false,
+        noticing: false,
+        notice_later: HashMap::new(),
         shown: Shown::new(Arc::new(outside.clone())),
         cleaned: None,
         report: Report {
@@ -308,7 +326,7 @@ impl Serve {
                 let mark = match told {
                     Posting::At(posted) => serde_json::to_string(&posted)?,
                     Posting::Lost => "told".into(),
-                    Posting::Not => return Ok(()),
+                    Posting::Later | Posting::Not => return Ok(()),
                 };
                 let noted = self.consent.note_waiting(Some(&mark));
                 self.note("consent", noted);
@@ -318,10 +336,43 @@ impl Serve {
                 let noted = self.consent.note_waiting(None);
                 self.note("consent", noted);
             }
+            Event::Noticed(told) => {
+                self.noticing = false;
+                for (notice, noticed) in told {
+                    let noted = self.note_notice(&notice, noticed, Timestamp::now());
+                    self.note("consent", noted);
+                }
+            }
             Event::Ended(id) => {
                 self.exited.insert(id);
             }
         }
+        Ok(())
+    }
+
+    fn note_notice(&mut self, notice: &Notice, noticed: Noticed, now: Timestamp) -> Result<()> {
+        let pause = match noticed {
+            Noticed::Asked(Posting::At(posted)) => {
+                let message = serde_json::to_string(&posted)?;
+                return self.consent.note_told(notice, Some(&message), now);
+            }
+            Noticed::Asked(Posting::Lost) => return self.consent.note_told(notice, None, now),
+            Noticed::Settled(Settling::Told) => return self.consent.note_settled(notice),
+            Noticed::Settled(Settling::NotYet) => GLANCE,
+            Noticed::Asked(Posting::Not) => {
+                let tries = match notice.stands {
+                    Stands::Untold { tries } => tries,
+                    Stands::Settled { .. } => 0,
+                };
+                if tries >= NOTICE_TRIES {
+                    return self.consent.note_told(notice, None, now);
+                }
+                self.consent.note_untold(notice, now)?;
+                AGAIN * 2_u32.pow(tries)
+            }
+            Noticed::Asked(Posting::Later) | Noticed::Settled(Settling::Not) => AGAIN,
+        };
+        (self.notice_later).insert(notice.action.clone(), after(now, pause));
         Ok(())
     }
 
@@ -417,6 +468,7 @@ impl Serve {
         }
         started |= self.send_crew(&mut plan.waiting)?;
         self.tell_waiting();
+        alarm.ring_at(self.tell_conversations(now));
 
         alarm.ring_when_over(&plan.waiting);
         self.report.waiting = plan.waiting;
@@ -1463,7 +1515,7 @@ impl Serve {
         let (events, tells) = (self.events.clone(), self.tells.clone());
         std::thread::spawn(move || {
             let told = tells.waits(&link, language.as_deref());
-            if told == Posting::Not {
+            if matches!(told, Posting::Later | Posting::Not) {
                 std::thread::sleep(AGAIN);
             }
             let _ = events.blocking_send(Event::Told(told));
@@ -1490,6 +1542,45 @@ impl Serve {
             }
             let _ = events.blocking_send(Event::TakenBack);
         });
+    }
+
+    /// Has the conversations told of what was asked for in them and waits for
+    /// the person, or settled. Returns when to try again.
+    fn tell_conversations(&mut self, now: Timestamp) -> Option<Timestamp> {
+        // The end of that is heard.
+        if self.noticing {
+            return None;
+        }
+        let notices = self.consent.notices(now);
+        let mut notices = self.note("consent", notices)?;
+        let later = &mut self.notice_later;
+        later.retain(|id, at| *at > now && notices.iter().any(|one| one.action == *id));
+        notices.retain(|one| !later.contains_key(&one.action));
+        if notices.is_empty() {
+            return later.values().min().copied();
+        }
+        self.noticing = true;
+        let link = self.config.web.origin();
+        let language = self.config.language().map(String::from);
+        let (events, tells) = (self.events.clone(), self.tells.clone());
+        std::thread::spawn(move || {
+            let tell = |notice: Notice| {
+                let language = language.as_deref();
+                let noticed = match &notice.stands {
+                    Stands::Untold { .. } => Noticed::Asked(tells.asks(&notice, &link, language)),
+                    Stands::Settled { message, came } => {
+                        let posted = serde_json::from_str(message).ok();
+                        Noticed::Settled(posted.map_or(Settling::Told, |posted| {
+                            tells.settles(&notice, *came, &posted, language)
+                        }))
+                    }
+                };
+                (notice, noticed)
+            };
+            let told = notices.into_iter().map(tell).collect();
+            let _ = events.blocking_send(Event::Noticed(told));
+        });
+        None
     }
 
     /// Once an hour, removes what is older than it is kept.
@@ -1731,6 +1822,8 @@ mod tests {
         assert_eq!(sources.limits.exclude.paths.unwrap(), [own]);
     }
 
+    use crate::consent::tests::{Studio, post, said};
+    use crate::consent::{Action, Answer, Came, Origin, Taken};
     use crate::inbox::{Decided, New};
     use crate::senses::{Change, ChangeKind, Kind, RawText};
     use std::io::Write;
@@ -1771,6 +1864,32 @@ mod tests {
             let mut all = self.0.lock().unwrap();
             all.push(format!("takes back {}", posted.message));
             true
+        }
+
+        fn asks(&self, notice: &Notice, _: &str, _: Option<&str>) -> Posting {
+            let mut all = self.0.lock().unwrap();
+            all.push(format!("asks {} {}", notice.conversation, notice.action));
+            Posting::At(Posted {
+                account: "studio".into(),
+                message: "C1/2.5".into(),
+            })
+        }
+
+        fn settles(
+            &self,
+            notice: &Notice,
+            came: Came,
+            posted: &Posted,
+            _: Option<&str>,
+        ) -> Settling {
+            let mut all = self.0.lock().unwrap();
+            // The first time Gate is still at it.
+            let is_first = all.len() == 1;
+            all.push(format!("{} {} {came:?}", posted.message, notice.action));
+            match is_first {
+                true => Settling::NotYet,
+                false => Settling::Told,
+            }
         }
 
         fn stuck(&self, conversation: &str, _: Option<&str>, key: &str) {
@@ -1849,6 +1968,17 @@ mod tests {
             self.serve.report.questions
         }
 
+        /// Tells the conversations what there is to tell by then. Returns when
+        /// it is to be tried again.
+        fn tells(&mut self, now: Timestamp) -> Option<Timestamp> {
+            let again = self.serve.tell_conversations(now);
+            if self.serve.noticing {
+                let told = self.events.blocking_recv().unwrap();
+                self.serve.take(told).unwrap();
+            }
+            again
+        }
+
         fn asks(&mut self, n: i64) {
             let add = json!({ "title": "x", "why": "x", "next": "y" });
             self.serve.ask_tasks("add", add).unwrap();
@@ -1899,6 +2029,8 @@ mod tests {
                 accounts_since: Timestamp::MIN,
                 tells: told.clone(),
                 telling: false,
+                noticing: false,
+                notice_later: HashMap::new(),
                 shown: Shown::new(told.clone()),
                 cleaned: None,
                 report: Report {
@@ -2234,6 +2366,64 @@ mod tests {
         lab.asks(3);
         lab.count();
         assert_eq!(lab.told.all(), ["waits ja", "takes back D1/1", "waits ja"]);
+    }
+
+    #[test]
+    fn a_conversation_is_told_that_an_answer_waits_and_what_came_of_it() {
+        let mut lab = Lab::new(false, "");
+        let (thread, now) = ("conversation:studio/C1/1.5", Timestamp::now());
+        let heard = said("1", Origin::Person, "Tell them.");
+        lab.serve.consent.hear(thread, &heard, now).unwrap();
+        let action = Action {
+            subject: thread.into(),
+            ..post("a")
+        };
+        let asked = lab.serve.consent.ask(&action, &Studio::default(), now);
+        assert_eq!(asked.unwrap(), Answer::Waiting);
+        lab.tells(now);
+        assert_eq!(lab.told.all(), Vec::<String>::new());
+        let asked = (lab.serve.consent).verdict("a", 1, consent::Verdict::Ask, "so", now);
+        assert_eq!(asked.unwrap(), Taken::Yes);
+        lab.tells(now);
+        assert_eq!(lab.tells(now), None);
+        assert_eq!(lab.told.all(), ["asks studio/C1/1.5 a"]);
+        lab.serve.consent.refuse("a", 1, now).unwrap();
+        lab.tells(now);
+        // It is not asked about without a pause.
+        let again = lab.tells(now).unwrap();
+        assert!(again > now);
+        let settled = "C1/2.5 a Refused";
+        assert_eq!(lab.told.all()[1..], [settled]);
+        lab.tells(again);
+        assert_eq!(lab.tells(again), None);
+        assert_eq!(lab.told.all()[1..], [settled, settled]);
+    }
+
+    #[test]
+    fn a_conversation_that_cannot_be_told_is_left_alone_after_a_while() {
+        let mut lab = Lab::new(false, "");
+        let (thread, now) = ("conversation:studio/C1/1.5", Timestamp::now());
+        let heard = said("1", Origin::Person, "Tell them.");
+        lab.serve.consent.hear(thread, &heard, now).unwrap();
+        let action = Action {
+            subject: thread.into(),
+            ..post("a")
+        };
+        (lab.serve.consent)
+            .ask(&action, &Studio::default(), now)
+            .unwrap();
+        (lab.serve.consent)
+            .verdict("a", 1, consent::Verdict::Ask, "so", now)
+            .unwrap();
+        let mut pauses = Vec::new();
+        while let Some(notice) = lab.serve.consent.notices(now).unwrap().pop() {
+            lab.serve.notice_later.clear();
+            let failed = Noticed::Asked(Posting::Not);
+            lab.serve.note_notice(&notice, failed, now).unwrap();
+            let later = lab.serve.notice_later.get("a");
+            pauses.extend(later.map(|&at| at.duration_since(now).as_mins()));
+        }
+        assert_eq!(pauses, [1, 2, 4, 8, 16]);
     }
 
     #[test]

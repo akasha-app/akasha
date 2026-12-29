@@ -9,6 +9,7 @@ mod action;
 mod carried;
 mod erasing;
 mod hook;
+mod notices;
 mod rules;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -17,6 +18,7 @@ mod words;
 pub use action::{Action, ActsAs, Caller, Class, Facts, Reach, Target};
 pub(crate) use hook::subject_of;
 pub use hook::{Akasha, Around};
+pub use notices::{Came, Notice, Stands};
 pub use rules::{Decision, Named, Rule};
 pub use words::{Event, Happened, Origin, Said};
 
@@ -311,6 +313,7 @@ impl Consent {
         create_schema(&connection, SCHEMA)?;
         create_schema(&connection, words::SCHEMA)?;
         create_schema(&connection, carried::SCHEMA)?;
+        create_schema(&connection, notices::SCHEMA)?;
         Ok(Self {
             connection,
             rules: places.rules(),
@@ -887,6 +890,7 @@ impl Consent {
         tx.execute("DELETE FROM words WHERE kept<?", [before])?;
         tx.execute("DELETE FROM heard WHERE kept<?", [before])?;
         tx.execute("DELETE FROM followed WHERE kept<?", [before])?;
+        notices::forget(&tx, before)?;
         Ok(tx.commit()?)
     }
 

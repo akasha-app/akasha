@@ -57,8 +57,8 @@ pub fn rule(item: &Item, only_mentions: &[String], open_tasks: &HashSet<i64>) ->
     None
 }
 
-/// Gate tells the conversation what came of an action itself, so the
-/// secretary is woken only for the work that follows from it.
+/// Where Akasha tells the conversation what came of an action, the secretary
+/// is woken only for the work that follows from it.
 fn outcome(item: &Item, open_tasks: &HashSet<i64>) -> Verdict {
     let arrival = item.change.arrival.as_ref();
     let field = |name: &str| arrival.and_then(|arrival| arrival.get(name));
@@ -71,8 +71,7 @@ fn outcome(item: &Item, open_tasks: &HashSet<i64>) -> Verdict {
     if is_open || unsettled || goes_on {
         return Verdict::rule(State::Now, "Work follows from what came of an action");
     }
-    // A Gate that says nothing of `told` does not tell the conversation, so
-    // the secretary still has to.
+    // Without `told` nobody tells the conversation, so the secretary has to.
     let plain = field("state").and_then(Value::as_str) == Some("done")
         && field("changed") != Some(&json!(true));
     match item.conversation {
@@ -81,7 +80,7 @@ fn outcome(item: &Item, open_tasks: &HashSet<i64>) -> Verdict {
         }
         Some(_) if field("told").is_none() => Verdict::rule(
             State::Now,
-            "Gate did not tell the conversation what came of an action",
+            "Nobody told the conversation what came of an action",
         ),
         Some(_) => Verdict::rule(State::Kept, crate::inbox::KEPT),
         None => Verdict::rule(
@@ -597,7 +596,7 @@ mod tests {
     }
 
     #[test]
-    fn what_came_of_an_action_wakes_the_secretary_when_gate_does_not_tell_the_conversation() {
+    fn what_came_of_an_action_wakes_the_secretary_when_nobody_tells_the_conversation() {
         let talk = "conversation:a/C/1";
         let changed = json!({ "changed": true });
         assert_eq!(outcome(talk, "done", changed), State::Now);

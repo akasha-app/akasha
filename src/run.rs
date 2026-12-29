@@ -1044,7 +1044,7 @@ fn outcomes(items: &[Item]) -> Vec<&Item> {
 }
 
 /// What became of the actions, each in a sentence that begins with a space,
-/// and for each whether Gate told the conversation. It quotes nothing: the
+/// and for each whether Akasha told the conversation. It quotes nothing: the
 /// text that was sent is read with `akasha inbox`.
 fn came_of(outcomes: &[&Item]) -> String {
     let mut text = String::new();
@@ -1066,7 +1066,7 @@ fn came_of(outcomes: &[&Item]) -> String {
         };
         text.push_str(&format!(" An action you asked for {what}."));
         if field("told") == Some(&json!(true)) {
-            text.push_str(" Gate has told the conversation so: do not say it again.");
+            text.push_str(" Akasha has told the conversation so: do not say it again.");
         }
     }
     text

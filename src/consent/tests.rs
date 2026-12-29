@@ -98,12 +98,12 @@ impl Directory for Studio {
     }
 }
 
-struct Bench {
+pub(super) struct Bench {
     _dir: tempfile::TempDir,
     places: Places,
-    consent: Consent,
+    pub(super) consent: Consent,
     studio: Studio,
-    now: Timestamp,
+    pub(super) now: Timestamp,
 }
 
 const ALLOW: &str = r##"
@@ -115,7 +115,7 @@ decision = "allow"
 per_day = 2
 "##;
 
-fn by_ai(action: Action) -> Action {
+pub(super) fn by_ai(action: Action) -> Action {
     Action {
         caller: Caller::Ai {
             id: "ai1".into(),
@@ -170,7 +170,7 @@ pub(crate) fn rule(decision: &str, action: &str, to: &str) -> String {
     )
 }
 
-fn said(source: &str, by: Origin, text: &str) -> Said {
+pub(crate) fn said(source: &str, by: Origin, text: &str) -> Said {
     Said {
         source: source.into(),
         account: "studio".into(),
@@ -203,7 +203,7 @@ impl Bench {
         )
     }
 
-    fn new(rules: &str) -> Self {
+    pub(super) fn new(rules: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path().join("akasha")).unwrap();
         if !rules.is_empty() {
@@ -226,7 +226,7 @@ impl Bench {
         self.consent = Consent::open(&self.places, Limits::default()).unwrap();
     }
 
-    fn ask(&mut self, action: &Action) -> Answer {
+    pub(super) fn ask(&mut self, action: &Action) -> Answer {
         self.consent.ask(action, &self.studio, self.now).unwrap()
     }
 
@@ -234,13 +234,13 @@ impl Bench {
         self.consent.asked(id).unwrap().unwrap().state
     }
 
-    fn model(&mut self, id: &str, verdict: Verdict) -> Taken {
+    pub(super) fn model(&mut self, id: &str, verdict: Verdict) -> Taken {
         let round = self.consent.asked(id).unwrap().unwrap().round;
         let taken = self.consent.verdict(id, round, verdict, "so", self.now);
         taken.unwrap()
     }
 
-    fn agree(&mut self, id: &str, text: Option<&str>) -> Taken {
+    pub(super) fn agree(&mut self, id: &str, text: Option<&str>) -> Taken {
         let round = self.consent.asked(id).unwrap().unwrap().round;
         self.consent.agree(id, round, text, self.now).unwrap()
     }
