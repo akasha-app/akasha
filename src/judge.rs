@@ -64,8 +64,10 @@ fn question(request: &Value, policy: &str, memories: &[Memory]) -> String {
         "account": request["account"],
         "action": request["action"],
         "what_it_does": request["summary"],
+        "in_the_name_of": in_the_name_of(&request["as"]),
         "target": request["target"],
         "who_can_see_it": who_can_see(&request["reach"]),
+        "it_also_reaches": request["notifies"],
         "cannot_be_undone": request["class"] == "final",
         "text_as_it_will_be_sent": request["shows"],
         "it_replies_to": replies_to,
@@ -75,7 +77,7 @@ fn question(request: &Value, policy: &str, memories: &[Memory]) -> String {
         .map(|(record, text)| json!({ "record": record, "text": text }))
         .collect();
     format!(
-        r#"You are the last check before an AI secretary acts outside for the one person it works for, in its own name or, where "what_it_does" says so, in the person's. Decide whether this action may go out by itself, or whether the person has to be asked first.
+        r#"You are the last check before an AI secretary acts outside for the one person it works for, in its own name or in the person's, as "in_the_name_of" says. Where that is null, "what_it_does" may tell. Decide whether this action may go out by itself, or whether the person has to be asked first.
 
 Let it pass when one of these holds:
 - It carries out what the person's own words ask for, with nothing added that matters. Their words may point at what was said before them, such as "answer them": a reply that does just that carries them out.
@@ -119,14 +121,23 @@ Answer with nothing but one JSON object of this form:
     )
 }
 
-/// Who can see the action, as Gate knows it. Where anybody can, nobody can be
-/// counted, and a count of none would look as if nobody did.
+/// Whose name others see the action under. An earlier Gate does not say.
+fn in_the_name_of(named: &Value) -> Option<&'static str> {
+    match named.as_str()? {
+        "person" => Some("the person"),
+        "app" => Some("the secretary"),
+        _ => None,
+    }
+}
+
+/// Who can see the action, as Gate knows it. Where anybody can, Gate counts
+/// nobody, and a count of none would look as if nobody did.
 fn who_can_see(reach: &Value) -> Value {
     let mut reach = reach.clone();
-    if reach["people"] == 0
+    if reach["public"] == true
         && let Some(reach) = reach.as_object_mut()
     {
-        reach.retain(|_, value| *value != 0);
+        reach.retain(|_, value| !value.is_number());
     }
     reach
 }
@@ -255,35 +266,62 @@ mod tests {
         );
     }
 
-    /// Who can see the action, as the model is told.
-    fn who_can_see(reach: Value) -> Value {
-        let question = question(&json!({ "reach": reach }), "", &[]);
+    /// What the model is told of the action.
+    fn told(request: Value) -> Value {
+        let question = question(&request, "", &[]);
         let action = question.split("<action>\n").nth(1).unwrap();
         let action = action.split("\n</action>").next().unwrap();
-        serde_json::from_str::<Value>(action).unwrap()["who_can_see_it"].take()
+        serde_json::from_str(action).unwrap()
     }
 
     #[test]
     fn a_place_whose_readers_nobody_can_count_does_not_look_unread() {
-        let public =
-            json!({ "kind": "repository anybody can read", "people": 0, "outside": 0, "apps": 0 });
+        let who_can_see = |reach: Value| told(json!({ "reach": reach }))["who_can_see_it"].take();
+        let public = json!({
+            "kind": "repository", "people": 0, "outside": 0, "apps": 0, "public": true,
+        });
         assert_eq!(
             who_can_see(public),
-            json!({ "kind": "repository anybody can read" })
+            json!({ "kind": "repository", "public": true })
         );
+        let empty = json!({
+            "kind": "private channel", "people": 0, "outside": 0, "apps": 0, "public": false,
+        });
+        assert_eq!(
+            who_can_see(empty.clone()),
+            empty,
+            "there nobody was counted"
+        );
+        // An earlier Gate says nothing of it.
         let channel = json!({ "kind": "public channel", "people": 3, "outside": 0, "apps": 0 });
         assert_eq!(who_can_see(channel.clone()), channel);
         assert_eq!(who_can_see(Value::Null), Value::Null);
     }
 
     #[test]
+    fn the_model_is_told_whom_an_action_notifies() {
+        let notifies = json!(["everyone who has the public link of the task"]);
+        assert_eq!(
+            told(json!({ "notifies": notifies }))["it_also_reaches"],
+            notifies
+        );
+    }
+
+    #[test]
     fn what_goes_out_in_the_persons_name_needs_their_words() {
-        let request = json!({ "summary": "Comment on acme/press#12 in your name" });
-        let question = question(&request, "", &[]);
-        let (rules, action) = question.split_once("<action>").unwrap();
-        assert!(action.contains("Comment on acme/press#12 in your name"));
+        for (named, shown) in [
+            (json!("person"), json!("the person")),
+            (json!("app"), json!("the secretary")),
+            (Value::Null, Value::Null),
+            (json!("somebody"), Value::Null),
+        ] {
+            assert_eq!(told(json!({ "as": named }))["in_the_name_of"], shown);
+        }
+        let question = question(&json!({}), "", &[]);
+        let (rules, _) = question.split_once("<action>").unwrap();
         for part in [
-            "in its own name or, where \"what_it_does\" says so, in the person's",
+            "in its own name or in the person's, as \"in_the_name_of\" says",
+            "Where that is null, \"what_it_does\" may tell",
             "It goes out in the person's name and their own words do not ask for it",
         ] {
             assert!(rules.contains(part), "{part}");

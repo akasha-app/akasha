@@ -205,7 +205,8 @@ no login for one and no way to the memories.
 The model gets:
 
 - the action with its facts: the account, the target, in whose name others see
-  it, who sees it and how many come from outside, and the whole text. Where
+  it, who sees it and how many come from outside, whom it reaches besides, and
+  the whole text. Where
   anybody can read it, nobody is counted, and the model is given no count
   rather than a zero;
 - the person's own words that the run rests on, if there are any, each with

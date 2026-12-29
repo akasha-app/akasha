@@ -420,21 +420,46 @@ fn no_account(op: &str) -> Value {
 }
 
 #[test]
-fn the_person_is_told_whose_name_an_action_goes_out_in() {
+fn the_person_is_told_whose_name_an_action_goes_out_in_and_whom_it_reaches() {
     let (site, _) = beside_gate(|op| match op {
         "pending" => json!({ "waiting": [{
-            "ref": "9@1", "action": "issue.comment", "account": "work-github",
-            "summary": "Comment on acme/press#12 in your name",
-            "target": { "id": "issue:55", "name": "acme/press#12" },
-            "shows": "It is printed anew.", "created": "2026-12-21T09:00:00Z",
+            "ref": "9@1", "action": "task.comment", "account": "work-tasks",
+            "summary": "Comment on a task", "as": "person",
+            "target": { "id": "task:9", "name": "Order paper" },
+            "notifies": ["Mika", "everyone who has the <public> link"],
+            "shows": "It is ordered.", "created": "2026-12-21T09:00:00Z",
         }], "revision": 1 }),
         _ => json!({}),
     });
     let desk = site.get(&site.enter(), "/").body;
-    assert!(
-        desk.contains("Comment on acme/press#12 in your name"),
-        "{desk}"
-    );
+    for part in [
+        "Comment on a task",
+        "It goes out in your name",
+        "It also reaches Mika, everyone who has the &lt;public&gt; link",
+    ] {
+        assert!(desk.contains(part), "{part}: {desk}");
+    }
+}
+
+#[test]
+fn an_action_in_the_secretarys_name_is_not_said_to_be_in_the_persons() {
+    let (site, _) = beside_gate(|op| {
+        let action = |reference: &str, named: Value| {
+            json!({
+                "ref": reference, "action": "message.post", "account": "studio", "as": named,
+                "target": { "id": "C1", "name": "#proofs" }, "notifies": [],
+                "shows": "It is here.", "created": "2026-12-21T09:00:00Z",
+            })
+        };
+        let waiting = [action("9@1", json!("app")), action("10@1", Value::Null)];
+        match op {
+            "pending" => json!({ "waiting": waiting, "revision": 1 }),
+            _ => json!({}),
+        }
+    });
+    let desk = site.get(&site.enter(), "/").body;
+    assert_eq!(desk.matches("It is here.").count(), 2, "{desk}");
+    assert!(!desk.contains("in your name") && !desk.contains("It also reaches"));
 }
 
 fn paste(site: &Site, origin: &str, token: &str) -> Reply {
