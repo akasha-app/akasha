@@ -547,17 +547,31 @@ impl Visit<'_> {
                 let (Some((_, counter)), Some(key)) = (heard, key) else {
                     return Ok(not_accepted());
                 };
-                doors.keep_passkey(&Passkey {
+                let new = Passkey {
                     id: field("id")?.to_owned(),
                     host: self.address.host.clone(),
                     key,
                     counter,
                     created: now,
-                })?;
+                };
+                // A login alone would let whoever sits at this browser in for
+                // good. The first came with the code from the computer.
+                if !doors.keep_first_passkey(&new)? {
+                    let by = self.form.under("by_");
+                    if !(self.page).recognizes(doors, &self.address, &by, path)? {
+                        return Ok(not_accepted());
+                    }
+                    doors.keep_passkey(&new)?;
+                }
                 Ok(Reply::go("/settings"))
             }
             "/passkey/remove" => {
-                doors.remove_passkey(field("id")?)?;
+                // Without any left, the next one would be the first again.
+                let id = field("key")?;
+                if !self.is_signed(doors, path, id)? {
+                    return Ok(not_accepted());
+                }
+                doors.remove_passkey(id)?;
                 Ok(Reply::go("/settings"))
             }
             "/leave" => {

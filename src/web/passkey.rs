@@ -118,6 +118,10 @@ pub mod tests {
             Self(SigningKey::from_slice(&[7; 32]).unwrap())
         }
 
+        pub fn another() -> Self {
+            Self(SigningKey::from_slice(&[8; 32]).unwrap())
+        }
+
         pub fn key(&self) -> Vec<u8> {
             let key = self.0.verifying_key().to_public_key_der().unwrap();
             key.as_bytes().to_vec()
@@ -194,7 +198,7 @@ pub mod tests {
     fn a_changed_answer_or_another_key_is_refused() {
         let device = Device::new();
         let (mut answer, signature) = device.answer(&EXPECTED, PRESENT | VERIFIED);
-        let other = Device(SigningKey::from_slice(&[8; 32]).unwrap());
+        let other = Device::another();
         assert!(!answer.signed(&other.key(), &signature));
         assert!(!answer.signed(b"", &signature) && !answer.signed(&device.key(), b""));
         answer.authenticator_data[36] = 10;

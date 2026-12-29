@@ -147,6 +147,22 @@ impl Doors {
         Ok(())
     }
 
+    /// Keeps the first passkey, and none where there is one already.
+    pub fn keep_first_passkey(&self, passkey: &Passkey) -> Result<bool> {
+        let kept = self.0.execute(
+            "INSERT INTO passkeys(id,host,key,counter,created)
+             SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM passkeys)",
+            params![
+                passkey.id,
+                passkey.host,
+                hex(&passkey.key),
+                passkey.counter,
+                passkey.created.as_second()
+            ],
+        )?;
+        Ok(kept > 0)
+    }
+
     pub fn remove_passkey(&self, id: &str) -> Result<()> {
         self.0.execute("DELETE FROM passkeys WHERE id=?", [id])?;
         Ok(())

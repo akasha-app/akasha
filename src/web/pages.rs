@@ -982,20 +982,54 @@ impl Visit<'_> {
             )
         });
         let keys = doors.passkeys()?;
+        let known = self.has_passkey(doors)?;
+        let register = match (keys.first(), known) {
+            (Some(first), false) => html!(
+                r#"<p class="faint">They belong to {}. Open the page there to remove one. A device is registered under this address once none is left.</p>"#,
+                first.host.as_str()
+            ),
+            (first, _) => {
+                let further = match first {
+                    Some(_) => html!(" data-further"),
+                    None => Html::none(),
+                };
+                let hint = match first {
+                    Some(_) => html!(
+                        r#"<p class="faint">Another is added, and one is removed, with a passkey that is registered here.</p>"#
+                    ),
+                    None => Html::none(),
+                };
+                html!(
+                    r#"{}<div class="row"><button type="button" id="passkey-register" data-proof="{}"{}>Register this device</button>
+                    <span id="passkey-says" class="alarm" role="alert"></span></div>"#,
+                    hint,
+                    self.proof(),
+                    further
+                )
+            }
+        };
         let keys = keys.iter().map(|key| {
+            let remove = match known {
+                true => html!(
+                    r#"<form method="post" action="/passkey/remove" data-signs="{}" data-always>{}
+                    <input type="hidden" name="key" value="{}"><span class="says alarm" role="alert"></span>
+                    <button>Remove</button></form>"#,
+                    key.id.as_str(),
+                    self.hidden(),
+                    key.id.as_str()
+                ),
+                false => Html::none(),
+            };
             html!(
-                r#"<li class="ends"><span>{}, since {}</span><form method="post" action="/passkey/remove">{}
-                <input type="hidden" name="id" value="{}"><button>Remove</button></form></li>"#,
+                r#"<li class="ends"><span>{}, since {}</span>{}</li>"#,
                 key.host.as_str(),
                 time(key.created),
-                self.hidden(),
-                key.id.as_str()
+                remove
             )
         });
         let main = html!(
             r#"<h2 id="accounts">Accounts</h2>{}<h2 id="rules">What may go out</h2>{}<h2>Models</h2>{}<h2>Files</h2><p class="faint">They are changed on the computer, not here.</p>{}
-            <h2 id="passkeys">Passkeys</h2>{}<div class="row"><button type="button" id="passkey-register" data-proof="{}">Register this device</button>
-            <span id="passkey-says" class="alarm" role="alert"></span></div>
+            <h2 id="passkeys">Passkeys</h2>{}{}
             <h2>Sessions</h2><form method="post" action="/leave" class="row">{}
             <button name="do" value="this">Log out</button><button name="do" value="all">Log out everywhere</button></form>
             <h2>Erase</h2><p><a href="/erase">Remove for good what must not be kept</a></p>"#,
@@ -1004,7 +1038,7 @@ impl Visit<'_> {
             list(models, ""),
             files.collect::<Html>(),
             list(keys, "None is registered."),
-            self.proof(),
+            register,
             self.hidden()
         );
         Ok(self.frame("Settings", "/settings", Kept::Still, main))

@@ -382,7 +382,13 @@ fn signed_to(site: &Site, device: &Device, act: Act, origin: &str, purpose: &str
             act,
             challenge: &unhex(&challenge).unwrap(),
             origin,
-            host: "desk.example.ts.net",
+            host: origin
+                .split("://")
+                .nth(1)
+                .unwrap()
+                .split(':')
+                .next()
+                .unwrap(),
         },
         5,
     );
@@ -450,6 +456,81 @@ fn logging_out_everywhere_closes_every_browser() {
     for token in [here, phone] {
         assert_eq!(site.get(&token, "/").to.as_deref(), Some("/login"));
     }
+}
+
+#[test]
+fn only_a_passkey_lets_another_one_in_or_removes_one() {
+    let site = Site::new();
+    let (mine, theirs) = (Device::new(), Device::another());
+    let token = site.register(&mine);
+    let kept = || {
+        let doors = Doors::open(&site.page.places).unwrap();
+        doors.passkeys().unwrap().into_iter().map(|key| key.id)
+    };
+    let new = || {
+        let form = signed(&site, &theirs, Act::Create, PUBLISHED);
+        form.replace("id=ab", "id=cd")
+    };
+    let by = |device: &Device, purpose: &str| {
+        let form = signed_to(&site, device, Act::Get, PUBLISHED, purpose);
+        let fields = form.split('&').map(|field| format!("by_{field}"));
+        fields.collect::<Vec<_>>().join("&")
+    };
+    let register = |form: String| site.post(&token, "/passkey/register", &form).status;
+    let purpose = "/passkey/register";
+
+    assert_eq!(register(new()), StatusCode::FORBIDDEN, "a login alone");
+    let same = signed(&site, &theirs, Act::Create, PUBLISHED);
+    assert_eq!(register(same), StatusCode::FORBIDDEN, "in its place");
+    let own = format!("{}&{}", new(), by(&theirs, purpose));
+    assert_eq!(register(own), StatusCode::FORBIDDEN, "by itself");
+    let other = format!("{}&{}", new(), by(&mine, ""));
+    assert_eq!(register(other), StatusCode::FORBIDDEN, "given to log in");
+    // Those that belong to another address count as well.
+    let here = signed(&site, &theirs, Act::Create, HERE);
+    let here = format!("proof={}&{}", proof(&token), here.replace("id=ab", "id=cd"));
+    let elsewhere = site.ask(HERE, &token, "/passkey/register", Some(&here));
+    assert_eq!(elsewhere.status, StatusCode::FORBIDDEN);
+    assert_eq!(kept().collect::<Vec<_>>(), ["ab"]);
+
+    let both = format!("{}&{}", new(), by(&mine, purpose));
+    assert_eq!(register(both), StatusCode::SEE_OTHER);
+    assert_eq!(kept().collect::<Vec<_>>(), ["ab", "cd"]);
+
+    let count = |device: &Device, purpose: &str| {
+        let doors = Doors::open(&site.page.places).unwrap();
+        for key in doors.passkeys().unwrap() {
+            doors.keep_passkey(&Passkey { counter: 1, ..key }).unwrap();
+        }
+        signed_to(&site, device, Act::Get, PUBLISHED, purpose)
+    };
+    let remove = |answer: &str| {
+        let form = format!("key=cd&{answer}");
+        site.post(&token, "/passkey/remove", &form).status
+    };
+    assert_eq!(remove(""), StatusCode::FORBIDDEN);
+    let another = count(&mine, "/passkey/remove ab");
+    assert_eq!(remove(&another), StatusCode::FORBIDDEN);
+    assert_eq!(kept().count(), 2);
+    let answer = count(&mine, "/passkey/remove cd");
+    assert_eq!(remove(&answer), StatusCode::SEE_OTHER);
+    assert_eq!(kept().collect::<Vec<_>>(), ["ab"]);
+}
+
+#[test]
+fn the_page_offers_with_passkeys_only_what_can_be_done_here() {
+    let site = Site::new();
+    let at = |origin: &str, token: &str| site.ask(origin, token, "/settings", None).body;
+    let first = at(PUBLISHED, &site.enter());
+    assert!(first.contains("Register this device") && !first.contains("data-further"));
+
+    let token = site.register(&Device::new());
+    let known = at(PUBLISHED, &token);
+    assert!(known.contains("data-further") && known.contains("/passkey/remove"));
+    let elsewhere = at(HERE, &token);
+    assert!(!elsewhere.contains("id=\"passkey-register\""));
+    assert!(!elsewhere.contains("/passkey/remove"));
+    assert!(elsewhere.contains("They belong to desk.example.ts.net"));
 }
 
 /// A value as a browser puts it into a form.

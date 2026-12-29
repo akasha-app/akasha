@@ -110,6 +110,11 @@ tailscale serve --bg 4173
   `akasha web login` prints, and then registers a passkey, with which the
   device confirms who it is. A passkey belongs to one address, so the page
   has to know the address it is published under.
+- The code is enough for the first passkey alone. Another is added, and any is
+  removed, only with the answer of one there is: whoever sits at a browser that
+  is logged in could otherwise register a device of their own. A phone that is
+  to be added answers with a passkey that is synchronized or lies on another
+  device, as its browser offers.
 - Opening the page confirms the person. Single answers do not ask again.
 - The confined agent cannot reach it: the proxy refuses `localhost`.
 - What others wrote is shown as text and never as a page of its own. A

@@ -108,6 +108,9 @@ document.querySelector("#passkey-login")?.addEventListener("click", async () => 
 
 document.querySelector("#passkey-register")?.addEventListener("click", async (event) => {
   try {
+    const { proof, further } = event.target.dataset;
+    // First, so that no passkey is made that cannot be registered.
+    const by = further === undefined ? {} : await signed("/passkey/register");
     const { challenge } = await send("/passkey/challenge", {});
     const user = crypto.getRandomValues(new Uint8Array(16));
     const passkey = await navigator.credentials.create({
@@ -120,7 +123,8 @@ document.querySelector("#passkey-register")?.addEventListener("click", async (ev
       },
     });
     await send("/passkey/register", {
-      proof: event.target.dataset.proof,
+      ...Object.fromEntries(Object.entries(by).map(([name, value]) => [`by_${name}`, value])),
+      proof,
       challenge,
       id: hex(passkey.rawId),
       key: hex(passkey.response.getPublicKey()),

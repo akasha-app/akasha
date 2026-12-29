@@ -17,6 +17,16 @@ impl Form {
         self.all(name).first().copied()
     }
 
+    /// The fields whose name begins so, without that beginning.
+    pub fn under(&self, beginning: &str) -> Self {
+        let fields = self.0.iter();
+        let fields = fields.filter_map(|(name, value)| {
+            let name = name.strip_prefix(beginning)?;
+            Some((name.to_owned(), value.clone()))
+        });
+        Self(fields.collect())
+    }
+
     pub fn all(&self, name: &str) -> Vec<&str> {
         let named = self.0.iter().filter(|(field, _)| field == name);
         named.map(|(_, value)| value.as_str()).collect()
