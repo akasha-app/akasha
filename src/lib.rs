@@ -8,6 +8,7 @@ compile_error!("the agent can be confined on macOS and Linux only");
 mod agent;
 pub mod alarm;
 pub mod ask;
+pub mod changed;
 pub mod check;
 pub mod components;
 pub mod config;

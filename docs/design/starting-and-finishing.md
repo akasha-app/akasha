@@ -65,6 +65,7 @@ read best together.
 | Mail | The exchange its references name |
 | A note, a document | The file |
 | A session log | The session |
+| A change in a service that is no chat | The thing that changed, such as an issue |
 | What came of an action | The task it was asked for, or else the conversation it was asked in |
 
 What the secretary wrote itself and the service hands back is no news and is
@@ -164,6 +165,13 @@ took is forgotten after the same time as finished items.
 
 Whether a message in a channel asks something of the secretary is
 [judged in context](talking.md#in-context).
+
+What changed in a service that is no chat gets no rule of its own. Services tell
+the person of so much, each mention and each assignment, that a turn for all of
+it would cost more than it brings, so that they do is one clue among others. The
+model is shown the title, the place, the state, who it is assigned to and when
+it is due beside the text, which is often empty. The check for words written to
+mislead gets the same, since others choose a title as freely as a text.
 
 Everything else goes to the [Triage model](overview.md#models), gathered for a
 short while and read together. What is said in channels and may only be of
@@ -330,8 +338,8 @@ therefore does not ship it, and `akasha install model` fetches it only with
 server themselves.
 
 Open: the message is said to come from Slack, because Gate hands over
-nothing else and says nothing of the service; a second service needs its name
-in the arrival. Without a model for Triage the prefiltering does not run, as
+no other chat and a message does not name its service; a second chat needs its
+name in the arrival. Without a model for Triage the prefiltering does not run, as
 nothing is gathered then. Akasha does not start the server or watch it; a
 server that is down is seen only as the problem `prefilter`.
 

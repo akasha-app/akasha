@@ -125,7 +125,7 @@ pub fn shown(inbox: &Inbox, item: &Item, names: &[String]) -> Result<Option<Show
         }
         (first, also)
     };
-    // Gate hands over Slack alone and does not name the service.
+    // Slack is the only chat Gate hands over, and a message does not name it.
     let mut about = String::from("Several people share a Slack channel.");
     match (&secretary, also.is_empty()) {
         (Some(name), true) => about.push_str(&format!(" {name} is an AI secretary in it.")),
@@ -867,6 +867,8 @@ mod tests {
         let outcome = channel.says(1, "x", json!({ "kind": "outcome" }));
         assert_eq!(channel.state(&direct, &[]), None);
         assert_eq!(channel.state(&outcome, &[]), None);
+        let change = channel.says(2, "It tears", json!({ "kind": "change" }));
+        assert_eq!(channel.state(&change, &[]), None);
         let note = item(3, Value::Null);
         assert_eq!(shown(&channel.inbox, &note, &[]).unwrap(), None);
     }

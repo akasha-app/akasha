@@ -204,8 +204,10 @@ no login for one and no way to the memories.
 
 The model gets:
 
-- the action with its facts: the account, the target, who sees it and how
-  many come from outside, and the whole text;
+- the action with its facts: the account, the target, in whose name others see
+  it, who sees it and how many come from outside, and the whole text. Where
+  anybody can read it, nobody is counted, and the model is given no count
+  rather than a zero;
 - the person's own words that the run rests on, if there are any, each with
   whether it was said in the very thread the action replies in, which Gate
   knows from the service, and whether it named the secretary;
@@ -294,8 +296,8 @@ sequenceDiagram
    it. A different wording from the secretary is a new request, and it
    withdraws the old one.
 2. **Judge.** As in [the order above](#the-order-of-judging).
-3. **Show.** The [Desk](desk.md) shows the account, the action, the target
-   with its name and reach, such as “channel #proofs, 14 people, 2 from
+3. **Show.** The [Desk](desk.md) shows the account, the action and in whose name
+   it goes out, the target with its name and reach, such as “channel #proofs, 14 people, 2 from
    outside”, and the whole content as plain text: formatting cannot imitate
    the page around it, and characters that are invisible or reverse the
    direction of writing are made visible.
@@ -403,7 +405,8 @@ flowchart LR
   the message's own timestamp, with the time of the edit for an edit. The
   same message that arrives as two events, or again when Gate catches up,
   is then one arrival.
-- **One queue.** It holds messages and the outcomes of requests, in order. An
+- **One queue.** It holds messages, what changed in other services and the
+  outcomes of requests, in order. An
   unconfirmed arrival is offered again.
 - **Gaps.** While Gate is not connected it may miss events. When it is back,
   it reads the direct conversation from the last message it knows and

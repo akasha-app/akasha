@@ -930,6 +930,7 @@ fn unreadable(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::changed;
     use crate::senses::{ChangeKind, Kind};
     use crate::triage;
     use serde_json::{Value, json};
@@ -1419,6 +1420,28 @@ mod tests {
         let item = inbox.item(n).unwrap().unwrap();
         assert!(item.screened);
         assert!(!item.planted.unwrap_or_default().contains("9999"));
+    }
+
+    #[test]
+    fn nothing_readable_of_a_change_in_a_service_is_left_after_erasing() {
+        let (dir, inbox) = inbox();
+        let with = json!({
+            "user_name": "9999 W1", "place": { "id": "l:1", "name": "9999 W2" },
+            "text": "9999 W3", "link": "https://tasks.example/9999-W4",
+            "item": { "id": "task:9", "kind": "task", "name": "9999 W5", "title": "9999 W6",
+                      "state": "9999 W7", "assignees": [{ "id": "7", "name": "9999 W8" }],
+                      "link": "https://tasks.example/9999-W9" },
+        });
+        arrived(&inbox, "gate-a", None, changed::tests::arrival(with));
+        for word in 1..=9 {
+            assert_eq!(inbox.find(&format!("W{word}")).unwrap(), [1], "W{word}");
+        }
+        assert!(inbox.erase(1).unwrap());
+        inbox.flush().unwrap();
+        for file in std::fs::read_dir(dir.path()).unwrap() {
+            let held = std::fs::read(file.unwrap().path()).unwrap();
+            assert!(!held.windows(4).any(|window| window == b"9999"));
+        }
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use super::doors::Doors;
 use super::html::{Html, html};
 use super::{Reply, Visit, connect, version};
+use crate::changed::Changed;
 use crate::config::Role;
 use crate::crew::{Asked, Crew, Errand};
 use crate::error::{Error, Result};
@@ -425,6 +426,11 @@ impl Visit<'_> {
             "" => Html::none(),
             reason => html!(r#"<p>The secretary's reason: <q>{}</q></p>"#, reason),
         };
+        // It says whose name others will see.
+        let summary = match word(&action["summary"]) {
+            "" => Html::none(),
+            summary => html!("<p>{}</p>", summary),
+        };
         let again = match action["target"]["name"].is_string() {
             true => html!(
                 r#"<label><input type="checkbox" name="again" value="1"> Do not ask about {} again, up to {} a day</label>"#,
@@ -441,7 +447,7 @@ impl Visit<'_> {
         html!(
             r#"<form method="post" action="/actions" class="action sheet">{}<input type="hidden" name="ref" value="{}">
             <div class="ends"><h3>{} to {}</h3>{}</div>
-            <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}
+            <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}{}
             <div class="row"><button class="main" name="do" value="send">Send</button>
             <button name="do" value="drop">Drop</button>{}</div></form>"#,
             self.hidden(),
@@ -452,6 +458,7 @@ impl Visit<'_> {
             word(&action["account"]),
             reach(&action["reach"]),
             told_time(&action["created"]),
+            summary,
             earlier,
             text,
             unseen,
@@ -1027,6 +1034,25 @@ fn run_line(run: &status::Shown) -> Html {
     )
 }
 
+/// What happened to a thing in a service, by whom, and the way there.
+fn happened(changed: Changed) -> Html {
+    let by = changed.by().map(|by| format!(" by {by}"));
+    let link = match changed.link() {
+        Some((link, host)) => html!(
+            r#" · <a href="{}" target="_blank" rel="noopener noreferrer">Open at {}</a>"#,
+            link,
+            host
+        ),
+        None => Html::none(),
+    };
+    html!(
+        r#"<div class="faint">{}{}{}</div>"#,
+        changed.what(),
+        by.unwrap_or_default(),
+        link
+    )
+}
+
 fn item_line(item: &Item) -> Html {
     let by = match item.decided {
         Some(Decided::Rule) => "by rule",
@@ -1043,14 +1069,17 @@ fn item_line(item: &Item) -> Html {
         Some(task) => html!(r#" · <a href="/tasks/{}">task {}</a>"#, task, task),
         None => Html::none(),
     };
+    let arrival = item.change.arrival.as_ref();
+    let happened = arrival.and_then(Changed::of).map(happened);
     html!(
         r#"<li><div class="ends"><a href="/inbox/{}">{} · {}</a><span class="faint">{}</span></div>
-        <div class="said">{}</div><span class="faint">{} {}: {}{}{}</span></li>"#,
+        <div class="said">{}</div>{}<span class="faint">{} {}: {}{}{}</span></li>"#,
         item.n,
         item.change.source.as_str(),
         item.change.entity.as_str(),
         told_time(&json!(item.change.observed_at)),
         excerpt(&triage::cue(item)),
+        happened.unwrap_or_else(Html::none),
         item.state.name().replace('_', " "),
         by,
         item.why.as_deref().unwrap_or(""),
@@ -1088,6 +1117,7 @@ fn entry_block(entry: &Entry) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::changed;
 
     #[test]
     fn characters_nobody_sees_are_named() {
@@ -1096,6 +1126,61 @@ mod tests {
             unseen("pay \u{202e}001\u{200b}\u{200b}"),
             ["U+200B", "U+202E"]
         );
+    }
+
+    fn line(with: Value) -> String {
+        item_line(&changed::tests::item(7, with)).into_string()
+    }
+
+    #[test]
+    fn the_inbox_shows_what_happened_to_what_and_leads_there() {
+        let shown = line(json!({}));
+        for part in [
+            "acme/press#12",
+            "Proof PX-17 is torn",
+            "It tears at the fold.",
+            "commented by mika",
+            r#"href="https://github.example/acme/press/issues/12#issuecomment-991""#,
+            "github.example</a>",
+        ] {
+            assert!(shown.contains(part), "{part}: {shown}");
+        }
+        let thing = json!({ "id": "task:9", "kind": "task", "title": "Order <b>paper</b>",
+                            "link": "https://tasks.example/9" });
+        let with = json!({ "what": "transferred", "user_name": null, "text": "", "link": null,
+                           "item": thing, "place": { "id": "l:1", "name": "Print queue" } });
+        let shown = line(with);
+        for part in [
+            "Print queue",
+            "Order &lt;b&gt;paper&lt;/b&gt;",
+            r#"href="https://tasks.example/9""#,
+        ] {
+            assert!(shown.contains(part), "{part}: {shown}");
+        }
+        assert!(shown.contains("changed") && !shown.contains("transferred"));
+    }
+
+    #[test]
+    fn the_inbox_leads_nowhere_by_a_link_that_is_not_what_it_seems() {
+        for link in [
+            "javascript:alert(1)",
+            "http://github.example/1",
+            "https://github.example@evil.example/1",
+            "https://github.example\\@evil.example/1",
+            "https:///1",
+            "//evil.example/1",
+            " https://github.example/1",
+            "",
+        ] {
+            let shown = line(json!({ "link": link, "item": { "id": "issue:55" } }));
+            assert_eq!(shown.matches("href=").count(), 1, "{link}: {shown}");
+        }
+    }
+
+    #[test]
+    fn a_place_anybody_can_read_is_told_by_its_kind() {
+        let value = json!({ "kind": "repository anybody can read", "people": 0, "outside": 0 });
+        assert_eq!(reach(&value), "repository anybody can read");
     }
 
     #[test]

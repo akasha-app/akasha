@@ -91,9 +91,10 @@ change.
 - `tools` leaves out the calls of a tool and their results.
 
 `text` also leaves out what Gate hands over when any of it contains the
-text, except the person's words said to the secretary. `paths` and `tools`
-cover this computer alone. Beyond that, what Gate hands over is limited by
-Gate's own rules.
+text, such as the title of an issue or the name of the repository it is in,
+except the person's words said to the secretary. Of a text Gate cut, only what
+it handed over can be compared. `paths` and `tools` cover this computer alone.
+Beyond that, what Gate hands over is limited by Gate's own rules.
 
 ## Channels
 
@@ -141,6 +142,20 @@ A channel is named by its ID or by its name with `#`, as Gate hands them over.
 The name stops working when the channel gets another one, or when Gate cannot
 find it out; the ID does not.
 
+## Changes in other services
+
+From a service that is no chat, such as a tracker or a set of notes, Gate hands
+over [what changed](https://github.com/akasha-app/akasha-gate/blob/main/docs/spec/changes.md):
+an `arrival` of the kind `change`. The Triage model judges it as every other
+item, by what happened to which thing, how the thing stood then and what was
+written. That the service tells the person of it, as `for_person` says, is a
+clue for the model and wakes nobody by itself. What the secretary did there
+itself is skipped.
+
+Nothing in a change is the person's word, whoever's account made it. It belongs
+to no conversation: nobody is answered there, and the report of a task that came
+from one stands on the Desk.
+
 ## Items
 
 Everything that arrived is an item of the Inbox. In a run, `akasha inbox`
@@ -173,7 +188,8 @@ Outside, it returns the latest.
 
 `id` is never reused and stays the same when the item is given to another run,
 so it serves as a key for what is made from it. `entity` is the path below the
-root of the source.
+root of the source, or names what an arrival is about: a message, or the thing
+that changed, by its account and its ID there.
 
 | Field | Holds |
 | --- | --- |
@@ -182,7 +198,7 @@ root of the source.
 | `entries` | New entries of a session, each with `role`, `type`, `text`, `time` and `tool`. The role `user` is no proof that a person wrote it |
 | `arrival` | What [Gate](https://github.com/akasha-app/akasha-gate) said about something from outside, in its form |
 | `conversation` | The conversation it belongs to, as Gate names it |
-| `flow` | What it follows on: a thread, a conversation, an exchange of mails, a file, a session, or the task an outcome was asked for |
+| `flow` | What it follows on: a thread, a conversation, an exchange of mails, a file, a session, a thing in another service, or the task an outcome was asked for |
 | `person` | Whether these are the person's own words, said to the secretary or not. They are said to it where the `arrival` is in the direct conversation or mentions it |
 | `during` | The run that may have caused it |
 | `state` | `unread`, `now`, `later`, `kept`, `running`, `skipped`, `done` or `given_up` |

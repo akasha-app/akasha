@@ -2,6 +2,7 @@ use super::change::{Change, ChangeKind, new_id};
 use super::exclusion::{Places, rules};
 use super::recheck::covers_arrival;
 use super::{Engine, UNREADABLE};
+use crate::changed::Changed;
 use crate::error::{Error, Result};
 use crate::inbox::{New, is_to_secretary};
 use crate::senses::RawText;
@@ -89,7 +90,9 @@ impl Engine {
         let entity: Vec<&str> = entity.into_iter().flatten().collect();
         let entity = match entity.as_slice() {
             [_, _, _] => entity.join("/"),
-            _ => id.to_owned(),
+            _ => Changed::of(arrival)
+                .and_then(Changed::entity)
+                .unwrap_or_else(|| id.to_owned()),
         };
         let change = Change {
             id: format!("{GATE}-{id}"),
