@@ -1,13 +1,15 @@
 //! What Akasha says itself, in messages that Gate posts for it.
 
 use super::{Outside, Up};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::progress::is_japanese;
 use akasha_gate::{AccountId, Request, Said, State};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 const POST: &str = "message.post";
+const REMOVE: &str = "message.remove";
 pub(super) const STATUS: &str = "status.show";
 
 /// How long is waited for what becomes of a message. It goes on after that.
@@ -15,10 +17,31 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// The same for a line that says what is done at the moment.
 const FOR_A_LINE: Duration = Duration::from_secs(5);
 
+/// A message Akasha posted, by which it can be changed later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Posted {
+    pub account: String,
+    /// As Gate names it, such as `C1/1.5`.
+    pub message: String,
+}
+
+/// What became of a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Posting {
+    At(Posted),
+    /// Nobody can say which it is, or whether it arrived, and it is not sent
+    /// again.
+    Lost,
+    /// It certainly did not arrive and has to be tried again.
+    Not,
+}
+
 pub trait Tells: Send + Sync {
-    /// Tells the person that something waits for them there. False when they
-    /// were not told and it has to be tried again.
-    fn waits(&self, link: &str, language: Option<&str>) -> bool;
+    /// Tells the person that something waits for them there.
+    fn waits(&self, link: &str, language: Option<&str>) -> Posting;
+
+    /// Takes a message away. False when it has to be tried again.
+    fn takes_back(&self, posted: &Posted) -> bool;
 
     /// Tells a conversation that what was said last in it could not be handled.
     /// `key` stands for what was said, so that it is told once.
@@ -30,17 +53,26 @@ pub trait Tells: Send + Sync {
 }
 
 impl Tells for Outside {
-    fn waits(&self, link: &str, language: Option<&str>) -> bool {
+    fn waits(&self, link: &str, language: Option<&str>) -> Posting {
         let Some(up) = self.up() else {
-            return false;
+            return Posting::Not;
         };
         let accounts = up.gate.accounts();
         // Without a place it goes to the person themselves.
         let Some(account) = accounts.iter().find(|one| has(&up, &one.id, POST)) else {
-            return false;
+            return Posting::Not;
         };
         let text = waits(link, language);
-        is_told(&post(&up, &account.name, json!({ "text": text }), None))
+        let state = post(&up, &account.name, json!({ "text": text }), None);
+        posting(&account.name, &state)
+    }
+
+    fn takes_back(&self, posted: &Posted) -> bool {
+        let (Some(up), Some(arguments)) = (self.up(), at(posted)) else {
+            return false;
+        };
+        let tool = (posted.account.as_str(), REMOVE);
+        is_settled(&call(&up, tool, arguments, None, PATIENCE))
     }
 
     fn stuck(&self, conversation: &str, language: Option<&str>, key: &str) {
@@ -98,12 +130,36 @@ fn place(conversation: &str) -> Option<(&str, &str, &str)> {
     Some((parts.next()?, parts.next()?, parts.next()?))
 }
 
-/// Whether nothing is left to be done about a message. One that may have
-/// arrived is not sent twice, and one that a rule forbids is not wanted.
-fn is_told(state: &Result<State>) -> bool {
+/// Where a message that was posted is, as the tools that change one want it.
+fn at(posted: &Posted) -> Option<Value> {
+    let (channel, _) = posted.message.split_once('/')?;
+    Some(json!({ "in": channel, "message": posted.message }))
+}
+
+fn posting(account: &str, state: &Result<State>) -> Posting {
+    match state {
+        Ok(State::Done { result, .. }) => match result["id"].as_str() {
+            Some(message) => Posting::At(Posted {
+                account: account.into(),
+                message: message.into(),
+            }),
+            None => Posting::Lost,
+        },
+        state if is_settled(state) => Posting::Lost,
+        _ => Posting::Not,
+    }
+}
+
+/// Whether nothing is left to be done about a call. One that may have arrived
+/// is not sent twice, one that a rule forbids is not wanted, and a message
+/// that is gone cannot be changed.
+fn is_settled(state: &Result<State>) -> bool {
     match state {
         Ok(State::Done { .. } | State::Unknown | State::Waiting) => true,
         Ok(State::Stopped { code, .. }) => code.as_str() == "rule",
+        Err(Error::Component { code, .. }) => {
+            matches!(code.as_str(), "unknown_target" | "not_allowed")
+        }
         _ => false,
     }
 }
@@ -142,7 +198,6 @@ fn stuck<'a>(conversation: &'a str, language: Option<&str>) -> Option<(&'a str, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::Error;
 
     #[test]
     fn the_person_is_told_where_it_waits_in_their_language() {
@@ -178,13 +233,32 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_was_posted_can_be_found_again() {
+        let done = |result| {
+            Ok(State::Done {
+                result,
+                withheld: false,
+            })
+        };
+        let posted = Posted {
+            account: "studio".into(),
+            message: "D1/1.5".into(),
+        };
+        let state = done(json!({ "id": "D1/1.5", "link": null }));
+        assert_eq!(posting("studio", &state), Posting::At(posted.clone()));
+        let arguments = json!({ "in": "D1", "message": "D1/1.5" });
+        assert_eq!(at(&posted), Some(arguments));
+        assert_eq!(posting("studio", &done(json!({}))), Posting::Lost);
+    }
+
+    #[test]
     fn only_what_certainly_did_not_arrive_is_tried_again() {
         let stopped = |code: &str| State::Stopped {
             hook: "akasha".into(),
             code: code.parse().unwrap(),
             say: None,
         };
-        for (state, told) in [
+        for (state, settled) in [
             (State::Unknown, true),
             (State::Waiting, true),
             (stopped("rule"), true),
@@ -196,8 +270,15 @@ mod tests {
                 false,
             ),
         ] {
-            assert_eq!(is_told(&Ok(state.clone())), told, "{state:?}");
+            let expected = if settled { Posting::Lost } else { Posting::Not };
+            assert_eq!(posting("studio", &Ok(state.clone())), expected, "{state:?}");
         }
-        assert!(!is_told(&Err(Error::Unusable("Gate".into()))));
+        let refused = |code: &str| Error::Component {
+            command: "Gate".into(),
+            code: code.into(),
+        };
+        for (code, settled) in [("unknown_target", true), ("service_unreachable", false)] {
+            assert_eq!(is_settled(&Err(refused(code))), settled, "{code}");
+        }
     }
 }

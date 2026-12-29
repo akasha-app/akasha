@@ -14,7 +14,7 @@ use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
 use crate::inbox::{Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
-use crate::outside::{self, Key, Outside, Tells};
+use crate::outside::{self, Key, Outside, Posted, Posting, Tells};
 use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
@@ -53,6 +53,8 @@ const SIGNED_OUT: Duration = Duration::from_secs(3600);
 /// How long after the person could not be told that something waits it is
 /// tried again.
 const AGAIN: Duration = Duration::from_secs(60);
+/// How often it is tried to take a message back.
+const TRIES: usize = 3;
 /// How long nothing starts while Gate does: a turn that begins without a way
 /// to it cannot answer.
 const GATE_START: SignedDuration = SignedDuration::from_secs(20);
@@ -104,8 +106,10 @@ pub enum Event {
     /// Which of the items that were asked about ask something of the
     /// secretary, and why.
     Meant(Vec<i64>, HashMap<i64, String>),
-    /// Whether the person was told that something waits.
-    Told(bool),
+    /// What became of telling the person that something waits.
+    Told(Posting),
+    /// It was taken back.
+    TakenBack,
     /// The process of a run ended.
     Ended(i64),
 }
@@ -301,10 +305,18 @@ impl Serve {
             }
             Event::Told(told) => {
                 self.telling = false;
-                if told {
-                    let noted = self.consent.note_waiting(true);
-                    self.note("consent", noted);
-                }
+                let mark = match told {
+                    Posting::At(posted) => serde_json::to_string(&posted)?,
+                    Posting::Lost => "told".into(),
+                    Posting::Not => return Ok(()),
+                };
+                let noted = self.consent.note_waiting(Some(&mark));
+                self.note("consent", noted);
+            }
+            Event::TakenBack => {
+                self.telling = false;
+                let noted = self.consent.note_waiting(None);
+                self.note("consent", noted);
             }
             Event::Ended(id) => {
                 self.exited.insert(id);
@@ -1436,23 +1448,47 @@ impl Serve {
         if self.telling {
             return;
         }
-        let told = match count {
-            0 => self.consent.note_waiting(false).map(|()| true),
-            _ => self.consent.is_waiting_told(),
-        };
-        if self.note("consent", told) != Some(false) {
-            return;
+        let told = self.consent.waiting_told();
+        match (self.note("consent", told), count) {
+            (Some(None), 1..) => self.tell_that_it_waits(),
+            (Some(Some(mark)), 0) => self.take_back(&mark),
+            _ => (),
         }
+    }
+
+    fn tell_that_it_waits(&mut self) {
         self.telling = true;
         let link = self.config.web.origin();
         let language = self.config.language().map(String::from);
         let (events, tells) = (self.events.clone(), self.tells.clone());
         std::thread::spawn(move || {
             let told = tells.waits(&link, language.as_deref());
-            if !told {
+            if told == Posting::Not {
                 std::thread::sleep(AGAIN);
             }
             let _ = events.blocking_send(Event::Told(told));
+        });
+    }
+
+    /// Takes back what told the person that something waits, as nothing does
+    /// any more.
+    fn take_back(&mut self, mark: &str) {
+        self.telling = true;
+        let posted: Option<Posted> = serde_json::from_str(mark).ok();
+        let (events, tells) = (self.events.clone(), self.tells.clone());
+        std::thread::spawn(move || {
+            // One that cannot be reached is left standing after a while: the
+            // next thing that waits has to be told.
+            for _ in 0..TRIES {
+                if posted
+                    .as_ref()
+                    .is_none_or(|posted| tells.takes_back(posted))
+                {
+                    break;
+                }
+                std::thread::sleep(AGAIN);
+            }
+            let _ = events.blocking_send(Event::TakenBack);
         });
     }
 
@@ -1722,9 +1758,18 @@ mod tests {
     }
 
     impl Tells for Heard {
-        fn waits(&self, _: &str, language: Option<&str>) -> bool {
+        fn waits(&self, _: &str, language: Option<&str>) -> Posting {
             let mut all = self.0.lock().unwrap();
             all.push(format!("waits {}", language.unwrap_or("-")));
+            Posting::At(Posted {
+                account: "studio".into(),
+                message: format!("D1/{}", all.len()),
+            })
+        }
+
+        fn takes_back(&self, posted: &Posted) -> bool {
+            let mut all = self.0.lock().unwrap();
+            all.push(format!("takes back {}", posted.message));
             true
         }
 
@@ -2168,7 +2213,7 @@ mod tests {
     }
 
     #[test]
-    fn the_person_is_told_once_each_time_something_begins_to_wait() {
+    fn the_person_is_told_once_each_time_something_begins_to_wait_until_nothing_does() {
         let mut lab = Lab::new(false, "");
         let config = "language = \"ja\"\nmodels.secretary.kind = \"claude\"";
         lab.serve.config = Config::parse(config).unwrap();
@@ -2185,9 +2230,10 @@ mod tests {
         assert_eq!(lab.told.all(), ["waits ja"]);
         lab.drops(2);
         assert_eq!(lab.count(), Some(0));
+        assert_eq!(lab.count(), Some(0));
         lab.asks(3);
         lab.count();
-        assert_eq!(lab.told.all(), ["waits ja", "waits ja"]);
+        assert_eq!(lab.told.all(), ["waits ja", "takes back D1/1", "waits ja"]);
     }
 
     #[test]

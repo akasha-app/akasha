@@ -934,20 +934,19 @@ impl Consent {
         }
     }
 
-    /// Whether the person was told that something waits for them, since nothing
-    /// did.
-    pub fn is_waiting_told(&mut self) -> Result<bool> {
-        let sql = "SELECT count(*) FROM seen WHERE what='waiting'";
-        let told: i64 = self.connection.query_row(sql, [], |row| row.get(0))?;
-        Ok(told > 0)
+    /// What was noted when the person was told that something waits for them.
+    /// None when nobody told them since nothing did.
+    pub fn waiting_told(&mut self) -> Result<Option<String>> {
+        let sql = "SELECT mark FROM seen WHERE what='waiting'";
+        let found = self.connection.query_row(sql, [], |row| row.get(0));
+        Ok(found.optional()?)
     }
 
-    pub fn note_waiting(&mut self, told: bool) -> Result<()> {
-        let sql = match told {
-            true => "INSERT OR REPLACE INTO seen VALUES('waiting','told')",
-            false => "DELETE FROM seen WHERE what='waiting'",
-        };
-        self.connection.execute(sql, [])?;
+    pub fn note_waiting(&mut self, told: Option<&str>) -> Result<()> {
+        if let Some(told) = told {
+            return self.note_seen("waiting", told);
+        }
+        (self.connection).execute("DELETE FROM seen WHERE what='waiting'", [])?;
         Ok(())
     }
 
