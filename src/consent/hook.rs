@@ -1,7 +1,6 @@
 //! Akasha as a hook of Gate's: turns what Gate asks into an action, and what
 //! is decided on it into an answer.
 
-use super::gate::{self, About, Author, Call, Ended, EventKind, EventMark, HeldEvent, Hook, Task};
 use super::{
     Action, ActsAs, Answer, Caller, Consent, Directory, Event, Facts, Happened, Keeps, Limits,
     Origin, Place, Reach, Said, State, Target,
@@ -9,6 +8,9 @@ use super::{
 use crate::error::{Error, Result};
 use crate::judge::Judgment;
 use crate::places::Places;
+use akasha_gate::{
+    self as gate, About, Author, Call, Ended, EventKind, EventMark, HeldEvent, Hook, Task,
+};
 use jiff::Timestamp;
 use serde_json::Value;
 use std::future::pending;
@@ -32,6 +34,23 @@ pub trait Around: Directory + Send + Sync + 'static {
 
     fn now(&self) -> Timestamp {
         Timestamp::now()
+    }
+}
+
+/// Gate's `Waiting`, which only Gate can end.
+trait Wait: Sync {
+    fn later(&self);
+
+    fn ended(&self) -> impl Future<Output = Ended> + Send;
+}
+
+impl Wait for gate::Waiting {
+    fn later(&self) {
+        self.later();
+    }
+
+    async fn ended(&self) -> Ended {
+        self.ended().await
     }
 }
 
@@ -76,7 +95,7 @@ impl<A: Around> Akasha<A> {
         self.with(move |consent, around| {
             let place = Place {
                 account: &account.name,
-                connection: &account.id,
+                connection: account.id.as_str(),
                 target: Some(&target),
             };
             consent.keeps(&place, around, around.now())
@@ -96,12 +115,25 @@ impl<A: Around> Akasha<A> {
         done.unwrap_or_else(|_| Err(Error::Unusable("the judgement of an action".into())))
     }
 
-    async fn decide(
-        &self,
-        action: Action,
-        heard: EventMark,
-        wait: &gate::Waiting,
-    ) -> Result<Answer> {
+    async fn answer(&self, question: &gate::Question, wait: &impl Wait) -> gate::Answer {
+        let gate::Asked::Out(call) = &question.about else {
+            return gate::Answer::Pass;
+        };
+        let Some(action) = action_of(call, question) else {
+            return stop("unknown_caller");
+        };
+        match self.decide(action, question.heard, wait).await {
+            Ok(Answer::Pass) => gate::Answer::Pass,
+            Ok(Answer::Rewrite { arguments }) => gate::Answer::Rewrite {
+                value: arguments,
+                say: None,
+            },
+            Ok(Answer::Stop { why }) => stop(&why),
+            Ok(Answer::Waiting) | Err(_) => stop("judge_failed"),
+        }
+    }
+
+    async fn decide(&self, action: Action, heard: EventMark, wait: &impl Wait) -> Result<Answer> {
         let mut decided = self.decided.subscribe();
         loop {
             decided.borrow_and_update();
@@ -214,38 +246,26 @@ impl<A: Around> Hook for Akasha<A> {
         question: &'a gate::Question,
         wait: &'a gate::Waiting,
     ) -> Task<'a, gate::Answer> {
-        Box::pin(async move {
-            let gate::Asked::Out(call) = &question.about else {
-                return gate::Answer::Pass;
-            };
-            let Some(action) = action_of(call, question) else {
-                return stop("unknown_caller");
-            };
-            match self.decide(action, question.heard, wait).await {
-                Ok(Answer::Pass) => gate::Answer::Pass,
-                Ok(Answer::Rewrite { arguments }) => gate::Answer::Rewrite {
-                    value: arguments,
-                    say: None,
-                },
-                Ok(Answer::Stop { why }) => stop(&why),
-                Ok(Answer::Waiting) | Err(_) => stop("judge_failed"),
-            }
-        })
+        Box::pin(self.answer(question, wait))
     }
 }
 
 /// Ends once nobody needs the answer. What waits when Gate only stops is asked
 /// about again, and the person may answer it until then.
-async fn is_over(wait: &gate::Waiting) -> String {
-    match wait.ended().await {
-        Ended::Question(why) => why,
+async fn is_over(wait: &impl Wait) -> String {
+    let why = match wait.ended().await {
         Ended::Stopping => pending().await,
-    }
+        Ended::Withdrawn => "withdrawn",
+        Ended::Expired => "expired",
+        Ended::Gone => "gone",
+        _ => "ended",
+    };
+    why.into()
 }
 
 fn stop(code: &str) -> gate::Answer {
     gate::Answer::Stop {
-        code: code.into(),
+        code: code.parse().expect("a bare word of Akasha's own"),
         say: None,
     }
 }
@@ -257,16 +277,19 @@ fn subject_of(conversation: &str) -> String {
 
 fn action_of(call: &Call, question: &gate::Question) -> Option<Action> {
     let (caller, subject, run) = match &call.caller {
-        gate::Caller::Run { id, subject } => (Caller::Secretary, subject.clone(), Some(id.clone())),
+        gate::Caller::Run { id, subject } => {
+            let run = Some(id.to_string());
+            (Caller::Secretary, subject.clone(), run)
+        }
         gate::Caller::Akasha => (Caller::Akasha, "akasha".into(), None),
         gate::Caller::Ai { id, name } => {
-            let (id, name) = (id.clone(), name.clone());
+            let (id, name) = (id.to_string(), name.clone());
             let subject = format!("ai:{id}");
             (Caller::Ai { id, name }, subject, None)
         }
         // Akasha gives the person no way to act through Gate by hand, so
         // somebody else uses their name.
-        gate::Caller::Person => return None,
+        _ => return None,
     };
     let known = call.known.clone().unwrap_or_default();
     let targets = known.targets.unwrap_or_default();
@@ -275,12 +298,12 @@ fn action_of(call: &Call, question: &gate::Question) -> Option<Action> {
         Some(subject_of(&format!("{place}/{}", one.thread.as_ref()?)))
     });
     Some(Action {
-        id: call.id.clone(),
+        id: call.id.to_string(),
         round: question.round,
         caller,
         service: call.service.clone(),
         account: call.account.name.clone(),
-        connection: call.account.id.clone(),
+        connection: call.account.id.to_string(),
         tool: call.tool.clone(),
         arguments: call.arguments.clone(),
         targets: targets.into_iter().map(target_of).collect(),
@@ -314,7 +337,7 @@ fn action_of(call: &Call, question: &gate::Question) -> Option<Action> {
         subject,
         run,
         replies_in,
-        reason: call.reason.clone(),
+        reason: call.said.reason.clone(),
         until: Some(question.until),
         may_have_happened: call.earlier.is_some(),
     })
@@ -336,7 +359,7 @@ fn said_in(event: &gate::Event) -> Option<Event> {
         EventKind::Message => Happened::New,
         EventKind::Edit => Happened::Edited,
         EventKind::Delete => Happened::Deleted,
-        EventKind::Change | EventKind::Gap | EventKind::Outcome => return None,
+        _ => return None,
     };
     let field = |name: &str| event.body[name].as_str().map(str::to_owned);
     let (channel, ts) = (field("channel")?, field("ts")?);
@@ -348,14 +371,14 @@ fn said_in(event: &gate::Event) -> Option<Event> {
         _ if !provenance.rewritten_by.is_empty() => Origin::Program,
         Author::Person => Origin::Person,
         Author::Other => Origin::Other,
-        Author::Program => Origin::Program,
+        Author::Program | Author::Ai => Origin::Program,
         Author::Gate => Origin::Secretary,
-        Author::Unknown => Origin::Unknown,
+        _ => Origin::Unknown,
     };
     let said = Said {
         source: format!("{}:{channel}:{ts}", event.account.id),
         account: event.account.name.clone(),
-        connection: event.account.id.clone(),
+        connection: event.account.id.to_string(),
         conversation: None,
         target: (!direct || !by_person).then(|| Target {
             id: channel,
@@ -366,7 +389,7 @@ fn said_in(event: &gate::Event) -> Option<Event> {
         by,
         name: provenance.name.clone(),
         text: field("text").unwrap_or_default(),
-        named: direct || event.body["mentions"] == true,
+        named: event.body["named"] == true,
     };
     Some(Event {
         n: event.n,

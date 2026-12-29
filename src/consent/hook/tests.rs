@@ -7,6 +7,28 @@ use std::sync::{Mutex, mpsc};
 
 const SUBJECT: &str = "conversation:studio/C1/1.5";
 
+/// Ends a question as Gate does.
+struct Ending(watch::Sender<Option<Ended>>);
+
+impl Ending {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(watch::Sender::new(None)))
+    }
+
+    fn end(&self, why: Ended) {
+        self.0.send_replace(Some(why));
+    }
+}
+
+impl Wait for Ending {
+    fn later(&self) {}
+
+    async fn ended(&self) -> Ended {
+        let mut ended = self.0.subscribe();
+        ended.wait_for(Option::is_some).await.unwrap().unwrap()
+    }
+}
+
 /// Gate and the model as the test wants them.
 struct Stand {
     studio: Studio,
@@ -104,7 +126,7 @@ impl Bench {
 
     async fn ask(&self, question: gate::Question) -> gate::Answer {
         let wait = gate::Waiting::default();
-        let ask = self.hook.ask(&question, &wait);
+        let ask = Hook::ask(&*self.hook, &question, &wait);
         let answer = tokio::time::timeout(Duration::from_secs(10), ask).await;
         answer.expect("it is answered at once")
     }
@@ -115,16 +137,16 @@ impl Bench {
 
     /// Asks and goes on.
     fn put(&self, question: gate::Question) -> tokio::task::JoinHandle<gate::Answer> {
-        self.put_with(question, Arc::default())
+        self.put_with(question, Arc::new(gate::Waiting::default()))
     }
 
     fn put_with(
         &self,
         question: gate::Question,
-        wait: Arc<gate::Waiting>,
+        wait: Arc<impl Wait + Send + 'static>,
     ) -> tokio::task::JoinHandle<gate::Answer> {
         let hook = self.hook.clone();
-        tokio::spawn(async move { hook.ask(&question, &wait).await })
+        tokio::spawn(async move { hook.answer(&question, &*wait).await })
     }
 
     async fn reaches(&self, id: &str, state: State) {
@@ -153,6 +175,16 @@ fn account() -> gate::AccountRef {
     }
 }
 
+fn by(who: Author) -> gate::Provenance {
+    gate::Provenance {
+        who,
+        user: None,
+        name: Some("Mika".into()),
+        call: None,
+        rewritten_by: Vec::new(),
+    }
+}
+
 fn post(id: &str) -> Call {
     Call {
         id: id.into(),
@@ -164,7 +196,8 @@ fn post(id: &str) -> Call {
         account: account(),
         tool: "message.post".into(),
         arguments: json!({ "to": "#proofs", "text": id }),
-        reason: None,
+        provenance: by(Author::Ai),
+        said: gate::Said::default(),
         known: Some(gate::Known {
             reads_only: Some(false),
             reaches_others: Some(true),
@@ -188,6 +221,8 @@ fn post(id: &str) -> Call {
 
 fn about(call: Call) -> gate::Question {
     gate::Question {
+        call: Some(call.id.clone()),
+        asked: Timestamp::now(),
         round: 1,
         about: gate::Asked::Out(call),
         until: Timestamp::now() + jiff::SignedDuration::from_hours(168),
@@ -197,19 +232,17 @@ fn about(call: Call) -> gate::Question {
 
 fn message(n: u64, who: Author, text: &str) -> gate::Event {
     gate::Event {
-        id: format!("e{n}"),
+        id: format!("e{n}").into(),
         n,
+        arrived: Timestamp::now(),
+        service: "slack".into(),
         at: Timestamp::now(),
         account: account(),
         kind: EventKind::Message,
-        provenance: gate::Provenance {
-            who,
-            name: Some("Mika".into()),
-            rewritten_by: Vec::new(),
-        },
+        provenance: by(who),
         body: json!({ "channel": "C1", "ts": format!("1.{n}"), "thread": "1.5",
                       "conversation": "studio/C1/1.5", "direct": false,
-                      "mentions": true, "text": text }),
+                      "mentions": true, "named": true, "text": text }),
     }
 }
 
@@ -281,7 +314,7 @@ async fn the_persons_answer_reaches_gate_as_they_gave_it() {
 async fn a_question_that_ended_is_withdrawn_and_one_gate_stops_with_stays() {
     for by_model in [true, false] {
         let bench = bench();
-        let wait = Arc::new(gate::Waiting::default());
+        let wait = Ending::new();
         let asked = bench.put_with(about(post("a")), wait.clone());
         let state = match by_model {
             true => State::Judging,
@@ -291,17 +324,17 @@ async fn a_question_that_ended_is_withdrawn_and_one_gate_stops_with_stays() {
             bench.model.send(false).unwrap();
         }
         bench.reaches("a", state).await;
-        wait.end(Ended::Question("cancelled".into()));
+        wait.end(Ended::Expired);
         assert_eq!(asked.await.unwrap(), stop("withdrawn"));
         let kept = bench.consent().asked("a").unwrap().unwrap();
         assert_eq!(kept.state, State::Withdrawn);
-        assert_eq!(kept.why.as_deref(), Some("cancelled"));
+        assert_eq!(kept.why.as_deref(), Some("expired"));
         // The model still at it ends in nothing.
         let _ = bench.model.send(true);
     }
 
     let bench = bench();
-    let wait = Arc::new(gate::Waiting::default());
+    let wait = Ending::new();
     let asked = bench.put_with(about(post("a")), wait.clone());
     bench.model.send(false).unwrap();
     bench.reaches("a", State::Waiting).await;
@@ -371,15 +404,14 @@ async fn the_model_judges_only_when_everything_said_is_heard() {
 #[tokio::test(flavor = "multi_thread")]
 async fn what_was_said_without_naming_the_secretary_keeps_that_mark() {
     let bench = bench();
-    for (n, mentions, direct) in [(1, true, false), (2, false, false), (3, false, true)] {
+    for (n, named) in [(1, true), (2, false)] {
         let mut one = message(n, Author::Person, &n.to_string());
-        one.body["mentions"] = json!(mentions);
-        one.body["direct"] = json!(direct);
+        one.body["named"] = json!(named);
         bench.take(&one).await;
     }
     // An edit that takes the name out leaves words for somebody else.
     let mut edited = edit(4, "1, Mika");
-    edited.body["mentions"] = json!(false);
+    edited.body["named"] = json!(false);
     let mut consent = bench.consent();
     let marks = |consent: &mut Consent, id: &str| -> Vec<bool> {
         let action = action_of(&post(id), &about(post(id))).unwrap();
@@ -390,9 +422,9 @@ async fn what_was_said_without_naming_the_secretary_keeps_that_mark() {
         let words = shown["words"].as_array().unwrap().iter();
         words.map(|one| one["to_secretary"] == true).collect()
     };
-    assert_eq!(marks(&mut consent, "a"), [true, false, true]);
+    assert_eq!(marks(&mut consent, "a"), [true, false]);
     bench.take(&edited).await;
-    assert_eq!(marks(&mut consent, "b"), [false, false, true]);
+    assert_eq!(marks(&mut consent, "b"), [false, false]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -443,6 +475,8 @@ async fn what_another_hook_holds_back_leaves_the_judgement_to_the_person() {
         let held = HeldEvent {
             id: "e5".into(),
             conversation: conversation.map(Into::into),
+            hook: Some("tidy".into()),
+            since: Timestamp::now(),
         };
         let bench = bench_in(tempfile::tempdir().unwrap(), vec![held]);
         bench.model.send(true).unwrap();
@@ -491,17 +525,17 @@ async fn who_calls_decides_whose_rules_hold() {
         id: "ai1".into(),
         name: "Draft helper".into(),
     };
-    let by = |id: &str, caller: &gate::Caller| Call {
+    let from = |id: &str, caller: &gate::Caller| Call {
         caller: caller.clone(),
         ..post(id)
     };
     bench.write(&(rule("allow", "message.post", "#proofs") + "per_day = 9\nwho = \"ai1\"\n"));
-    assert_eq!(bench.ask(about(by("a", &ai))).await, gate::Answer::Pass);
-    let person = by("b", &gate::Caller::Person);
+    assert_eq!(bench.ask(about(from("a", &ai))).await, gate::Answer::Pass);
+    let person = from("b", &gate::Caller::Person);
     assert_eq!(bench.ask(about(person)).await, stop("unknown_caller"));
     bench.write(&rule("never", "message.post", "#proofs"));
     for (id, caller) in [("c", &ai), ("d", &gate::Caller::Akasha)] {
-        assert_eq!(bench.ask(about(by(id, caller))).await, stop("rule"));
+        assert_eq!(bench.ask(about(from(id, caller))).await, stop("rule"));
     }
     assert_eq!(bench.ask(about(post("e"))).await, stop("rule"));
 }
@@ -519,7 +553,12 @@ async fn what_comes_in_passes() {
     bench.write("[[rule");
     assert_eq!(bench.hook.about(), [About::Out]);
     for one in [
-        gate::Asked::Result(post("a"), json!("done")),
+        gate::Asked::Result(
+            post("a"),
+            gate::Outcome {
+                result: json!("done"),
+            },
+        ),
         gate::Asked::Event(message(1, Author::Other, "Hello")),
     ] {
         let question = gate::Question {
