@@ -75,7 +75,8 @@ and Wake are functions that are called when something happened and keep
 nothing in between: what they decide from lies in the Inbox, the Tasks and
 the record of runs. A restart therefore loses nothing.
 
-Gate is a process of its own because a part of Akasha could read the keys.
+Gate is a process of its own so far, because a part of Akasha could read the
+keys; it is [to become a part of `akasha serve`](gate.md#where-this-is-going).
 Cortex and Archive stay commands of their own because the person also uses
 them from agents they start themselves, and because each brings a search
 model that Akasha does not need.
@@ -138,7 +139,9 @@ still started with its own instructions.
 | Installing the components together | Built as the [Homebrew formula](releasing.md#homebrew) |
 | Starting at login | Not built |
 | `akasha erase` asking Cortex, Archive and Gate | Built; tried with stand-ins for the components |
-| Gate keeping the person's unnamed words, telling by level | Not built in Gate |
+| Gate as a library inside `akasha serve`, asking Akasha as a hook | Not built; [where Gate is going](gate.md#where-this-is-going) |
+| Gate keeping the person's words that did not name the secretary | Built in Gate |
+| The Gate model judging the level of what is told, going by earlier consent for a colleague, refusing what is meant to harm, and telling whether words that did not name the secretary are meant for it | Not built |
 
 ## Repositories
 

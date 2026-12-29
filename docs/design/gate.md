@@ -12,6 +12,37 @@ Rules decide first, then a model compares what is left with the person's
 words, and the person is asked about the rest. Gate carries out what was
 approved, once.
 
+## Where this is going
+
+This page describes Gate as it works today, but the model does less than
+is said here. It does not yet
+
+- judge the level of what an answer tells;
+- go by what the person consented to for a colleague before;
+- refuse work meant to harm, about which it asks the person instead;
+- learn which words of the person did not name the secretary, so that it could
+  tell whether they were meant for it.
+
+The person decided to change two
+things about it, and neither is built:
+
+- **Gate asks hooks instead of judging.** Akasha becomes a hook. The
+  person's rules and policy, the [model](#the-model), the [consent](#consent), the
+  person's words with their provenance and the notice that something waits move
+  to Akasha. Resolving, acting once and the record stay with Gate. See the
+  [decision](../adr/20261229-let-akasha-judge-for-gate-as-a-hook.md).
+- **Gate runs inside Akasha.** It becomes a library of `akasha serve` and is
+  managed on the [Desk](desk.md). The [entrances](#entrances) go: the secretary
+  reaches it through the [proxy](confinement.md) of its run and other agents
+  directly, both at the local address of the Desk. The
+  [formula](releasing.md#homebrew) of Akasha then no longer installs
+  `akasha-gate`, which stays for those who use Gate without Akasha. This gives up "it opens no network port", "the socket decides
+  the role" and a process that Akasha cannot look into. See the
+  [decision](../adr/20261229-build-gate-into-akasha.md).
+
+Until Akasha judges as a hook, Gate goes on judging as below. At no time does
+an action go out that neither of them judged.
+
 ## What Gate rests on
 
 Gate runs as the same user as the agent. Nothing on the machine separates

@@ -11,6 +11,7 @@ sections below say what each component leaves to others.
 | What arrived, and what became of it | Akasha |
 | Work that is open, and when to look at it again | Akasha |
 | What the secretary did in a run | Akasha |
+| The person's words that consent rests on, and what waits for it | Akasha |
 | Work the secretary handed out, and what came of it | Akasha |
 | What the secretary learned and how it connects | Cortex |
 | Writing someone chose to keep | Archive |
@@ -29,8 +30,8 @@ It keeps the tasks of the person and the secretary in one list, records what
 the secretary does, and shows the person what waits for them.
 
 - It applies the person's exclusions before storing anything. These do not
-  bind Gate. What the secretary must not read there either is forbidden in
-  Gate.
+  bind Gate. What the secretary must not read there either is forbidden by a
+  rule of the person's, by which Akasha answers Gate.
 - What the person says to the secretary starts it at once. For the rest a
   model may decide that the secretary is not needed. The person can see what
   was passed over and why.
@@ -38,7 +39,16 @@ the secretary does, and shows the person what waits for them.
   not move and says so.
 - It starts the secretary confined, or not at all.
 - It starts the [crew](#the-crew) with what the secretary hands out.
-- It judges for Gate whether an action follows from what the person said.
+- It has [Gate](#gate) inside, which starts and stops with it. On its Desk the
+  person manages Gate: the accounts, which agents may use it, and the record.
+- It is one of the hooks Gate asks. It applies the person's rules, judges
+  whether an action follows from what the person said, and asks the person when
+  it does not. For this it keeps the rules and the person's words, with the
+  provenance Gate gave them. Neither its judgment nor the person's consent to
+  one action lifts what a rule forbids.
+- Where Gate cannot start, it goes on without outside services and says so.
+- What the hooks let in it hands to the secretary without a second check. It
+  decides only when to wake the secretary for it.
 - It does not write to Cortex or Archive.
 
 It is not a history of the sources. Once something was dealt with, the source
@@ -68,19 +78,32 @@ Cortex remembers about it is a pointer and a summary.
 
 ## Gate
 
-Gate is the secretary's only way to outside services. It holds the accounts
-and their keys, applies the limits the person set, performs each action
-itself, once, and records it. No other component ever receives a key, and
-neither does the secretary. What arrives from a service it keeps until Akasha
-has taken it, and it marks what are the person's own words.
+Gate is the secretary's only way to outside services, and serves other agents
+of the person's too. It holds the accounts and their keys, performs each action
+itself, once, and records it. It runs inside Akasha, and by itself for a person
+who does not use Akasha. It hands no key to anyone, neither to Akasha nor to the
+secretary. What arrives from a service it keeps until whoever it is for has
+taken it.
 
-What neither its rules nor the nature of an action settle, it leaves to the
-judgment Akasha gives it, and without one to the person. No such judgment
-lifts what a rule forbids. Gate itself uses no model and does not need to
-know whether an arrival matters.
+It judges nothing itself. Before an action goes out, and before the result of
+one or an event goes in, it asks the hooks: those the person set, then Akasha
+where Gate runs inside it. It brings none of its own and knows nothing of their
+rules. Each lets it pass, stops it or rewrites it. One that gives no answer has
+not agreed, and what one stops no other lets pass. The hooks are asked in their
+order, each about what the one before it left, and what the last let pass is
+exactly what is done. Without any hook, everything passes. Which hooks there are
+is settled when Gate starts, and nobody can change it while Gate runs.
 
-Its limits hold only for an agent that is confined so that it can reach
-neither Gate's data nor the entrances meant for others.
+Gate says of everything it hands on where it came from: the person, somebody
+else, a program or Gate itself. Where it does not know, it says that.
+It also says when a hook rewrote something. This provenance is Gate's alone to
+give.
+
+The secretary reaches Gate only through Akasha, in the name of its run and only
+while the run lasts. Another agent reaches it once the person let it in, and
+what the person allowed the secretary does not hold for it. What the hooks stop
+holds only for an agent that is confined so that it can reach neither Gate's
+data nor Gate by another way.
 
 ## The secretary
 
@@ -124,4 +147,4 @@ the limits they gave it. What it sends out does not go through Gate.
 | The pickup time in the shared calendar | The calendar; Cortex may note why it matters |
 | “Pickup moved from Friday to Thursday,” not handled yet | The Inbox of Akasha |
 | “Ask the gallery again on Monday if nobody confirmed” | The tasks of Akasha |
-| “The workshop may learn pickup times, never prices” | The person's policy in Gate |
+| “The workshop may learn pickup times, never prices” | The person's policy, by which Akasha judges |

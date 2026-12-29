@@ -7,15 +7,16 @@ What a caller can expect of every component, whatever it does.
 
 ## A local command
 
-Each component is one command, `akasha` or `akasha-<component>`. It runs,
-answers and exits. Cortex and Archive need no other component, no service in
+Akasha, Cortex and Archive are one command each, `akasha` or
+`akasha-<component>`. It runs, answers and exits. Cortex and Archive need no other component, no service in
 the background and no model account. A component that can use a local model
 still works without it and says when the model was not available.
 
-Two things have to stay up: Akasha to notice and to start the secretary, and
-Gate to hold connections and keys. Whatever uses an outside service needs
-Gate running. Everything local works without it, and tasks can be read and
-changed while Akasha does not run.
+One thing has to stay up: Akasha, to notice, to start the secretary, and to hold
+the connections and keys of Gate, which runs inside it. Agents use Gate over
+HTTP on the same computer and not as a command. Whatever uses an outside service
+needs Akasha running. Everything local works without it, and tasks can be read
+and changed meanwhile.
 
 ## A folder of its own
 

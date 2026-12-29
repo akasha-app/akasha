@@ -1,6 +1,6 @@
 # Let Gate say what became of an action, and wake the secretary only when work follows
 
-Status: Proposed
+Status: Proposed. Amended by 20261229-let-akasha-judge-for-gate-as-a-hook.md.
 
 ## Context
 
