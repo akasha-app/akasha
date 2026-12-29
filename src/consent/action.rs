@@ -29,13 +29,13 @@ pub struct Action {
     /// Who sees it.
     pub reach: Option<Reach>,
     /// Whom it notifies besides those.
-    pub notifies: Vec<String>,
+    pub notifies: Option<Vec<String>>,
     pub acts_as: Option<ActsAs>,
     /// What is done, such as “Post a message”.
     pub summary: Option<String>,
     /// The text as others will see it.
     pub shows: Option<String>,
-    /// The argument that holds a text the person may write anew.
+    /// A JSON pointer to the argument that holds a text the person may write anew.
     pub wording: Option<String>,
     /// The task or conversation the run is for.
     pub subject: String,
@@ -172,6 +172,7 @@ impl Action {
             (self.targets.iter().any(|one| one.unsure), "within"),
             (self.reach.is_none(), "reach"),
             (self.acts_as.is_none(), "as"),
+            (self.notifies.is_none(), "notifies"),
         ]
         .into_iter()
         .filter_map(|(unknown, name)| unknown.then_some(name))
@@ -199,13 +200,12 @@ impl Action {
             (Some(_), None) => true,
             (None, _) => false,
         };
-        reach
-            || self.class() > before.class()
-            || self.acts_as != before.acts_as
-            || self
-                .notifies
-                .iter()
-                .any(|one| !before.notifies.contains(one))
+        let notifies = match (&before.notifies, &self.notifies) {
+            (Some(before), Some(now)) => now.iter().any(|one| !before.contains(one)),
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        reach || notifies || self.class() > before.class() || self.acts_as != before.acts_as
     }
 
     /// Everything it does, for whoever decides on it.

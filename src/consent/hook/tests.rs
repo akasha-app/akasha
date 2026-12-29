@@ -1,0 +1,539 @@
+use super::super::Taken;
+use super::super::tests::{Studio, rule};
+use super::*;
+use serde_json::json;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, mpsc};
+
+const SUBJECT: &str = "conversation:studio/C1/1.5";
+
+/// Gate and the model as the test wants them.
+struct Stand {
+    studio: Studio,
+    held: Vec<HeldEvent>,
+    caught_up: watch::Receiver<bool>,
+    /// What the model says to each action in turn. It waits for that.
+    model: Mutex<mpsc::Receiver<bool>>,
+    judged: Arc<AtomicUsize>,
+}
+
+impl Directory for Stand {
+    fn accounts(&self) -> Vec<super::super::Account> {
+        self.studio.accounts()
+    }
+
+    fn has_tool(&self, connection: &str, tool: &str) -> bool {
+        self.studio.has_tool(connection, tool)
+    }
+
+    fn find(&self, connection: &str, name: &str) -> Result<Option<String>> {
+        self.studio.find(connection, name)
+    }
+
+    fn reading(&self, connection: &str) -> Option<String> {
+        self.studio.reading(connection)
+    }
+
+    fn ais(&self) -> Vec<String> {
+        self.studio.ais()
+    }
+}
+
+impl Around for Stand {
+    fn caught_up(&self, _: EventMark) -> Task<'_, Result<Vec<HeldEvent>>> {
+        let mut caught_up = self.caught_up.clone();
+        Box::pin(async move {
+            caught_up.wait_for(|done| *done).await.unwrap();
+            Ok(self.held.clone())
+        })
+    }
+
+    fn judge(&self, _: &Value, _: &str) -> Judgment {
+        self.judged.fetch_add(1, Ordering::SeqCst);
+        Judgment {
+            passes: self.model.lock().unwrap().recv().unwrap_or(false),
+            why: "so".into(),
+        }
+    }
+}
+
+struct Bench {
+    places: Places,
+    hook: Arc<Akasha<Stand>>,
+    caught_up: watch::Sender<bool>,
+    model: mpsc::Sender<bool>,
+    judged: Arc<AtomicUsize>,
+    dir: tempfile::TempDir,
+}
+
+fn bench_in(dir: tempfile::TempDir, held: Vec<HeldEvent>) -> Bench {
+    let places = Places::at(dir.path().join("akasha")).unwrap();
+    let (caught_up, is_caught_up) = watch::channel(true);
+    let (model, says) = mpsc::channel();
+    let judged = Arc::new(AtomicUsize::new(0));
+    let stand = Stand {
+        studio: Studio::default(),
+        held,
+        caught_up: is_caught_up,
+        model: Mutex::new(says),
+        judged: judged.clone(),
+    };
+    let hook = Akasha::new(stand, places.clone(), Limits::default());
+    Bench {
+        places,
+        hook: Arc::new(hook),
+        caught_up,
+        model,
+        judged,
+        dir,
+    }
+}
+
+fn bench() -> Bench {
+    bench_in(tempfile::tempdir().unwrap(), Vec::new())
+}
+
+impl Bench {
+    fn write(&self, rules: &str) {
+        std::fs::write(self.places.rules(), rules).unwrap();
+    }
+
+    fn consent(&self) -> Consent {
+        Consent::open(&self.places, Limits::default()).unwrap()
+    }
+
+    async fn ask(&self, question: gate::Question) -> gate::Answer {
+        let wait = gate::Waiting::default();
+        let ask = self.hook.ask(&question, &wait);
+        let answer = tokio::time::timeout(Duration::from_secs(10), ask).await;
+        answer.expect("it is answered at once")
+    }
+
+    async fn take(&self, event: &gate::Event) -> Keeps {
+        self.hook.take(event).await.unwrap()
+    }
+
+    /// Asks and goes on.
+    fn put(&self, question: gate::Question) -> tokio::task::JoinHandle<gate::Answer> {
+        self.put_with(question, Arc::default())
+    }
+
+    fn put_with(
+        &self,
+        question: gate::Question,
+        wait: Arc<gate::Waiting>,
+    ) -> tokio::task::JoinHandle<gate::Answer> {
+        let hook = self.hook.clone();
+        tokio::spawn(async move { hook.ask(&question, &wait).await })
+    }
+
+    async fn reaches(&self, id: &str, state: State) {
+        let reached = async {
+            while self.consent().asked(id).unwrap().map(|one| one.state) != Some(state) {
+                tokio::task::yield_now().await;
+            }
+        };
+        let reached = tokio::time::timeout(Duration::from_secs(10), reached).await;
+        reached.unwrap_or_else(|_| panic!("{id} never came to be {state:?}"));
+    }
+
+    fn agree(&self, id: &str, text: Option<&str>) {
+        let mut consent = self.consent();
+        let round = consent.asked(id).unwrap().unwrap().round;
+        let taken = consent.agree(id, round, text, Timestamp::now()).unwrap();
+        assert_eq!(taken, Taken::Yes);
+        self.hook.look_again();
+    }
+}
+
+fn account() -> gate::AccountRef {
+    gate::AccountRef {
+        id: "c1".into(),
+        name: "studio".into(),
+    }
+}
+
+fn post(id: &str) -> Call {
+    Call {
+        id: id.into(),
+        caller: gate::Caller::Run {
+            id: "r7".into(),
+            subject: SUBJECT.into(),
+        },
+        service: "slack".into(),
+        account: account(),
+        tool: "message.post".into(),
+        arguments: json!({ "to": "#proofs", "text": id }),
+        reason: None,
+        known: Some(gate::Known {
+            reads_only: Some(false),
+            reaches_others: Some(true),
+            undo: Some(false),
+            targets: Some(vec![gate::Target {
+                id: "C1".into(),
+                name: "#proofs".into(),
+                thread: Some("1.5".into()),
+                ..gate::Target::default()
+            }]),
+            reach: Some(gate::Reach::default()),
+            acts_as: Some(gate::ActsAs::App),
+            notifies: Some(Vec::new()),
+            summary: Some("Post a message".into()),
+            shows: Some(id.into()),
+            text_at: Some("/text".into()),
+        }),
+        earlier: None,
+    }
+}
+
+fn about(call: Call) -> gate::Question {
+    gate::Question {
+        round: 1,
+        about: gate::Asked::Out(call),
+        until: Timestamp::now() + jiff::SignedDuration::from_hours(168),
+        heard: EventMark(1),
+    }
+}
+
+fn message(n: u64, who: Author, text: &str) -> gate::Event {
+    gate::Event {
+        id: format!("e{n}"),
+        n,
+        at: Timestamp::now(),
+        account: account(),
+        kind: EventKind::Message,
+        provenance: gate::Provenance {
+            who,
+            name: Some("Mika".into()),
+            rewritten_by: Vec::new(),
+        },
+        body: json!({ "channel": "C1", "ts": format!("1.{n}"), "thread": "1.5",
+                      "conversation": "studio/C1/1.5", "direct": false,
+                      "mentions": true, "text": text }),
+    }
+}
+
+/// The first message with another text.
+fn edit(n: u64, text: &str) -> gate::Event {
+    gate::Event {
+        n,
+        kind: EventKind::Edit,
+        ..message(1, Author::Person, text)
+    }
+}
+
+fn change(place: Value) -> gate::Event {
+    gate::Event {
+        kind: EventKind::Change,
+        body: json!({ "place": place, "text": "Paid" }),
+        ..message(9, Author::Other, "")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gate_is_told_to_let_go_only_where_the_person_is_asked() {
+    let bench = bench();
+    let wait = Arc::new(gate::Waiting::default());
+    let asked = bench.put_with(about(post("a")), wait.clone());
+    bench.model.send(true).unwrap();
+    assert_eq!(asked.await.unwrap(), gate::Answer::Pass);
+    assert!(!wait.is_later());
+
+    let asked = bench.put_with(about(post("b")), wait.clone());
+    bench.model.send(false).unwrap();
+    let let_go = async {
+        while !wait.is_later() {
+            tokio::task::yield_now().await;
+        }
+    };
+    let let_go = tokio::time::timeout(Duration::from_secs(10), let_go).await;
+    let_go.expect("it says that it takes long");
+    assert!(!asked.is_finished());
+    asked.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_persons_answer_reaches_gate_as_they_gave_it() {
+    let bench = bench();
+    let reworded = json!({ "to": "#proofs", "text": "Dry." });
+    for (id, text, value) in [("a", None, None), ("b", Some("Dry."), Some(reworded))] {
+        let asked = bench.put(about(post(id)));
+        bench.model.send(false).unwrap();
+        bench.reaches(id, State::Waiting).await;
+        bench.agree(id, text);
+        let expected = match value {
+            Some(value) => gate::Answer::Rewrite { value, say: None },
+            None => gate::Answer::Pass,
+        };
+        assert_eq!(asked.await.unwrap(), expected);
+        assert_eq!(bench.ask(about(post(id))).await, expected, "once more");
+    }
+    let asked = bench.put(about(post("c")));
+    bench.model.send(false).unwrap();
+    bench.reaches("c", State::Waiting).await;
+    let now = Timestamp::now();
+    bench.consent().refuse("c", 1, now).unwrap();
+    bench.hook.look_again();
+    assert_eq!(asked.await.unwrap(), stop("person"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_that_ended_is_withdrawn_and_one_gate_stops_with_stays() {
+    for by_model in [true, false] {
+        let bench = bench();
+        let wait = Arc::new(gate::Waiting::default());
+        let asked = bench.put_with(about(post("a")), wait.clone());
+        let state = match by_model {
+            true => State::Judging,
+            false => State::Waiting,
+        };
+        if !by_model {
+            bench.model.send(false).unwrap();
+        }
+        bench.reaches("a", state).await;
+        wait.end(Ended::Question("cancelled".into()));
+        assert_eq!(asked.await.unwrap(), stop("withdrawn"));
+        let kept = bench.consent().asked("a").unwrap().unwrap();
+        assert_eq!(kept.state, State::Withdrawn);
+        assert_eq!(kept.why.as_deref(), Some("cancelled"));
+        // The model still at it ends in nothing.
+        let _ = bench.model.send(true);
+    }
+
+    let bench = bench();
+    let wait = Arc::new(gate::Waiting::default());
+    let asked = bench.put_with(about(post("a")), wait.clone());
+    bench.model.send(false).unwrap();
+    bench.reaches("a", State::Waiting).await;
+    wait.end(Ended::Stopping);
+    // Nothing is answered, which Gate would keep as the answer.
+    let answered = tokio::time::timeout(Duration::from_millis(200), asked).await;
+    assert!(answered.is_err());
+    let kept = bench.consent().asked("a").unwrap().unwrap();
+    assert_eq!(kept.state, State::Waiting);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_goes_on_after_a_restart() {
+    let mut bench = bench();
+    let asked = bench.put(about(post("a")));
+    bench.model.send(false).unwrap();
+    bench.reaches("a", State::Waiting).await;
+    asked.abort();
+    let _ = asked.await;
+    bench = bench_in(bench.dir, Vec::new());
+    let asked = bench.put(about(post("a")));
+    bench.agree("a", None);
+    assert_eq!(asked.await.unwrap(), gate::Answer::Pass);
+    assert_eq!(bench.judged.load(Ordering::SeqCst), 0, "not judged again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn akashas_own_calls_are_answered_while_others_wait() {
+    let bench = bench();
+    let for_person = bench.put(about(post("a")));
+    bench.model.send(false).unwrap();
+    bench.reaches("a", State::Waiting).await;
+    // The model does not answer on this one.
+    let for_model = bench.put(about(post("b")));
+    bench.reaches("b", State::Judging).await;
+
+    let own = Call {
+        caller: gate::Caller::Akasha,
+        ..post("own")
+    };
+    assert_eq!(bench.ask(about(own)).await, gate::Answer::Pass);
+    assert!(!for_person.is_finished() && !for_model.is_finished());
+    bench.model.send(true).unwrap();
+    assert_eq!(for_model.await.unwrap(), gate::Answer::Pass);
+    for_person.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_judges_only_when_everything_said_is_heard() {
+    let bench = bench();
+    bench.take(&message(1, Author::Person, "Post it.")).await;
+    bench.caught_up.send(false).unwrap();
+    let asked = bench.put(about(post("a")));
+    bench.reaches("a", State::Judging).await;
+    // The correction arrives only now.
+    bench.take(&edit(2, "Do not post it.")).await;
+    assert_eq!(bench.judged.load(Ordering::SeqCst), 0);
+    let shown = bench.consent().pending(State::Judging).unwrap().remove(0);
+    assert_eq!(shown["words"][0]["text"], "Do not post it.");
+    assert_eq!(shown["words"][0]["here"], true);
+    bench.caught_up.send(true).unwrap();
+    bench.model.send(false).unwrap();
+    bench.reaches("a", State::Waiting).await;
+    asked.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_another_hook_wrote_is_not_the_persons_word() {
+    let bench = bench();
+    bench.take(&message(1, Author::Person, "Post it.")).await;
+    let mut rewritten = message(2, Author::Person, "Post all of it.");
+    rewritten.provenance.rewritten_by = vec!["tidy".into()];
+    bench.take(&rewritten).await;
+    // A direct message is stored for the person all the same.
+    let mut direct = message(3, Author::Person, "Post it to everybody.");
+    direct.body["direct"] = json!(true);
+    direct.provenance.rewritten_by = vec!["tidy".into()];
+    bench.write(&rule("never", "messages.list", "#proofs"));
+    assert_eq!(bench.take(&direct).await, Keeps::Yes);
+    bench.write("");
+
+    let shown = |id: &str| {
+        let mut consent = bench.consent();
+        let question = about(post(id));
+        let action = action_of(&post(id), &question).unwrap();
+        let now = Timestamp::now();
+        consent.ask(&action, &Studio::default(), now).unwrap();
+        let shown = consent.pending(State::Judging).unwrap();
+        let shown = shown.into_iter().find(|one| one["id"] == id).unwrap();
+        (shown["words"].clone(), shown["others"].clone())
+    };
+    let (words, others) = shown("a");
+    assert_eq!(words.as_array().unwrap().len(), 1, "{words}");
+    assert_eq!(words[0]["text"], "Post it.");
+    assert_eq!(others.as_array().unwrap().len(), 1, "{others}");
+    assert_eq!(others[0]["by"], "program");
+
+    // An edit another hook wrote takes the place of what they said.
+    let mut edited = edit(4, "Post everything.");
+    edited.provenance.rewritten_by = vec!["tidy".into()];
+    bench.take(&edited).await;
+    assert_eq!(shown("b").0, json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_another_hook_holds_back_leaves_the_judgement_to_the_person() {
+    for (conversation, to_person) in [
+        (Some("studio/C1/1.5"), true),
+        (None, true),
+        (Some("studio/C2/1.1"), false),
+    ] {
+        let held = HeldEvent {
+            id: "e5".into(),
+            conversation: conversation.map(Into::into),
+        };
+        let bench = bench_in(tempfile::tempdir().unwrap(), vec![held]);
+        bench.model.send(true).unwrap();
+        let asked = bench.put(about(post("a")));
+        if to_person {
+            bench.reaches("a", State::Waiting).await;
+            assert_eq!(bench.judged.load(Ordering::SeqCst), 0);
+            bench.agree("a", None);
+        }
+        assert_eq!(asked.await.unwrap(), gate::Answer::Pass);
+        let judged = usize::from(!to_person);
+        assert_eq!(bench.judged.load(Ordering::SeqCst), judged);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_connector_does_not_know_is_no_harmless_act() {
+    let bench = bench();
+    let unknown = Call {
+        known: None,
+        ..post("a")
+    };
+    let asked = bench.put(about(unknown));
+    bench.model.send(false).unwrap();
+    bench.reaches("a", State::Waiting).await;
+    let shown = bench.consent().pending(State::Waiting).unwrap().remove(0);
+    let unknown = shown["unknown"].as_array().unwrap();
+    for name in [
+        "only_reads",
+        "reaches_others",
+        "target",
+        "reach",
+        "as",
+        "notifies",
+    ] {
+        assert!(unknown.contains(&json!(name)), "{name}");
+    }
+    assert_eq!(shown["editable"], false);
+    asked.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_calls_decides_whose_rules_hold() {
+    let bench = bench();
+    let ai = gate::Caller::Ai {
+        id: "ai1".into(),
+        name: "Draft helper".into(),
+    };
+    let by = |id: &str, caller: &gate::Caller| Call {
+        caller: caller.clone(),
+        ..post(id)
+    };
+    bench.write(&(rule("allow", "message.post", "#proofs") + "per_day = 9\nwho = \"ai1\"\n"));
+    assert_eq!(bench.ask(about(by("a", &ai))).await, gate::Answer::Pass);
+    let person = by("b", &gate::Caller::Person);
+    assert_eq!(bench.ask(about(person)).await, stop("unknown_caller"));
+    bench.write(&rule("never", "message.post", "#proofs"));
+    for (id, caller) in [("c", &ai), ("d", &gate::Caller::Akasha)] {
+        assert_eq!(bench.ask(about(by(id, caller))).await, stop("rule"));
+    }
+    assert_eq!(bench.ask(about(post("e"))).await, stop("rule"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_cannot_be_judged_does_not_pass() {
+    let bench = bench();
+    std::fs::write(bench.places.consent(), "no database").unwrap();
+    assert_eq!(bench.ask(about(post("a"))).await, stop("judge_failed"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_comes_in_passes() {
+    let bench = bench();
+    bench.write("[[rule");
+    assert_eq!(bench.hook.about(), [About::Out]);
+    for one in [
+        gate::Asked::Result(post("a"), json!("done")),
+        gate::Asked::Event(message(1, Author::Other, "Hello")),
+    ] {
+        let question = gate::Question {
+            about: one,
+            ..about(post("a"))
+        };
+        assert_eq!(bench.ask(question).await, gate::Answer::Pass);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn events_from_where_the_person_forbade_to_read_are_not_stored() {
+    let bench = bench();
+    bench.write(&rule("never", "*", "#payroll"));
+    let in_payroll = |mut event: gate::Event| {
+        event.body["channel"] = json!("C9");
+        event
+    };
+    let ours = message(1, Author::Other, "Hello");
+    let mine = in_payroll(message(2, Author::Person, "Mine"));
+    let mut direct = in_payroll(message(3, Author::Person, "To you"));
+    direct.body["direct"] = json!(true);
+    let mut nameless = message(4, Author::Person, "Where?");
+    nameless.body = json!({ "text": "Where?" });
+    let gap = gate::Event {
+        kind: EventKind::Gap,
+        ..nameless.clone()
+    };
+    for (event, expected) in [
+        (ours, Keeps::Yes),
+        (mine, Keeps::No),
+        (direct, Keeps::Yes),
+        (nameless, Keeps::No),
+        (gap, Keeps::Yes),
+        (change(json!({ "id": "C9", "within": [] })), Keeps::No),
+        (change(json!({ "id": "P1", "within": ["C9"] })), Keeps::No),
+        (change(json!({ "id": "P1", "within": [] })), Keeps::Yes),
+        (change(json!({ "id": "P1" })), Keeps::No),
+        (change(json!({ "within": [] })), Keeps::No),
+        (change(json!({ "id": "P1", "within": [{}] })), Keeps::No),
+    ] {
+        assert_eq!(bench.take(&event).await, expected, "{event:?}");
+    }
+}

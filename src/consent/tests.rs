@@ -29,11 +29,11 @@ pub(super) fn post(id: &str) -> Action {
             members: vec!["U2".into()],
             ..Reach::default()
         }),
-        notifies: Vec::new(),
+        notifies: Some(Vec::new()),
         acts_as: Some(ActsAs::App),
         summary: Some("Post a message".into()),
         shows: Some("The proofs are dry.".into()),
-        wording: Some("text".into()),
+        wording: Some("/text".into()),
         subject: "studio/C1/1.5".into(),
         run: Some("7".into()),
         replies_in: Some("studio/C1/1.5".into()),
@@ -53,7 +53,7 @@ fn saying(id: &str, text: &str) -> Action {
 }
 
 /// Knows the studio, and the names it was given.
-struct Studio {
+pub(super) struct Studio {
     names: Vec<(&'static str, &'static str)>,
     connection: &'static str,
     away: bool,
@@ -164,7 +164,7 @@ fn private(id: &str) -> Action {
     }
 }
 
-fn rule(decision: &str, action: &str, to: &str) -> String {
+pub(super) fn rule(decision: &str, action: &str, to: &str) -> String {
     format!(
         "[[rule]]\naccount = \"studio\"\naction = \"{action}\"\nto = [\"{to}\"]\ndecision = \"{decision}\"\n"
     )
@@ -408,15 +408,23 @@ fn the_persons_text_takes_the_place_of_the_first() {
     bench.agree("a", Some("The proofs are dry."));
     assert_eq!(bench.ask(&post("a")), Answer::Pass, "it is the same text");
 
-    let mut bench = Bench::new("");
     let fixed = Action {
         wording: None,
         ..post("a")
     };
-    bench.ask(&fixed);
-    let refused = bench.consent.agree("a", 1, Some("Other"), bench.now);
-    assert!(matches!(refused, Err(Error::Malformed(_))));
-    assert_eq!(bench.ask(&fixed), Answer::Waiting);
+    // What is there may be no text.
+    let whole = Action {
+        wording: Some(String::new()),
+        ..post("b")
+    };
+    for action in [fixed, whole] {
+        let mut bench = Bench::new("");
+        bench.ask(&action);
+        let now = bench.now;
+        let refused = bench.consent.agree(&action.id, 1, Some("Other"), now);
+        assert!(matches!(refused, Err(Error::Malformed(_))));
+        assert_eq!(bench.ask(&action), Answer::Waiting);
+    }
 }
 
 #[test]
@@ -463,7 +471,8 @@ fn an_answer_counts_only_for_what_was_seen() {
     for change in [
         |action: &mut Action| action.reach = None,
         |action: &mut Action| action.acts_as = Some(ActsAs::Person),
-        |action: &mut Action| action.notifies.push("U4".into()),
+        |action: &mut Action| action.notifies = Some(vec!["U4".into()]),
+        |action: &mut Action| action.notifies = None,
         |action: &mut Action| action.shows = Some("Something else".into()),
     ] {
         let mut bench = Bench::new("");

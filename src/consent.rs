@@ -6,12 +6,15 @@
 //! carries one out.
 
 mod action;
+pub mod gate;
+mod hook;
 mod rules;
 #[cfg(test)]
 mod tests;
 mod words;
 
 pub use action::{Action, ActsAs, Caller, Class, Facts, Reach, Target};
+pub use hook::{Akasha, Around};
 pub use rules::{Decision, Rule};
 pub use words::{Event, Happened, Origin, Said};
 
@@ -956,11 +959,12 @@ impl Asked {
     /// cannot be exchanged.
     fn reword(&mut self, text: &str) -> bool {
         let action = &mut self.action;
-        let Some(name) = &action.wording else {
+        let Some(pointer) = &action.wording else {
             return false;
         };
         let first = (action.shows.clone(), action.arguments.clone());
-        let Some(place) = action.arguments.get_mut(name) else {
+        let place = action.arguments.pointer_mut(pointer);
+        let Some(place) = place.filter(|place| place.is_string()) else {
             return false;
         };
         if *place == text {
