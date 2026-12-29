@@ -14,6 +14,7 @@ PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS codes(digest TEXT PRIMARY KEY,expires INTEGER NOT NULL,wrong INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS invites(digest TEXT PRIMARY KEY,expires INTEGER NOT NULL,wrong INTEGER NOT NULL DEFAULT 0,session TEXT);
 CREATE TABLE IF NOT EXISTS sessions(digest TEXT PRIMARY KEY,used INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS forgotten(n INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS passkeys(id TEXT PRIMARY KEY,host TEXT NOT NULL,key TEXT NOT NULL,counter INTEGER NOT NULL,created INTEGER NOT NULL);
 ";
 
@@ -84,6 +85,37 @@ impl Doors {
 
     fn knows(&self, passkey: &str) -> Result<bool> {
         Ok(self.passkeys()?.iter().any(|key| key.id == passkey))
+    }
+
+    /// Removes every passkey and ends every login. Returns the code for the
+    /// first passkey anew.
+    pub fn forget_passkeys(&self, now: Timestamp) -> Result<String> {
+        let tx = self.step()?;
+        for table in ["passkeys", "sessions", "invites"] {
+            tx.execute(&format!("DELETE FROM {table}"), [])?;
+        }
+        tx.execute("INSERT INTO forgotten(at) VALUES(?)", [now.as_second()])?;
+        let code = self.new_code(now)?;
+        tx.commit()?;
+        Ok(code)
+    }
+
+    /// When that happened, as far as the person did not read of it, with what
+    /// names each.
+    pub fn forgotten(&self) -> Result<Vec<(i64, Timestamp)>> {
+        let sql = "SELECT n,at FROM forgotten ORDER BY n";
+        let mut statement = self.0.prepare(sql)?;
+        let rows = statement.query_map([], |row| {
+            let at = Timestamp::from_second(row.get(1)?);
+            Ok((row.get(0)?, at.unwrap_or(Timestamp::UNIX_EPOCH)))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The person read of it up to this one.
+    pub fn read_forgotten(&self, n: i64) -> Result<()> {
+        self.0.execute("DELETE FROM forgotten WHERE n<=?", [n])?;
+        Ok(())
     }
 
     fn issue(&self, table: &str, now: Timestamp) -> Result<String> {

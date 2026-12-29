@@ -46,8 +46,21 @@ const COOKIE: &str = "akasha";
 
 /// Prints a code that opens the page once.
 pub fn login(places: &Places) -> Result<Value> {
+    with_code(places, Doors::new_code)
+}
+
+/// Removes every passkey, ends every login, and prints a code to begin anew.
+pub fn forget_passkeys(places: &Places) -> Result<Value> {
+    with_code(places, Doors::forget_passkeys)
+}
+
+fn with_code(
+    places: &Places,
+    issue: impl Fn(&Doors, Timestamp) -> Result<String>,
+) -> Result<Value> {
+    // First: a code nobody is told where to type is of no use.
     let config = Config::read(&places.config())?;
-    let code = Doors::open(places)?.new_code(Timestamp::now())?;
+    let code = issue(&Doors::open(places)?, Timestamp::now())?;
     Ok(json!({
         "code": code,
         "url": format!("{}/login", config.web.origin()),
@@ -515,6 +528,9 @@ impl Visit<'_> {
             "/news" => {
                 let mark = |name| self.form.get(name);
                 self.consent()?.read_news(mark("rules"), mark("policy"))?;
+                if let Some(n) = mark("forgotten").and_then(|n| n.parse().ok()) {
+                    doors.read_forgotten(n)?;
+                }
                 Ok(Reply::go("/"))
             }
             "/rules" => self.drop_rule(field("at")?, field("rule")?, doors),

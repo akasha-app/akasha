@@ -619,6 +619,45 @@ fn a_passkey_at_one_address_lets_in_one_at_another_and_a_login_does_not() {
 }
 
 #[test]
+fn who_lost_every_passkey_begins_anew_and_the_desk_tells_of_it() {
+    let site = Site::new();
+    let device = Device::new();
+    let old = site.register(&device);
+    let desk = |token: &str| site.ask(PUBLISHED, token, "/", None).body;
+    let told = "All passkeys were removed";
+    assert!(!desk(&old).contains(told));
+
+    let doors = Doors::open(&site.page.places).unwrap();
+    let invited = doors.invite("ab", &old, Timestamp::now()).unwrap().unwrap();
+    let login = forget_passkeys(&site.page.places).unwrap();
+    assert_eq!(site.get(&old, "/").to.as_deref(), Some("/login"));
+    let form = signed(&site, &device, Act::Get, PUBLISHED);
+    let refused = site.ask(PUBLISHED, "", "/passkey/login", Some(&form));
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let enter = |code: &str| site.ask(PUBLISHED, "", "/login", Some(&format!("code={code}")));
+    assert_eq!(enter(&invited).to.as_deref(), Some("/login?wrong"));
+
+    let token = token(&enter(login["code"].as_str().unwrap()));
+    let form = signed(&site, &Device::another(), Act::Create, PUBLISHED);
+    let first = site.post(&token, "/passkey/register", &form);
+    assert_eq!(first.to.as_deref(), Some("/settings"), "by the login alone");
+    let shown = desk(&token);
+    assert!(shown.contains(told) && !shown.contains("Nothing waits for you"));
+    let (_, mark) = shown.split_once("name=\"forgotten\" value=\"").unwrap();
+    let mark = mark.split('"').next().unwrap();
+
+    // It happens again before the person read of the first.
+    doors.forget_passkeys(Timestamp::now()).unwrap();
+    let token = site.enter();
+    assert_eq!(desk(&token).matches("<time>").count(), 2, "each of them");
+    let read = |mark: &str| site.post(&token, "/news", &format!("forgotten={mark}"));
+    assert_eq!(read(mark).to.as_deref(), Some("/"));
+    assert_eq!(desk(&token).matches("<time>").count(), 1);
+    read("2");
+    assert!(!desk(&token).contains(told));
+}
+
+#[test]
 fn the_page_offers_with_passkeys_only_what_can_be_done_here() {
     let site = Site::new();
     let at = |origin: &str, token: &str| site.ask(origin, token, "/settings", None).body;

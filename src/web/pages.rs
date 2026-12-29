@@ -78,7 +78,7 @@ pub fn login(passkeys: bool, wrong: bool) -> Html {
         r#"<main><h1>Open the page</h1>{}{}<form method="post" action="/login" class="sheet">
         <label for="code">Code</label>
         <input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" required>
-        <p class="faint">Run <code>akasha web login</code> on the computer Akasha runs on.</p>
+        <p class="faint">Run <code>akasha web login</code> on the computer Akasha runs on. If every passkey is lost, <code>akasha web login --forget-passkeys</code> begins anew.</p>
         <button>Open</button></form></main>"#,
         wrong,
         passkey
@@ -365,7 +365,8 @@ impl Visit<'_> {
         let news = consent.news()?;
         let several = actions.len() > 1;
         let none_waits = actions.is_empty() && asking.is_empty() && crews.is_empty();
-        let is_read = news.rules.is_none() && news.policy.is_none();
+        let forgotten = doors.forgotten()?;
+        let is_read = news.rules.is_none() && news.policy.is_none() && forgotten.is_empty();
         let nothing = match none_waits && reports.is_empty() && is_read {
             true => html!("<p>Nothing waits for you.</p>"),
             false => Html::none(),
@@ -374,7 +375,7 @@ impl Visit<'_> {
             "{}{}{}{}{}{}{}{}{}",
             outside.unwrap_or_else(Html::none),
             trouble.map_or_else(Html::none, mended),
-            self.news(news),
+            self.news(news, &forgotten),
             nothing,
             actions
                 .iter()
@@ -391,8 +392,9 @@ impl Visit<'_> {
         Ok(self.frame("Desk", "/", Kept::Live, main))
     }
 
-    /// What changed in the person's limits, until they have read it.
-    fn news(&self, news: News) -> Html {
+    /// What changed in the person's limits and in who may open the page, until
+    /// they have read it.
+    fn news(&self, news: News, forgotten: &[(i64, Timestamp)]) -> Html {
         let mark = |name: &'static str, mark: String| {
             html!(r#"<input type="hidden" name="{}" value="{}">"#, name, mark)
         };
@@ -412,7 +414,17 @@ impl Visit<'_> {
                 mark("policy", at)
             )
         });
-        let told: Vec<Html> = rules.into_iter().chain(policy).collect();
+        let passkeys = forgotten.last().map(|(last, _)| {
+            let times = forgotten.iter();
+            let times = times.map(|(_, at)| html!("<li><time>{}</time></li>", time(*at)));
+            html!(
+                r#"<p class="alarm">All passkeys were removed and every login ended, on the computer Akasha runs on. If that was not you, somebody or some program there did it.</p>{}{}"#,
+                list(times, ""),
+                mark("forgotten", last.to_string())
+            )
+        });
+        let told = passkeys.into_iter().chain(rules).chain(policy);
+        let told: Vec<Html> = told.collect();
         match told.is_empty() {
             true => Html::none(),
             false => html!(

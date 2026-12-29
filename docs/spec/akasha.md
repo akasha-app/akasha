@@ -19,7 +19,7 @@ message holds text of a person.
 | `akasha errand` | [Work handed to the crew](#errands) |
 | `akasha inbox` | What arrived |
 | `akasha log` | What one run thought, did and was refused. [The run that dreams](#dreaming) reads its copy with it, and any other run of the secretary is refused |
-| `akasha web login` | A code that opens the Web page once |
+| `akasha web login` | A code that opens the Web page once. With `--forget-passkeys` it first removes every passkey and ends every login, for a person who lost them all |
 | `akasha erase` | Removing a text for good |
 | `akasha agent` | Signing the agent of a role in |
 | `akasha check` | Trying the ways out of the confinement, and whether the components work in it |

@@ -599,6 +599,9 @@ mod tests {
         ] {
             assert!(!reads(&path), "{}", path.display());
         }
+        // A run that could write beside it could put another in its place, and
+        // forget the person's passkeys.
+        assert!(!writes(&places.local()));
         let state = places.agent(AgentKind::Claude);
         assert!(policy.protect.contains(&state.join("settings.json")));
         for path in settings(AgentKind::Claude, &state) {

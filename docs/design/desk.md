@@ -118,6 +118,12 @@ tailscale serve --bg 4173
   stands for the login as well where nobody is logged in. It belongs to the
   first browser it is typed in, and ends with any passkey that is removed. A
   login alone never yields one.
+- Who lost every passkey begins anew with `akasha web login --forget-passkeys`.
+  It removes them all, ends every login, and prints the code for the first one.
+  The confined agent cannot do this: who may open the page is written in
+  `local`, which no run can read or write. Other programs of the person's can,
+  the crew among them, so the Desk tells of each time it happened until the
+  person has read it.
 - Opening the page confirms the person. Single answers do not ask again.
 - The confined agent cannot reach it: the proxy refuses `localhost`.
 - What others wrote is shown as text and never as a page of its own. A
