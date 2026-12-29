@@ -138,7 +138,8 @@ still started with its own instructions.
 | Starting at login | Not built |
 | `akasha erase` asking Cortex, Archive and Gate | Built; tried with stand-ins for the components |
 | Gate inside `akasha serve`, asking Akasha as a hook; the way of a run to it; accounts on the Desk | Built. Claude Code and Codex listed and called its tools, unconfined and with a stand-in for the model; no whole call to a service was tried |
-| Showing what a run does, and telling a conversation what waits | [Not built](talking.md#what-it-does-at-the-moment) since Gate runs inside Akasha |
+| Showing what a run does, and telling a conversation what waits | [Built](talking.md#what-it-does-at-the-moment); never tried with Slack or a stand-in for it |
+| Letting other AIs in on the Desk | [Built](desk.md#other-ais); tried in a browser with a stand-in for the AI, without a call to a service |
 | The Gate model telling whether words that did not name the secretary are meant for it | Built |
 | The Gate model judging the level of what is told, going by earlier consent for a colleague, and refusing what is meant to harm | Not built |
 

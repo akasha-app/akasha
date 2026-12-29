@@ -114,7 +114,8 @@ the agent gives up before that is taken back, as far as it was not sent.
 
 What the person starts themselves, other agents included, can reach the Desk's
 address like any program. It needs a token for `/mcp`, and a login and a passkey
-for the rest.
+for the rest. The person can [let other AIs in](desk.md#other-ais), each with the
+tools they pick for it.
 
 ## Limits
 
@@ -194,10 +195,13 @@ decision = "never"
 - A rule that allows a reaching or final action names its targets and its
   number per day. `*` is accepted only for `ask` and `never`.
 - `never` also covers reading, and it binds everybody, Akasha included.
+- A rule that allows holds for the secretary. With `who`, the id the Settings
+  page shows for one of the [other AIs](desk.md#other-ais), it holds for that one
+  instead.
 - An operation that Gate has no code for is refused. No rule can allow it.
 - A rule file that cannot be read stops every action, and so does a rule that
-  names an account or a target nobody knows. The Desk says why. The last good copy could be looser than what the person just tried
-  to write.
+  names an account, a target or an AI nobody knows. The Desk says why. The last
+  good copy could be looser than what the person just tried to write.
 
 Rules look at who and what, not at whether a text is wise. A run that was
 misled can still write something foolish to a target it is allowed to
@@ -320,9 +324,9 @@ sequenceDiagram
 7. **Report.** The outcome comes back as an arrival, and the task that waited
    for it goes on.
 
-The person is told in a message that something waits, once until nothing does.
-That message is not taken back yet, and a conversation in which somebody else
-waits for the answer learns nothing meanwhile.
+The person is told in a message that something waits, once until nothing does,
+and so is [the conversation](talking.md#when-something-waits-for-the-person) it
+was asked for in.
 
 ### When nobody answers
 

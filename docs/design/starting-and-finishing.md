@@ -148,13 +148,16 @@ Rules come next, and what they decide costs nothing:
 | Another message in a channel where the person wants [only that](../spec/akasha.md#channels) | skipped |
 | A source the person marked as urgent | now |
 | What came of an action, when [work follows from it](../spec/working-together.md#acting) | now |
-| What came of any other action asked for in a conversation | kept |
+| What came of any other action asked for in a conversation that Akasha tells of it | kept |
+| The same where nobody tells the conversation | now when the person changed it or it did not go out, otherwise later |
 | What came of any other action | skipped |
 
-Nobody told the conversation what came of an action. A turn follows at once only
-where something is to be said: when the person changed it or did not let it out.
-One that went out as it was is seen there, and is read with what can wait. Whether the task of an outcome is
-open is asked of Tasks; when Tasks cannot answer, the task counts as open,
+Akasha [tells a conversation](talking.md#when-something-waits-for-the-person)
+that an action asked for in it waits, and what came of it, so that no turn is
+spent on that. It does so only where the person spoke. Elsewhere a turn follows
+where something is to be said, while an action that went out as it was is seen
+there and is read with what can wait. Whether the task of an outcome is open is
+asked of Tasks; when Tasks cannot answer, the task counts as open,
 since a needless turn costs less than a task that waits for good. A clerk
 takes what came of an action like anything else that arrived, and writes into
 the task what became of it. A kept item starts no turn and is not read with
