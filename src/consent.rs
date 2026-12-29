@@ -1384,7 +1384,7 @@ fn show(tx: &Transaction, asked: &Asked) -> Result<Value> {
         })
     });
     let words = words.iter().map(
-        |one| json!({ "at": one.at, "text": one.text, "named": one.named, "here": is_here(one) }),
+        |one| json!({ "at": one.at, "text": one.text, "to_secretary": one.named, "here": is_here(one) }),
     );
     let others = others.iter().map(|one| {
         json!({ "at": one.at, "text": one.text, "by": one.by, "user_name": one.name, "here": is_here(one) })

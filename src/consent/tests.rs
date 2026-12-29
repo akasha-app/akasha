@@ -643,6 +643,7 @@ fn only_the_persons_words_are_grounds_and_the_rest_is_material() {
     assert_eq!(seen["words"].as_array().unwrap().len(), 1);
     assert_eq!(seen["words"][0]["text"], "Said by Person");
     assert_eq!(seen["words"][0]["here"], true);
+    assert_eq!(seen["words"][0]["to_secretary"], true);
     let by: Vec<&Value> = seen["others"]
         .as_array()
         .unwrap()

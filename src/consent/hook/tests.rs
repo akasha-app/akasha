@@ -369,6 +369,33 @@ async fn the_model_judges_only_when_everything_said_is_heard() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_was_said_without_naming_the_secretary_keeps_that_mark() {
+    let bench = bench();
+    for (n, mentions, direct) in [(1, true, false), (2, false, false), (3, false, true)] {
+        let mut one = message(n, Author::Person, &n.to_string());
+        one.body["mentions"] = json!(mentions);
+        one.body["direct"] = json!(direct);
+        bench.take(&one).await;
+    }
+    // An edit that takes the name out leaves words for somebody else.
+    let mut edited = edit(4, "1, Mika");
+    edited.body["mentions"] = json!(false);
+    let mut consent = bench.consent();
+    let marks = |consent: &mut Consent, id: &str| -> Vec<bool> {
+        let action = action_of(&post(id), &about(post(id))).unwrap();
+        let now = Timestamp::now();
+        consent.ask(&action, &Studio::default(), now).unwrap();
+        let shown = consent.pending(State::Judging).unwrap();
+        let shown = shown.into_iter().find(|one| one["id"] == id).unwrap();
+        let words = shown["words"].as_array().unwrap().iter();
+        words.map(|one| one["to_secretary"] == true).collect()
+    };
+    assert_eq!(marks(&mut consent, "a"), [true, false, true]);
+    bench.take(&edited).await;
+    assert_eq!(marks(&mut consent, "b"), [false, false, true]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_another_hook_wrote_is_not_the_persons_word() {
     let bench = bench();
     bench.take(&message(1, Author::Person, "Post it.")).await;
