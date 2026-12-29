@@ -16,7 +16,7 @@ mod words;
 
 pub use action::{Action, ActsAs, Caller, Class, Facts, Reach, Target};
 pub use hook::{Akasha, Around};
-pub use rules::{Decision, Rule};
+pub use rules::{Decision, Named, Rule};
 pub use words::{Event, Happened, Origin, Said};
 
 use crate::error::{Error, Result};
@@ -708,6 +708,11 @@ impl Consent {
     /// them also where one names a place nobody knows any more.
     pub fn rules_written(&mut self) -> Result<Vec<Rule>> {
         rules::parse(&self.rules_text()?).map_err(Error::Malformed)
+    }
+
+    /// The same, with what the file calls the places beside their ids.
+    pub fn rules_named(&mut self) -> Result<Vec<Named>> {
+        rules::named(&self.rules_text()?).map_err(Error::Malformed)
     }
 
     /// Takes a rule out of the file. `at` is its place in the list, and `rule`

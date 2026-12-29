@@ -605,6 +605,10 @@ fn do_not_ask_again_is_a_rule_of_the_persons() {
         .allow_always("a", 1, None, &bench.studio, now)
         .unwrap();
     assert_eq!(written.to, [PROOFS]);
+    let shown = bench.consent.rules_named().unwrap();
+    let lines: Vec<String> = shown.iter().map(Named::describe).collect();
+    let line = format!("allow message.post to {PROOFS} (#proofs) on studio, 1 in a day");
+    assert_eq!(lines, [line]);
     let text = std::fs::read_to_string(bench.places.rules()).unwrap();
     assert!(text.starts_with("# Mine\n"), "{text}");
     bench.restart();

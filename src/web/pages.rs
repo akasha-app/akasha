@@ -5,7 +5,7 @@ use super::html::{Html, html};
 use super::{Reply, Visit, version};
 use crate::changed::Changed;
 use crate::config::Role;
-use crate::consent;
+use crate::consent::{self, Named};
 use crate::crew::{Asked, Crew, Errand};
 use crate::error::{Error, Result};
 use crate::folders::{self, WITH_REFERENCES};
@@ -881,10 +881,10 @@ impl Visit<'_> {
     fn rules(&self, doors: &Doors) -> Result<Html> {
         let passkey = self.has_passkey(doors)?;
         let mut consent = self.consent()?;
-        let rules = match consent.rules_written() {
+        let rules = match consent.rules_named() {
             Ok(rules) => {
                 let rules = rules.iter().enumerate();
-                let rules = rules.map(|(at, rule)| self.rule(at, &rule.describe(), passkey));
+                let rules = rules.map(|(at, rule)| self.rule(at, rule, passkey));
                 list(rules, "No rules.")
             }
             Err(error) => html!(
@@ -918,7 +918,9 @@ impl Visit<'_> {
         ))
     }
 
-    fn rule(&self, at: usize, rule: &str, passkey: bool) -> Html {
+    fn rule(&self, at: usize, named: &Named, passkey: bool) -> Html {
+        // What the person signs is the rule. What it is called is a remark.
+        let rule = named.rule.describe();
         let button = match passkey {
             true => html!("<button>Take back</button>"),
             false => Html::none(),
@@ -927,11 +929,11 @@ impl Visit<'_> {
             r#"<li><form method="post" action="/rules" class="ends" data-signs="{}" data-always>{}
             <input type="hidden" name="at" value="{}"><input type="hidden" name="rule" value="{}">
             <span>{} <span class="says alarm" role="alert"></span></span>{}</form></li>"#,
-            rule,
+            rule.clone(),
             self.hidden(),
             at.to_string(),
             rule,
-            rule,
+            named.describe(),
             button
         )
     }

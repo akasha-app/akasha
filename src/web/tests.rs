@@ -757,13 +757,15 @@ fn a_rule_is_shown_and_taken_back_only_with_a_passkey() {
             "[[rule]]\naccount = \"studio\"\naction = \"*\"\nto = [\"{to}\"]\ndecision = \"never\"\n"
         )
     };
-    let both = format!("{}\n{}", rule("#proofs"), rule("#payroll"));
+    let payroll = rule("C9").replace("\"C9\"]", "\"C9\"] # pay & roll");
+    let both = format!("{}\n{payroll}", rule("#proofs"));
     std::fs::write(site.page.places.rules(), &both).unwrap();
     std::fs::write(site.page.places.policy(), "Never <promise> a date.").unwrap();
     let settings = |token: &str| site.ask(PUBLISHED, token, "/settings", None).body;
     let before = settings(&site.enter());
-    let seen = "never * to #payroll on studio";
-    assert!(before.contains(seen) && before.contains("Never &lt;promise&gt; a date."));
+    let seen = "never * to C9 on studio";
+    assert!(before.contains("never * to C9 (pay &amp; roll) on studio"));
+    assert!(before.contains("Never &lt;promise&gt; a date."));
     assert!(!before.contains("Take back"), "it could not be done here");
 
     let device = Device::new();
