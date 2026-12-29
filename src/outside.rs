@@ -4,9 +4,11 @@
 
 mod arrival;
 mod desk;
+mod notice;
 mod pump;
 
 pub use desk::*;
+pub use notice::*;
 pub use pump::take_arrivals;
 
 use crate::config::Config;

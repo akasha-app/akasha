@@ -10,9 +10,9 @@ use crate::confine::{self, Policy, prepare};
 use crate::crew::{self, Crew};
 use crate::dream;
 use crate::error::{Error, Result};
-use crate::gate::Gate;
 use crate::inbox::{Inbox, Item};
 use crate::journal::{Journal, Kind, Writer};
+use crate::outside;
 use crate::places::{HOME, Places, home, make_private, write_anew};
 use crate::process::{self, Process};
 use crate::program;
@@ -311,14 +311,14 @@ pub(crate) fn orders(places: &Places, id: i64) -> PathBuf {
 }
 
 /// Shows what the run does where somebody waits for an answer.
-fn show_progress(places: &Places, config: &Config, job: &Job) -> Option<Progress> {
+fn show_progress(config: &Config, job: &Job) -> Option<Progress> {
     let Job::Conversation { conversation, .. } = job else {
         return None;
     };
-    let (gate, conversation) = (Gate::there(places)?, conversation.clone());
+    let conversation = conversation.clone();
     let language = config.language().map(String::from);
     Some(Progress::new(move |line| {
-        let _ = gate.show(&conversation, language.as_deref(), line);
+        outside::show(&conversation, language.as_deref(), line);
     }))
 }
 
@@ -421,7 +421,7 @@ fn work(
         prompt,
         refused: refused.clone(),
         journal: journal.clone(),
-        progress: Arc::new(Mutex::new(show_progress(places, &config, job))),
+        progress: Arc::new(Mutex::new(show_progress(&config, job))),
     };
     let spoken = runtime.block_on(async {
         tokio::spawn(note_processes(record));
@@ -702,7 +702,7 @@ impl Work<'_> {
         let prompt = prompt(&job, &items, self.limit);
         let note = json!({ "text": prompt });
         self.journal.lock().unwrap().note(Kind::Prompt, &note);
-        *self.progress.lock().unwrap() = show_progress(self.places, self.config, &job);
+        *self.progress.lock().unwrap() = show_progress(self.config, &job);
         Ok(Some(prompt))
     }
 

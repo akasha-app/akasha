@@ -897,6 +897,23 @@ impl Consent {
         Ok(news)
     }
 
+    /// Whether the person was told that something waits for them, since nothing
+    /// did.
+    pub fn is_waiting_told(&mut self) -> Result<bool> {
+        let sql = "SELECT count(*) FROM seen WHERE what='waiting'";
+        let told: i64 = self.connection.query_row(sql, [], |row| row.get(0))?;
+        Ok(told > 0)
+    }
+
+    pub fn note_waiting(&mut self, told: bool) -> Result<()> {
+        let sql = match told {
+            true => "INSERT OR REPLACE INTO seen VALUES('waiting','told')",
+            false => "DELETE FROM seen WHERE what='waiting'",
+        };
+        self.connection.execute(sql, [])?;
+        Ok(())
+    }
+
     fn is_new(&mut self, what: &str, mark: &str, empty: bool) -> Result<bool> {
         let tx = self.begin()?;
         let sql = "SELECT mark FROM seen WHERE what=?";
