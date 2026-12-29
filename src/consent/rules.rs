@@ -303,7 +303,7 @@ impl Pinned {
         self.targets.is_empty()
             || names(&target.id)
             || self.rule.decision != Decision::Allow
-                && (target.unsure || target.within.iter().any(names))
+                && (target.unsure || target.id.is_empty() || target.within.iter().any(names))
     }
 }
 
@@ -523,6 +523,9 @@ mod tests {
     fn a_target_nobody_knows_may_be_any_that_is_forbidden() {
         assert_eq!(decide(NEVER, &[], DAY, false), Some(Decision::Never));
         assert_eq!(decide(ALLOW, &[], DAY, false), None);
+        // So may be what a search over the whole service finds.
+        assert_eq!(decide(NEVER, &[at("")], DAY, false), Some(Decision::Never));
+        assert_eq!(decide(ALLOW, &[at("")], DAY, false), None);
     }
 
     #[test]
