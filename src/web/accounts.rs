@@ -221,6 +221,7 @@ mod tests {
             listening: true,
             trouble: None,
             reading: None,
+            ended: None,
         }
     }
 

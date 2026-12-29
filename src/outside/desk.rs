@@ -1,7 +1,7 @@
 //! What the page needs of a Gate that runs. Every question blocks.
 
-use super::Outside;
 use super::notice::STATUS;
+use super::{Outside, connected};
 use crate::consent::Directory;
 use crate::error::{Error, Result};
 use akasha_gate::{
@@ -31,6 +31,7 @@ pub trait Beyond: Send + Sync {
     /// The person decided on something that waits.
     fn look_again(&self);
 
+    /// Those that are connected.
     fn accounts(&self) -> Result<Vec<Account>>;
 
     /// The latest calls of everybody that do more than read, latest first, and
@@ -117,7 +118,7 @@ impl Beyond for Outside {
     }
 
     fn accounts(&self) -> Result<Vec<Account>> {
-        Ok(self.gate()?.accounts())
+        Ok(connected(&self.gate()?))
     }
 
     fn calls(&self, most: usize) -> Result<Vec<CallView>> {

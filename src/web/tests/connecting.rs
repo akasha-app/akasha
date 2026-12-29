@@ -49,6 +49,7 @@ impl Beyond for Linking {
             listening: true,
             trouble: None,
             reading: None,
+            ended: None,
         }])
     }
 
@@ -82,11 +83,7 @@ impl Beyond for Linking {
     }
 
     fn tools(&self, _: &AccountId) -> Result<Vec<Tool>> {
-        let tool = |name: &str, reads_only| Tool {
-            name: name.into(),
-            reads_only: Some(reads_only),
-            schema: json!({}),
-        };
+        let tool = |name, reads| Tool::new(name, reads, json!({}));
         Ok(vec![
             tool("message.post", false),
             tool("messages.list", true),

@@ -298,6 +298,14 @@ fn start(
     }
 }
 
+/// Gate also tells of accounts that were disconnected, and nothing goes there
+/// or comes from there.
+fn connected(gate: &Gate) -> Vec<Account> {
+    let mut accounts = gate.accounts();
+    accounts.retain(|one| one.ended.is_none());
+    accounts
+}
+
 pub fn receiver() -> ReceiverName {
     NAME.into()
 }
@@ -324,7 +332,7 @@ impl Reaching {
     }
 
     fn known(&self) -> Vec<Account> {
-        self.gate().map(|gate| gate.accounts()).unwrap_or_default()
+        self.gate().map(|gate| connected(&gate)).unwrap_or_default()
     }
 }
 

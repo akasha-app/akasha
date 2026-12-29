@@ -76,5 +76,8 @@ fn a_notice_that_could_not_be_posted_is_posted_again() {
     let instead = told(&lab, WAITS);
     assert_eq!(posted(&lab, "person"), std::slice::from_ref(&instead));
     let notice = until_within(Duration::from_secs(120), ASKS, || there(&lab, ASKS));
-    assert_eq!(posted(&lab, "person"), [instead, notice]);
+    // Then it stands alone: what it took the place of is taken back.
+    until("only the notice is left", || {
+        (posted(&lab, "person") == std::slice::from_ref(&notice)).then_some(())
+    });
 }

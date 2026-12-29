@@ -15,7 +15,7 @@ path = "src/main.rs"
 [dependencies]
 # It pins the ACP SDK exactly and re-exports it, so the SDK is not named here.
 acp-adapter = "0.22.4"
-akasha-gate = { git = "https://github.com/akasha-app/akasha-gate", rev = "963a2c008ebcf2d319ec8bb54d975733709c3db1" }
+akasha-gate = { git = "https://github.com/akasha-app/akasha-gate", rev = "a7dabe5630ab99876d21639babe81bc41eb1ac66" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 getrandom = "0.4.4"
 jiff = { version = "1.1.1", features = ["serde"] }
@@ -37,7 +37,7 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 [dev-dependencies]
 # A Gate built with `testing` never opens the keychain. `just package` and
 # `nix build` see that what they build does not have it.
-akasha-gate = { git = "https://github.com/akasha-app/akasha-gate", rev = "963a2c008ebcf2d319ec8bb54d975733709c3db1", features = ["testing"] }
+akasha-gate = { git = "https://github.com/akasha-app/akasha-gate", rev = "a7dabe5630ab99876d21639babe81bc41eb1ac66", features = ["testing"] }
 
 [profile.dev]
 debug = 1
