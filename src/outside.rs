@@ -19,7 +19,7 @@ use crate::places::Places;
 use crate::serve::{Event, Events, code, with_memories};
 use akasha_gate::{
     Account, AccountId, EventMark, Gate, HeldEvent, Hook, KeySource, MasterKey, ReceiverName,
-    Settings, Task, connectors,
+    Settings, Task, Web, connectors,
 };
 use serde_json::Value;
 use std::ffi::OsString;
@@ -225,6 +225,7 @@ fn start(places: &Places, events: &Events, key: &Key) -> Result<(Runtime, Up)> {
         code: code.into(),
     };
     let key = key.source().ok_or_else(|| failed("master_key"))?;
+    let origin = Config::read(&places.config())?.web.origin();
     let limits = Limits::default();
     // First: a Gate without rules removes what it still knew of them.
     Consent::open(places, limits)?.carry_over()?;
@@ -247,6 +248,7 @@ fn start(places: &Places, events: &Events, key: &Key) -> Result<(Runtime, Up)> {
         connectors: connectors(),
         hooks: vec![hook.clone()],
         receivers: vec![receiver()],
+        web: Web { origin },
     };
     let started = runtime.block_on(async {
         let gate = Gate::start(settings).await?;

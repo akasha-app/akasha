@@ -23,6 +23,7 @@ impl Lab {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let places = Places::at(dir.path().join("data")).unwrap();
         std::fs::create_dir_all(places.root().join("data")).unwrap();
+        std::fs::write(places.config(), "models.secretary.kind = \"claude\"\n").unwrap();
         let (events, told) = mpsc::channel(64);
         Self {
             _dir: dir,
