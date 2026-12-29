@@ -2,6 +2,7 @@
 //! it asks. It keeps nothing but who may open it.
 
 mod accounts;
+mod ais;
 mod connect;
 mod doors;
 mod entrance;
@@ -125,8 +126,8 @@ struct Reply {
     body: String,
     to: Option<String>,
     cookie: Option<String>,
-    /// Whether a form on the page is answered by leading to another site.
-    leads_out: bool,
+    /// The other sites a form on the page may be answered by leading to.
+    leads_to: Option<String>,
 }
 
 impl Reply {
@@ -137,7 +138,7 @@ impl Reply {
             body: body.into(),
             to: None,
             cookie: None,
-            leads_out: false,
+            leads_to: None,
         }
     }
 
@@ -165,11 +166,10 @@ impl Reply {
     }
 
     fn into_response(self) -> http::Response<Body> {
-        // A browser holds what a form is answered with to it as well. Which
-        // sites a service leads through until the person can sign in is its own.
-        let forms = match self.leads_out {
-            true => "'self' https:",
-            false => "'self'",
+        // A browser holds what a form is answered with to it as well.
+        let forms = match self.leads_to {
+            Some(sites) => format!("'self' {sites}"),
+            None => "'self'".into(),
         };
         let policy = format!(
             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action {forms}; base-uri 'none'; frame-ancestors 'none'"
@@ -317,6 +317,7 @@ impl Page {
             return Ok(Reply::words(StatusCode::FORBIDDEN, "Not from this page"));
         }
         let form = Form::read(body);
+        let query = Form::read(parts.uri.query().unwrap_or("").as_bytes());
         let token = cookie(&parts.headers);
         let doors = Doors::open(&self.places)?;
         let now = Timestamp::now();
@@ -337,23 +338,31 @@ impl Page {
                     script,
                 ));
             }
-            (false, "/login") if token.is_none() => {
+            (false, "/login") => {
+                let asks = ais::asked(&*self.outside, query.get("asks"));
+                if token.is_some() {
+                    return Ok(Reply::go(&asks.map_or("/".into(), |id| ais::question(&id))));
+                }
                 let keys = doors.passkeys()?;
                 let known = keys.iter().any(|key| key.host == address.host);
-                return Ok(Reply::page(pages::login(
-                    known,
-                    parts.uri.query() == Some("wrong"),
-                )));
+                let wrong = query.get("wrong").is_some();
+                return Ok(Reply::page(pages::login(known, wrong, asks.as_deref())));
             }
-            (false, "/login") => return Ok(Reply::go("/")),
             (true, "/login") => {
                 let code = form.get("code").unwrap_or("");
+                let asks = ais::asked(&*self.outside, form.get("asks"));
                 return Ok(match doors.enter(code, now)? {
                     Some(token) if doors.is_invited(&token, now)? => {
                         self.let_in(&address, &token, "/settings#passkeys")
                     }
-                    Some(token) => self.let_in(&address, &token, "/"),
-                    None => Reply::go("/login?wrong"),
+                    Some(token) => {
+                        let to = asks.map_or("/".into(), |id| ais::question(&id));
+                        self.let_in(&address, &token, &to)
+                    }
+                    None => Reply::go(&match asks {
+                        Some(id) => format!("/login?wrong&asks={id}"),
+                        None => "/login?wrong".into(),
+                    }),
                 });
             }
             (true, "/passkey/challenge") => {
@@ -374,7 +383,11 @@ impl Page {
             _ => {}
         }
         let Some(token) = token else {
-            return Ok(Reply::go("/login"));
+            let id = query.get("id").filter(|_| path == outside::ASKED_AT);
+            return Ok(Reply::go(&match ais::asked(&*self.outside, id) {
+                Some(id) => format!("/login?asks={id}"),
+                None => "/login".into(),
+            }));
         };
         if post && form.get("proof") != Some(proof(&token).as_str()) {
             return Ok(Reply::words(StatusCode::FORBIDDEN, "Not from this page"));
@@ -384,7 +397,7 @@ impl Page {
             config,
             address,
             token,
-            query: Form::read(parts.uri.query().unwrap_or("").as_bytes()),
+            query,
             form,
         };
         let reply = match post {
@@ -515,7 +528,7 @@ impl Visit<'_> {
         let accounts = directory.accounts().into_iter();
         let accounts: Vec<_> = accounts.map(|one| (one.name, one.connection)).collect();
         let rules: Vec<_> = consent.rules_written()?;
-        let about = digest(&format!("{accounts:?} {rules:?}"));
+        let about = digest(&format!("{accounts:?} {:?} {rules:?}", directory.ais()));
         {
             let checked = self.page.checked.lock().unwrap();
             let same = |one: &&Checked| one.about == about && one.at.elapsed() < CHECKED;
@@ -696,6 +709,10 @@ impl Visit<'_> {
             "/accounts/connect" => self.connect_account(doors),
             "/accounts/rekey" => self.rekey_account(doors),
             "/accounts/disconnect" => self.disconnect_account(doors),
+            "/ais/let-in" => self.let_ai_in(doors),
+            "/ais/refuse" => self.refuse_ai(),
+            "/ais/change" => self.change_ai(doors),
+            "/ais/end" => self.end_ai(),
             "/leave" => {
                 match field("do")? {
                     "all" => doors.leave_all()?,

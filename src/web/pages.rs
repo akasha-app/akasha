@@ -2,7 +2,7 @@
 
 use super::doors::{self, Doors};
 use super::html::{Html, html};
-use super::{Reply, Visit, version};
+use super::{Reply, Visit, ais, version};
 use crate::changed::Changed;
 use crate::config::Role;
 use crate::consent::{self, News};
@@ -11,11 +11,12 @@ use crate::error::{Error, Result};
 use crate::folders::{self, WITH_REFERENCES};
 use crate::inbox::{Decided, Inbox, Item, State};
 use crate::journal::{Entry, Journal, Kind, shown_words};
-use crate::outside;
+use crate::outside::{self, ASKED_AT};
 use crate::records::{Job, Outcome, Records};
 use crate::status::{self, about, explain, what_waits};
 use crate::tasks::Tasks;
 use crate::triage;
+use akasha_gate::Ai;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
@@ -62,26 +63,34 @@ pub enum Kept {
     Followed,
 }
 
-pub fn login(passkeys: bool, wrong: bool) -> Html {
+/// `asks` is the question of an AI the person came with, which they are led to
+/// next.
+pub fn login(passkeys: bool, wrong: bool, asks: Option<&str>) -> Html {
     let wrong = match wrong {
         true => html!(r#"<p class="alarm" role="alert">That code is wrong or over.</p>"#),
         false => Html::none(),
     };
     let passkey = match passkeys {
         true => html!(
-            r#"<p><button class="main" id="passkey-login" type="button">Open with a passkey</button>
-            <span id="passkey-says" class="alarm" role="alert"></span></p>"#
+            r#"<p><button class="main" id="passkey-login" type="button" data-then="{}">Open with a passkey</button>
+            <span id="passkey-says" class="alarm" role="alert"></span></p>"#,
+            asks.map_or_else(|| "/".to_owned(), ais::question)
         ),
         false => Html::none(),
     };
+    let asks = match asks {
+        Some(id) => html!(r#"<input type="hidden" name="asks" value="{}">"#, id),
+        None => Html::none(),
+    };
     let main = html!(
-        r#"<main><h1>Open the page</h1>{}{}<form method="post" action="/login" class="sheet">
+        r#"<main><h1>Open the page</h1>{}{}<form method="post" action="/login" class="sheet">{}
         <label for="code">Code</label>
         <input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" required>
         <p class="faint">Run <code>akasha web login</code> on the computer Akasha runs on. If every passkey is lost, <code>akasha web login --forget-passkeys</code> begins anew.</p>
         <button>Open</button></form></main>"#,
         wrong,
-        passkey
+        passkey,
+        asks
     );
     document("Login", Html::none(), main)
 }
@@ -263,8 +272,11 @@ fn not_known(name: &str) -> &str {
 
 impl Visit<'_> {
     pub(super) fn show(&self, path: &str, doors: &Doors) -> Result<Reply> {
-        if path == "/accounts/connect" {
-            return self.connect_page(doors);
+        match path {
+            "/accounts/connect" => return self.connect_page(doors),
+            ASKED_AT => return self.ask_page(doors),
+            ais::AIS => return self.ais_page(doors),
+            _ => {}
         }
         let (page, id) = match path[1..].split_once('/') {
             Some((page, id)) => (page, Some(id)),
@@ -933,10 +945,11 @@ impl Visit<'_> {
     fn rules(&self, doors: &Doors) -> Result<Html> {
         let passkey = self.has_passkey(doors)?;
         let mut consent = self.consent()?;
+        let ais = self.page.outside.ais().unwrap_or_default();
         let rules = match consent.rules_named() {
             Ok(rules) => {
                 let rules = rules.iter().enumerate();
-                let rules = rules.map(|(at, rule)| self.rule(at, rule, passkey));
+                let rules = rules.map(|(at, rule)| self.rule(at, rule, &ais, passkey));
                 list(rules, "No rules.")
             }
             Err(error) => mended(error.to_string()),
@@ -967,22 +980,31 @@ impl Visit<'_> {
         ))
     }
 
-    fn rule(&self, at: usize, named: &consent::Named, passkey: bool) -> Html {
+    fn rule(&self, at: usize, named: &consent::Named, ais: &[Ai], passkey: bool) -> Html {
         // What the person signs is the rule. What it is called is a remark.
         let rule = named.rule.describe();
         let button = match passkey {
             true => html!("<button>Take back</button>"),
             false => Html::none(),
         };
+        let who = named.rule.who.as_deref();
+        let ai = ais.iter().find(|ai| who == Some(ai.id.as_str()));
+        let ai = ai.map_or_else(Html::none, |ai| {
+            html!(
+                r#" <span class="faint">It {}</span>"#,
+                ais::called(ai.calls_itself.as_deref())
+            )
+        });
         html!(
             r#"<li><form method="post" action="/rules" class="ends" data-signs="{}" data-always>{}
             <input type="hidden" name="at" value="{}"><input type="hidden" name="rule" value="{}">
-            <span>{} <span class="says alarm" role="alert"></span></span>{}</form></li>"#,
+            <span>{}{} <span class="says alarm" role="alert"></span></span>{}</form></li>"#,
             rule.clone(),
             self.hidden(),
             at.to_string(),
             rule,
             named.describe(),
+            ai,
             button
         )
     }
@@ -1121,12 +1143,13 @@ impl Visit<'_> {
             )
         });
         let main = html!(
-            r#"<h2 id="accounts">Accounts</h2>{}<h2 id="rules">What may go out</h2>{}<h2>Models</h2>{}<h2>Files</h2><p class="faint">They are changed on the computer, not here.</p>{}
+            r#"<h2 id="accounts">Accounts</h2>{}<h2 id="ais">Other AIs</h2>{}<h2 id="rules">What may go out</h2>{}<h2>Models</h2>{}<h2>Files</h2><p class="faint">They are changed on the computer, not here.</p>{}
             <h2 id="passkeys">Passkeys</h2>{}{}
             <h2>Sessions</h2><form method="post" action="/leave" class="row">{}
             <button name="do" value="this">Log out</button><button name="do" value="all">Log out everywhere</button></form>
             <h2>Erase</h2><p><a href="/erase">Remove for good what must not be kept</a></p>"#,
             self.accounts(doors)?,
+            self.ais(),
             self.rules(doors)?,
             list(models, ""),
             files.collect::<Html>(),
@@ -1153,7 +1176,7 @@ pub fn list(lines: impl Iterator<Item = Html>, none: &'static str) -> Html {
 }
 
 /// Warns of what the eye misses in a text the person is asked about.
-fn hidden_characters(text: &str) -> Html {
+pub(super) fn hidden_characters(text: &str) -> Html {
     let unseen = unseen(text);
     match unseen.is_empty() {
         true => Html::none(),

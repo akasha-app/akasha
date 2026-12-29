@@ -88,4 +88,6 @@ ul.list > li { padding: 0.6rem 0; border-top: 1px solid var(--line); overflow-wr
 ul.list > li:first-child { border-top: 0; }
 label { display: inline-flex; gap: 0.4rem; align-items: center; }
 summary { cursor: pointer; }
+fieldset { margin: 0.6rem 0; border: 1px solid var(--line); border-radius: 0.4rem; }
+fieldset label { margin-right: 0.8rem; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

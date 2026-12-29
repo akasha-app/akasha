@@ -139,6 +139,10 @@ mod tests {
         let page = format!("http://localhost:{}{}?id=", site.port, outside::ASKED_AT);
         let id = to.strip_prefix(&page).expect(&to);
 
+        let ask = format!("GET {}?id={id} HTTP/1.1", outside::ASKED_AT);
+        let (_, answer) = site.ask(&ask, "");
+        assert!(answer.contains(&format!("location: /login?asks={id}\r\n")));
+
         let up = site.lab.outside.up().unwrap();
         assert_eq!(up.gate.grant_asked(id).unwrap().redirect, BACK);
         let tools = Vec::new();

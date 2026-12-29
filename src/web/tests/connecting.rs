@@ -3,10 +3,10 @@
 
 use super::*;
 use crate::outside::Connecting;
-use akasha_gate::{AccountId, Confirmed, KeyForm, SignInAnswer, SignedInAs};
+use akasha_gate::SignedInAs;
 
 #[derive(Clone, Default)]
-struct Linking {
+pub(super) struct Linking {
     asked: Arc<Mutex<Vec<String>>>,
     /// The code it refuses with.
     refuses: Arc<Mutex<Option<&'static str>>>,
@@ -24,7 +24,7 @@ impl Linking {
         }
     }
 
-    fn asked(&self) -> Vec<String> {
+    pub(super) fn asked(&self) -> Vec<String> {
         std::mem::take(&mut self.asked.lock().unwrap())
     }
 }
@@ -80,10 +80,76 @@ impl Beyond for Linking {
             account.as_str() == "a1",
         )
     }
+
+    fn tools(&self, _: &AccountId) -> Result<Vec<Tool>> {
+        let tool = |name: &str, reads_only| Tool {
+            name: name.into(),
+            reads_only: Some(reads_only),
+            schema: json!({}),
+        };
+        Ok(vec![
+            tool("message.post", false),
+            tool("messages.list", true),
+        ])
+    }
+
+    fn grant_asked(&self, id: &str) -> Result<Grant> {
+        match id {
+            "w-1" => Ok(Grant {
+                calls_itself: Some("Draft <b>helper</b>".into()),
+                redirect: "http://localhost:3118/callback".into(),
+                wants: vec!["message.post".into()],
+                until: Timestamp::now(),
+            }),
+            _ => Err(Error::Component {
+                command: "Gate".into(),
+                code: "grant_over".into(),
+            }),
+        }
+    }
+
+    fn grant(&self, id: &str, _: Confirmed, say: GrantAnswer) -> Result<Redirect> {
+        self.grant_asked(id)?;
+        let to = "http://localhost:3118/callback?code=SECRET".into();
+        self.note(format!("{id} {say:?}"), Redirect { to })
+    }
+
+    fn ais(&self) -> Result<Vec<Ai>> {
+        let ai = |id: &str, name: Option<&str>, ended| Ai {
+            id: id.into(),
+            calls_itself: name.map(Into::into),
+            redirect: "https://ai.example/callback".into(),
+            tools: vec![
+                ToolRef {
+                    account: "a1".into(),
+                    tool: "messages.list".into(),
+                },
+                ToolRef {
+                    account: "a0".into(),
+                    tool: "issues.list".into(),
+                },
+            ],
+            let_in: Timestamp::UNIX_EPOCH,
+            until: Timestamp::now(),
+            ended,
+        };
+        Ok(vec![
+            ai("i1", Some("Old <i>one</i>"), Some(Timestamp::now())),
+            ai("i2", None, None),
+        ])
+    }
+
+    fn change_ai(&self, id: &AiId, _: Confirmed, tools: Vec<ToolRef>) -> Result<()> {
+        self.note(format!("change {} {tools:?}", id.as_str()), ())
+    }
+
+    fn end_ai(&self, id: &AiId) -> Result<bool> {
+        self.note(format!("end {}", id.as_str()), true)
+    }
 }
 
 /// A site with a Gate, and a login where a passkey is registered.
-fn linked() -> (Site, Linking, String, Device) {
+pub(super) fn linked() -> (Site, Linking, String, Device) {
     let gate = Linking::default();
     let site = Site::beside(gate.clone());
     std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
@@ -92,7 +158,7 @@ fn linked() -> (Site, Linking, String, Device) {
     (site, gate, token, device)
 }
 
-fn by(site: &Site, device: &Device, purpose: &str) -> String {
+pub(super) fn by(site: &Site, device: &Device, purpose: &str) -> String {
     site.reset();
     signed_to(site, device, Act::Get, PUBLISHED, purpose)
 }

@@ -11,7 +11,9 @@ use crate::places::make_private;
 use akasha_gate::{AccountId, Confirmed, KeyForm, NewAccount, SignInAnswer};
 
 /// Where the browser comes back to, from Gate and from a service.
-const BACK: &str = "/accounts/connect";
+pub(super) const BACK: &str = "/accounts/connect";
+
+pub(super) const CHANGED: &str = "Accounts are changed";
 
 const KEY_TO_ACCOUNTS: &str = match cfg!(target_os = "macos") {
     true => {
@@ -108,13 +110,20 @@ fn failure(code: &str) -> &'static str {
 }
 
 impl Visit<'_> {
-    /// Why no account can be changed from here, if so.
-    pub(super) fn no_way_to_change(&self, doors: &Doors) -> Result<Option<Html>> {
+    /// Why nothing of Gate's can be changed from here, if so. `what` is, there
+    /// and at the address the page has on the site.
+    pub(super) fn no_way_to_change(
+        &self,
+        doors: &Doors,
+        page: &str,
+        what: &'static str,
+    ) -> Result<Option<Html>> {
         let site = self.config.web.origin();
         if self.address.origin != site {
-            let link = format!("{site}{BACK}");
+            let link = format!("{site}{page}");
             return Ok(Some(html!(
-                r#"<p class="faint">Accounts are changed at <a href="{}">{}</a>.</p>"#,
+                r#"<p class="faint">{} at <a href="{}">{}</a>.</p>"#,
+                what,
                 link,
                 site
             )));
@@ -122,7 +131,7 @@ impl Visit<'_> {
         let missing = !self.has_passkey(doors)?;
         Ok(missing.then(|| {
             html!(
-                r#"<p class="faint">To change accounts, first <a href="/settings#passkeys">register a passkey</a>.</p>"#
+                r#"<p class="faint">This takes a passkey. First <a href="/settings#passkeys">register one</a>.</p>"#
             )
         }))
     }
@@ -132,7 +141,7 @@ impl Visit<'_> {
             return self.finish_sign_in(state);
         }
         let told = self.what_came_of_it();
-        let (kept, main) = if let Some(instead) = self.no_way_to_change(doors)? {
+        let (kept, main) = if let Some(instead) = self.no_way_to_change(doors, BACK, CHANGED)? {
             (Kept::Still, instead)
         } else if !self.has_gate() {
             (Kept::Still, self.set_up_form())
@@ -289,7 +298,9 @@ impl Visit<'_> {
 
     /// The page the keys are typed on.
     fn key_form(&self, what: Connecting, by: Confirmed) -> Result<Reply> {
-        let leads_out = matches!(what, Connecting::SignIn(_));
+        // Which sites a service leads through until the person can sign in is
+        // its own.
+        let leads_to = matches!(what, Connecting::SignIn(_)).then(|| "https:".to_owned());
         let form = match self.page.outside.connect(what, BACK, by) {
             Ok(form) => form,
             Err(error) => return failed(error),
@@ -316,7 +327,7 @@ impl Visit<'_> {
         );
         let page = self.frame("Hand over the keys", "/settings", Kept::Still, main);
         Ok(Reply {
-            leads_out,
+            leads_to,
             ..Reply::page(page)
         })
     }
