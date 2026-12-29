@@ -67,7 +67,7 @@ impl Beyond for Away {
         Err(outside::not_running())
     }
 
-    fn calls(&self) -> Result<Vec<CallView>> {
+    fn calls(&self, _: usize) -> Result<Vec<CallView>> {
         Err(outside::not_running())
     }
 
@@ -136,7 +136,7 @@ impl Beyond for Near {
         Ok(Vec::new())
     }
 
-    fn calls(&self) -> Result<Vec<CallView>> {
+    fn calls(&self, _: usize) -> Result<Vec<CallView>> {
         Ok(Vec::new())
     }
 

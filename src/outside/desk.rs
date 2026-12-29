@@ -11,9 +11,6 @@ use akasha_gate::{
 use axum::Router;
 use std::sync::Arc;
 
-/// How many calls are looked through for those that did something.
-const LOOKED_THROUGH: usize = 400;
-
 /// What the person hands keys over for.
 #[derive(Debug)]
 pub enum Connecting {
@@ -36,8 +33,9 @@ pub trait Beyond: Send + Sync {
 
     fn accounts(&self) -> Result<Vec<Account>>;
 
-    /// The latest calls of everybody that do more than read, latest first.
-    fn calls(&self) -> Result<Vec<CallView>>;
+    /// The latest calls of everybody that do more than read, latest first, and
+    /// no more of them than `most`.
+    fn calls(&self, most: usize) -> Result<Vec<CallView>>;
 
     /// What happened, oldest first, and whether there is more before.
     fn ledger(&self, filter: LedgerFilter) -> Result<(Vec<Entry>, bool)>;
@@ -83,6 +81,26 @@ impl Outside {
     }
 }
 
+/// The first of them that are wanted. The list is asked for longer and longer,
+/// since it can hold any number of others in between.
+fn first<T>(
+    most: usize,
+    is_wanted: impl Fn(&T) -> bool,
+    list: impl Fn(usize) -> Result<Vec<T>>,
+) -> Result<Vec<T>> {
+    let mut limit = most;
+    loop {
+        let mut found = list(limit)?;
+        let is_all = found.len() < limit;
+        found.retain(&is_wanted);
+        if is_all || found.len() >= most {
+            found.truncate(most);
+            return Ok(found);
+        }
+        limit *= 4;
+    }
+}
+
 impl Beyond for Outside {
     fn paths(&self) -> Option<Router> {
         Some(self.up()?.paths)
@@ -102,19 +120,18 @@ impl Beyond for Outside {
         Ok(self.gate()?.accounts())
     }
 
-    fn calls(&self) -> Result<Vec<CallView>> {
+    fn calls(&self, most: usize) -> Result<Vec<CallView>> {
         let gate = self.gate()?;
-        let filter = Filter {
-            limit: Some(LOOKED_THROUGH),
-            ..Filter::default()
-        };
-        let mut calls = gate.calls(&gate.akasha(), filter)?;
-        calls.retain(|one| {
-            let known = one.call.known.as_ref();
-            // What Akasha shows of itself comes and goes with every step.
-            one.call.tool != STATUS && known.and_then(|known| known.reads_only) != Some(true)
-        });
-        Ok(calls)
+        // It comes and goes with every step.
+        let is_wanted = |one: &CallView| one.call.tool != STATUS;
+        first(most, is_wanted, |limit| {
+            let filter = Filter {
+                but_readings: true,
+                limit: Some(limit),
+                ..Filter::default()
+            };
+            Ok(gate.calls(&gate.akasha(), filter)?)
+        })
     }
 
     fn ledger(&self, filter: LedgerFilter) -> Result<(Vec<Entry>, bool)> {
@@ -162,5 +179,20 @@ impl Beyond for Outside {
 
     fn end_ai(&self, id: &AiId) -> Result<bool> {
         Ok(self.gate()?.end_ai(id)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_wanted_is_found_however_much_lies_before_it() {
+        let all: Vec<u32> = (0..1000).chain([2000, 2001, 3, 2002]).collect();
+        let list = |limit: usize| Ok(all.iter().copied().take(limit).collect());
+        let wanted = |one: &u32| *one >= 2000;
+        assert_eq!(first(2, wanted, list).unwrap(), [2000, 2001]);
+        assert_eq!(first(9, wanted, list).unwrap(), [2000, 2001, 2002]);
+        assert!(first(9, |_| false, list).unwrap().is_empty());
     }
 }

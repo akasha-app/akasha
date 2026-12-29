@@ -64,10 +64,10 @@ impl Visit<'_> {
         if !self.has_gate() {
             return Err(Error::Unknown("Gate"));
         }
-        let calls = self.page.outside.calls()?;
+        let calls = self.page.outside.calls(LISTED as usize)?;
         let mut consent = self.consent()?;
         let mut lines = Vec::new();
-        for call in calls.iter().take(LISTED as usize) {
+        for call in &calls {
             // What was decided before Akasha judged is not known here.
             let asked = consent.asked(call.call.id.as_str())?;
             let decided = asked.and_then(|asked| asked.decided);

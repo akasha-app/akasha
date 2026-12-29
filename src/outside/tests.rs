@@ -1,4 +1,7 @@
 use super::*;
+use akasha_gate::Request;
+use akasha_gate::testing::Board;
+use serde_json::json;
 use std::fs::File;
 use std::path::PathBuf;
 use std::thread::JoinHandle;
@@ -11,6 +14,7 @@ pub(crate) struct Lab {
     pub events: Events,
     told: mpsc::Receiver<Event>,
     key: Key,
+    services: Vec<Connector>,
 }
 
 fn key() -> Key {
@@ -46,6 +50,7 @@ impl Lab {
             events,
             told,
             key: key(),
+            services: akasha_gate::connectors(),
         }
     }
 
@@ -62,7 +67,8 @@ impl Lab {
     pub fn start(&self) -> JoinHandle<()> {
         let (outside, places) = (self.outside.clone(), self.places.clone());
         let (events, key) = (self.events.clone(), self.key.clone());
-        std::thread::spawn(move || outside.keep(&places, &events, &key, &akasha_gate::connectors()))
+        let services = self.services.clone();
+        std::thread::spawn(move || outside.keep(&places, &events, &key, &services))
     }
 
     /// Returns once this is told of Gate, and what was told before.
@@ -137,6 +143,33 @@ fn without_the_persons_rules_there_is_no_gate() {
     lab.start();
     lab.until(Some("invalid_configuration"));
     assert!(!lab.gate().join("data").exists(), "Gate was started");
+    lab.outside.stop();
+}
+
+#[test]
+fn what_only_reads_is_not_shown_as_sent() {
+    let board = Board::new();
+    let mut lab = Lab::set_up();
+    lab.services = vec![board.connector()];
+    lab.start();
+    lab.until(None);
+    let up = lab.outside.up().unwrap();
+    up.wait(board.connect(&up.gate, "studio")).unwrap();
+    let call = |tool: &str, arguments| {
+        let request = Request {
+            account: "studio".into(),
+            tool: tool.into(),
+            arguments,
+            ..Request::default()
+        };
+        let asker = up.gate.akasha();
+        up.wait(up.gate.call(&asker, request, LONGEST)).unwrap();
+    };
+    call("message.post", json!({ "text": "Good morning." }));
+    call("messages.list", json!({ "in": "#proofs" }));
+    let sent = lab.outside.calls(9).unwrap();
+    let sent: Vec<&str> = sent.iter().map(|one| &*one.call.tool).collect();
+    assert_eq!(sent, ["message.post"]);
     lab.outside.stop();
 }
 
