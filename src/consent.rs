@@ -1350,6 +1350,9 @@ fn first(
         // The model compares with what was said to the secretary, and that is
         // no consent for another AI.
         (None, None) if by_ai => asked.put(State::Waiting, Some("another_ai"), None),
+        (None, None) if action.is_unknown() => {
+            asked.put(State::Waiting, Some("unknown"), None);
+        }
         (None, None) => {}
     }
     if asked.state.is_undecided() {

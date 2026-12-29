@@ -198,7 +198,8 @@ decision = "never"
 - A rule that allows holds for the secretary. With `who`, the id the Settings
   page shows for one of the [other AIs](desk.md#other-ais), it holds for that one
   instead.
-- An operation that Gate has no code for is refused. No rule can allow it.
+- A tool that Gate knows nothing of is never taken for a reading. The person is
+  asked about it, and never the model.
 - A rule file that cannot be read stops every action, and so does a rule that
   names an account, a target or an AI nobody knows. The Desk says why. The last
   good copy could be looser than what the person just tried to write.

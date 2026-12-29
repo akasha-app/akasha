@@ -1066,6 +1066,29 @@ fn the_desk_says_why_nothing_goes_out_and_asks_the_service_once_for_the_same() {
 }
 
 #[test]
+fn of_an_action_nobody_knows_the_person_sees_all_that_was_asked_for() {
+    let site = Site::new();
+    let action = post("a");
+    site.waits(&Action {
+        tool: "stock.burn".into(),
+        arguments: json!({ "sheets": 90 }),
+        targets: Vec::new(),
+        facts: Default::default(),
+        reach: None,
+        notifies: None,
+        acts_as: None,
+        summary: None,
+        shows: None,
+        wording: None,
+        ..action
+    });
+    let desk = site.get(&site.enter(), "/").body;
+    assert!(desk.contains("<h3>stock.burn</h3>"), "{desk}");
+    assert!(desk.contains("&quot;sheets&quot;: 90"), "{desk}");
+    assert!(desk.contains("Nobody could find out whether it changes anything"));
+}
+
+#[test]
 fn a_rule_whose_action_is_gone_is_told_of_with_what_holds_until_it_is_changed() {
     let site = Site::beside(Near::default());
     let token = site.enter();

@@ -586,6 +586,16 @@ fn only_what_is_known_to_be_harmless_passes_unasked() {
 }
 
 #[test]
+fn a_yes_ends_where_nobody_can_say_any_more_what_it_does() {
+    let mut bench = Bench::new("");
+    bench.ask(&post("a"));
+    assert_eq!(bench.agree("a", None), Taken::Yes);
+    let facts = Facts::default();
+    let unknown = Action { facts, ..post("a") };
+    assert_eq!(bench.ask(&unknown), Answer::Waiting);
+}
+
+#[test]
 fn the_persons_text_takes_the_place_of_the_first() {
     let mut bench = Bench::new("");
     bench.ask(&post("a"));

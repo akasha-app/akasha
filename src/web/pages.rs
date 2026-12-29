@@ -251,6 +251,7 @@ fn why_asked(code: &str) -> &'static str {
         "not_judged" => "The model did not decide in time.",
         "unheard" => "What was said before could not be read yet, so the model was not asked.",
         "another_ai" => "Another AI asks for it, and no rule of yours allows that.",
+        "unknown" => "Nobody could tell what this action does.",
         "may_have_happened" => {
             "The same was tried before, and nobody can tell whether it happened. Look there first."
         }
@@ -542,6 +543,10 @@ impl Visit<'_> {
                 r#"<span class="faint">To stop being asked about the like, <a href="/settings#passkeys">register this device</a>.</span>"#
             ),
         };
+        let to = match words(&action["target"]) {
+            nowhere if nowhere.is_empty() => nowhere,
+            there => format!(" to {there}"),
+        };
         let unseen = hidden_characters(shows);
         let earlier = match action["class"] == "final" {
             true => html!(r#"<p class="alarm">This cannot be undone.</p>"#),
@@ -549,7 +554,7 @@ impl Visit<'_> {
         };
         html!(
             r#"<form method="post" action="/actions" class="action sheet" data-signs="{}">{}<input type="hidden" name="ref" value="{}">
-            <div class="ends"><h3>{} to {}</h3>{}</div>
+            <div class="ends"><h3>{}{}</h3>{}</div>
             <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}{}{}{}{}{}
             <div class="row"><button class="main" name="do" value="send">Send</button>
             <button name="do" value="drop">Drop</button>{}</div><span class="says alarm" role="alert"></span></form>"#,
@@ -557,7 +562,7 @@ impl Visit<'_> {
             self.hidden(),
             reference,
             word(&action["action"]),
-            words(&action["target"]),
+            to,
             mark,
             word(&action["account"]),
             reach(&action["reach"]),
