@@ -2,15 +2,18 @@
 
 use super::{Outside, Up};
 use crate::error::Result;
-use crate::progress::Line;
-use akasha_gate::{Request, Said, State};
+use crate::progress::is_japanese;
+use akasha_gate::{AccountId, Request, Said, State};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 const POST: &str = "message.post";
+pub(super) const STATUS: &str = "status.show";
 
 /// How long is waited for what becomes of a message. It goes on after that.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// The same for a line that says what is done at the moment.
+const FOR_A_LINE: Duration = Duration::from_secs(5);
 
 pub trait Tells: Send + Sync {
     /// Tells the person that something waits for them there. False when they
@@ -20,6 +23,10 @@ pub trait Tells: Send + Sync {
     /// Tells a conversation that what was said last in it could not be handled.
     /// `key` stands for what was said, so that it is told once.
     fn stuck(&self, conversation: &str, language: Option<&str>, key: &str);
+
+    /// Shows in a conversation what is done for it at the moment, or takes
+    /// that away.
+    fn shows(&self, conversation: &str, line: Option<&str>);
 }
 
 impl Tells for Outside {
@@ -28,12 +35,8 @@ impl Tells for Outside {
             return false;
         };
         let accounts = up.gate.accounts();
-        let posts = |id| {
-            let tools = up.gate.tools(id).unwrap_or_default();
-            tools.iter().any(|tool| tool.name == POST)
-        };
         // Without a place it goes to the person themselves.
-        let Some(account) = accounts.iter().find(|one| posts(&one.id)) else {
+        let Some(account) = accounts.iter().find(|one| has(&up, &one.id, POST)) else {
             return false;
         };
         let text = waits(link, language);
@@ -47,23 +50,52 @@ impl Tells for Outside {
             let _ = post(&up, account, arguments, Some(key.into()));
         }
     }
+
+    fn shows(&self, conversation: &str, line: Option<&str>) {
+        let (Some(up), Some((account, arguments))) = (self.up(), status(conversation, line)) else {
+            return;
+        };
+        let accounts = up.gate.accounts();
+        let known = accounts.iter().find(|one| one.name == account);
+        if known.is_some_and(|one| has(&up, &one.id, STATUS)) {
+            // It is worth no delay, and one that failed is not missed.
+            let _ = call(&up, (account, STATUS), arguments, None, FOR_A_LINE);
+        }
+    }
 }
 
-/// Shows in a conversation what is being done for it. Nothing yet: a run is a
-/// process of its own, and only `akasha serve` reaches Gate for Akasha.
-pub fn show(_conversation: &str, _language: Option<&str>, _line: &Line) {}
-
 fn post(up: &Up, account: &str, arguments: Value, key: Option<String>) -> Result<State> {
+    call(up, (account, POST), arguments, key, PATIENCE)
+}
+
+fn call(
+    up: &Up,
+    (account, tool): (&str, &str),
+    arguments: Value,
+    key: Option<String>,
+    patience: Duration,
+) -> Result<State> {
     let request = Request {
         account: account.into(),
-        tool: POST.into(),
+        tool: tool.into(),
         arguments,
         said: Said {
             key,
             ..Said::default()
         },
     };
-    Ok(up.wait(up.gate.call(&up.gate.akasha(), request, PATIENCE))?)
+    Ok(up.wait(up.gate.call(&up.gate.akasha(), request, patience))?)
+}
+
+fn has(up: &Up, account: &AccountId, tool: &str) -> bool {
+    let tools = up.gate.tools(account).unwrap_or_default();
+    tools.iter().any(|one| one.name == tool)
+}
+
+/// The account, the place and the thread a conversation is in.
+fn place(conversation: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = conversation.splitn(3, '/');
+    Some((parts.next()?, parts.next()?, parts.next()?))
 }
 
 /// Whether nothing is left to be done about a message. One that may have
@@ -76,10 +108,6 @@ fn is_told(state: &Result<State>) -> bool {
     }
 }
 
-fn is_japanese(language: Option<&str>) -> bool {
-    language.and_then(|language| language.split('-').next()) == Some("ja")
-}
-
 fn waits(link: &str, language: Option<&str>) -> String {
     match is_japanese(language) {
         true => format!("デスクであなたの判断を待っているものがあります。\n{link}"),
@@ -87,10 +115,20 @@ fn waits(link: &str, language: Option<&str>) -> String {
     }
 }
 
+/// The account of a conversation, and what shows the line there. Without one
+/// the last is taken away.
+fn status<'a>(conversation: &'a str, line: Option<&str>) -> Option<(&'a str, Value)> {
+    let (account, channel, thread) = place(conversation)?;
+    let mut arguments = json!({ "in": channel, "thread": thread });
+    if let Some(line) = line {
+        arguments["text"] = line.into();
+    }
+    Some((account, arguments))
+}
+
 /// The account of a conversation, and what to post there.
 fn stuck<'a>(conversation: &'a str, language: Option<&str>) -> Option<(&'a str, Value)> {
-    let mut parts = conversation.splitn(3, '/');
-    let (account, channel, thread) = (parts.next()?, parts.next()?, parts.next()?);
+    let (account, channel, thread) = place(conversation)?;
     let text = match is_japanese(language) {
         true => "何度か試しましたが進められなかったので、止めました。見ていただけますか。",
         false => {
@@ -128,6 +166,15 @@ mod tests {
             (&json!("C1"), &json!("1.5"))
         );
         assert!(stuck("studio", None).is_none());
+    }
+
+    #[test]
+    fn a_line_stands_in_the_thread_until_it_is_taken_away() {
+        let line = status("studio/C1/1.5", Some("is thinking…")).unwrap();
+        let expected = json!({ "in": "C1", "thread": "1.5", "text": "is thinking…" });
+        assert_eq!(line, ("studio", expected));
+        let none = status("studio/C1/1.5", None).unwrap();
+        assert_eq!(none, ("studio", json!({ "in": "C1", "thread": "1.5" })));
     }
 
     #[test]

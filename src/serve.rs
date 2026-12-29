@@ -18,9 +18,10 @@ use crate::outside::{self, Key, Outside, Tells};
 use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
-use crate::progress::{self, Line};
+use crate::progress::{self, Doing, Line};
 use crate::records::{Clerk, Ended, Job, Outcome, Records, Run, Whose};
 use crate::senses::{self, Engine, Watch};
+use crate::shown::Shown;
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
 use crate::variables;
@@ -142,6 +143,7 @@ struct Serve {
     tells: Arc<dyn Tells>,
     /// The person is being told that something waits.
     telling: bool,
+    shown: Shown,
     cleaned: Option<Timestamp>,
     report: Report,
     written: Option<Report>,
@@ -186,6 +188,7 @@ pub fn serve(places: &Places, key: Key) -> Result<()> {
         accounts_since: Timestamp::MIN,
         tells: Arc::new(outside.clone()),
         telling: false,
+        shown: Shown::new(Arc::new(outside.clone())),
         cleaned: None,
         report: Report {
             process,
@@ -345,6 +348,7 @@ impl Serve {
         self.clean()?;
         self.tend()?;
         let running = self.settle()?;
+        self.show_lines(&running);
         let closed = self.outside.close_ways(&self.records);
         self.note("gate_closing", closed);
         let told = self.triage()?;
@@ -630,12 +634,24 @@ impl Serve {
                 false => self.held_back(now)?,
             };
             let line = line.map_or_else(
-                || Line::of("thinking"),
+                || Line::of(Doing::Thinking).text(language.as_deref()),
                 |until| progress::held(language.as_deref(), until, &TimeZone::system(), now),
             );
-            outside::show(&conversation, language.as_deref(), &line);
+            self.shown.heard(&conversation, line, Instant::now());
         }
         Ok(())
+    }
+
+    /// Has the conversations show what is done for them at the moment.
+    fn show_lines(&mut self, running: &[Run]) {
+        let mut lines = HashMap::new();
+        for run in running {
+            if let Job::Conversation { conversation, .. } = &run.job {
+                let line = progress::left(&self.places, run.id);
+                lines.insert(conversation.clone(), line);
+            }
+        }
+        self.shown.follow(&lines, Instant::now());
     }
 
     /// Until when a turn for anything but the person's words to the
@@ -1716,6 +1732,11 @@ mod tests {
             let mut all = self.0.lock().unwrap();
             all.push(format!("{key} {conversation}"));
         }
+
+        fn shows(&self, conversation: &str, line: Option<&str>) {
+            let mut all = self.0.lock().unwrap();
+            all.push(format!("shows {conversation} {}", line.unwrap_or("-")));
+        }
     }
 
     #[test]
@@ -1833,6 +1854,7 @@ mod tests {
                 accounts_since: Timestamp::MIN,
                 tells: told.clone(),
                 telling: false,
+                shown: Shown::new(told.clone()),
                 cleaned: None,
                 report: Report {
                     process: Process::current().unwrap(),
@@ -2183,6 +2205,43 @@ mod tests {
         // Both are told side by side, so the wrong one would be a moment late.
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(lab.told.all(), [format!("stuck-{said} studio/C1/1.5")]);
+    }
+
+    #[test]
+    fn a_conversation_is_shown_what_is_done_for_it_until_the_run_is_over() {
+        let mut lab = Lab::new(false, "");
+        let to_it = json!({ "person": true, "by": "person", "mentions": true });
+        let n = lab.says("Is PX-17 dry?", to_it);
+        lab.triage(n);
+        let conversation = "studio/C1/1.5".to_owned();
+        let job = Job::Conversation {
+            conversation,
+            items: vec![n],
+            person: true,
+            reports: Vec::new(),
+        };
+        let run = lab.serve.records.create(&job, Timestamp::now()).unwrap();
+        std::fs::create_dir_all(lab.serve.places.run(run)).unwrap();
+        let running = lab.serve.records.unsettled().unwrap();
+        progress::leave(&lab.serve.places, run, Some("I look it up.")).unwrap();
+        lab.serve.show_lines(&running);
+        let until = Instant::now() + Duration::from_secs(10);
+        // What gathers meanwhile is shown as one, so each is waited for.
+        let wait_for = |lab: &Lab, line: &str| {
+            let line = format!("shows studio/C1/1.5 {line}");
+            while lab.told.all().last() != Some(&line) {
+                assert!(Instant::now() < until, "{:?}", lab.told.all());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait_for(&lab, "I look it up.");
+        lab.serve.show_lines(&[]);
+        wait_for(&lab, "-");
+        // The next one is heard before any run began.
+        let to_it = json!({ "person": true, "by": "person", "mentions": true });
+        let n = lab.says("And PX-18?", to_it);
+        lab.triage(n);
+        wait_for(&lab, "is thinking…");
     }
 
     #[test]

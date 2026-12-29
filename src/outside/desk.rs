@@ -1,6 +1,7 @@
 //! What the page needs of a Gate that runs. Every question blocks.
 
 use super::Outside;
+use super::notice::STATUS;
 use crate::consent::Directory;
 use crate::error::{Error, Result};
 use akasha_gate::{
@@ -110,7 +111,8 @@ impl Beyond for Outside {
         let mut calls = gate.calls(&gate.akasha(), filter)?;
         calls.retain(|one| {
             let known = one.call.known.as_ref();
-            known.and_then(|known| known.reads_only) != Some(true)
+            // What Akasha shows of itself comes and goes with every step.
+            one.call.tool != STATUS && known.and_then(|known| known.reads_only) != Some(true)
         });
         Ok(calls)
     }
