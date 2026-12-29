@@ -77,6 +77,21 @@ impl Places {
         self.root.join("config.toml")
     }
 
+    /// What the person lets pass in advance, and what they forbid.
+    pub fn rules(&self) -> PathBuf {
+        self.root.join("rules.toml")
+    }
+
+    /// What the person tells the model that judges actions.
+    pub fn policy(&self) -> PathBuf {
+        self.root.join("policy.md")
+    }
+
+    /// The actions that were asked about, and what they rest on.
+    pub fn consent(&self) -> PathBuf {
+        self.root.join("data/consent.sqlite3")
+    }
+
     /// The variables the person sets for the agents, with their tokens.
     pub fn variables(&self) -> PathBuf {
         self.root.join(".env")

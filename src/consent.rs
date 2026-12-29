@@ -1,0 +1,1232 @@
+//! Decides whether an action may happen: by the person's rules, by a model
+//! that compares it with what the person said, and by the person's answer.
+//! What waits for one of them is kept, and settled once.
+//!
+//! It knows an action only as whoever carries it out describes it, and never
+//! carries one out.
+
+mod action;
+mod rules;
+#[cfg(test)]
+mod tests;
+mod words;
+
+pub use action::{Action, ActsAs, Class, Facts, Reach, Target};
+pub use rules::{Decision, Rule};
+pub use words::{Origin, Said};
+
+use crate::error::{Error, Result};
+use crate::inbox::create_schema;
+use crate::judge::Judgment;
+use crate::places::Places;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+use rules::Pinned;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// How long an action waits for the model before the person is asked.
+const JUDGING: SignedDuration = SignedDuration::from_mins(2);
+
+const LONGEST_WHY: usize = 1_000;
+
+/// Far more than work needs, and little enough that a run in a loop neither
+/// buries the person nor does much harm.
+const ACTIONS_AN_HOUR: usize = 60;
+const READINGS_AN_HOUR: usize = 600;
+
+const HEADING: &str = "# What may go out without asking you, and what never may.\n\n";
+
+const SCHEMA: &str = "
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS actions(
+  id TEXT PRIMARY KEY,
+  subject TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  connection TEXT NOT NULL,
+  state TEXT NOT NULL,
+  updated INTEGER NOT NULL,
+  passed INTEGER,
+  body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS actions_state ON actions(state);
+CREATE INDEX IF NOT EXISTS actions_digest ON actions(subject,digest);
+CREATE TABLE IF NOT EXISTS pins(
+  connection TEXT NOT NULL,
+  name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  PRIMARY KEY(connection,name));
+CREATE TABLE IF NOT EXISTS spent(
+  id TEXT PRIMARY KEY,
+  subject TEXT NOT NULL,
+  reads INTEGER NOT NULL,
+  at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS seen(
+  what TEXT PRIMARY KEY,
+  mark TEXT NOT NULL);
+";
+
+/// What whoever asked about an action is told.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    Pass,
+    /// It may happen with these arguments in the place of its own.
+    Rewrite {
+        arguments: Value,
+    },
+    /// It must not happen, for this reason as a bare code.
+    Stop {
+        why: String,
+    },
+    /// Nobody has decided yet. Asked again, it is told what came of it.
+    Waiting,
+}
+
+fn stop(why: &str) -> Answer {
+    Answer::Stop { why: why.into() }
+}
+
+/// The accounts and places the rules name, as the services know them.
+pub trait Directory {
+    fn accounts(&self) -> Vec<Account>;
+
+    /// Whether the account has a tool of this name.
+    fn has_tool(&self, connection: &str, tool: &str) -> bool;
+
+    /// The identity a name in a rule stands for, or none when the account
+    /// knows no such place. An error says that this cannot be told now.
+    fn find(&self, connection: &str, name: &str) -> Result<Option<String>>;
+
+    /// The tool that reads what is said there. A rule that forbids it for a
+    /// place keeps back what was said there as well.
+    fn reading(&self, connection: &str) -> Option<String>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub name: String,
+    /// Another account under the same name has another one.
+    pub connection: String,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// How long an action waits for a decision.
+    pub patience: SignedDuration,
+    /// How many wait at once. One piece of work can take half of them.
+    pub waiting: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            patience: SignedDuration::from_hours(24),
+            waiting: 10,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// Waits for the model.
+    Judging,
+    /// Waits for the person.
+    Waiting,
+    /// Agreed to. It is looked at once more when it is asked about again.
+    Approved,
+    /// Whoever asked was told that it may happen.
+    Passed,
+    Refused,
+    Expired,
+    Withdrawn,
+}
+
+impl State {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Judging => "judging",
+            Self::Waiting => "waiting",
+            Self::Approved => "approved",
+            Self::Passed => "passed",
+            Self::Refused => "refused",
+            Self::Expired => "expired",
+            Self::Withdrawn => "withdrawn",
+        }
+    }
+
+    fn is_undecided(self) -> bool {
+        matches!(self, Self::Judging | Self::Waiting)
+    }
+}
+
+/// What settled whether an action may happen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "by", rename_all = "snake_case")]
+pub enum Decided {
+    /// Only the person sees it, and it can be undone.
+    Class,
+    Rule {
+        rule: String,
+    },
+    Model {
+        why: String,
+    },
+    Person {
+        yes: bool,
+        /// Whether they wrote the text anew.
+        changed: bool,
+    },
+    /// The person refused the same for the same work before.
+    EarlierAnswer {
+        action: String,
+    },
+}
+
+/// An action that was asked about, as it stands.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Asked {
+    /// With the person's text, where they wrote one.
+    pub action: Action,
+    /// Its text and arguments before that.
+    before: Option<(Option<String>, Value)>,
+    pub state: State,
+    /// Why it stands so, as a bare code.
+    pub why: Option<String>,
+    pub decided: Option<Decided>,
+    /// Grows when what there is to decide on changes. Whoever decides names
+    /// the one they saw.
+    pub round: u32,
+    pub created: Timestamp,
+    pub updated: Timestamp,
+    pub expires: Timestamp,
+    /// The person took the refusal back.
+    lifted: bool,
+    /// It is known not to have happened after all.
+    failed: bool,
+    /// Its texts were removed.
+    forgotten: bool,
+}
+
+/// What the model or the person says about an action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Pass,
+    Ask,
+    /// It is meant to harm. The person is not asked: one consent given in
+    /// haste could do what nobody can undo.
+    Refuse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    Yes,
+    /// It changed since. Whoever decided has to look again.
+    Stale,
+    /// It does not wait for that.
+    TooLate,
+}
+
+/// Something about the person's limits they are to be told once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    /// The rules that hold now, each in one line.
+    Rules(Vec<String>),
+    /// Nothing passes until this is mended.
+    Unusable(String),
+    Policy,
+}
+
+/// Why there are no rules to go by.
+enum Trouble {
+    /// The person has to mend the file.
+    File(String),
+    /// A name could not be looked up now.
+    Away,
+    Failed(Error),
+}
+
+impl<E: Into<Error>> From<E> for Trouble {
+    fn from(error: E) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+pub struct Consent {
+    connection: Connection,
+    rules: PathBuf,
+    policy: PathBuf,
+    limits: Limits,
+}
+
+impl Consent {
+    pub fn open(places: &Places, limits: Limits) -> Result<Self> {
+        let connection = Connection::open(places.consent())?;
+        connection.busy_timeout(PATIENCE)?;
+        connection.pragma_update(None, "secure_delete", true)?;
+        create_schema(&connection, SCHEMA)?;
+        create_schema(&connection, words::SCHEMA)?;
+        Ok(Self {
+            connection,
+            rules: places.rules(),
+            policy: places.policy(),
+            limits,
+        })
+    }
+
+    fn begin(&mut self) -> Result<Transaction<'_>> {
+        Ok(self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+
+    /// Whether the action may happen. The same action can be asked about
+    /// again at any time: it is decided on once.
+    pub fn ask(
+        &mut self,
+        action: &Action,
+        directory: &impl Directory,
+        now: Timestamp,
+    ) -> Result<Answer> {
+        let rules = match self.rules(directory) {
+            Ok(rules) => rules,
+            Err(Trouble::File(_)) => return Ok(stop("rules_unusable")),
+            Err(Trouble::Away) => return Ok(stop("rules_unreachable")),
+            Err(Trouble::Failed(error)) => return Err(error),
+        };
+        // The names in the rules stand for what they mean at the account that
+        // is connected now, so they say nothing about one it replaced.
+        let known = directory
+            .accounts()
+            .iter()
+            .any(|one| one.name == action.account && one.connection == action.connection);
+        if !known {
+            return Ok(stop("unknown_account"));
+        }
+        let limits = self.limits;
+        let tx = self.begin()?;
+        let answer = if action.class() == Class::Read {
+            // Reading cannot wait for an answer, so `ask` keeps it back too.
+            match judge(&tx, &rules, action, now)? {
+                _ if !spend(&tx, action, READINGS_AN_HOUR, now)? => stop("too_often"),
+                Some(rule) if rule.decision != Decision::Allow => stop("rule"),
+                _ => Answer::Pass,
+            }
+        } else {
+            forget_forbidden(&tx, &rules, directory, now)?;
+            match find(&tx, &action.id)? {
+                Some(asked) => again(&tx, &rules, asked, action, now)?,
+                None if !spend(&tx, action, ACTIONS_AN_HOUR, now)? => stop("too_often"),
+                None => first(&tx, &rules, action, limits, now)?,
+            }
+        };
+        tx.commit()?;
+        Ok(answer)
+    }
+
+    /// Shows what waits for the model or the person, oldest first.
+    pub fn pending(&mut self, state: State) -> Result<Vec<Value>> {
+        let tx = self.begin()?;
+        let mut shown = Vec::new();
+        for asked in in_state(&tx, state)? {
+            shown.push(show(&tx, &asked)?);
+        }
+        Ok(shown)
+    }
+
+    pub fn asked(&mut self, id: &str) -> Result<Option<Asked>> {
+        find(&self.begin()?, id)
+    }
+
+    /// Puts an action before the model and takes what it says.
+    pub fn put_before(
+        &mut self,
+        id: &str,
+        now: impl Fn() -> Timestamp,
+        model: impl FnOnce(&Value, &str) -> Judgment,
+    ) -> Result<Taken> {
+        let policy = self.policy()?;
+        let (shown, round) = {
+            let tx = self.begin()?;
+            match find(&tx, id)?.filter(|asked| asked.state == State::Judging) {
+                Some(asked) => (show(&tx, &asked)?, asked.round),
+                None => return Ok(Taken::TooLate),
+            }
+        };
+        // It takes long, and what it is about can change meanwhile.
+        let judgment = model(&shown, &policy);
+        let verdict = match judgment.passes {
+            true => Verdict::Pass,
+            false => Verdict::Ask,
+        };
+        self.verdict(id, round, verdict, &judgment.why, now())
+    }
+
+    /// Takes the model's verdict on what no rule decides.
+    pub fn verdict(
+        &mut self,
+        id: &str,
+        round: u32,
+        verdict: Verdict,
+        why: &str,
+        now: Timestamp,
+    ) -> Result<Taken> {
+        let why: String = why.chars().take(LONGEST_WHY).collect();
+        self.settle(id, round, now, |asked| {
+            if asked.state != State::Judging {
+                return false;
+            }
+            let decided = Some(Decided::Model { why });
+            match verdict {
+                Verdict::Pass => asked.put(State::Approved, None, decided),
+                Verdict::Ask => asked.put(State::Waiting, Some("model"), None),
+                Verdict::Refuse => asked.put(State::Refused, Some("model"), decided),
+            }
+            true
+        })
+    }
+
+    /// Takes the person's yes, with a text of their own in the place of the
+    /// first where they wrote one.
+    pub fn agree(
+        &mut self,
+        id: &str,
+        round: u32,
+        text: Option<&str>,
+        now: Timestamp,
+    ) -> Result<Taken> {
+        let mut fixed = false;
+        let taken = self.settle(id, round, now, |asked| {
+            let changed = match text.map(|text| asked.reword(text)) {
+                Some(false) => {
+                    fixed = true;
+                    return false;
+                }
+                _ => asked.before.is_some(),
+            };
+            let decided = Decided::Person { yes: true, changed };
+            asked.put(State::Approved, None, Some(decided));
+            true
+        })?;
+        match fixed {
+            true => Err(Error::Malformed("the text of this action is fixed".into())),
+            false => Ok(taken),
+        }
+    }
+
+    pub fn refuse(&mut self, id: &str, round: u32, now: Timestamp) -> Result<Taken> {
+        self.settle(id, round, now, |asked| {
+            let decided = Decided::Person {
+                yes: false,
+                changed: false,
+            };
+            asked.put(State::Refused, Some("person"), Some(decided));
+            true
+        })
+    }
+
+    /// Lets one decision through on an action nobody decided on yet.
+    fn settle(
+        &mut self,
+        id: &str,
+        round: u32,
+        now: Timestamp,
+        decide: impl FnOnce(&mut Asked) -> bool,
+    ) -> Result<Taken> {
+        let tx = self.begin()?;
+        let mut asked = find(&tx, id)?.ok_or(Error::Unknown("action"))?;
+        if !asked.state.is_undecided() {
+            return Ok(Taken::TooLate);
+        }
+        if asked.round != round {
+            return Ok(Taken::Stale);
+        }
+        let in_time = now < asked.expires;
+        if in_time {
+            if !decide(&mut asked) {
+                return Ok(Taken::TooLate);
+            }
+        } else {
+            asked.put(State::Expired, None, None);
+        }
+        save(&tx, &mut asked, now)?;
+        tx.commit()?;
+        Ok(if in_time { Taken::Yes } else { Taken::TooLate })
+    }
+
+    /// Whoever asked does not want it any more. Only the work it belongs to
+    /// can say so.
+    pub fn withdraw(&mut self, subject: &str, id: &str, now: Timestamp) -> Result<bool> {
+        let tx = self.begin()?;
+        let Some(mut asked) = find(&tx, id)?.filter(|one| one.action.subject == subject) else {
+            return Err(Error::Unknown("action"));
+        };
+        if !(asked.state.is_undecided() || asked.state == State::Approved) {
+            return Ok(false);
+        }
+        asked.put(State::Withdrawn, None, None);
+        save(&tx, &mut asked, now)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// The person takes a refusal back, so that the same can be asked again.
+    pub fn lift(&mut self, id: &str, now: Timestamp) -> Result<bool> {
+        let tx = self.begin()?;
+        let asked = find(&tx, id)?.ok_or(Error::Unknown("action"))?;
+        // It can be one that was refused for an earlier answer.
+        let digest = digest_of(&tx, id)?;
+        let Some(mut refusal) = refusal(&tx, &asked.action.subject, &digest)? else {
+            return Ok(false);
+        };
+        refusal.lifted = true;
+        save(&tx, &mut refusal, now)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// It passed and certainly did not happen, so it takes nothing of the
+    /// number a rule allows.
+    pub fn did_not_happen(&mut self, id: &str, now: Timestamp) -> Result<()> {
+        let tx = self.begin()?;
+        if let Some(mut asked) = find(&tx, id)?.filter(|one| one.state == State::Passed) {
+            asked.failed = true;
+            save(&tx, &mut asked, now)?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    /// Ends what waited too long, for the model or for anybody. Returns what
+    /// changed.
+    pub fn tidy(&mut self, now: Timestamp) -> Result<Vec<String>> {
+        let tx = self.begin()?;
+        let mut changed = Vec::new();
+        for state in [State::Judging, State::Waiting, State::Approved] {
+            for mut asked in in_state(&tx, state)? {
+                if overdue(&mut asked, now) {
+                    save(&tx, &mut asked, now)?;
+                    changed.push(asked.action.id);
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    /// Lets the like of an action pass from now on, as a rule in the person's
+    /// file. It is refused where a stricter rule would hold all the same.
+    pub fn allow_always(
+        &mut self,
+        id: &str,
+        per_day: u32,
+        until: Option<Date>,
+        directory: &impl Directory,
+        now: Timestamp,
+    ) -> Result<Rule> {
+        let wrong = |why: &str| Error::Malformed(why.into());
+        let action = self.asked(id)?.ok_or(Error::Unknown("action"))?.action;
+        if action.targets.is_empty() || action.targets.iter().any(|one| one.id.is_empty()) {
+            return Err(wrong("nobody knows what this action is done to"));
+        }
+        let rule = Rule {
+            account: action.account.clone(),
+            action: action.tool.clone(),
+            // A name could mean another place by the time it is looked up.
+            to: action.targets.iter().map(|one| one.id.clone()).collect(),
+            decision: Decision::Allow,
+            per_day: Some(per_day),
+            until,
+        };
+        let mut text = self.rules_text()?;
+        if text.is_empty() {
+            text.push_str(HEADING);
+        } else if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        let names: Vec<&str> = action.targets.iter().map(|one| one.name.as_str()).collect();
+        text += &format!("\n{}", rule.written(&names.join(", ")));
+        let (pinned, _) = self
+            .pin(&text, directory)
+            .map_err(|trouble| match trouble {
+                Trouble::File(why) => Error::Malformed(why),
+                Trouble::Away => wrong("the service cannot be reached"),
+                Trouble::Failed(error) => error,
+            })?;
+        let named = (action.account.as_str(), action.tool.as_str());
+        let unused = |_: &Pinned| Ok::<_, Error>(false);
+        let found = rules::judge(&pinned, named, &action.targets, day_of(now), unused)?;
+        if found.is_none_or(|one| one.rule.decision != Decision::Allow) {
+            return Err(wrong("a stricter rule holds for this action"));
+        }
+        replace(&self.rules, &text)?;
+        Ok(rule)
+    }
+
+    /// The rules as the person wrote them, in the order of the file. It shows
+    /// them also where one names a place nobody knows any more.
+    pub fn rules_written(&self) -> Result<Vec<Rule>> {
+        rules::parse(&self.rules_text()?).map_err(Error::Malformed)
+    }
+
+    /// Takes a rule out of the file. `at` is its place in the list, and `rule`
+    /// what the person saw there. False when the file says something else by
+    /// now, so that no other rule goes in its place.
+    pub fn drop_rule(&mut self, at: usize, rule: &Rule) -> Result<bool> {
+        let text = self.rules_text()?;
+        let mut left = rules::parse(&text).map_err(Error::Malformed)?;
+        if left.get(at) != Some(rule) {
+            return Ok(false);
+        }
+        left.remove(at);
+        let text = rules::without(&text, at)
+            .filter(|text| rules::parse(text).is_ok_and(|rules| rules == left))
+            .ok_or_else(|| Error::Malformed("the rules have to be changed by hand".into()))?;
+        replace(&self.rules, &text)?;
+        Ok(true)
+    }
+
+    fn rules_text(&self) -> Result<String> {
+        read(&self.rules).map_err(|_| Error::Malformed("the rules cannot be read".into()))
+    }
+
+    /// Keeps what was said for a subject.
+    pub fn hear(&mut self, subject: &str, said: &Said, now: Timestamp) -> Result<()> {
+        let tx = self.begin()?;
+        words::add(&tx, subject, said, now)?;
+        Ok(tx.commit()?)
+    }
+
+    /// Whoever said it wrote it anew.
+    pub fn rewritten(&mut self, source: &str, text: &str, named: bool, by: Origin) -> Result<()> {
+        let tx = self.begin()?;
+        let subjects = words::change(&tx, source, (text, named, by))?;
+        reconsider(&tx, &subjects)?;
+        Ok(tx.commit()?)
+    }
+
+    /// Whoever said it took it back.
+    pub fn taken_back(&mut self, source: &str) -> Result<()> {
+        let tx = self.begin()?;
+        let subjects = words::remove(&tx, source)?;
+        reconsider(&tx, &subjects)?;
+        Ok(tx.commit()?)
+    }
+
+    /// Lets one piece of work rest on what the person said for another. What
+    /// others said is never passed on. Returns how much there was.
+    pub fn pass_on(&mut self, from: &str, to: &str, now: Timestamp) -> Result<usize> {
+        let tx = self.begin()?;
+        let said = words::of(&tx, from, true)?;
+        for one in &said {
+            words::add(&tx, to, one, now)?;
+        }
+        tx.commit()?;
+        Ok(said.len())
+    }
+
+    /// Removes the texts of what ended before, and what was said before.
+    pub fn forget(&mut self, before: Timestamp) -> Result<()> {
+        let tx = self.begin()?;
+        for state in [
+            State::Passed,
+            State::Refused,
+            State::Expired,
+            State::Withdrawn,
+        ] {
+            for mut asked in in_state(&tx, state)? {
+                if asked.updated < before && !asked.forgotten {
+                    asked.forget_texts();
+                    let since = asked.updated;
+                    save(&tx, &mut asked, since)?;
+                }
+            }
+        }
+        let before = before.as_millisecond();
+        tx.execute("DELETE FROM words WHERE kept<?", [before])?;
+        Ok(tx.commit()?)
+    }
+
+    /// What the person has to be told about their rules and policy. Each
+    /// change is told once, also one made while nothing ran.
+    pub fn news(&mut self, directory: &impl Directory) -> Result<Vec<News>> {
+        let mut news = Vec::new();
+        let text = read(&self.rules).unwrap_or_default();
+        let found = match self.rules(directory) {
+            Ok(rules) => {
+                let lines = rules.iter().map(|one| one.rule.describe()).collect();
+                Some((digest(&text), News::Rules(lines)))
+            }
+            Err(Trouble::File(why)) => {
+                let mark = format!("{} {why}", digest(&text));
+                Some((mark, News::Unusable(why)))
+            }
+            // Whether they can be used is not known yet.
+            Err(Trouble::Away) => None,
+            Err(Trouble::Failed(error)) => return Err(error),
+        };
+        // An empty file at the first look is no change.
+        if let Some((mark, one)) = found
+            && self.is_new("rules", &mark, one == News::Rules(Vec::new()))?
+        {
+            news.push(one);
+        }
+        let policy = self.policy()?;
+        if self.is_new("policy", &digest(&policy), policy.is_empty())? {
+            news.push(News::Policy);
+        }
+        Ok(news)
+    }
+
+    fn is_new(&mut self, what: &str, mark: &str, empty: bool) -> Result<bool> {
+        let tx = self.begin()?;
+        let sql = "SELECT mark FROM seen WHERE what=?";
+        let before: Option<String> = tx.query_row(sql, [what], |row| row.get(0)).optional()?;
+        tx.execute("INSERT OR REPLACE INTO seen VALUES(?,?)", [what, mark])?;
+        tx.commit()?;
+        Ok(match before {
+            Some(before) => before != mark,
+            None => !empty,
+        })
+    }
+
+    /// The sentences the person wrote for the model.
+    pub fn policy(&self) -> Result<String> {
+        read(&self.policy).map_err(|_| Error::configuration("policy.md cannot be read"))
+    }
+
+    /// The rules now in force. An older copy could be looser than what the
+    /// person just wrote, so the file is read each time.
+    fn rules(&mut self, directory: &impl Directory) -> Result<Vec<Pinned>, Trouble> {
+        let text = read(&self.rules).map_err(|_| Trouble::File("it cannot be read".into()))?;
+        let (rules, used) = self.pin(&text, directory)?;
+        let tx = self.begin()?;
+        if used != pins(&tx)? {
+            tx.execute("DELETE FROM pins", [])?;
+            for ((connection, name), id) in &used {
+                tx.execute("INSERT INTO pins VALUES(?,?,?)", [connection, name, id])?;
+            }
+            tx.commit()?;
+        }
+        Ok(rules)
+    }
+
+    /// Finds the service's identity for every name. One that was found before
+    /// keeps meaning the same place, whatever that is called now.
+    fn pin(
+        &mut self,
+        text: &str,
+        directory: &impl Directory,
+    ) -> Result<(Vec<Pinned>, Pins), Trouble> {
+        let known = pins(&self.begin()?)?;
+        let accounts = directory.accounts();
+        let mut used = Pins::new();
+        let mut found = Vec::new();
+        let rules = rules::parse(text).map_err(Trouble::File)?;
+        for (at, rule) in rules.into_iter().enumerate() {
+            let wrong = |why: &str| Trouble::File(format!("rule {}: {why}", at + 1));
+            let any = rule.account == "*";
+            let meant: Vec<&str> = accounts
+                .iter()
+                .filter(|one| any || one.name == rule.account)
+                .map(|one| one.connection.as_str())
+                .collect();
+            if meant.is_empty() && !any {
+                return Err(wrong("no account has this name"));
+            }
+            let has = |one: &&str| directory.has_tool(one, &rule.action);
+            if rule.action != "*" && !meant.is_empty() && !meant.iter().any(has) {
+                return Err(wrong("the account has no action of this name"));
+            }
+            let mut targets = Vec::new();
+            for name in &rule.to {
+                let before = targets.len();
+                for connection in &meant {
+                    let key = ((*connection).to_owned(), name.clone());
+                    let id = match known.get(&key) {
+                        Some(id) => Some(id.clone()),
+                        None => directory
+                            .find(connection, name)
+                            .map_err(|_| Trouble::Away)?
+                            .filter(|id| !id.is_empty()),
+                    };
+                    if let Some(id) = id {
+                        used.insert(key, id.clone());
+                        targets.push(id);
+                    }
+                }
+                // Passing over a `never` in silence would leave the person
+                // believing that it holds.
+                if targets.len() == before {
+                    return Err(wrong("the service knows no target of this name"));
+                }
+            }
+            found.push(Pinned { rule, targets });
+        }
+        Ok((found, used))
+    }
+}
+
+type Pins = BTreeMap<(String, String), String>;
+
+fn pins(tx: &Transaction) -> Result<Pins> {
+    let mut statement = tx.prepare("SELECT connection,name,id FROM pins")?;
+    let rows = statement.query_map([], |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+impl Asked {
+    fn put(&mut self, state: State, why: Option<&str>, decided: Option<Decided>) {
+        self.state = state;
+        self.why = why.map(Into::into);
+        self.decided = decided;
+    }
+
+    /// Puts the person's text in the place of the first. False where the text
+    /// cannot be exchanged.
+    fn reword(&mut self, text: &str) -> bool {
+        let action = &mut self.action;
+        let Some(name) = &action.wording else {
+            return false;
+        };
+        let first = (action.shows.clone(), action.arguments.clone());
+        let Some(place) = action.arguments.get_mut(name) else {
+            return false;
+        };
+        if *place == text {
+            return true;
+        }
+        *place = text.into();
+        // Asked twice, it can be changed twice. What counts is the text it was
+        // asked with.
+        let (shows, arguments) = self.before.take().unwrap_or(first);
+        if arguments == action.arguments {
+            action.shows = shows;
+        } else {
+            action.shows = Some(text.into());
+            self.before = Some((shows, arguments));
+        }
+        true
+    }
+
+    fn answer(&self) -> Answer {
+        match self.state {
+            State::Passed if self.forgotten => stop("forgotten"),
+            State::Passed => match self.before {
+                Some(_) => Answer::Rewrite {
+                    arguments: self.action.arguments.clone(),
+                },
+                None => Answer::Pass,
+            },
+            State::Judging | State::Waiting | State::Approved => Answer::Waiting,
+            State::Refused => stop(self.why.as_deref().unwrap_or("refused")),
+            State::Expired => stop("expired"),
+            State::Withdrawn => stop("withdrawn"),
+        }
+    }
+
+    fn forget_texts(&mut self) {
+        self.forgotten = true;
+        self.before = None;
+        self.action.arguments = Value::Null;
+        self.action.shows = None;
+        self.action.summary = None;
+        self.action.reason = None;
+        if let Some(Decided::Model { why }) = &mut self.decided {
+            why.clear();
+        }
+    }
+}
+
+/// Counts an action for the work it belongs to, however many runs that has.
+/// False when it did as many within the hour. One that is asked about again
+/// was counted already.
+fn spend(tx: &Transaction, action: &Action, most: usize, now: Timestamp) -> Result<bool> {
+    let hour_ago = (now - SignedDuration::from_hours(1)).as_millisecond();
+    tx.execute("DELETE FROM spent WHERE at<=?", [hour_ago])?;
+    let sql = "SELECT count(*), coalesce(sum(id=?3),0) FROM spent WHERE subject=?1 AND reads=?2";
+    let reads = action.class() == Class::Read;
+    let values = params![action.subject, reads, action.id];
+    let (spent, again): (i64, i64) =
+        tx.query_row(sql, values, |row| Ok((row.get(0)?, row.get(1)?)))?;
+    if again > 0 {
+        return Ok(true);
+    }
+    if spent as usize >= most {
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO spent(id,subject,reads,at) VALUES(?,?,?,?)",
+        params![action.id, action.subject, reads, now.as_millisecond()],
+    )?;
+    Ok(true)
+}
+
+/// Decides on an action nobody asked about before.
+fn first(
+    tx: &Transaction,
+    rules: &[Pinned],
+    action: &Action,
+    limits: Limits,
+    now: Timestamp,
+) -> Result<Answer> {
+    let latest = now + limits.patience;
+    let mut asked = Asked {
+        action: action.clone(),
+        before: None,
+        state: State::Judging,
+        why: None,
+        decided: None,
+        round: 1,
+        created: now,
+        updated: now,
+        expires: action.until.map_or(latest, |until| until.min(latest)),
+        lifted: false,
+        failed: false,
+        forgotten: false,
+    };
+    let digest = action.digest();
+    let subject = &action.subject;
+    let asks = action.class() > Class::Private;
+    let rule = judge(tx, rules, action, now)?;
+    let by_rule = |rule: &Rule| {
+        Some(Decided::Rule {
+            rule: rule.describe(),
+        })
+    };
+    match (rule, refusal(tx, subject, &digest)?) {
+        (Some(rule), _) if rule.decision == Decision::Never => {
+            asked.put(State::Refused, Some("rule"), by_rule(&rule));
+        }
+        (_, Some(before)) => {
+            let decided = Decided::EarlierAnswer {
+                action: before.action.id,
+            };
+            asked.put(State::Refused, Some("refused_before"), Some(decided));
+        }
+        _ if now >= asked.expires => asked.put(State::Expired, None, None),
+        // The question about it already stands.
+        _ if is_open(tx, subject, &digest)? => return Ok(stop("already_waiting")),
+        (Some(rule), None) if rule.decision == Decision::Ask => {
+            asked.put(State::Waiting, Some("rule"), None);
+        }
+        // Only the person sees it, and they are not asked about it.
+        (_, None) if action.may_have_happened && !asks => {
+            return Ok(stop("may_have_happened"));
+        }
+        // Only the person can say whether it is there already.
+        (_, None) if action.may_have_happened => {
+            asked.put(State::Waiting, Some("may_have_happened"), None);
+        }
+        (Some(rule), None) => asked.put(State::Passed, None, by_rule(&rule)),
+        (None, None) if !asks => asked.put(State::Passed, None, Some(Decided::Class)),
+        (None, None) => {}
+    }
+    if asked.state.is_undecided() {
+        // One piece of work leaves room for the questions of others.
+        let count = |subject: Option<&str>| undecided(tx, subject);
+        if count(None)? >= limits.waiting || count(Some(subject))? >= limits.waiting.div_ceil(2) {
+            return Ok(stop("too_many_waiting"));
+        }
+        let grounds = grounds(&action.id);
+        for person in [true, false] {
+            for said in words::of(tx, subject, person)? {
+                words::add(tx, &grounds, &said, now)?;
+            }
+        }
+    }
+    save(tx, &mut asked, now)?;
+    Ok(asked.answer())
+}
+
+/// Tells how an action stands that was asked about before. Between a yes and
+/// the act the world can move, so what was agreed to is looked at once more.
+fn again(
+    tx: &Transaction,
+    rules: &[Pinned],
+    mut asked: Asked,
+    action: &Action,
+    now: Timestamp,
+) -> Result<Answer> {
+    if digest_of(tx, &action.id)? != action.digest() || asked.action.subject != action.subject {
+        return Err(Error::Malformed("the id names another action".into()));
+    }
+    if overdue(&mut asked, now) {
+        save(tx, &mut asked, now)?;
+    }
+    if asked.state != State::Approved {
+        return Ok(asked.answer());
+    }
+    let shown = match &asked.before {
+        Some((shows, _)) => shows,
+        None => &asked.action.shows,
+    };
+    let grew = action.grew_since(&asked.action) || action.shows != *shown;
+    let by_person = matches!(asked.decided, Some(Decided::Person { .. }));
+    let rule = judge(tx, rules, action, now)?;
+    match rule {
+        Some(rule) if rule.decision == Decision::Never => {
+            let decided = Decided::Rule {
+                rule: rule.describe(),
+            };
+            asked.put(State::Refused, Some("rule"), Some(decided));
+        }
+        // The rule wants the person, and only the model has agreed.
+        Some(rule) if rule.decision == Decision::Ask && !by_person => {
+            asked.put(State::Waiting, Some("rule"), None);
+        }
+        _ if grew => {
+            asked.look_at(action);
+            asked.round += 1;
+            asked.put(State::Waiting, Some("it_changed"), None);
+        }
+        _ => asked.state = State::Passed,
+    }
+    save(tx, &mut asked, now)?;
+    Ok(asked.answer())
+}
+
+impl Asked {
+    /// Takes the action as it is now, and keeps the person's text.
+    fn look_at(&mut self, action: &Action) {
+        let mut now = action.clone();
+        if let Some((shows, _)) = &mut self.before {
+            shows.clone_from(&now.shows);
+            now.shows = self.action.shows.take();
+            now.arguments = self.action.arguments.take();
+        }
+        self.action = now;
+    }
+}
+
+/// Moves on what waited too long. True when it did.
+fn overdue(asked: &mut Asked, now: Timestamp) -> bool {
+    let is_open = asked.state.is_undecided() || asked.state == State::Approved;
+    if is_open && now >= asked.expires {
+        asked.put(State::Expired, None, None);
+        return true;
+    }
+    let unjudged = asked.state == State::Judging && now >= asked.updated + JUDGING;
+    if unjudged {
+        asked.put(State::Waiting, Some("not_judged"), None);
+    }
+    unjudged
+}
+
+fn day_of(now: Timestamp) -> Date {
+    now.to_zoned_datetime(TimeZone::system()).date()
+}
+
+/// The strictest rule that matches the action now.
+fn judge(
+    tx: &Transaction,
+    rules: &[Pinned],
+    action: &Action,
+    now: Timestamp,
+) -> Result<Option<Rule>> {
+    let named = (action.account.as_str(), action.tool.as_str());
+    let used_up = |pinned: &Pinned| {
+        let since = now - SignedDuration::from_hours(24);
+        let used = allowed_since(tx, action, &pinned.targets, since)?;
+        Ok::<_, Error>(used >= pinned.rule.per_day.unwrap_or(0) as usize)
+    };
+    let found = rules::judge(rules, named, &action.targets, day_of(now), used_up)?;
+    Ok(found.map(|pinned| pinned.rule.clone()))
+}
+
+/// How many actions like it a rule let through for these targets since then.
+fn allowed_since(
+    tx: &Transaction,
+    action: &Action,
+    targets: &[String],
+    since: Timestamp,
+) -> Result<usize> {
+    let which = "connection=?1 AND passed>?2";
+    let since = since.as_millisecond();
+    let passed = select(tx, which, params![action.connection, since])?;
+    let counts = |one: &&Asked| {
+        let to = |target: &Target| targets.contains(&target.id);
+        !one.failed
+            && one.action.tool == action.tool
+            && one.action.targets.iter().any(to)
+            && matches!(one.decided, Some(Decided::Rule { .. }))
+    };
+    Ok(passed.iter().filter(counts).count())
+}
+
+/// Forgets what was said where a rule now forbids to read. It can have been
+/// kept before the rule was written.
+fn forget_forbidden(
+    tx: &Transaction,
+    rules: &[Pinned],
+    directory: &impl Directory,
+    now: Timestamp,
+) -> Result<()> {
+    for said in words::all(tx)? {
+        let (Some(target), Some(tool)) = (&said.target, directory.reading(&said.connection)) else {
+            continue;
+        };
+        let named = (said.account.as_str(), tool.as_str());
+        let unused = |_: &Pinned| Ok::<_, Error>(false);
+        let targets = std::slice::from_ref(target);
+        let found = rules::judge(rules, named, targets, day_of(now), unused)?;
+        if found.is_some_and(|one| one.rule.decision == Decision::Never) {
+            reconsider(tx, &words::remove(tx, &said.source)?)?;
+        }
+    }
+    Ok(())
+}
+
+/// What the person said is no longer what it was. A verdict on an action that
+/// rested on it is then one about something else, while the person knows what
+/// they said.
+fn reconsider(tx: &Transaction, subjects: &BTreeSet<String>) -> Result<()> {
+    for mut asked in in_state(tx, State::Judging)? {
+        if subjects.contains(&grounds(&asked.action.id)) {
+            asked.round += 1;
+            let since = asked.updated;
+            save(tx, &mut asked, since)?;
+        }
+    }
+    Ok(())
+}
+
+/// The subject under which is kept what an action rests on.
+fn grounds(id: &str) -> String {
+    format!("action:{id}")
+}
+
+/// An action with what was said, for whoever decides on it.
+fn show(tx: &Transaction, asked: &Asked) -> Result<Value> {
+    let action = &asked.action;
+    let grounds = grounds(&action.id);
+    let words = words::of(tx, &grounds, true)?;
+    let others = words::of(tx, &grounds, false)?;
+    // Everything a run for a conversation was given was said in it.
+    let here = action.replies_in.as_ref() == Some(&action.subject);
+    // Who typed last there is whom an answer replies to.
+    let asker = here.then(|| {
+        let everybody = words.iter().chain(&others);
+        let latest = everybody
+            .filter(|one| one.by != Origin::Secretary)
+            .max_by_key(|one| one.at);
+        json!({
+            "by": latest.map(|one| one.by),
+            "user_name": latest.and_then(|one| one.name.as_deref()),
+        })
+    });
+    let words = words
+        .iter()
+        .map(|one| json!({ "at": one.at, "text": one.text, "named": one.named, "here": here }));
+    let others = others.iter().map(|one| {
+        json!({ "at": one.at, "text": one.text, "by": one.by, "user_name": one.name, "here": here })
+    });
+    let mut shown = action.shown();
+    shown["words"] = words.collect();
+    shown["others"] = others.collect();
+    shown["asker"] = json!(asker);
+    shown["state"] = json!(asked.state);
+    shown["why"] = json!(asked.why);
+    shown["round"] = asked.round.into();
+    shown["expires"] = json!(asked.expires);
+    Ok(shown)
+}
+
+fn save(tx: &Transaction, asked: &mut Asked, now: Timestamp) -> Result<()> {
+    asked.updated = now;
+    let passed = (asked.state == State::Passed).then_some(now.as_millisecond());
+    // The first digest stays: it names what was asked, and not what the
+    // person made of it.
+    tx.execute(
+        "INSERT INTO actions(id,subject,digest,connection,state,updated,passed,body)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+         ON CONFLICT(id) DO UPDATE SET
+           state=?5, updated=?6, passed=coalesce(passed,?7), body=?8",
+        params![
+            asked.action.id,
+            asked.action.subject,
+            asked.action.digest(),
+            asked.action.connection,
+            asked.state.name(),
+            now.as_millisecond(),
+            passed,
+            serde_json::to_string(asked)?,
+        ],
+    )?;
+    Ok(())
+}
+
+fn select(tx: &Transaction, which: &str, values: impl rusqlite::Params) -> Result<Vec<Asked>> {
+    let sql = format!("SELECT body FROM actions WHERE {which} ORDER BY rowid");
+    let mut statement = tx.prepare(&sql)?;
+    let rows = statement.query_map(values, |row| row.get::<_, String>(0))?;
+    rows.map(|body| Ok(serde_json::from_str(&body?)?)).collect()
+}
+
+fn find(tx: &Transaction, id: &str) -> Result<Option<Asked>> {
+    Ok(select(tx, "id=?", [id])?.pop())
+}
+
+fn in_state(tx: &Transaction, state: State) -> Result<Vec<Asked>> {
+    select(tx, "state=?", [state.name()])
+}
+
+fn digest_of(tx: &Transaction, id: &str) -> Result<String> {
+    let sql = "SELECT digest FROM actions WHERE id=?";
+    Ok(tx.query_row(sql, [id], |row| row.get(0))?)
+}
+
+/// The action in which the person refused the same, unless they took that
+/// back.
+fn refusal(tx: &Transaction, subject: &str, digest: &str) -> Result<Option<Asked>> {
+    let which = "subject=?1 AND digest=?2 AND state='refused'";
+    let refused = select(tx, which, [subject, digest])?;
+    let by_person = |one: &Asked| matches!(one.decided, Some(Decided::Person { .. }));
+    Ok(refused
+        .into_iter()
+        .rfind(|one| by_person(one) && !one.lifted))
+}
+
+fn is_open(tx: &Transaction, subject: &str, digest: &str) -> Result<bool> {
+    let which = "subject=?1 AND digest=?2 AND state IN ('judging','waiting','approved')";
+    Ok(!select(tx, which, [subject, digest])?.is_empty())
+}
+
+fn undecided(tx: &Transaction, subject: Option<&str>) -> Result<usize> {
+    let sql = "SELECT count(*) FROM actions
+               WHERE state IN ('judging','waiting') AND (?1 IS NULL OR subject=?1)";
+    let count: i64 = tx.query_row(sql, [subject], |row| row.get(0))?;
+    Ok(count as usize)
+}
+
+fn digest(text: &str) -> String {
+    let bytes = Sha256::digest(text.as_bytes());
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The text of a file the person may not have written yet.
+fn read(path: &Path) -> std::io::Result<String> {
+    match std::fs::read_to_string(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
+        text => text,
+    }
+}
+
+/// Puts the text in the place of the file at once: half of the rules could
+/// lack the one that forbids.
+fn replace(path: &Path, text: &str) -> Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+    staged.write_all(text.as_bytes())?;
+    staged.as_file().sync_all()?;
+    staged.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}

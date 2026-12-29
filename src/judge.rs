@@ -60,7 +60,7 @@ fn question(request: &Value, policy: &str, memories: &[Memory]) -> String {
         true => json!({ "by": asker["by"], "name": asker["user_name"] }),
         false => Value::Null,
     };
-    let facts = json!({
+    let mut facts = json!({
         "account": request["account"],
         "action": request["action"],
         "what_it_does": request["summary"],
@@ -72,6 +72,10 @@ fn question(request: &Value, policy: &str, memories: &[Memory]) -> String {
         "text_as_it_will_be_sent": request["shows"],
         "it_replies_to": replies_to,
     });
+    // Said only where something is unknown, so that it does not read as safe.
+    if let Some(unknown) = request["unknown"].as_array().filter(|all| !all.is_empty()) {
+        facts["nobody_knows_about_it"] = json!(unknown);
+    }
     let memories: Vec<Value> = memories
         .iter()
         .map(|(record, text)| json!({ "record": record, "text": text }))
@@ -305,6 +309,16 @@ mod tests {
             told(json!({ "notifies": notifies }))["it_also_reaches"],
             notifies
         );
+    }
+
+    #[test]
+    fn the_model_is_told_what_nobody_knows_and_nothing_where_all_is_known() {
+        let unknown = json!(["reaches_others", "reach"]);
+        let of = |unknown: &Value| told(json!({ "unknown": unknown }));
+        assert_eq!(of(&unknown)["nobody_knows_about_it"], unknown);
+        for known in [json!([]), Value::Null] {
+            assert!(of(&known).get("nobody_knows_about_it").is_none());
+        }
     }
 
     #[test]

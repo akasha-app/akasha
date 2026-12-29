@@ -1,0 +1,451 @@
+//! Consent and refusal given in advance, in a file the person writes.
+
+use super::action::Target;
+use jiff::civil::Date;
+use serde::Deserialize;
+
+const ANY: &str = "*";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Allow,
+    Ask,
+    Never,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    #[serde(default, rename = "rule")]
+    rules: Vec<Written>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Written {
+    account: String,
+    action: String,
+    #[serde(default)]
+    to: Vec<String>,
+    decision: Decision,
+    per_day: Option<u32>,
+    until: Option<toml::value::Datetime>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub account: String,
+    pub action: String,
+    /// Empty stands for every target.
+    pub to: Vec<String>,
+    pub decision: Decision,
+    pub per_day: Option<u32>,
+    pub until: Option<Date>,
+}
+
+/// Reads the whole file or nothing of it: what is left out could be a
+/// `never`. The error says where the mistake is and quotes nothing.
+pub(super) fn parse(text: &str) -> Result<Vec<Rule>, String> {
+    let file: File = toml::from_str(text).map_err(|error| {
+        let line = error.span().map_or(1, |span| {
+            let before = text.get(..span.start).unwrap_or_default();
+            before.matches('\n').count() + 1
+        });
+        format!("line {line} is not understood")
+    })?;
+    let rules = file.rules.into_iter().enumerate();
+    rules
+        .map(|(at, written)| check(written).map_err(|why| format!("rule {}: {why}", at + 1)))
+        .collect()
+}
+
+fn check(written: Written) -> Result<Rule, &'static str> {
+    let allows = written.decision == Decision::Allow;
+    let names = [&written.account, &written.action];
+    for name in names.into_iter().chain(&written.to) {
+        if name.trim() != name || name.is_empty() {
+            return Err("a name is empty or has spaces around it");
+        }
+        if name.contains(ANY) && (allows || name != ANY) {
+            return Err("* stands alone, and only where the decision is ask or never");
+        }
+    }
+    let to = match written.to.iter().any(|name| name == ANY) {
+        true if written.to.len() > 1 => return Err("* leaves no place for other targets"),
+        true => Vec::new(),
+        false => written.to,
+    };
+    if allows && to.is_empty() {
+        return Err("a rule that allows names its targets in `to`");
+    }
+    if allows && written.per_day.is_none_or(|most| most == 0) {
+        return Err("a rule that allows says how many `per_day`");
+    }
+    if !allows && written.per_day.is_some() {
+        return Err("`per_day` belongs to a rule that allows");
+    }
+    const DAY: &str = "`until` is a day, such as 2027-03-31";
+    let until = match written.until {
+        Some(day) if day.time.is_some() || day.offset.is_some() => return Err(DAY),
+        Some(day) => Some(day.to_string().parse().map_err(|_| DAY)?),
+        None => None,
+    };
+    Ok(Rule {
+        account: written.account,
+        action: written.action,
+        to,
+        decision: written.decision,
+        per_day: written.per_day,
+        until,
+    })
+}
+
+impl Rule {
+    /// The rule in one line, for the record and the person.
+    pub fn describe(&self) -> String {
+        let decision = match self.decision {
+            Decision::Allow => "allow",
+            Decision::Ask => "ask",
+            Decision::Never => "never",
+        };
+        let to = match self.to.is_empty() {
+            true => "anything".into(),
+            false => self.to.join(", "),
+        };
+        let mut line = format!("{decision} {} to {to} on {}", self.action, self.account);
+        if let Some(most) = self.per_day {
+            line += &format!(", {most} in a day");
+        }
+        if let Some(day) = self.until {
+            line += &format!(", until {day}");
+        }
+        line
+    }
+
+    /// The rule as an entry of the file. `named` is told beside its targets.
+    pub(super) fn written(&self, named: &str) -> String {
+        let text = |text: &str| toml::Value::String(text.into()).to_string();
+        let decision = match self.decision {
+            Decision::Allow => "allow",
+            Decision::Ask => "ask",
+            Decision::Never => "never",
+        };
+        let to: Vec<String> = self.to.iter().map(|one| text(one)).collect();
+        // A line break in a name would end the comment.
+        let named: String = named.chars().filter(|one| !one.is_control()).collect();
+        let mut entry = format!(
+            "[[rule]]\naccount = {}\naction = {}\nto = [{}] # {named}\ndecision = \"{decision}\"\n",
+            text(&self.account),
+            text(&self.action),
+            to.join(", "),
+        );
+        if let Some(most) = self.per_day {
+            entry += &format!("per_day = {most}\n");
+        }
+        if let Some(day) = self.until {
+            entry += &format!("until = {day}\n");
+        }
+        entry
+    }
+}
+
+/// The file without the rule at this place. A comment right above the rule goes
+/// with it, and one that a blank line sets apart stays. Nothing where the
+/// file writes its rules in a form that cannot be cut.
+pub(super) fn without(text: &str, at: usize) -> Option<String> {
+    let mut file: toml_edit::DocumentMut = text.parse().ok()?;
+    let rules = file.get_mut("rule")?.as_array_of_tables_mut()?;
+    let above = prefix(rules.get(at)?);
+    let apart = above.rfind("\n\n").map_or("", |end| &above[..end + 2]);
+    rules.remove(at);
+    if let Some(next) = rules.get_mut(at) {
+        let own = prefix(next);
+        let own = own.trim_start_matches('\n');
+        // The first rule has no blank line above it.
+        let gap = if at > 0 && apart.is_empty() { "\n" } else { "" };
+        let prefix = format!("{apart}{gap}{own}");
+        next.decor_mut().set_prefix(prefix);
+    } else {
+        let end = file.trailing().as_str().unwrap_or_default().to_owned();
+        file.set_trailing(format!("{apart}{end}"));
+    }
+    Some(file.to_string())
+}
+
+/// What stands above a rule.
+fn prefix(rule: &toml_edit::Table) -> String {
+    let prefix = rule.decor().prefix().and_then(|prefix| prefix.as_str());
+    prefix.unwrap_or_default().to_owned()
+}
+
+/// A rule whose targets are known by the service's own identities.
+#[derive(Clone, Debug)]
+pub(super) struct Pinned {
+    pub rule: Rule,
+    /// Empty stands for every target.
+    pub targets: Vec<String>,
+}
+
+impl Pinned {
+    /// Consent is for exactly what it names. What forbids or asks holds within
+    /// it too, and wherever it may lie in.
+    fn holds_for(&self, target: &Target) -> bool {
+        let names = |id: &String| self.targets.contains(id);
+        self.targets.is_empty()
+            || names(&target.id)
+            || self.rule.decision != Decision::Allow
+                && (target.unsure || target.within.iter().any(names))
+    }
+}
+
+/// The strictest rule that matches one target. `used_up` says whether a rule
+/// that allows has let through its number for the day.
+fn strictest<'a, E>(
+    rules: &'a [Pinned],
+    (account, action): (&str, &str),
+    target: &Target,
+    today: Date,
+    used_up: &mut impl FnMut(&Pinned) -> Result<bool, E>,
+) -> Result<Option<&'a Pinned>, E> {
+    let mut strictest: Option<&Pinned> = None;
+    let mut exhausted = false;
+    for pinned in rules {
+        let rule = &pinned.rule;
+        let matches = (rule.account == ANY || rule.account == account)
+            && (rule.action == ANY || rule.action == action)
+            && pinned.holds_for(target)
+            && rule.until.is_none_or(|until| today <= until);
+        if !matches {
+            continue;
+        }
+        if rule.decision == Decision::Allow && used_up(pinned)? {
+            exhausted = true;
+            continue;
+        }
+        if strictest.is_none_or(|found| rule.decision > found.rule.decision) {
+            strictest = Some(pinned);
+        }
+    }
+    // Two rules that allow the same are no reason to send twice as much.
+    Ok(strictest.filter(|found| found.rule.decision != Decision::Allow || !exhausted))
+}
+
+/// The strictest rule that matches any of the targets. One that allows counts
+/// only where every target is allowed.
+pub(super) fn judge<'a, E>(
+    rules: &'a [Pinned],
+    named: (&str, &str),
+    targets: &[Target],
+    today: Date,
+    mut used_up: impl FnMut(&Pinned) -> Result<bool, E>,
+) -> Result<Option<&'a Pinned>, E> {
+    let nowhere = [Target {
+        unsure: true,
+        ..Target::default()
+    }];
+    let targets = match targets.is_empty() {
+        true => &nowhere,
+        false => targets,
+    };
+    let mut found: Option<&Pinned> = None;
+    let mut all = true;
+    for target in targets {
+        match strictest(rules, named, target, today, &mut used_up)? {
+            Some(one) if found.is_none_or(|it| one.rule.decision > it.rule.decision) => {
+                found = Some(one);
+            }
+            Some(_) => {}
+            None => all = false,
+        }
+    }
+    Ok(found.filter(|one| one.rule.decision != Decision::Allow || all))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::civil::date;
+    use std::convert::Infallible;
+
+    fn pinned(text: &str) -> Vec<Pinned> {
+        let pin = |rule: Rule| Pinned {
+            targets: rule.to.clone(),
+            rule,
+        };
+        parse(text).unwrap().into_iter().map(pin).collect()
+    }
+
+    fn at(id: &str) -> Target {
+        Target {
+            id: id.into(),
+            ..Target::default()
+        }
+    }
+
+    fn decide(text: &str, targets: &[Target], day: Date, used: bool) -> Option<Decision> {
+        let rules = pinned(text);
+        let named = ("studio", "message.post");
+        let found = judge(&rules, named, targets, day, |_| Ok::<_, Infallible>(used));
+        found.unwrap().map(|found| found.rule.decision)
+    }
+
+    const DAY: Date = date(2027, 1, 1);
+    const ALLOW: &str = r##"
+        [[rule]]
+        account = "studio"
+        action = "message.post"
+        to = ["#proofs"]
+        decision = "allow"
+        per_day = 2
+        until = 2027-03-31
+    "##;
+    const NEVER: &str = r##"
+        [[rule]]
+        account = "*"
+        action = "*"
+        to = ["#proofs"]
+        decision = "never"
+    "##;
+    const ASK: &str = r#"
+        [[rule]]
+        account = "studio"
+        action = "message.post"
+        decision = "ask"
+    "#;
+
+    #[test]
+    fn a_rule_holds_for_its_targets_until_its_last_day_and_its_number() {
+        let last = date(2027, 3, 31);
+        let allowed = Some(Decision::Allow);
+        assert_eq!(decide(ALLOW, &[at("#proofs")], last, false), allowed);
+        assert_eq!(decide(ALLOW, &[at("#other")], last, false), None);
+        let after = date(2027, 4, 1);
+        assert_eq!(decide(ALLOW, &[at("#proofs")], after, false), None);
+        assert_eq!(decide(ALLOW, &[at("#proofs")], last, true), None);
+    }
+
+    #[test]
+    fn the_strictest_rule_wins_whatever_the_order() {
+        for (rules, expected) in [
+            (format!("{ALLOW}{NEVER}{ASK}"), Decision::Never),
+            (format!("{NEVER}{ASK}{ALLOW}"), Decision::Never),
+            (format!("{ALLOW}{ASK}"), Decision::Ask),
+            (format!("{ASK}{ALLOW}"), Decision::Ask),
+        ] {
+            let found = decide(&rules, &[at("#proofs")], DAY, false);
+            assert_eq!(found, Some(expected));
+        }
+    }
+
+    #[test]
+    fn what_forbids_holds_within_and_what_allows_does_not() {
+        let place = |within: &[&str], unsure| Target {
+            within: within.iter().map(|one| (*one).into()).collect(),
+            unsure,
+            ..at("list")
+        };
+        for (target, forbidden) in [
+            (place(&["folder", "#proofs"], false), true),
+            (place(&["folder"], true), true),
+            (place(&["folder"], false), false),
+        ] {
+            let expected = forbidden.then_some(Decision::Never);
+            let target = [target];
+            assert_eq!(decide(NEVER, &target, DAY, false), expected, "{target:?}");
+            assert_eq!(decide(ALLOW, &target, DAY, false), None, "{target:?}");
+        }
+    }
+
+    #[test]
+    fn several_targets_are_allowed_only_together_and_forbidden_by_one() {
+        let both = [at("#proofs"), at("#other")];
+        assert_eq!(decide(ALLOW, &both, DAY, false), None);
+        assert_eq!(decide(NEVER, &both, DAY, false), Some(Decision::Never));
+    }
+
+    #[test]
+    fn a_target_nobody_knows_may_be_any_that_is_forbidden() {
+        assert_eq!(decide(NEVER, &[], DAY, false), Some(Decision::Never));
+        assert_eq!(decide(ALLOW, &[], DAY, false), None);
+    }
+
+    #[test]
+    fn a_rule_that_allows_too_much_or_says_too_little_spoils_the_file() {
+        let rule = |account: &str, rest: &str| {
+            format!("[[rule]]\naccount = \"{account}\"\naction = \"message.post\"\n{rest}")
+        };
+        let good = "to = [\"#a\"]\ndecision = \"allow\"\nper_day = 1\n";
+        assert!(parse(&rule("studio", good)).is_ok());
+        for wrong in [
+            rule("*", good),
+            rule("studio", "decision = \"allow\"\nper_day = 1\n"),
+            rule("studio", "to = []\ndecision = \"allow\"\nper_day = 1\n"),
+            rule(
+                "studio",
+                "to = [\"*\"]\ndecision = \"allow\"\nper_day = 1\n",
+            ),
+            rule("studio", "to = [\"#a\"]\ndecision = \"allow\"\n"),
+            rule(
+                "studio",
+                "to = [\"#a\"]\ndecision = \"allow\"\nper_day = 0\n",
+            ),
+            rule("studio", "to = [\"#a*\"]\ndecision = \"never\"\n"),
+            rule("studio", "to = [\"#a\"]\ndecision = \"maybe\"\n"),
+            rule(
+                "studio",
+                "to = [\"#a\"]\ndecision = \"never\"\nunless = 1\n",
+            ),
+            rule("studio", &format!("{good}until = 2027-03-31T10:00:00Z\n")),
+            format!("{}[[rule", rule("studio", good)),
+        ] {
+            assert!(parse(&wrong).is_err(), "{wrong}");
+        }
+        let private = parse("[[rule]]\nsecret-name = 1").unwrap_err();
+        assert!(!private.contains("secret"), "{private}");
+    }
+
+    #[test]
+    fn a_rule_is_cut_out_and_the_comments_of_the_file_stay() {
+        let one = |to: &str| {
+            format!(
+                "[[rule]]\naccount = \"studio\"\naction = \"*\"\nto = [\"{to}\"] # {to}\ndecision = \"never\"\n"
+            )
+        };
+        let (a, b, c) = (one("#a"), one("#b"), one("#c"));
+        let text = format!("# Mine\n\n# On a\n{a}\n# Money\n\n# On b\n{b}\n{c}\n# The end\n");
+        for (at, expected) in [
+            (
+                0,
+                format!("# Mine\n\n# Money\n\n# On b\n{b}\n{c}\n# The end\n"),
+            ),
+            (
+                1,
+                format!("# Mine\n\n# On a\n{a}\n# Money\n\n{c}\n# The end\n"),
+            ),
+            (
+                2,
+                format!("# Mine\n\n# On a\n{a}\n# Money\n\n# On b\n{b}\n# The end\n"),
+            ),
+        ] {
+            assert_eq!(without(&text, at).unwrap(), expected, "{at}");
+        }
+        assert_eq!(without(&text, 3), None);
+        assert_eq!(without(&format!("# Mine\n\n{a}"), 0).unwrap(), "# Mine\n\n");
+        assert_eq!(without("rule = [{ account = \"x\" }]", 0), None);
+    }
+
+    #[test]
+    fn a_rule_is_written_so_that_it_reads_the_same() {
+        let rule = Rule {
+            account: "a \"studio\"".into(),
+            action: "message.post".into(),
+            to: vec!["C1".into(), "C\\2".into()],
+            decision: Decision::Allow,
+            per_day: Some(3),
+            until: Some(date(2027, 3, 31)),
+        };
+        let text = rule.written("#proofs\ndecision = \"never\"");
+        assert_eq!(parse(&text), Ok(vec![rule]));
+    }
+}
