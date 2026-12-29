@@ -149,10 +149,12 @@ impl Verdict {
 
 impl Item {
     /// Whether somebody else wrote it to the secretary. What came of the
-    /// secretary's own action arrives the same way and is nobody's word.
+    /// secretary's own action, or that something was missed, arrives the same
+    /// way and is nobody's word.
     pub fn is_by_others(&self) -> bool {
         let arrival = self.change.arrival.as_ref();
-        !self.person && arrival.is_some_and(|arrival| arrival["kind"] != "outcome")
+        let by_gate = |arrival: &Value| matches!(arrival["kind"].as_str(), Some("outcome" | "gap"));
+        !self.person && arrival.is_some_and(|arrival| !by_gate(arrival))
     }
 
     /// Whether these are the person's words said to the secretary.

@@ -73,6 +73,12 @@ impl Engine {
             .collect()
     }
 
+    /// Whether the person wants what arrived kept nowhere. What they say to the
+    /// secretary itself is always kept.
+    pub fn excludes(&self, arrival: &Value) -> bool {
+        !is_to_secretary(arrival) && covers_arrival(&self.config.limits.exclude, arrival)
+    }
+
     /// Puts what Gate received into the Inbox. What is excluded goes nowhere,
     /// except for the person's words to the secretary.
     pub fn receive(&self, arrival: &Value) -> Result<bool> {
@@ -81,10 +87,10 @@ impl Engine {
         let Some(id) = text("id") else {
             return Err(Error::Malformed("an arrival has no identity".into()));
         };
-        let exclude = &self.config.limits.exclude;
-        if !is_to_secretary(arrival) && covers_arrival(exclude, arrival) {
+        if self.excludes(arrival) {
             return Ok(false);
         }
+        let exclude = &self.config.limits.exclude;
         let observed = (self.now)();
         let entity = [text("account"), text("channel"), text("ts")];
         let entity: Vec<&str> = entity.into_iter().flatten().collect();

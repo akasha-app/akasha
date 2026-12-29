@@ -1022,6 +1022,7 @@ fn came_of(outcomes: &[&Item]) -> String {
             }
             Some("done") => "was carried out",
             Some("refused") => "was refused by your person",
+            Some("stopped") => "was stopped before it went out",
             Some("expired") => "expired before your person decided",
             Some("withdrawn") => "was withdrawn",
             Some("failed") => "failed",

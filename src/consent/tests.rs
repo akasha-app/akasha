@@ -240,10 +240,23 @@ fn a_rule_lets_pass_as_many_in_a_day_as_it_says_and_one_that_failed_is_none() {
     assert_eq!(bench.ask(&saying("a", "1")), Answer::Pass, "the same again");
     assert_eq!(bench.ask(&saying("b", "2")), Answer::Pass);
     assert_eq!(bench.ask(&saying("c", "3")), Answer::Waiting);
-    bench.consent.did_not_happen("b", bench.now).unwrap();
+    bench.consent.ended("a", true, bench.now).unwrap();
+    assert_eq!(bench.ask(&saying("c", "3")), Answer::Waiting);
+    bench.consent.ended("b", false, bench.now).unwrap();
     assert_eq!(bench.ask(&saying("d", "4")), Answer::Pass);
     bench.later(24 * 60 + 1);
     assert_eq!(bench.ask(&saying("e", "5")), Answer::Pass);
+}
+
+#[test]
+fn what_is_over_waits_for_nobody() {
+    let mut bench = Bench::new("");
+    assert_eq!(bench.ask(&post("a")), Answer::Waiting);
+    bench.model("a", Verdict::Ask);
+    assert_eq!(bench.consent.waiting(bench.now).unwrap(), 1);
+    bench.consent.ended("a", false, bench.now).unwrap();
+    assert_eq!(bench.consent.waiting(bench.now).unwrap(), 0);
+    assert_eq!(bench.agree("a", None), Taken::TooLate);
 }
 
 #[test]

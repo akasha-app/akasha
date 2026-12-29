@@ -608,16 +608,23 @@ impl Consent {
         Ok(true)
     }
 
-    /// It passed and certainly did not happen, so it takes nothing of the
+    /// Whoever carries it out is done with it, so nobody needs a decision any
+    /// more. One that passed and certainly did not happen takes nothing of the
     /// number a rule allows.
-    pub fn did_not_happen(&mut self, id: &str, now: Timestamp) -> Result<()> {
+    pub fn ended(&mut self, id: &str, happened: bool, now: Timestamp) -> Result<()> {
         let tx = self.begin()?;
-        if let Some(mut asked) = find(&tx, id)?.filter(|one| one.state == State::Passed) {
-            asked.failed = true;
-            save(&tx, &mut asked, now)?;
-            tx.commit()?;
+        let Some(mut asked) = find(&tx, id)? else {
+            return Ok(());
+        };
+        match asked.state {
+            State::Judging | State::Waiting | State::Approved => {
+                asked.put(State::Withdrawn, Some("ended"), None);
+            }
+            State::Passed if !happened => asked.failed = true,
+            _ => return Ok(()),
         }
-        Ok(())
+        save(&tx, &mut asked, now)?;
+        Ok(tx.commit()?)
     }
 
     /// Ends what waited too long, for the model or for anybody. Returns what

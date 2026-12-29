@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::gate::Gate;
 use crate::inbox::{Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
-use crate::outside::{Key, Outside};
+use crate::outside::{self, Key, Outside};
 use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
@@ -65,8 +65,9 @@ const ARRIVED: &str = "Something arrived about it";
 const ERRAND: &str = "The crew is done with errand ";
 /// When the task to dream comes up each night.
 const DREAM_AT: jiff::civil::Time = jiff::civil::Time::constant(3, 0, 0, 0);
-/// How long one request to Gate waits for something new.
-const WAIT: Duration = Duration::from_secs(60);
+/// How long is kept what the person was asked to consent to, and what was
+/// said to it.
+const KEEP_CONSENT: SignedDuration = SignedDuration::from_hours(90 * 24);
 
 /// What this program says about itself, for whoever asks why nothing
 /// happens.
@@ -183,11 +184,15 @@ pub fn serve(places: &Places, key: Key) -> Result<()> {
         written: None,
     };
     // Each has connections of its own and ends with this process.
-    for part in [watch_sources, take_arrivals, web::listen] {
+    for part in [watch_sources, web::listen] {
         let (places, events) = (places.clone(), events.clone());
         std::thread::spawn(move || part(&places, &events));
     }
     let outside = Outside::default();
+    {
+        let (outside, places, events) = (outside.clone(), places.clone(), events.clone());
+        std::thread::spawn(move || outside::take_arrivals(&outside, &places, &events));
+    }
     {
         let (outside, places) = (outside.clone(), places.clone());
         std::thread::spawn(move || outside.keep(&places, &events, &key));
@@ -1375,6 +1380,7 @@ impl Serve {
         self.inbox.forget_old(now)?;
         Journal::open(&self.places)?.forget_old(now)?;
         self.crew.forget_old(now)?;
+        self.consent.forget(now - KEEP_CONSENT)?;
         let old = |entry: &std::fs::DirEntry| {
             let modified = entry.metadata().and_then(|meta| meta.modified());
             modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEEP))
@@ -1487,7 +1493,7 @@ fn ask_hosted(
 
 /// The sources as the person set them. What Akasha and its runs write is
 /// never news.
-fn sources(places: &Places) -> Result<senses::Config> {
+pub(crate) fn sources(places: &Places) -> Result<senses::Config> {
     let mut config = Config::read(&places.config())?.senses();
     if let Ok(archive) = crate::folders::Folders::of(places, "archive") {
         config = config.with_archive(&archive.data);
@@ -1498,7 +1504,7 @@ fn sources(places: &Places) -> Result<senses::Config> {
     Ok(config)
 }
 
-fn engine(places: &Places) -> Result<Engine> {
+pub(crate) fn engine(places: &Places) -> Result<Engine> {
     let inbox = Inbox::open(&places.inbox())?;
     let records = Records::open(places)?;
     let settings = places.config();
@@ -1555,36 +1561,6 @@ fn watch_sources(places: &Places, events: &Events) {
         };
         let _ = events.blocking_send(Event::Works("senses", None));
         watch.run()
-    });
-}
-
-/// Moves what Gate received into the Inbox. Confirmed only then, nothing is
-/// lost in between.
-fn take_arrivals(places: &Places, events: &Events) {
-    keep_at("arrivals", events, || {
-        let mut engine = engine(places)?;
-        loop {
-            let Some(gate) = Gate::there(places) else {
-                std::thread::sleep(WAIT);
-                continue;
-            };
-            let arrivals = gate.arrivals(WAIT)?;
-            let _ = events.blocking_send(Event::Works("arrivals", None));
-            if arrivals.is_empty() {
-                continue;
-            }
-            engine.config = sources(places)?;
-            let mut stored = Vec::new();
-            for arrival in &arrivals {
-                let Some(id) = arrival["id"].as_str() else {
-                    continue;
-                };
-                engine.receive(arrival)?;
-                stored.push(id);
-            }
-            gate.confirm(&stored)?;
-            let _ = events.blocking_send(Event::Changed);
-        }
     });
 }
 

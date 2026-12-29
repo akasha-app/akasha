@@ -2,6 +2,11 @@
 //! Without that hook nobody would judge what goes out, so there is no Gate
 //! then.
 
+mod arrival;
+mod pump;
+
+pub use pump::take_arrivals;
+
 use crate::config::Config;
 use crate::consent::{self, Akasha, Around, Consent, Directory, Limits};
 use crate::error::{Error, Result};
@@ -117,6 +122,15 @@ impl Outside {
         self.stand().up.clone()
     }
 
+    /// Waits for a Gate that runs, or returns nothing once Akasha is about to
+    /// end.
+    pub fn there(&self) -> Option<Up> {
+        let missing = |stand: &mut Stand| stand.up.is_none() && !stand.over;
+        let stand = self.0.1.wait_while(self.stand(), missing);
+        let stand = stand.unwrap_or_else(PoisonError::into_inner);
+        stand.up.clone().filter(|_| !stand.over)
+    }
+
     /// Has Gate run until [`Self::stop`], beginning anew where it ended. There
     /// is none before Gate was set up: starting one would leave a key in the
     /// keychain of a person who never asked for it.
@@ -135,6 +149,7 @@ impl Outside {
                 Ok((runtime, up)) => {
                     pause = SHORTEST;
                     self.stand().up = Some(up.clone());
+                    self.0.1.notify_all();
                     self.watch(&up, tell);
                     up.wait(up.gate.stop());
                     self.stand().up = None;
