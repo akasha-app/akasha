@@ -3,6 +3,7 @@
 
 mod accounts;
 mod doors;
+mod entrance;
 mod html;
 mod pages;
 mod passkey;
@@ -18,6 +19,7 @@ use crate::places::Places;
 use crate::serve::{Event, Events};
 use crate::tasks::{Moment, Tasks};
 use crate::{erase, serve};
+use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{self, HeaderMap, StatusCode, header};
 use doors::{By, Doors, Passkey, digest, hex, proof, random, unhex};
@@ -28,6 +30,7 @@ use serde_json::{Value, json};
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tower::ServiceExt;
 
 /// The longest form that is read.
 const LONGEST: usize = 4 << 20;
@@ -72,13 +75,7 @@ fn with_code(
 pub fn listen(outside: &Outside, places: &Places, events: &Events) {
     serve::keep_at("web", events, || {
         let config = Config::read(&places.config())?;
-        let page = Arc::new(Page {
-            places: places.clone(),
-            events: events.clone(),
-            outside: Box::new(outside.clone()),
-            challenges: Mutex::default(),
-            checked: Mutex::default(),
-        });
+        let page = Arc::new(Page::new(outside, places, events));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -86,13 +83,28 @@ pub fn listen(outside: &Outside, places: &Places, events: &Events) {
             let address = (Ipv4Addr::LOCALHOST, config.web.port);
             let listener = tokio::net::TcpListener::bind(address).await?;
             let _ = events.send(Event::Works("web", None)).await;
-            let app = axum::Router::new().fallback(move |request| answer(page.clone(), request));
-            Ok(axum::serve(listener, app).await?)
+            Ok(axum::serve(listener, app(page)).await?)
         })
     });
 }
 
+fn app(page: Arc<Page>) -> Router {
+    Router::new().fallback(move |request| answer(page.clone(), request))
+}
+
 async fn answer(page: Arc<Page>, request: http::Request<Body>) -> http::Response<Body> {
+    // Asked for each time: another Gate may run by now, or none.
+    if entrance::leads_to_gate(request.uri().path()) {
+        return match page.outside.paths() {
+            Some(paths) => {
+                let Ok(answered) = paths.oneshot(request).await;
+                answered
+            }
+            None => {
+                Reply::words(StatusCode::SERVICE_UNAVAILABLE, "Gate does not run").into_response()
+            }
+        };
+    }
     let (parts, body) = request.into_parts();
     let answered = match to_bytes(body, LONGEST).await {
         // It asks databases and Gate, and waits for them.
@@ -250,6 +262,16 @@ struct Visit<'a> {
 }
 
 impl Page {
+    fn new(outside: &Outside, places: &Places, events: &Events) -> Self {
+        Self {
+            places: places.clone(),
+            events: events.clone(),
+            outside: Box::new(outside.clone()),
+            challenges: Mutex::default(),
+            checked: Mutex::default(),
+        }
+    }
+
     fn answer(&self, parts: &http::request::Parts, body: &[u8]) -> Reply {
         match self.route(parts, body) {
             Ok(reply) => reply,

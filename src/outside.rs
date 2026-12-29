@@ -21,6 +21,7 @@ use akasha_gate::{
     Account, AccountId, EventMark, Gate, HeldEvent, Hook, KeySource, MasterKey, ReceiverName,
     Settings, Task, Web, connectors,
 };
+use axum::Router;
 use serde_json::Value;
 use std::ffi::OsString;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -99,6 +100,9 @@ impl Key {
 pub struct Up {
     pub gate: Gate,
     pub hook: Arc<Akasha<Reaching>>,
+    /// The paths of this Gate, made once: what they count of the calls under
+    /// way is theirs.
+    paths: Router,
     runtime: Handle,
 }
 
@@ -265,6 +269,7 @@ fn start(places: &Places, events: &Events, key: &Key) -> Result<(Runtime, Up)> {
             Ok((
                 runtime,
                 Up {
+                    paths: gate.router(),
                     gate,
                     hook,
                     runtime: runtime_of,
@@ -380,4 +385,4 @@ impl Around for Reaching {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 use tokio::sync::mpsc;
 
-struct Lab {
+pub(crate) struct Lab {
     _dir: tempfile::TempDir,
-    places: Places,
-    outside: Outside,
-    events: Events,
+    pub places: Places,
+    pub outside: Outside,
+    pub events: Events,
     told: mpsc::Receiver<Event>,
     key: Key,
 }
@@ -35,7 +35,7 @@ impl Lab {
         }
     }
 
-    fn set_up() -> Self {
+    pub fn set_up() -> Self {
         let lab = Self::new();
         std::fs::create_dir_all(lab.gate()).unwrap();
         lab
@@ -45,14 +45,14 @@ impl Lab {
         self.places.component("gate")
     }
 
-    fn start(&self) -> JoinHandle<()> {
+    pub fn start(&self) -> JoinHandle<()> {
         let (outside, places) = (self.outside.clone(), self.places.clone());
         let (events, key) = (self.events.clone(), self.key.clone());
         std::thread::spawn(move || outside.keep(&places, &events, &key))
     }
 
     /// Returns once this is told of Gate, and what was told before.
-    fn until(&mut self, problem: Option<&str>) -> Vec<Option<String>> {
+    pub fn until(&mut self, problem: Option<&str>) -> Vec<Option<String>> {
         let mut before = Vec::new();
         loop {
             match self.told.blocking_recv().unwrap() {

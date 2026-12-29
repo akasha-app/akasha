@@ -4,12 +4,16 @@ use super::Outside;
 use crate::consent::Directory;
 use crate::error::{Error, Result};
 use akasha_gate::{Account, CallView, Entry, Filter, Gate, LedgerFilter};
+use axum::Router;
 use std::sync::Arc;
 
 /// How many calls are looked through for those that did something.
 const LOOKED_THROUGH: usize = 400;
 
 pub trait Beyond: Send + Sync {
+    /// The paths Gate has on the site. Nothing while it does not run.
+    fn paths(&self) -> Option<Router>;
+
     /// The accounts and places as the rules see them. Nothing while Gate does
     /// not run.
     fn directory(&self) -> Option<Arc<dyn Directory>>;
@@ -41,6 +45,10 @@ impl Outside {
 }
 
 impl Beyond for Outside {
+    fn paths(&self) -> Option<Router> {
+        Some(self.up()?.paths)
+    }
+
     fn directory(&self) -> Option<Arc<dyn Directory>> {
         Some(self.up()?.hook.around())
     }
