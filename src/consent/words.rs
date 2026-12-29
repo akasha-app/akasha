@@ -141,6 +141,11 @@ pub(super) fn remove(tx: &Transaction, source: &str) -> Result<BTreeSet<String>>
     Ok(subjects.into_iter().map(|(subject, _)| subject).collect())
 }
 
+pub(super) fn drop_subject(tx: &Transaction, subject: &str) -> Result<()> {
+    tx.execute("DELETE FROM words WHERE subject=?", [subject])?;
+    Ok(())
+}
+
 fn holding(tx: &Transaction, source: &str) -> Result<Vec<(String, Said)>> {
     let mut statement = tx.prepare("SELECT subject,body FROM words WHERE source=?")?;
     let rows = statement.query_map([source], |row| {

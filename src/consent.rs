@@ -11,7 +11,7 @@ mod rules;
 mod tests;
 mod words;
 
-pub use action::{Action, ActsAs, Class, Facts, Reach, Target};
+pub use action::{Action, ActsAs, Caller, Class, Facts, Reach, Target};
 pub use rules::{Decision, Rule};
 pub use words::{Origin, Said};
 
@@ -22,7 +22,7 @@ use crate::places::Places;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use rules::Pinned;
+use rules::{Act, Pinned};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -49,14 +49,16 @@ const HEADING: &str = "# What may go out without asking you, and what never may.
 const SCHEMA: &str = "
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS actions(
-  id TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
+  round INTEGER NOT NULL,
   subject TEXT NOT NULL,
   digest TEXT NOT NULL,
   connection TEXT NOT NULL,
   state TEXT NOT NULL,
   updated INTEGER NOT NULL,
   passed INTEGER,
-  body TEXT NOT NULL);
+  body TEXT NOT NULL,
+  PRIMARY KEY(id,round));
 CREATE INDEX IF NOT EXISTS actions_state ON actions(state);
 CREATE INDEX IF NOT EXISTS actions_digest ON actions(subject,digest);
 CREATE TABLE IF NOT EXISTS pins(
@@ -108,6 +110,9 @@ pub trait Directory {
     /// The tool that reads what is said there. A rule that forbids it for a
     /// place keeps back what was said there as well.
     fn reading(&self, connection: &str) -> Option<String>;
+
+    /// The ids of the AIs the person let in.
+    fn ais(&self) -> Vec<String>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,6 +120,25 @@ pub struct Account {
     pub name: String,
     /// Another account under the same name has another one.
     pub connection: String,
+}
+
+/// Where something was said.
+#[derive(Clone, Copy, Debug)]
+pub struct Place<'a> {
+    pub account: &'a str,
+    pub connection: &'a str,
+    /// Unset for what the person said in the direct conversation.
+    pub target: Option<&'a Target>,
+}
+
+/// Whether what arrives may be stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keeps {
+    Yes,
+    /// The person forbade to read there.
+    No,
+    /// The rules cannot be used now. It has to be asked again.
+    NotKnown,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -202,8 +226,9 @@ pub struct Asked {
     /// Why it stands so, as a bare code.
     pub why: Option<String>,
     pub decided: Option<Decided>,
-    /// Grows when what there is to decide on changes. Whoever decides names
-    /// the one they saw.
+    /// Grows when what there is to decide on changes, also where whoever
+    /// carries it out does not ask anew. Whoever decides names the one they
+    /// saw.
     pub round: u32,
     pub created: Timestamp,
     pub updated: Timestamp,
@@ -313,7 +338,14 @@ impl Consent {
         }
         let limits = self.limits;
         let tx = self.begin()?;
-        let answer = if action.class() == Class::Read {
+        let answer = if action.caller == Caller::Akasha {
+            // It can neither wait nor ask: the question may be about how the
+            // person is told of another one.
+            match judge(&tx, &rules, action, now)? {
+                Some(_) => stop("rule"),
+                None => Answer::Pass,
+            }
+        } else if action.class() == Class::Read {
             // Reading cannot wait for an answer, so `ask` keeps it back too.
             match judge(&tx, &rules, action, now)? {
                 _ if !spend(&tx, action, READINGS_AN_HOUR, now)? => stop("too_often"),
@@ -323,13 +355,42 @@ impl Consent {
         } else {
             forget_forbidden(&tx, &rules, directory, now)?;
             match find(&tx, &action.id)? {
-                Some(asked) => again(&tx, &rules, asked, action, now)?,
+                Some(asked) if asked.action.round == action.round => {
+                    again(&tx, &rules, asked, action, now)?
+                }
+                Some(asked) if asked.action.round > action.round => stop("asked_anew"),
+                Some(asked) => {
+                    let round = supersede(&tx, asked, action)?;
+                    first(&tx, &rules, action, round, limits, now)?
+                }
                 None if !spend(&tx, action, ACTIONS_AN_HOUR, now)? => stop("too_often"),
-                None => first(&tx, &rules, action, limits, now)?,
+                None => first(&tx, &rules, action, 1, limits, now)?,
             }
         };
         tx.commit()?;
         Ok(answer)
+    }
+
+    /// Whether what arrives from a place may be stored. A rule that forbids to
+    /// read there keeps it back as well.
+    pub fn keeps(
+        &mut self,
+        place: &Place,
+        directory: &impl Directory,
+        now: Timestamp,
+    ) -> Result<Keeps> {
+        if place.target.is_none() {
+            return Ok(Keeps::Yes);
+        }
+        let rules = match self.rules(directory) {
+            Ok(rules) => rules,
+            Err(Trouble::File(_) | Trouble::Away) => return Ok(Keeps::NotKnown),
+            Err(Trouble::Failed(error)) => return Err(error),
+        };
+        Ok(match is_forbidden(&rules, place, directory, now)? {
+            true => Keeps::No,
+            false => Keeps::Yes,
+        })
     }
 
     /// Shows what waits for the model or the person, oldest first.
@@ -463,16 +524,24 @@ impl Consent {
     }
 
     /// Whoever asked does not want it any more. Only the work it belongs to
-    /// can say so.
-    pub fn withdraw(&mut self, subject: &str, id: &str, now: Timestamp) -> Result<bool> {
+    /// can say so, and only for the round that was asked: a later one is
+    /// another question. `why` is a bare code.
+    pub fn withdraw(
+        &mut self,
+        subject: &str,
+        (id, round): (&str, u32),
+        why: Option<&str>,
+        now: Timestamp,
+    ) -> Result<bool> {
         let tx = self.begin()?;
         let Some(mut asked) = find(&tx, id)?.filter(|one| one.action.subject == subject) else {
             return Err(Error::Unknown("action"));
         };
-        if !(asked.state.is_undecided() || asked.state == State::Approved) {
+        let is_open = asked.state.is_undecided() || asked.state == State::Approved;
+        if !is_open || asked.action.round != round {
             return Ok(false);
         }
-        asked.put(State::Withdrawn, None, None);
+        asked.put(State::Withdrawn, why, None);
         save(&tx, &mut asked, now)?;
         tx.commit()?;
         Ok(true)
@@ -483,7 +552,7 @@ impl Consent {
         let tx = self.begin()?;
         let asked = find(&tx, id)?.ok_or(Error::Unknown("action"))?;
         // It can be one that was refused for an earlier answer.
-        let digest = digest_of(&tx, id)?;
+        let digest = digest_of(&tx, &asked)?;
         let Some(mut refusal) = refusal(&tx, &asked.action.subject, &digest)? else {
             return Ok(false);
         };
@@ -537,7 +606,12 @@ impl Consent {
         if action.targets.is_empty() || action.targets.iter().any(|one| one.id.is_empty()) {
             return Err(wrong("nobody knows what this action is done to"));
         }
+        let who = match &action.caller {
+            Caller::Ai { id, .. } => Some(id.clone()),
+            Caller::Secretary | Caller::Akasha => None,
+        };
         let rule = Rule {
+            who,
             account: action.account.clone(),
             action: action.tool.clone(),
             // A name could mean another place by the time it is looked up.
@@ -561,9 +635,8 @@ impl Consent {
                 Trouble::Away => wrong("the service cannot be reached"),
                 Trouble::Failed(error) => error,
             })?;
-        let named = (action.account.as_str(), action.tool.as_str());
         let unused = |_: &Pinned| Ok::<_, Error>(false);
-        let found = rules::judge(&pinned, named, &action.targets, day_of(now), unused)?;
+        let found = rules::judge(&pinned, act(&action), &action.targets, day_of(now), unused)?;
         if found.is_none_or(|one| one.rule.decision != Decision::Allow) {
             return Err(wrong("a stricter rule holds for this action"));
         }
@@ -729,10 +802,15 @@ impl Consent {
         let known = pins(&self.begin()?)?;
         let accounts = directory.accounts();
         let mut used = Pins::new();
+        let ais = directory.ais();
         let mut found = Vec::new();
         let rules = rules::parse(text).map_err(Trouble::File)?;
         for (at, rule) in rules.into_iter().enumerate() {
             let wrong = |why: &str| Trouble::File(format!("rule {}: {why}", at + 1));
+            // Of a `never` for it the person would believe that it holds.
+            if rule.ai().is_some_and(|who| !ais.iter().any(|id| id == who)) {
+                return Err(wrong("no AI that was let in has the id in `who`"));
+            }
             let any = rule.account == "*";
             let meant: Vec<&str> = accounts
                 .iter()
@@ -870,11 +948,38 @@ fn spend(tx: &Transaction, action: &Action, most: usize, now: Timestamp) -> Resu
     Ok(true)
 }
 
-/// Decides on an action nobody asked about before.
+/// Ends the round before, whatever was decided in it: its answer is about
+/// another question. Returns the round in which decisions on the new one count.
+fn supersede(tx: &Transaction, mut before: Asked, action: &Action) -> Result<u32> {
+    let is_same =
+        before.action.subject == action.subject && before.action.caller.is(&action.caller);
+    if !is_same {
+        return Err(another());
+    }
+    match before.state {
+        // It is asked about again, so it did not happen in that round.
+        State::Passed => before.failed = true,
+        State::Judging | State::Waiting | State::Approved => {
+            before.put(State::Withdrawn, None, None);
+        }
+        State::Refused | State::Expired | State::Withdrawn => {}
+    }
+    let since = before.updated;
+    save(tx, &mut before, since)?;
+    words::drop_subject(tx, &grounds(&action.id))?;
+    Ok(before.round + 1)
+}
+
+fn another() -> Error {
+    Error::Malformed("the id names another action".into())
+}
+
+/// Decides on a question nobody asked before.
 fn first(
     tx: &Transaction,
     rules: &[Pinned],
     action: &Action,
+    round: u32,
     limits: Limits,
     now: Timestamp,
 ) -> Result<Answer> {
@@ -885,7 +990,7 @@ fn first(
         state: State::Judging,
         why: None,
         decided: None,
-        round: 1,
+        round,
         created: now,
         updated: now,
         expires: action.until.map_or(latest, |until| until.min(latest)),
@@ -895,7 +1000,8 @@ fn first(
     };
     let digest = action.digest();
     let subject = &action.subject;
-    let asks = action.class() > Class::Private;
+    let by_ai = matches!(action.caller, Caller::Ai { .. });
+    let asks = by_ai || action.class() > Class::Private;
     let rule = judge(tx, rules, action, now)?;
     let by_rule = |rule: &Rule| {
         Some(Decided::Rule {
@@ -928,6 +1034,9 @@ fn first(
         }
         (Some(rule), None) => asked.put(State::Passed, None, by_rule(&rule)),
         (None, None) if !asks => asked.put(State::Passed, None, Some(Decided::Class)),
+        // The model compares with what was said to the secretary, and that is
+        // no consent for another AI.
+        (None, None) if by_ai => asked.put(State::Waiting, Some("another_ai"), None),
         (None, None) => {}
     }
     if asked.state.is_undecided() {
@@ -956,8 +1065,8 @@ fn again(
     action: &Action,
     now: Timestamp,
 ) -> Result<Answer> {
-    if digest_of(tx, &action.id)? != action.digest() || asked.action.subject != action.subject {
-        return Err(Error::Malformed("the id names another action".into()));
+    if digest_of(tx, &asked)? != action.digest() || asked.action.subject != action.subject {
+        return Err(another());
     }
     if overdue(&mut asked, now) {
         save(tx, &mut asked, now)?;
@@ -1025,6 +1134,14 @@ fn day_of(now: Timestamp) -> Date {
     now.to_zoned_datetime(TimeZone::system()).date()
 }
 
+fn act(action: &Action) -> Act<'_> {
+    Act {
+        caller: &action.caller,
+        account: &action.account,
+        tool: &action.tool,
+    }
+}
+
 /// The strictest rule that matches the action now.
 fn judge(
     tx: &Transaction,
@@ -1032,13 +1149,12 @@ fn judge(
     action: &Action,
     now: Timestamp,
 ) -> Result<Option<Rule>> {
-    let named = (action.account.as_str(), action.tool.as_str());
     let used_up = |pinned: &Pinned| {
         let since = now - SignedDuration::from_hours(24);
         let used = allowed_since(tx, action, &pinned.targets, since)?;
         Ok::<_, Error>(used >= pinned.rule.per_day.unwrap_or(0) as usize)
     };
-    let found = rules::judge(rules, named, &action.targets, day_of(now), used_up)?;
+    let found = rules::judge(rules, act(action), &action.targets, day_of(now), used_up)?;
     Ok(found.map(|pinned| pinned.rule.clone()))
 }
 
@@ -1055,6 +1171,7 @@ fn allowed_since(
     let counts = |one: &&Asked| {
         let to = |target: &Target| targets.contains(&target.id);
         !one.failed
+            && one.action.caller.is(&action.caller)
             && one.action.tool == action.tool
             && one.action.targets.iter().any(to)
             && matches!(one.decided, Some(Decided::Rule { .. }))
@@ -1071,18 +1188,44 @@ fn forget_forbidden(
     now: Timestamp,
 ) -> Result<()> {
     for said in words::all(tx)? {
-        let (Some(target), Some(tool)) = (&said.target, directory.reading(&said.connection)) else {
-            continue;
+        let place = Place {
+            account: &said.account,
+            connection: &said.connection,
+            target: said.target.as_ref(),
         };
-        let named = (said.account.as_str(), tool.as_str());
-        let unused = |_: &Pinned| Ok::<_, Error>(false);
-        let targets = std::slice::from_ref(target);
-        let found = rules::judge(rules, named, targets, day_of(now), unused)?;
-        if found.is_some_and(|one| one.rule.decision == Decision::Never) {
+        if is_forbidden(rules, &place, directory, now)? {
             reconsider(tx, &words::remove(tx, &said.source)?)?;
         }
     }
     Ok(())
+}
+
+/// Whether a rule forbids the secretary to read there.
+fn is_forbidden(
+    rules: &[Pinned],
+    place: &Place,
+    directory: &impl Directory,
+    now: Timestamp,
+) -> Result<bool> {
+    let Some(target) = place.target else {
+        return Ok(false);
+    };
+    let mut target = target.clone();
+    // The names in the rules stand for places of the account connected now, so
+    // of one it replaced nobody can tell which it was.
+    let accounts = directory.accounts();
+    target.unsure |= !accounts
+        .iter()
+        .any(|one| one.connection == place.connection);
+    let tool = directory.reading(place.connection).unwrap_or_default();
+    let act = Act {
+        caller: &Caller::Secretary,
+        account: place.account,
+        tool: &tool,
+    };
+    let unused = |_: &Pinned| Ok::<_, Error>(false);
+    let found = rules::judge(rules, act, &[target], day_of(now), unused)?;
+    Ok(found.is_some_and(|one| one.rule.decision == Decision::Never))
 }
 
 /// What the person said is no longer what it was. A verdict on an action that
@@ -1146,12 +1289,13 @@ fn save(tx: &Transaction, asked: &mut Asked, now: Timestamp) -> Result<()> {
     // The first digest stays: it names what was asked, and not what the
     // person made of it.
     tx.execute(
-        "INSERT INTO actions(id,subject,digest,connection,state,updated,passed,body)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-         ON CONFLICT(id) DO UPDATE SET
-           state=?5, updated=?6, passed=coalesce(passed,?7), body=?8",
+        "INSERT INTO actions(id,round,subject,digest,connection,state,updated,passed,body)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
+         ON CONFLICT(id,round) DO UPDATE SET
+           state=?6, updated=?7, passed=coalesce(passed,?8), body=?9",
         params![
             asked.action.id,
+            asked.action.round,
             asked.action.subject,
             asked.action.digest(),
             asked.action.connection,
@@ -1171,17 +1315,20 @@ fn select(tx: &Transaction, which: &str, values: impl rusqlite::Params) -> Resul
     rows.map(|body| Ok(serde_json::from_str(&body?)?)).collect()
 }
 
+/// The latest round of an action.
 fn find(tx: &Transaction, id: &str) -> Result<Option<Asked>> {
-    Ok(select(tx, "id=?", [id])?.pop())
+    let latest = "id=?1 AND round=(SELECT max(round) FROM actions WHERE id=?1)";
+    Ok(select(tx, latest, [id])?.pop())
 }
 
 fn in_state(tx: &Transaction, state: State) -> Result<Vec<Asked>> {
     select(tx, "state=?", [state.name()])
 }
 
-fn digest_of(tx: &Transaction, id: &str) -> Result<String> {
-    let sql = "SELECT digest FROM actions WHERE id=?";
-    Ok(tx.query_row(sql, [id], |row| row.get(0))?)
+fn digest_of(tx: &Transaction, asked: &Asked) -> Result<String> {
+    let sql = "SELECT digest FROM actions WHERE id=? AND round=?";
+    let named = params![asked.action.id, asked.action.round];
+    Ok(tx.query_row(sql, named, |row| row.get(0))?)
 }
 
 /// The action in which the person refused the same, unless they took that

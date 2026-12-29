@@ -1,10 +1,11 @@
 //! Consent and refusal given in advance, in a file the person writes.
 
-use super::action::Target;
+use super::action::{Caller, Target};
 use jiff::civil::Date;
 use serde::Deserialize;
 
 const ANY: &str = "*";
+const SECRETARY: &str = "secretary";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,6 +25,7 @@ struct File {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Written {
+    who: Option<String>,
     account: String,
     action: String,
     #[serde(default)]
@@ -35,6 +37,10 @@ struct Written {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
+    /// `secretary` or the id of another AI. Without it, a rule that allows is
+    /// for the secretary, one that asks for whoever can wait for an answer,
+    /// and one that forbids for everybody.
+    pub who: Option<String>,
     pub account: String,
     pub action: String,
     /// Empty stands for every target.
@@ -71,6 +77,11 @@ fn check(written: Written) -> Result<Rule, &'static str> {
             return Err("* stands alone, and only where the decision is ask or never");
         }
     }
+    if let Some(who) = &written.who
+        && (who.trim() != who || who.is_empty() || who.contains(ANY))
+    {
+        return Err("`who` is `secretary` or the id of an AI, and left out for everybody");
+    }
     let to = match written.to.iter().any(|name| name == ANY) {
         true if written.to.len() > 1 => return Err("* leaves no place for other targets"),
         true => Vec::new(),
@@ -92,6 +103,7 @@ fn check(written: Written) -> Result<Rule, &'static str> {
         None => None,
     };
     Ok(Rule {
+        who: written.who,
         account: written.account,
         action: written.action,
         to,
@@ -114,6 +126,9 @@ impl Rule {
             false => self.to.join(", "),
         };
         let mut line = format!("{decision} {} to {to} on {}", self.action, self.account);
+        if let Some(who) = &self.who {
+            line += &format!(" for {who}");
+        }
         if let Some(most) = self.per_day {
             line += &format!(", {most} in a day");
         }
@@ -140,6 +155,9 @@ impl Rule {
             text(&self.action),
             to.join(", "),
         );
+        if let Some(who) = &self.who {
+            entry += &format!("who = {}\n", text(who));
+        }
         if let Some(most) = self.per_day {
             entry += &format!("per_day = {most}\n");
         }
@@ -147,6 +165,24 @@ impl Rule {
             entry += &format!("until = {day}\n");
         }
         entry
+    }
+
+    /// The other AI it is for.
+    pub(super) fn ai(&self) -> Option<&str> {
+        self.who.as_deref().filter(|who| *who != SECRETARY)
+    }
+
+    fn holds_by(&self, caller: &Caller) -> bool {
+        match (self.who.as_deref(), caller) {
+            (None, Caller::Secretary) => true,
+            (None, Caller::Ai { .. }) => self.decision != Decision::Allow,
+            // It cannot wait for the person, and what tells them that they
+            // are asked goes this way too.
+            (None, Caller::Akasha) => self.decision == Decision::Never,
+            (Some(who), Caller::Secretary) => who == SECRETARY,
+            (Some(who), Caller::Ai { id, .. }) => who == id && who != SECRETARY,
+            (Some(_), Caller::Akasha) => false,
+        }
     }
 }
 
@@ -199,11 +235,19 @@ impl Pinned {
     }
 }
 
+/// What a rule is held against: who does what with which account.
+#[derive(Clone, Copy)]
+pub(super) struct Act<'a> {
+    pub caller: &'a Caller,
+    pub account: &'a str,
+    pub tool: &'a str,
+}
+
 /// The strictest rule that matches one target. `used_up` says whether a rule
 /// that allows has let through its number for the day.
 fn strictest<'a, E>(
     rules: &'a [Pinned],
-    (account, action): (&str, &str),
+    act: Act,
     target: &Target,
     today: Date,
     used_up: &mut impl FnMut(&Pinned) -> Result<bool, E>,
@@ -212,8 +256,9 @@ fn strictest<'a, E>(
     let mut exhausted = false;
     for pinned in rules {
         let rule = &pinned.rule;
-        let matches = (rule.account == ANY || rule.account == account)
-            && (rule.action == ANY || rule.action == action)
+        let matches = (rule.account == ANY || rule.account == act.account)
+            && rule.holds_by(act.caller)
+            && (rule.action == ANY || rule.action == act.tool)
             && pinned.holds_for(target)
             && rule.until.is_none_or(|until| today <= until);
         if !matches {
@@ -235,7 +280,7 @@ fn strictest<'a, E>(
 /// only where every target is allowed.
 pub(super) fn judge<'a, E>(
     rules: &'a [Pinned],
-    named: (&str, &str),
+    act: Act,
     targets: &[Target],
     today: Date,
     mut used_up: impl FnMut(&Pinned) -> Result<bool, E>,
@@ -251,7 +296,7 @@ pub(super) fn judge<'a, E>(
     let mut found: Option<&Pinned> = None;
     let mut all = true;
     for target in targets {
-        match strictest(rules, named, target, today, &mut used_up)? {
+        match strictest(rules, act, target, today, &mut used_up)? {
             Some(one) if found.is_none_or(|it| one.rule.decision > it.rule.decision) => {
                 found = Some(one);
             }
@@ -285,8 +330,12 @@ mod tests {
 
     fn decide(text: &str, targets: &[Target], day: Date, used: bool) -> Option<Decision> {
         let rules = pinned(text);
-        let named = ("studio", "message.post");
-        let found = judge(&rules, named, targets, day, |_| Ok::<_, Infallible>(used));
+        let act = Act {
+            caller: &Caller::Secretary,
+            account: "studio",
+            tool: "message.post",
+        };
+        let found = judge(&rules, act, targets, day, |_| Ok::<_, Infallible>(used));
         found.unwrap().map(|found| found.rule.decision)
     }
 
@@ -392,6 +441,8 @@ mod tests {
             ),
             rule("studio", "to = [\"#a*\"]\ndecision = \"never\"\n"),
             rule("studio", "to = [\"#a\"]\ndecision = \"maybe\"\n"),
+            rule("studio", &format!("{good}who = \"*\"\n")),
+            rule("studio", &format!("{good}who = \"\"\n")),
             rule(
                 "studio",
                 "to = [\"#a\"]\ndecision = \"never\"\nunless = 1\n",
@@ -438,6 +489,7 @@ mod tests {
     #[test]
     fn a_rule_is_written_so_that_it_reads_the_same() {
         let rule = Rule {
+            who: Some("ai\"1".into()),
             account: "a \"studio\"".into(),
             action: "message.post".into(),
             to: vec!["C1".into(), "C\\2".into()],

@@ -6,6 +6,8 @@ const PROOFS: &str = "C1";
 pub(super) fn post(id: &str) -> Action {
     Action {
         id: id.into(),
+        round: 1,
+        caller: Caller::Secretary,
         service: "slack".into(),
         account: "studio".into(),
         connection: "c1".into(),
@@ -90,6 +92,10 @@ impl Directory for Studio {
     fn reading(&self, _: &str) -> Option<String> {
         Some("messages.list".into())
     }
+
+    fn ais(&self) -> Vec<String> {
+        vec!["ai1".into()]
+    }
 }
 
 struct Bench {
@@ -108,6 +114,55 @@ to = ["#proofs"]
 decision = "allow"
 per_day = 2
 "##;
+
+fn by_ai(action: Action) -> Action {
+    Action {
+        caller: Caller::Ai {
+            id: "ai1".into(),
+            name: "Draft helper".into(),
+        },
+        subject: "ai:ai1".into(),
+        ..action
+    }
+}
+
+fn by_akasha(action: Action) -> Action {
+    Action {
+        caller: Caller::Akasha,
+        subject: "akasha".into(),
+        ..action
+    }
+}
+
+fn in_round(round: u32, action: Action) -> Action {
+    Action { round, ..action }
+}
+
+fn reading(id: &str, place: &str) -> Action {
+    Action {
+        tool: "messages.list".into(),
+        facts: Facts {
+            only_reads: Some(true),
+            ..Facts::default()
+        },
+        targets: vec![Target {
+            id: place.into(),
+            ..Target::default()
+        }],
+        ..post(id)
+    }
+}
+
+fn private(id: &str) -> Action {
+    Action {
+        facts: Facts {
+            only_reads: Some(false),
+            reaches_others: Some(false),
+            can_be_undone: Some(true),
+        },
+        ..post(id)
+    }
+}
 
 fn rule(decision: &str, action: &str, to: &str) -> String {
     format!(
@@ -253,6 +308,7 @@ fn nothing_passes_while_the_rules_cannot_be_used() {
         &rule("never", "message.post", "#nowhere"),
         &rule("never", "message.burn", "#proofs"),
         &rule("never", "*", "#proofs").replace("studio", "cellar"),
+        &format!("{}who = \"ai2\"\n", rule("never", "*", "#proofs")),
     ] {
         let mut bench = Bench::new(rules);
         for action in [&post("a"), &private, &reading] {
@@ -487,9 +543,16 @@ fn the_same_is_not_asked_twice_and_work_leaves_room_for_others() {
     };
     assert_eq!(bench.ask(&elsewhere), Answer::Waiting);
     let now = bench.now;
-    let other = bench.consent.withdraw("task:4", "a", now);
+    let other = bench.consent.withdraw("task:4", ("a", 1), None, now);
     assert!(matches!(other, Err(Error::Unknown(_))));
-    assert!(bench.consent.withdraw("studio/C1/1.5", "a", now).unwrap());
+    let mut withdraw = |round| {
+        let withdrawn = bench
+            .consent
+            .withdraw("studio/C1/1.5", ("a", round), None, now);
+        withdrawn.unwrap()
+    };
+    assert!(!withdraw(2), "another round");
+    assert!(withdraw(1));
     assert_eq!(bench.ask(&post("a")), stop("withdrawn"));
     assert_eq!(bench.ask(&post("b")), Answer::Waiting);
 }
@@ -812,4 +875,231 @@ fn a_rule_is_taken_out_as_it_was_seen() {
     bench.write("[[rule");
     let unreadable = bench.consent.rules_written();
     assert!(matches!(unreadable, Err(Error::Malformed(_))));
+}
+
+#[test]
+fn a_yes_holds_for_the_round_it_was_given_in() {
+    let mut bench = Bench::new("");
+    bench.ask(&post("a"));
+    bench.agree("a", None);
+    let changed = in_round(2, saying("a", "The proofs are lost."));
+    assert_eq!(bench.ask(&changed), Answer::Waiting, "agreed, not told");
+    assert_eq!(bench.model("a", Verdict::Pass), Taken::Yes);
+    assert_eq!(bench.ask(&changed), Answer::Pass);
+    bench.restart();
+    assert_eq!(bench.ask(&changed), Answer::Pass, "the same question");
+    let third = in_round(3, saying("a", "The proofs are lost."));
+    assert_eq!(bench.ask(&third), Answer::Waiting, "told, and asked anew");
+    assert_eq!(bench.ask(&changed), stop("asked_anew"), "an old question");
+
+    // Whoever saw the first round decides on nothing of the second.
+    let mut bench = Bench::new("");
+    bench.ask(&post("a"));
+    assert_eq!(bench.ask(&in_round(2, post("a"))), Answer::Waiting);
+    let now = bench.now;
+    let stale = bench.consent.agree("a", 1, None, now).unwrap();
+    assert_eq!(stale, Taken::Stale);
+    assert_eq!(bench.consent.pending(State::Judging).unwrap().len(), 1);
+
+    // Another caller cannot go on with it.
+    let other = by_ai(in_round(3, post("a")));
+    let refused = bench.consent.ask(&other, &bench.studio, now);
+    assert!(matches!(refused, Err(Error::Malformed(_))));
+}
+
+#[test]
+fn what_the_person_refused_in_one_round_stays_refused_in_the_next() {
+    let mut bench = Bench::new("");
+    bench.ask(&post("a"));
+    let now = bench.now;
+    bench.consent.refuse("a", 1, now).unwrap();
+    assert_eq!(bench.ask(&in_round(2, post("a"))), stop("refused_before"));
+}
+
+#[test]
+fn the_rounds_of_one_action_are_one_for_what_a_rule_allows() {
+    let mut bench = Bench::new(ALLOW);
+    for round in 1..=4 {
+        let action = in_round(round, saying("a", "1"));
+        assert_eq!(bench.ask(&action), Answer::Pass, "{round}");
+    }
+    assert_eq!(bench.ask(&saying("b", "2")), Answer::Pass);
+    assert_eq!(bench.ask(&saying("c", "3")), Answer::Waiting);
+}
+
+#[test]
+fn a_question_there_is_no_room_for_does_not_bring_back_an_old_round() {
+    let mut bench = Bench::new("");
+    bench.ask(&post("a"));
+    bench.agree("a", None);
+    for at in 0..5 {
+        bench.ask(&saying(&format!("m{at}"), &at.to_string()));
+    }
+    let anew = in_round(2, post("a"));
+    assert_eq!(bench.ask(&anew), stop("too_many_waiting"));
+    assert_eq!(bench.ask(&post("a")), stop("withdrawn"));
+}
+
+#[test]
+fn another_ai_reads_freely_and_the_person_decides_on_the_rest() {
+    let mut bench = Bench::new(ALLOW);
+    assert_eq!(bench.ask(&by_ai(reading("r", PROOFS))), Answer::Pass);
+    for (at, action) in [post("a"), private("b")].into_iter().enumerate() {
+        let action = by_ai(action);
+        let action = Action {
+            arguments: json!({ "at": at }),
+            ..action
+        };
+        assert_eq!(bench.ask(&action), Answer::Waiting);
+        assert_eq!(bench.state(&action.id), State::Waiting, "not the model");
+    }
+    let shown = bench.consent.pending(State::Waiting).unwrap().remove(0);
+    let caller = json!({ "is": "ai", "id": "ai1", "name": "Draft helper" });
+    assert_eq!(shown["caller"], caller);
+    assert_eq!(bench.agree("a", None), Taken::Yes);
+
+    for decision in ["never", "ask"] {
+        let mut bench = Bench::new(&rule(decision, "messages.list", "#payroll"));
+        assert_eq!(bench.ask(&by_ai(reading("r", "C9"))), stop("rule"));
+    }
+}
+
+#[test]
+fn a_rule_can_be_for_one_ai_by_its_id() {
+    let who = |rule: &str, who: &str| format!("{rule}who = \"{who}\"\n");
+    let mut bench = Bench::new(&who(ALLOW, "ai1"));
+    assert_eq!(bench.ask(&post("a")), Answer::Waiting, "the secretary");
+    assert_eq!(bench.ask(&by_ai(saying("b", "1"))), Answer::Pass);
+    let mut bench = Bench::new(&who(ALLOW, "Draft helper"));
+    let action = by_ai(post("a"));
+    assert_eq!(
+        bench.ask(&action),
+        stop("rules_unusable"),
+        "it chose its name itself"
+    );
+
+    let never = rule("never", "*", "#proofs");
+    let mut bench = Bench::new(&who(&never, "ai1"));
+    assert_eq!(bench.ask(&by_ai(reading("r", PROOFS))), stop("rule"));
+    assert_eq!(bench.ask(&reading("s", PROOFS)), Answer::Pass);
+    let mut bench = Bench::new(&who(&never, "secretary"));
+    assert_eq!(bench.ask(&by_ai(reading("r", PROOFS))), Answer::Pass);
+    assert_eq!(bench.ask(&reading("s", PROOFS)), stop("rule"));
+
+    // An AI cannot take the secretary's rules by its id.
+    let mut posing = by_ai(post("a"));
+    posing.caller = Caller::Ai {
+        id: "secretary".into(),
+        name: String::new(),
+    };
+    let mut bench = Bench::new(&who(ALLOW, "secretary"));
+    assert_eq!(bench.ask(&posing), Answer::Waiting);
+}
+
+#[test]
+fn the_number_a_rule_allows_is_counted_for_each_caller() {
+    let for_ai = format!("{ALLOW}who = \"ai1\"\n");
+    let mut bench = Bench::new(&format!("{ALLOW}{for_ai}"));
+    for id in ["a", "b"] {
+        assert_eq!(bench.ask(&saying(id, id)), Answer::Pass);
+        let other = by_ai(saying(&format!("ai-{id}"), id));
+        assert_eq!(bench.ask(&other), Answer::Pass);
+    }
+    assert_eq!(bench.ask(&saying("c", "c")), Answer::Waiting);
+    assert_eq!(bench.ask(&by_ai(saying("d", "c"))), Answer::Waiting);
+}
+
+#[test]
+fn an_ai_that_calls_itself_something_else_is_the_same_one() {
+    let renamed = |action: Action| Action {
+        caller: Caller::Ai {
+            id: "ai1".into(),
+            name: "Another name".into(),
+        },
+        ..by_ai(action)
+    };
+    let mut bench = Bench::new(&format!("{ALLOW}who = \"ai1\"\n"));
+    assert_eq!(bench.ask(&by_ai(saying("a", "1"))), Answer::Pass);
+    assert_eq!(bench.ask(&renamed(saying("b", "2"))), Answer::Pass);
+    assert_eq!(bench.ask(&renamed(saying("c", "3"))), Answer::Waiting);
+    // It goes on with what it asked before.
+    let anew = renamed(in_round(2, saying("a", "1")));
+    assert_eq!(bench.ask(&anew), Answer::Pass);
+}
+
+#[test]
+fn do_not_ask_again_holds_for_the_ai_that_asked() {
+    let mut bench = Bench::new("");
+    bench.ask(&by_ai(post("a")));
+    let now = bench.now;
+    let written = bench
+        .consent
+        .allow_always("a", 5, None, &bench.studio, now)
+        .unwrap();
+    assert_eq!(written.who.as_deref(), Some("ai1"));
+    assert_eq!(bench.ask(&by_ai(saying("b", "1"))), Answer::Pass);
+    assert_eq!(bench.ask(&saying("c", "2")), Answer::Waiting);
+}
+
+#[test]
+fn what_akasha_does_itself_is_answered_at_once() {
+    let mut bench = Bench::new(&rule("ask", "*", "#proofs"));
+    // More than any run may do in an hour.
+    for at in 0..100 {
+        let action = by_akasha(saying(&format!("n{at}"), "A question waits."));
+        assert_eq!(bench.ask(&action), Answer::Pass);
+    }
+    assert_eq!(bench.ask(&by_akasha(reading("r", PROOFS))), Answer::Pass);
+    bench.write(&rule("never", "message.post", "#proofs"));
+    assert_eq!(bench.ask(&by_akasha(post("a"))), stop("rule"));
+    bench.write("[[rule");
+    assert_eq!(bench.ask(&by_akasha(post("b"))), stop("rules_unusable"));
+}
+
+#[test]
+fn what_arrives_where_the_person_forbade_to_read_is_not_kept() {
+    let place = |id: &str| Target {
+        id: id.into(),
+        ..Target::default()
+    };
+    let mut bench = Bench::new(&rule("never", "messages.list", "#payroll"));
+    let keeps = |bench: &mut Bench, connection: &str, target: Option<&Target>| {
+        let origin = Place {
+            account: "studio",
+            connection,
+            target,
+        };
+        let now = bench.now;
+        bench.consent.keeps(&origin, &bench.studio, now).unwrap()
+    };
+    assert_eq!(keeps(&mut bench, "c1", Some(&place("C9"))), Keeps::No);
+    assert_eq!(keeps(&mut bench, "c1", Some(&place(PROOFS))), Keeps::Yes);
+    let within = Target {
+        within: vec!["C9".into()],
+        ..place("C5")
+    };
+    assert_eq!(keeps(&mut bench, "c1", Some(&within)), Keeps::No);
+    // What the rule names cannot be found any more in an account it replaced.
+    assert_eq!(keeps(&mut bench, "c0", Some(&place(PROOFS))), Keeps::No);
+
+    for (rules, expected) in [
+        (rule("never", "message.post", "#payroll"), Keeps::Yes),
+        (rule("ask", "messages.list", "#payroll"), Keeps::Yes),
+        (rule("never", "*", "#payroll"), Keeps::No),
+        (
+            rule("never", "*", "#payroll") + "who = \"ai1\"\n",
+            Keeps::Yes,
+        ),
+        ("[[rule".into(), Keeps::NotKnown),
+    ] {
+        bench.write(&rules);
+        let found = keeps(&mut bench, "c1", Some(&place("C9")));
+        assert_eq!(found, expected, "{rules}");
+        // No rule keeps back what the person says to the secretary.
+        assert_eq!(keeps(&mut bench, "c1", None), Keeps::Yes);
+    }
+    let mut bench = Bench::new(&rule("never", "*", "#payroll"));
+    bench.studio.away = true;
+    let found = keeps(&mut bench, "c1", Some(&place("C9")));
+    assert_eq!(found, Keeps::NotKnown);
 }

@@ -11,6 +11,9 @@ pub struct Action {
     /// Names this one action. Asked about again, such as after a restart, it
     /// has the same.
     pub id: String,
+    /// Grows when whoever carries it out asks anew, such as after it changed.
+    pub round: u32,
+    pub caller: Caller,
     /// The kind of service, such as `slack`.
     pub service: String,
     /// The name the person gave the account.
@@ -45,6 +48,32 @@ pub struct Action {
     pub until: Option<Timestamp>,
     /// The same was tried before, and nobody can tell whether it happened.
     pub may_have_happened: bool,
+}
+
+/// Who wants it done.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Caller {
+    /// A run of the secretary's.
+    Secretary,
+    /// Akasha itself, such as to show how work goes.
+    Akasha,
+    /// Another AI the person let in.
+    Ai {
+        id: String,
+        /// It chose the name itself, so nothing may go by it.
+        name: String,
+    },
+}
+
+impl Caller {
+    /// Whether it is the same one, whatever it calls itself now.
+    pub(super) fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Ai { id, .. }, Self::Ai { id: other, .. }) => id == other,
+            _ => self == other,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,7 +181,11 @@ impl Action {
     /// Names what is done, to notice the same asked for again.
     pub(super) fn digest(&self) -> String {
         let targets: Vec<&str> = self.targets.iter().map(|one| one.id.as_str()).collect();
-        let named = json!([self.connection, self.tool, targets, self.arguments]);
+        let caller = match &self.caller {
+            Caller::Ai { id, .. } => json!(["ai", id]),
+            own => json!(own),
+        };
+        let named = json!([caller, self.connection, self.tool, targets, self.arguments]);
         Sha256::digest(named.to_string())
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -189,6 +222,7 @@ impl Action {
         };
         json!({
             "id": self.id,
+            "caller": self.caller,
             "subject": self.subject,
             "service": self.service,
             "account": self.account,
