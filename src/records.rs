@@ -481,6 +481,15 @@ impl Records {
         self.tell(sql, params![run])
     }
 
+    /// Has every clerk leave, after its turn where it has one.
+    pub fn dismiss(&self) -> Result<()> {
+        let sql = "UPDATE standby SET leaves = 1 WHERE run = ?1 RETURNING process";
+        for one in self.clerks()? {
+            self.tell(sql, params![one.run])?;
+        }
+        Ok(())
+    }
+
     /// Wakes the process whose entry was changed, if there was one.
     fn tell(&self, sql: &str, params: impl Params) -> Result<bool> {
         let process: Option<String> = self.0.query_row(sql, params, |row| row.get(0)).optional()?;

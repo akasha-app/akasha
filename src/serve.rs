@@ -147,7 +147,8 @@ struct Serve {
     written: Option<Report>,
 }
 
-/// Runs until it is asked to end. The runs it started go on.
+/// Runs until it is asked to end. The runs it started go on, and the clerks
+/// leave after theirs.
 pub fn serve(places: &Places, key: Key) -> Result<()> {
     akasha_gate::harden();
     let lock = File::create(places.lock())?;
@@ -232,8 +233,10 @@ impl Serve {
                     }
                 }
                 () = tokio::time::sleep(sleep) => {}
-                _ = asked.recv() => return Ok(()),
-                _ = interrupted.recv() => return Ok(()),
+                // By itself a clerk could not tell this from a crash, after
+                // which it is needed again.
+                _ = asked.recv() => return self.records.dismiss(),
+                _ = interrupted.recv() => return self.records.dismiss(),
             }
         }
     }

@@ -5,7 +5,8 @@ use akasha::config::{AgentKind, Config};
 use akasha::crew::{Crew, Errand, Order, Stage, Wish};
 use akasha::inbox::{Inbox, New, State};
 use akasha::places::Places;
-use akasha::records::{Clerk, Outcome, Records};
+use akasha::process::Process;
+use akasha::records::{Clerk, Ended, Job, Outcome, Records};
 use akasha::senses::{Change, ChangeKind, Engine, Kind, RawText};
 use akasha::tasks::{Moment, Tasks};
 use jiff::Timestamp;
@@ -1077,6 +1078,55 @@ fn a_clerk_leaves_in_time_and_its_death_loses_nothing() {
     let fourth = lab.until_answered(5).remove(4);
     assert_eq!(fourth["turn"], 1);
     lab.until(|_| lab.clerks().is_empty());
+}
+
+#[test]
+fn whoever_stops_akasha_is_left_with_no_clerk_that_waits_for_it() {
+    let lab = Lab::new(10);
+    let woken = lab.path("woken");
+    // As a clerk with a turn, which is told at once and leaves after it.
+    let script =
+        "trap 'echo >> \"$0\"' USR1; echo > \"$0\"; for i in $(seq 1000); do sleep 0.05; done";
+    let mut clerk = Command::new("sh");
+    clerk.args(["-c", script]).arg(&woken);
+    // Whoever reads what this test says would wait for the clerk otherwise.
+    let clerk = clerk.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let mut clerk = clerk.unwrap();
+    let calls = || std::fs::read_to_string(&woken).map_or(0, |woken| woken.lines().count());
+    let until = |count: usize| {
+        let patience = Instant::now() + Duration::from_secs(20);
+        while calls() < count {
+            assert!(Instant::now() < patience, "it was not woken");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until(1);
+    let records = lab.records();
+    let now = Timestamp::now();
+    let job = Job::Items {
+        items: Vec::new(),
+        sources: Vec::new(),
+    };
+    let [first, next] = [(), ()].map(|()| records.create(&job, now).unwrap());
+    let process = Process::of(clerk.id().try_into().unwrap()).unwrap();
+    records.begin(first, process).unwrap();
+    records.stand_by(first, process, "stamp", now).unwrap();
+    let finished = Ended::with(Outcome::Finished);
+    records.end(first, &finished, now).unwrap();
+    assert!(records.hand_over(next, first, "stamp").unwrap());
+    records.begin(next, process).unwrap();
+    until(2);
+
+    let mut lab = lab.start();
+    lab.until(|status| status["serving"] != Value::Null);
+    assert!(!lab.clerks()[0].leaves);
+    let mut serve = lab.serve.take().unwrap();
+    let asked = Command::new("kill").arg(serve.id().to_string()).status();
+    assert!(asked.unwrap().success() && serve.wait().unwrap().success());
+    until(3);
+    assert!(lab.clerks()[0].leaves);
+    clerk.kill().unwrap();
+    clerk.wait().unwrap();
 }
 
 #[test]
