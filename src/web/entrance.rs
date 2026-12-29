@@ -1,10 +1,13 @@
 //! The paths of Gate that are part of this site. Gate checks for itself who
 //! comes there, and what passes is none of the page's business: neither what a
-//! run calls nor the keys of an account.
+//! run calls, nor the keys of an account, nor what an AI proves itself with.
 
 /// Whether whoever asks for this path wants Gate.
 pub(super) fn leads_to_gate(path: &str) -> bool {
-    path == "/mcp" || path.starts_with("/gate/")
+    path == "/mcp"
+        || ["/gate/", "/oauth/", "/.well-known/oauth-"]
+            .iter()
+            .any(|under| path.starts_with(under))
 }
 
 #[cfg(test)]
@@ -13,9 +16,19 @@ mod tests {
     use crate::outside::Connecting;
     use crate::outside::tests::Lab;
     use crate::proxy::{Desk, Hosts, Proxy};
-    use akasha_gate::{Confirmed, NewAccount, Subject};
+    use akasha_gate::{Confirmed, GrantAnswer, NewAccount, Subject};
     use std::io::{Read, Write};
     use std::net::TcpStream;
+
+    const BACK: &str = "http://localhost:3118/callback";
+    const VERIFIER: &str = "a-verifier-that-nobody-guesses-0123456789-abcdef";
+    /// The digest of the verifier.
+    const CHALLENGE: &str = "r5c162ClwYJQD9LwCjNLW5Som074GoDcm-9z_KU7a9I";
+
+    fn between<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
+        let rest = text.split_once(before).expect("it is there").1;
+        rest.split(after).next().unwrap()
+    }
 
     /// The Desk's server beside a Gate that runs.
     struct Site {
@@ -58,6 +71,41 @@ mod tests {
             (answer[9..12].parse().unwrap(), answer)
         }
 
+        /// An AI of its own asks to be let in. What it is known by, and where the
+        /// browser is sent for it.
+        fn asked_for_an_ai(&self) -> (String, String) {
+            let ai = r#"{"client_name":"Draft helper","redirect_uris":["http://localhost:3118/callback"],"token_endpoint_auth_method":"none"}"#;
+            let head = "POST /oauth/register HTTP/1.1\r\nContent-Type: application/json";
+            let (status, answer) = self.ask(head, ai);
+            assert_eq!(status, 201, "{answer}");
+            let client = between(&answer, r#""client_id":""#, "\"").to_owned();
+            let asks = format!(
+                "GET /oauth/authorize?response_type=code&client_id={client}&redirect_uri={BACK}&state=s1&code_challenge={CHALLENGE}&code_challenge_method=S256&resource={} HTTP/1.1",
+                self.resource()
+            );
+            let (status, answer) = self.ask(&asks, "");
+            assert_eq!(status, 303, "{answer}");
+            (client, between(&answer, "location: ", "\r\n").to_owned())
+        }
+
+        /// What it proves itself with, once the browser came back to it.
+        fn redeemed(&self, client: &str, came_to: &str) -> String {
+            let code = between(came_to, "code=", "&");
+            let form = format!(
+                "grant_type=authorization_code&client_id={client}&code={code}&code_verifier={VERIFIER}&redirect_uri={BACK}&resource={}",
+                self.resource()
+            );
+            let head =
+                "POST /oauth/token HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded";
+            let (status, answer) = self.ask(head, &form);
+            assert_eq!(status, 200, "{answer}");
+            between(&answer, r#""access_token":""#, "\"").to_owned()
+        }
+
+        fn resource(&self) -> String {
+            format!("http://localhost:{}/mcp", self.port)
+        }
+
         fn tools(&self, token: &str) -> (u16, String) {
             let head = format!(
                 "POST /mcp HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-11-25"
@@ -80,6 +128,31 @@ mod tests {
         assert_eq!(site.tools("guessed").0, 401);
         up.gate.close_run(&run).unwrap();
         assert_eq!(site.tools(token.expose()).0, 401);
+    }
+
+    #[test]
+    fn an_ai_asks_through_the_desk_and_a_rule_for_it_stays_one_after_its_end() {
+        let site = Site::open();
+        let (status, answer) = site.ask("GET /.well-known/oauth-authorization-server HTTP/1.1", "");
+        assert_eq!(status, 200, "{answer}");
+        let (client, to) = site.asked_for_an_ai();
+        let page = format!("http://localhost:{}{}?id=", site.port, outside::ASKED_AT);
+        let id = to.strip_prefix(&page).expect(&to);
+
+        let up = site.lab.outside.up().unwrap();
+        assert_eq!(up.gate.grant_asked(id).unwrap().redirect, BACK);
+        let tools = Vec::new();
+        let to = (up.gate).grant(id, Confirmed::by_the_person(), GrantAnswer::Allow { tools });
+        let token = site.redeemed(&client, &to.unwrap().to);
+        let (status, answer) = site.tools(&token);
+        assert_eq!(status, 200, "{answer}");
+
+        let known = || site.lab.outside.directory().unwrap().ais();
+        let ai = up.gate.ais().remove(0).id;
+        assert_eq!(known(), [ai.as_str()]);
+        assert!(up.gate.end_ai(&ai).unwrap());
+        assert_eq!(site.tools(&token).0, 401);
+        assert_eq!(known(), [ai.as_str()]);
     }
 
     /// The proxy of a run beside the site, and the port the secretary has of it.
@@ -145,6 +218,9 @@ mod tests {
             "/login",
             "/settings",
             "/gate/keys/any",
+            "/oauth/register",
+            "/oauth/authorize?client_id=x",
+            "/.well-known/oauth-authorization-server",
             "/mcp/../login",
             "/mcp?x",
         ] {

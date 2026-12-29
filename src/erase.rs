@@ -337,6 +337,7 @@ esac
             receivers: vec!["akasha".into()],
             web: Web {
                 origin: "http://localhost:4173".into(),
+                grant_page: "/ask".into(),
             },
         };
         let runtime = tokio::runtime::Runtime::new().unwrap();

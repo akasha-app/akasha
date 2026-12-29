@@ -157,7 +157,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=0fe9543bf643718baa5a9a53095442ac23749a80#0fe9543bf643718baa5a9a53095442ac23749a80"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-connector-github",
@@ -175,7 +175,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=0fe9543bf643718baa5a9a53095442ac23749a80#0fe9543bf643718baa5a9a53095442ac23749a80"
 dependencies = [
  "jiff 1.1.1",
  "reqwest",
@@ -190,7 +190,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-github"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=0fe9543bf643718baa5a9a53095442ac23749a80#0fe9543bf643718baa5a9a53095442ac23749a80"
 dependencies = [
  "akasha-gate-connector",
  "jiff 1.1.1",
@@ -202,7 +202,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-slack"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=0fe9543bf643718baa5a9a53095442ac23749a80#0fe9543bf643718baa5a9a53095442ac23749a80"
 dependencies = [
  "akasha-gate-connector",
  "futures-util",
@@ -218,10 +218,11 @@ dependencies = [
 [[package]]
 name = "akasha-gate-core"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=0fe9543bf643718baa5a9a53095442ac23749a80#0fe9543bf643718baa5a9a53095442ac23749a80"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-vault",
+ "base64",
  "getrandom 0.4.4",
  "jiff 1.1.1",
  "libc",
@@ -237,7 +238,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-vault"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=0fe9543bf643718baa5a9a53095442ac23749a80#0fe9543bf643718baa5a9a53095442ac23749a80"
 dependencies = [
  "age",
  "akasha-gate-connector",
@@ -251,7 +252,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-web"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=0fe9543bf643718baa5a9a53095442ac23749a80#0fe9543bf643718baa5a9a53095442ac23749a80"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-core",
@@ -955,7 +956,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2498,7 +2499,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2774,7 +2775,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2832,7 +2833,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3397,7 +3398,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4035,7 +4036,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
