@@ -544,7 +544,8 @@ impl Visit<'_> {
         let again = match (action["target"].is_null(), passkey) {
             (true, _) => Html::none(),
             (false, true) => html!(
-                r#"<label><input type="checkbox" name="again" value="1"> Do not ask about {} again, up to {} a day</label>"#,
+                r#"<label><input type="checkbox" name="again" value="1"> Do not ask about {} to {} again, whatever it does there, up to {} a day</label>"#,
+                word(&action["action"]),
                 words(&action["target"]),
                 i64::from(PER_DAY)
             ),

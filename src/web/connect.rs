@@ -42,9 +42,10 @@ struct Words {
     person: &'static str,
 }
 
-fn words(service: &Connector, way: &Way) -> Words {
+/// `site` is where the browser comes back to.
+fn words(service: &Connector, way: &Way, site: &str) -> Words {
     let mut steps = Vec::new();
-    let mut step = |words: &'static str| steps.push(html!("{}", words));
+    let mut step = |words: &str| steps.push(html!("{}", words));
     let mut person = "Your id there";
     let title = match (service.service(), way.by) {
         ("slack", By::SignIn) => {
@@ -69,13 +70,22 @@ fn words(service: &Connector, way: &Way) -> Words {
             step(INVITE);
             "Slack, with an app you make yourself".into()
         }
+        ("github", By::SignIn) => {
+            step(&format!(
+                "At https://github.com/settings/developers, under OAuth Apps, register a new app. Its Authorization callback URL is {site}{BACK}; the rest is up to you. Expire user access tokens has to be switched off there. An app that is registered from January 5, 2027 on cannot do that: then use a token of your own."
+            ));
+            step("Generate a client secret there, and copy it and the Client ID.");
+            step("Go on here, and paste both on the next page. They are used once and not kept.");
+            step("GitHub asks you to allow the app, and leads you back.");
+            step(MIGHT);
+            "GitHub, with an app of your own".into()
+        }
         ("github", By::Keys) => {
             step(
                 "At https://github.com/settings/tokens, generate a personal access token (classic) with the scope repo, and give it an end date. GitHub shows its notifications to no other kind.",
             );
-            step(
-                "Go on here, and paste the token on the next page. What is done with it is done in your name.",
-            );
+            step("Go on here, and paste the token on the next page.");
+            step(MIGHT);
             "GitHub, with a token of your own".into()
         }
         (other, By::SignIn) => {
@@ -99,6 +109,9 @@ fn words(service: &Connector, way: &Way) -> Words {
         person,
     }
 }
+
+/// What the secretary gets with an account of GitHub.
+const MIGHT: &str = "What is done there is done in your name, with the tools GitHub offers. They can merge, push and delete files and whole repositories wherever you can. Your rules and your answers on the Desk decide what of it happens.";
 
 const INVITE: &str = "Afterwards, invite the app to each channel it should know of, by typing /invite @Akasha there.";
 
@@ -145,6 +158,8 @@ fn label(field: &str) -> &str {
         "bot" => "Bot token (xoxb-…)",
         "app" => "App-level token (xapp-…)",
         "token" => "Token",
+        "client_id" => "Client ID",
+        "client_secret" => "Client secret",
         other => other,
     }
 }
@@ -240,7 +255,7 @@ impl Visit<'_> {
     }
 
     fn way_form(&self, service: &Connector, way: &Way) -> Html {
-        let words = words(service, way);
+        let words = words(service, way, &self.config.web.origin());
         let service = service.service();
         let how = match way.by {
             By::SignIn => SIGN_IN,

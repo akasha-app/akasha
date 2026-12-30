@@ -634,7 +634,7 @@ fn the_persons_text_takes_the_place_of_the_first() {
 /// An issue, of which more is shown than the text that can be changed.
 pub(crate) fn issue(id: &str) -> Action {
     Action {
-        tool: "issue.create".into(),
+        tool: "issue_write".into(),
         arguments: json!({ "title": "Paper", "body": "Order 90 g." }),
         shows: Some("title: Paper\nbody: Order 90 g.".into()),
         wording: Some("/body".into()),

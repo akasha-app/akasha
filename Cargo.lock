@@ -157,7 +157,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=a7dabe5630ab99876d21639babe81bc41eb1ac66#a7dabe5630ab99876d21639babe81bc41eb1ac66"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=d6557e566638ba9d9c8eff01133fa582f6336cc9#d6557e566638ba9d9c8eff01133fa582f6336cc9"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-connector-github",
@@ -177,7 +177,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=a7dabe5630ab99876d21639babe81bc41eb1ac66#a7dabe5630ab99876d21639babe81bc41eb1ac66"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=d6557e566638ba9d9c8eff01133fa582f6336cc9#d6557e566638ba9d9c8eff01133fa582f6336cc9"
 dependencies = [
  "jiff 1.1.1",
  "reqwest",
@@ -192,19 +192,38 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-github"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=a7dabe5630ab99876d21639babe81bc41eb1ac66#a7dabe5630ab99876d21639babe81bc41eb1ac66"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=d6557e566638ba9d9c8eff01133fa582f6336cc9#d6557e566638ba9d9c8eff01133fa582f6336cc9"
 dependencies = [
  "akasha-gate-connector",
+ "akasha-gate-connector-mcp",
+ "base64",
+ "getrandom 0.4.4",
  "jiff 1.1.1",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
+name = "akasha-gate-connector-mcp"
+version = "0.0.0"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=d6557e566638ba9d9c8eff01133fa582f6336cc9#d6557e566638ba9d9c8eff01133fa582f6336cc9"
+dependencies = [
+ "akasha-gate-connector",
+ "futures-util",
+ "reqwest",
+ "rmcp",
+ "serde_json",
+ "sse-stream",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "akasha-gate-connector-slack"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=a7dabe5630ab99876d21639babe81bc41eb1ac66#a7dabe5630ab99876d21639babe81bc41eb1ac66"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=d6557e566638ba9d9c8eff01133fa582f6336cc9#d6557e566638ba9d9c8eff01133fa582f6336cc9"
 dependencies = [
  "akasha-gate-connector",
  "futures-util",
@@ -220,7 +239,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-core"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=a7dabe5630ab99876d21639babe81bc41eb1ac66#a7dabe5630ab99876d21639babe81bc41eb1ac66"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=d6557e566638ba9d9c8eff01133fa582f6336cc9#d6557e566638ba9d9c8eff01133fa582f6336cc9"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-vault",
@@ -240,7 +259,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-vault"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=a7dabe5630ab99876d21639babe81bc41eb1ac66#a7dabe5630ab99876d21639babe81bc41eb1ac66"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=d6557e566638ba9d9c8eff01133fa582f6336cc9#d6557e566638ba9d9c8eff01133fa582f6336cc9"
 dependencies = [
  "age",
  "akasha-gate-connector",
@@ -254,7 +273,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-web"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=a7dabe5630ab99876d21639babe81bc41eb1ac66#a7dabe5630ab99876d21639babe81bc41eb1ac66"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=d6557e566638ba9d9c8eff01133fa582f6336cc9#d6557e566638ba9d9c8eff01133fa582f6336cc9"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-core",
@@ -2661,6 +2680,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sse-stream",
  "thiserror 2.0.21",
  "tokio",
@@ -3060,6 +3080,17 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_path_to_error"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+dependencies = [
+ "itoa",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]

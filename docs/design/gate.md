@@ -199,7 +199,10 @@ decision = "never"
   page shows for one of the [other AIs](desk.md#other-ais), it holds for that one
   instead.
 - A tool that Gate knows nothing of is never taken for a reading. The person is
-  asked about it, and never the model.
+  asked about it, and never the model. No rule can allow it, since nobody knows
+  what it is done to.
+- **A rule holds for a tool, whatever that does.** One tool of GitHub's opens an
+  issue, changes it and closes it. The Desk says so where it offers a rule.
 - A rule file that cannot be read stops every action, and so does a rule that
   names an account, a target or an AI nobody knows. The Desk says why. The last
   good copy could be looser than what the person just tried to write.
