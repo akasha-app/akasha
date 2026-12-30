@@ -338,6 +338,12 @@ is kept apart from the secretary's. While more than `runs.share` of one of
 its windows is spent, no errand starts until it turns, and `akasha status`
 gives `usage_share` as the reason.
 
+Errands that wait for a usage window, for the next day or for a crew in the
+settings are named on the Desk, with the reason and the time they can start,
+until then. `akasha status --text` says the same in one line for all that wait
+for the same. One that only waits for another errand to end is not among them on
+the Desk.
+
 `akasha status` gives the latest readings under `usage`, by `secretary` and
 `crew`, each that told: when it was read, `share`, and for each window
 `percent` spent and `resets`, when it turns, or null.

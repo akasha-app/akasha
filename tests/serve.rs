@@ -8,7 +8,7 @@ use akasha::crew::{Crew, Errand, Order, Stage, Wish};
 use akasha::inbox::{Inbox, New, State};
 use akasha::places::Places;
 use akasha::process::Process;
-use akasha::records::{Clerk, Ended, Job, Outcome, Records};
+use akasha::records::{Clerk, Ended, Job, Limit, Outcome, Records, Usage, Whose};
 use akasha::senses::{Change, ChangeKind, Engine, Kind, RawText};
 use akasha::tasks::{Moment, Tasks};
 use jiff::Timestamp;
@@ -665,6 +665,32 @@ fn an_errand_is_carried_out_where_it_says_and_its_task_comes_up() {
     assert_eq!(status["today"]["crew"]["used"], 1);
     assert_eq!(lab.reminders(), 1);
     assert!(!status.to_string().contains("proofs"));
+}
+
+#[test]
+fn an_errand_held_by_the_usage_share_is_told_with_when_it_goes_on() {
+    let lab = Lab::with_crew("/usr/bin/false");
+    lab.hand_out("Print the proofs", false);
+    let records = Records::open(&Places::at(lab.path("data")).unwrap()).unwrap();
+    let spent = |percent, resets| {
+        let limits = vec![Limit { percent, resets }];
+        let usage = Usage {
+            at: Timestamp::now(),
+            limits,
+        };
+        records
+            .note_usage(Whose::Crew, AgentKind::Pi, &usage)
+            .unwrap();
+    };
+    spent(60.0, Some("2099-01-01T00:00:00Z".parse().unwrap()));
+    let lab = lab.start();
+    let status = lab.until(|status| status["waiting"][0]["errand"] == 1);
+    assert_eq!(status["waiting"][0]["why"], "usage_share");
+    assert_eq!(status["waiting"][0]["until"], "2099-01-01T00:00:00Z");
+    let out = lab.command(&["status", "--text"]).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("Errand 1 waits until"), "{text}");
+    assert_eq!(lab.crew().errand(1).unwrap().unwrap().state, Stage::Waiting);
 }
 
 #[test]

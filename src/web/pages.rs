@@ -6,7 +6,7 @@ use super::{Reply, Visit, ais, version};
 use crate::changed::Changed;
 use crate::config::Role;
 use crate::consent::{self, Consent, Decision, News};
-use crate::crew::{Asked, Crew, Errand};
+use crate::crew::{Asked, Crew, Errand, Stage};
 use crate::error::{Error, Result};
 use crate::folders::{self, WITH_REFERENCES};
 use crate::inbox::{Decided, Inbox, Item, State};
@@ -16,6 +16,7 @@ use crate::records::{Job, Outcome, Records};
 use crate::status::{self, about, explain, what_waits};
 use crate::tasks::Tasks;
 use crate::triage;
+use crate::wake::Waiting;
 use akasha_gate::Ai;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -349,10 +350,12 @@ impl Visit<'_> {
         consent.tidy(Timestamp::now())?;
         let actions = consent.pending(consent::State::Waiting)?;
         let passkey = self.has_passkey(doors)?;
-        let outside = status::report(&self.page.places)
-            .and_then(|report| report.problems.get(outside::PART).cloned())
+        let report = status::report(&self.page.places);
+        let outside = report
+            .as_ref()
+            .and_then(|report| report.problems.get(outside::PART))
             .map(|code| {
-                let words = status::trouble(outside::PART, &code);
+                let words = status::trouble(outside::PART, code);
                 html!(r#"<p class="alarm">{}</p>"#, words)
             });
         let asking = self.task("list", json!({ "state": "asking" }))?;
@@ -367,6 +370,7 @@ impl Visit<'_> {
             .collect();
         let crew = Crew::open(&self.page.places)?;
         let errands = crew.open_ones()?;
+        let held = report.map(|report| held(&report.waiting, &errands));
         let mut crews = Vec::new();
         for asked in crew.questions()? {
             let errand = errands.iter().find(|one| one.id == asked.errand);
@@ -395,7 +399,7 @@ impl Visit<'_> {
             false => Html::none(),
         };
         let main = html!(
-            "{}{}{}{}{}{}{}{}{}{}{}",
+            "{}{}{}{}{}{}{}{}{}{}{}{}",
             outside.unwrap_or_else(Html::none),
             flaws.stops.map_or_else(Html::none, mended),
             lost,
@@ -413,6 +417,7 @@ impl Visit<'_> {
                 .map(|task| self.question(task, "/"))
                 .collect::<Html>(),
             reports.into_iter().collect::<Html>(),
+            held.unwrap_or_else(Html::none),
         );
         Ok(self.frame("Desk", "/", Kept::Live, main))
     }
@@ -1240,6 +1245,36 @@ pub(super) fn hidden_characters(text: &str) -> Html {
             unseen.join(", ")
         ),
     }
+}
+
+/// The errands no work under way will let start, so that the person does not
+/// take the silence for progress. They are asked for nothing by it.
+fn held(waiting: &[Waiting], open: &[Errand]) -> Html {
+    // The report can be a moment older than what the person just stopped.
+    let waits = |one: &Errand| one.state == Stage::Waiting;
+    let still = |held: &Waiting| {
+        let mut open = open.iter().filter(|one| waits(one));
+        open.any(|one| Some(one.id) == held.errand)
+    };
+    let waiting: Vec<Waiting> = waiting.iter().filter(|one| still(one)).cloned().collect();
+    let groups = status::held_errands(&waiting).into_iter();
+    let groups = groups.map(|held| {
+        let errands = open.iter().filter(|one| held.errands.contains(&one.id));
+        let lines = errands.map(|one| {
+            html!(
+                r#"<li><a href="/tasks/{}">Errand {}</a> <span class="said">{}</span></li>"#,
+                one.wish.task,
+                one.id,
+                excerpt(one.wish.about.as_ref().unwrap_or(&one.wish.text))
+            )
+        });
+        html!(
+            "<h3>The crew has to wait</h3><p>{}</p>{}",
+            held.text(time),
+            list(lines, "")
+        )
+    });
+    groups.collect()
 }
 
 fn errand_line(errand: &Errand) -> Html {

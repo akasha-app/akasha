@@ -602,7 +602,10 @@ Akasha's may be. A reading therefore comes only from a turn.
 Errands are read the same way, and kept apart: the crew is the person's own
 agent, perhaps signed in to another account, and what it spends the person
 lacks when they use it themselves. While its window is spent past the share,
-no errand starts until it turns; an errand under way goes on.
+no errand starts until it turns; an errand under way goes on. The
+[Desk](desk.md) and `akasha status` say so. This holds for every errand: what
+Akasha records of one tells whether somebody else's words can be behind it, but
+not that the person asked for it.
 
 The roles that only answer use the same adapter with a fresh session, no
 tools and a time limit. Where an agent cannot be started without tools, every

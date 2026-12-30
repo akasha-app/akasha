@@ -473,6 +473,62 @@ fn the_person_decides_on_the_desk_what_the_crew_may_do() {
     assert!(crew.is_stopped(1).unwrap());
 }
 
+#[test]
+fn the_desk_tells_which_errands_wait_and_until_when() {
+    use crate::crew::Crew;
+    use crate::serve::Report;
+    use crate::wake::{Waiting, Why};
+    let site = Site::new();
+    let token = site.enter();
+    let crew = Crew::open(&site.page.places).unwrap();
+    let orders = [
+        json!({ "task": 1, "text": "Print <b>all</b>", "about": "Alles <i>drucken</i>" }),
+        json!({ "task": 1, "text": "Burn all" }),
+        json!({ "task": 1, "text": "Sweep" }),
+    ]
+    .map(|wish| serde_json::from_value(json!({ "add": wish })).unwrap());
+    let now = Timestamp::now();
+    crew.take(3, false, &orders, now).unwrap();
+    let until = now + jiff::SignedDuration::from_hours(3);
+    let waits = |errand, why, until| Waiting {
+        errand: Some(errand),
+        why: Some(why),
+        until,
+        ..Waiting::default()
+    };
+    let report = |waiting| {
+        let report = Report {
+            process: crate::process::Process::current().unwrap(),
+            since: now,
+            problems: Default::default(),
+            waiting,
+            questions: None,
+        };
+        let report = serde_json::to_vec(&report).unwrap();
+        std::fs::write(site.page.places.report(), report).unwrap();
+    };
+    let desk = || site.get(&token, "/").body;
+    report(vec![
+        waits(1, Why::UsageShare, Some(until)),
+        waits(2, Why::UsageShare, Some(until)),
+        waits(3, Why::ParallelLimit, None),
+    ]);
+    let shown = desk();
+    let time = super::pages::time(until);
+    assert!(
+        shown.contains(&format!("Errands 1, 2 wait until {time}")),
+        "{shown}"
+    );
+    assert!(shown.contains("runs.share"));
+    assert!(shown.contains("Alles &lt;i&gt;drucken") && shown.contains("Burn all"));
+    assert!(!shown.contains("Sweep"), "the crew comes to it by itself");
+    crew.stop(1, now).unwrap();
+    assert!(desk().contains(&format!("Errand 2 waits until {time}")));
+    crew.stop(2, now).unwrap();
+    let shown = desk();
+    assert!(!shown.contains("The crew has to wait"), "{shown}");
+}
+
 fn signed(site: &Site, device: &Device, act: Act, origin: &str) -> String {
     signed_to(site, device, act, origin, "")
 }
