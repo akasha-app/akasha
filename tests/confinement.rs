@@ -1,10 +1,12 @@
 //! Applies the real confinement. See the `confinement` recipe for where to
 //! run this.
 
+mod programs;
+
 use akasha::confine::{Door, Policy};
 use akasha::program::find;
 use serde_json::Value;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -34,7 +36,8 @@ fn an_agent_runs_confined_from_a_linked_folder() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let dir = dir.path().canonicalize().unwrap();
     std::fs::create_dir_all(dir.join("store/bin")).unwrap();
-    std::fs::copy(AKASHA, dir.join("store/agent")).unwrap();
+    let akasha = std::fs::File::open(AKASHA).unwrap();
+    programs::put(&dir.join("store/agent"), akasha);
     symlink("../agent", dir.join("store/bin/agent")).unwrap();
     symlink("store", dir.join("profile")).unwrap();
     let agent = find(&dir.join("profile/bin/agent")).unwrap();
@@ -135,9 +138,7 @@ fn components_work_confined_from_their_first_start() {
             .replace("SHARED", shared.to_str().unwrap())
             .replace("DOCUMENTS", documents.to_str().unwrap())
             .replace("HOME_RECORD", dir.join("home").to_str().unwrap());
-        let program = dir.join("bin").join(name);
-        std::fs::write(&program, text).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        programs::put(&dir.join("bin").join(name), text.as_bytes());
     }
     symlink(AKASHA, dir.join("bin/akasha")).unwrap();
     let programs = [dir.join("bin")];
