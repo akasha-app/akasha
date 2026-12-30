@@ -2,7 +2,7 @@
 //! secretary calls. It is handed over in a file the secretary cannot read, and
 //! that is gone before the secretary is given anything to do.
 
-use super::{Outside, STARTING};
+use super::{Outside, STARTING, connected};
 use crate::error::Result;
 use crate::places::{Places, make_private, write_anew};
 use crate::records::{Job, Records};
@@ -74,7 +74,7 @@ impl Outside {
     /// The accounts Gate has, by identity and name. Nothing while it does not
     /// run.
     pub fn names(&self) -> Option<Vec<(String, String)>> {
-        let accounts = self.up()?.gate.accounts().into_iter();
+        let accounts = connected(&self.up()?.gate).into_iter();
         let names = accounts.map(|one| (one.id.as_str().to_owned(), one.name));
         Some(names.collect())
     }

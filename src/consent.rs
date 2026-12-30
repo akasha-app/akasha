@@ -74,6 +74,11 @@ CREATE TABLE IF NOT EXISTS pins(
   name TEXT NOT NULL,
   id TEXT NOT NULL,
   PRIMARY KEY(connection,name));
+CREATE TABLE IF NOT EXISTS had(
+  connection TEXT NOT NULL,
+  action TEXT NOT NULL,
+  lost INTEGER NOT NULL,
+  PRIMARY KEY(connection,action));
 CREATE TABLE IF NOT EXISTS spent(
   id TEXT PRIMARY KEY,
   subject TEXT NOT NULL,
@@ -106,17 +111,20 @@ fn stop(why: &str) -> Answer {
 
 /// The accounts and places the rules name, as the services know them.
 pub trait Directory {
+    /// Those that were disconnected too.
     fn accounts(&self) -> Vec<Account>;
 
-    /// Whether the account has a tool of this name.
-    fn has_tool(&self, connection: &str, tool: &str) -> bool;
+    /// Whether the account has a tool of this name. None where nobody can tell
+    /// now.
+    fn has_tool(&self, connection: &str, tool: &str) -> Option<bool>;
 
     /// The identity a name in a rule stands for, or none when the account
     /// knows no such place. An error says that this cannot be told now.
     fn find(&self, connection: &str, name: &str) -> Result<Option<String>>;
 
     /// The tool that reads what is said there. A rule that forbids it for a
-    /// place keeps back what was said there as well.
+    /// place keeps back what was said there as well. None where nobody can tell,
+    /// as for an account that was disconnected.
     fn reading(&self, connection: &str) -> Option<String>;
 
     /// The ids of the AIs the person let in.
@@ -128,6 +136,8 @@ pub struct Account {
     pub name: String,
     /// Another account under the same name has another one.
     pub connection: String,
+    /// It was disconnected, or another one took its place.
+    pub ended: bool,
 }
 
 /// Where something was said.
@@ -145,7 +155,7 @@ pub enum Keeps {
     Yes,
     /// The person forbade to read there.
     No,
-    /// The rules cannot be used now. It has to be asked again.
+    /// The rules do not tell now. It has to be asked again.
     NotKnown,
 }
 
@@ -282,6 +292,17 @@ pub struct News {
     pub policy: Option<String>,
 }
 
+/// What the person has to change in their rules.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Flaws {
+    /// Why nothing goes out until then.
+    pub stops: Option<String>,
+    /// The places in the file of those that name an action the account does not
+    /// have. One that forbids or asks holds for every action until then, and one
+    /// that allows for none.
+    pub lost: Vec<usize>,
+}
+
 /// Why there are no rules to go by.
 enum Trouble {
     /// The person has to mend the file.
@@ -360,10 +381,9 @@ impl Consent {
         };
         // The names in the rules stand for what they mean at the account that
         // is connected now, so they say nothing about one it replaced.
-        let known = directory
-            .accounts()
-            .iter()
-            .any(|one| one.name == action.account && one.connection == action.connection);
+        let known = directory.accounts().iter().any(|one| {
+            !one.ended && one.name == action.account && one.connection == action.connection
+        });
         if !known {
             return Ok(stop("unknown_account"));
         }
@@ -420,10 +440,7 @@ impl Consent {
             Err(Trouble::File(_) | Trouble::Away) => return Ok(Keeps::NotKnown),
             Err(Trouble::Failed(error)) => return Err(error),
         };
-        Ok(match is_forbidden(&rules, place, directory, now)? {
-            true => Keeps::No,
-            false => Keeps::Yes,
-        })
+        keeps(&rules, place, directory, now)
     }
 
     /// Shows what waits for the model or the person, oldest first.
@@ -693,7 +710,7 @@ impl Consent {
         }
         let names: Vec<&str> = action.targets.iter().map(|one| one.name.as_str()).collect();
         text += &format!("\n{}", rule.written(&names.join(", ")));
-        let (pinned, _) = self
+        let (pinned, ..) = self
             .pin(&text, directory)
             .map_err(|trouble| match trouble {
                 Trouble::File(why) => Error::Malformed(why),
@@ -922,20 +939,30 @@ impl Consent {
         Ok(())
     }
 
-    /// Why nothing goes out until the person mends the rules. Without a
-    /// directory it does not look whether the names in them are known.
-    pub fn trouble(&mut self, directory: Option<&dyn Directory>) -> Result<Option<String>> {
+    /// What is wrong with the rules. Without a directory it does not look whether
+    /// the names in them are known.
+    pub fn flaws(&mut self, directory: Option<&dyn Directory>) -> Result<Flaws> {
         let found = match directory {
-            Some(directory) => self.rules(directory).map(drop),
-            None => self
-                .usable_text()
-                .and_then(|text| rules::parse(&text).map(drop).map_err(Trouble::File)),
+            Some(directory) => self.rules(directory),
+            None => self.usable_text().and_then(|text| {
+                let read = rules::parse(&text).map_err(Trouble::File);
+                read.map(|_| Vec::new())
+            }),
         };
+        let mut flaws = Flaws::default();
         match found {
-            Ok(()) | Err(Trouble::Away) => Ok(None),
-            Err(Trouble::File(why)) => Ok(Some(why)),
-            Err(Trouble::Failed(error)) => Err(error),
+            Ok(rules) => {
+                let lost = rules
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, one)| !one.lost.is_empty());
+                flaws.lost = lost.map(|(at, _)| at).collect();
+            }
+            Err(Trouble::Away) => {}
+            Err(Trouble::File(why)) => flaws.stops = Some(why),
+            Err(Trouble::Failed(error)) => return Err(error),
         }
+        Ok(flaws)
     }
 
     /// What was noted when the person was told that something waits for them.
@@ -983,9 +1010,14 @@ impl Consent {
     /// person just wrote, so the file is read each time.
     fn rules(&mut self, directory: &(impl Directory + ?Sized)) -> Result<Vec<Pinned>, Trouble> {
         let text = self.usable_text()?;
-        let (rules, used) = self.pin(&text, directory)?;
+        let (rules, used, having) = self.pin(&text, directory)?;
         let tx = self.begin()?;
-        if used != pins(&tx)? {
+        if used != pins(&tx)? || having != had(&tx)? {
+            tx.execute("DELETE FROM had", [])?;
+            for ((connection, action), lost) in &having {
+                let row = params![connection, action, lost];
+                tx.execute("INSERT INTO had VALUES(?,?,?)", row)?;
+            }
             tx.execute("DELETE FROM pins", [])?;
             for ((connection, name), id) in &used {
                 tx.execute("INSERT INTO pins VALUES(?,?,?)", [connection, name, id])?;
@@ -1005,13 +1037,17 @@ impl Consent {
     }
 
     /// Finds the service's identity for every name. One that was found before
-    /// keeps meaning the same place, whatever that is called now.
+    /// keeps meaning the same place, whatever that is called now. Tells too which
+    /// accounts have or had the actions named.
     fn pin(
         &mut self,
         text: &str,
         directory: &(impl Directory + ?Sized),
-    ) -> Result<(Vec<Pinned>, Pins), Trouble> {
-        let known = pins(&self.begin()?)?;
+    ) -> Result<(Vec<Pinned>, Pins, Had), Trouble> {
+        let tx = self.begin()?;
+        let (known, had) = (pins(&tx)?, had(&tx)?);
+        drop(tx);
+        let mut having = Had::new();
         let accounts = directory.accounts();
         let mut used = Pins::new();
         let ais = directory.ais();
@@ -1024,23 +1060,44 @@ impl Consent {
                 return Err(wrong("no AI that was let in has the id in `who`"));
             }
             let any = rule.account == "*";
-            let meant: Vec<&str> = accounts
+            let named = accounts
                 .iter()
-                .filter(|one| any || one.name == rule.account)
-                .map(|one| one.connection.as_str())
-                .collect();
-            if meant.is_empty() && !any {
+                .filter(|one| any || one.name == rule.account);
+            let (gone, meant): (Vec<&Account>, Vec<&Account>) = named.partition(|one| one.ended);
+            let connection = |one: &Account| one.connection.clone();
+            let gone: Vec<String> = gone.into_iter().map(connection).collect();
+            let meant: Vec<String> = meant.into_iter().map(connection).collect();
+            if meant.is_empty() && gone.is_empty() && !any {
                 return Err(wrong("no account has this name"));
             }
-            let has = |one: &&str| directory.has_tool(one, &rule.action);
-            if rule.action != "*" && !meant.is_empty() && !meant.iter().any(has) {
-                return Err(wrong("the account has no action of this name"));
+            // The rule waits for the next account of this name.
+            let waits = meant.is_empty() && !any;
+            let mut lost = Vec::new();
+            if rule.action != "*" {
+                let has = |one: &String| directory.has_tool(one, &rule.action);
+                let has: Vec<Option<bool>> = meant.iter().map(has).collect();
+                let nowhere = has.iter().all(|has| *has == Some(false));
+                for (connection, has) in meant.iter().zip(has) {
+                    let key = (connection.clone(), rule.action.clone());
+                    let is_lost = match (has, had.get(&key)) {
+                        (Some(true), _) => false,
+                        (Some(false), Some(_)) => true,
+                        (None, Some(before)) => *before,
+                        (Some(false), None) if nowhere => true,
+                        // One that never had it is no part of what was meant.
+                        (_, None) => continue,
+                    };
+                    having.insert(key, is_lost);
+                    if is_lost {
+                        lost.push(connection.clone());
+                    }
+                }
             }
             let mut targets = Vec::new();
             for name in &rule.to {
                 let before = targets.len();
                 for connection in &meant {
-                    let key = ((*connection).to_owned(), name.clone());
+                    let key = (connection.clone(), name.clone());
                     let id = match known.get(&key) {
                         Some(id) => Some(id.clone()),
                         None => directory
@@ -1053,15 +1110,31 @@ impl Consent {
                         targets.push(id);
                     }
                 }
+                // The service cannot be asked about these any more.
+                for connection in gone.iter().filter(|_| waits || any) {
+                    let key = (connection.clone(), name.clone());
+                    if let Some(id) = known.get(&key) {
+                        used.insert(key, id.clone());
+                        targets.push(id.clone());
+                    }
+                }
+                if targets.len() == before && waits {
+                    // Without any target it would stand for every one.
+                    targets.push(name.clone());
+                }
                 // Passing over a `never` in silence would leave the person
                 // believing that it holds.
                 if targets.len() == before {
                     return Err(wrong("the service knows no target of this name"));
                 }
             }
-            found.push(Pinned { rule, targets });
+            found.push(Pinned {
+                rule,
+                targets,
+                lost,
+            });
         }
-        Ok((found, used))
+        Ok((found, used, having))
     }
 }
 
@@ -1070,6 +1143,16 @@ fn is_empty(rules: &str) -> bool {
 }
 
 type Pins = BTreeMap<(String, String), String>;
+
+/// Connections and the actions of rules that hold for them, and whether the
+/// action is gone there.
+type Had = BTreeMap<(String, String), bool>;
+
+fn had(tx: &Transaction) -> Result<Had> {
+    let mut statement = tx.prepare("SELECT connection,action,lost FROM had")?;
+    let rows = statement.query_map([], |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
 
 fn pins(tx: &Transaction) -> Result<Pins> {
     let mut statement = tx.prepare("SELECT connection,name,id FROM pins")?;
@@ -1117,7 +1200,13 @@ impl Asked {
         if arguments == action.arguments {
             action.shows = shows;
         } else {
-            action.shows = Some(text.into());
+            // What shows more than the text stays as it is: the rest can stand
+            // nowhere else.
+            let was = arguments.pointer(pointer).and_then(Value::as_str);
+            action.shows = match shows.as_deref() == was {
+                true => Some(text.into()),
+                false => shows.clone(),
+            };
             self.before = Some((shows, arguments));
         }
         true
@@ -1267,6 +1356,9 @@ fn first(
         // The model compares with what was said to the secretary, and that is
         // no consent for another AI.
         (None, None) if by_ai => asked.put(State::Waiting, Some("another_ai"), None),
+        (None, None) if action.is_unknown() => {
+            asked.put(State::Waiting, Some("unknown"), None);
+        }
         (None, None) => {}
     }
     if asked.state.is_undecided() {
@@ -1345,7 +1437,9 @@ impl Asked {
         let mut now = action.clone();
         if let Some((shows, _)) = &mut self.before {
             shows.clone_from(&now.shows);
-            now.shows = self.action.shows.take();
+            if now.shows.is_some() && now.shows.as_deref() == now.text() {
+                now.shows = self.action.text().map(str::to_owned);
+            }
             now.arguments = self.action.arguments.take();
         }
         self.action = now;
@@ -1374,7 +1468,8 @@ fn act(action: &Action) -> Act<'_> {
     Act {
         caller: &action.caller,
         account: &action.account,
-        tool: &action.tool,
+        connection: &action.connection,
+        tool: Some(&action.tool),
     }
 }
 
@@ -1416,7 +1511,8 @@ fn allowed_since(
 }
 
 /// Forgets what was said where a rule now forbids to read. It can have been
-/// kept before the rule was written.
+/// kept before the rule was written. Nothing goes for a rule whose action is
+/// lost: that can have been another one, and what is gone does not come back.
 fn forget_forbidden(
     tx: &Transaction,
     rules: &[Pinned],
@@ -1424,22 +1520,22 @@ fn forget_forbidden(
     now: Timestamp,
 ) -> Result<()> {
     for said in words::all(tx)? {
-        if is_forbidden(rules, &said.place(), directory, now)? {
+        if keeps(rules, &said.place(), directory, now)? == Keeps::No {
             reconsider(tx, &words::remove(tx, &said.source)?)?;
         }
     }
     Ok(())
 }
 
-/// Whether a rule forbids the secretary to read there.
-fn is_forbidden(
+/// What the rules say to reading there, for the secretary.
+fn keeps(
     rules: &[Pinned],
     place: &Place,
     directory: &impl Directory,
     now: Timestamp,
-) -> Result<bool> {
+) -> Result<Keeps> {
     let Some(target) = place.target else {
-        return Ok(false);
+        return Ok(Keeps::Yes);
     };
     let mut target = target.clone();
     // The names in the rules stand for places of the account connected now, so
@@ -1447,16 +1543,23 @@ fn is_forbidden(
     let accounts = directory.accounts();
     target.unsure |= !accounts
         .iter()
-        .any(|one| one.connection == place.connection);
-    let tool = directory.reading(place.connection).unwrap_or_default();
+        .any(|one| !one.ended && one.connection == place.connection);
+    let tool = directory.reading(place.connection);
     let act = Act {
         caller: &Caller::Secretary,
         account: place.account,
-        tool: &tool,
+        connection: place.connection,
+        tool: tool.as_deref(),
     };
     let unused = |_: &Pinned| Ok::<_, Error>(false);
     let found = rules::judge(rules, act, &[target], day_of(now), unused)?;
-    Ok(found.is_some_and(|one| one.rule.decision == Decision::Never))
+    Ok(match found {
+        Some(one) if one.rule.decision == Decision::Never => match one.is_lost(place.connection) {
+            true => Keeps::NotKnown,
+            false => Keeps::No,
+        },
+        _ => Keeps::Yes,
+    })
 }
 
 /// Lets what the model has yet to judge rest on what was said since.
@@ -1542,6 +1645,7 @@ fn show(tx: &Transaction, asked: &Asked) -> Result<Value> {
     shown["others"] = others.collect();
     shown["asker"] = json!(asker);
     shown["state"] = json!(asked.state);
+    shown["changed"] = asked.before.is_some().into();
     shown["why"] = json!(asked.why);
     shown["doubt"] = json!(asked.doubt);
     shown["created"] = json!(asked.created);

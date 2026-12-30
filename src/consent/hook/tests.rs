@@ -44,7 +44,7 @@ impl Directory for Stand {
         self.studio.accounts()
     }
 
-    fn has_tool(&self, connection: &str, tool: &str) -> bool {
+    fn has_tool(&self, connection: &str, tool: &str) -> Option<bool> {
         self.studio.has_tool(connection, tool)
     }
 
@@ -500,9 +500,11 @@ async fn what_the_connector_does_not_know_is_no_harmless_act() {
         ..post("a")
     };
     let asked = bench.put(about(unknown));
-    bench.model.send(false).unwrap();
+    // The model would let it pass, and is not asked.
+    bench.model.send(true).unwrap();
     bench.reaches("a", State::Waiting).await;
     let shown = bench.consent().pending(State::Waiting).unwrap().remove(0);
+    assert_eq!(shown["why"], "unknown");
     let unknown = shown["unknown"].as_array().unwrap();
     for name in [
         "only_reads",
@@ -514,7 +516,7 @@ async fn what_the_connector_does_not_know_is_no_harmless_act() {
     ] {
         assert!(unknown.contains(&json!(name)), "{name}");
     }
-    assert_eq!(shown["editable"], false);
+    assert_eq!(shown["text"], json!(null));
     asked.abort();
 }
 
@@ -564,8 +566,16 @@ async fn another_ai_reads_at_once_and_the_person_decides_on_the_rest() {
     assert_eq!(read, gate::Answer::Pass);
     assert_eq!(bench.ask(about(post("b"))).await, gate::Answer::Pass);
     // Where the connector cannot tell, it is no reading.
-    for (id, reads_only) in [("c", Some(false)), ("d", None)] {
-        let asked = bench.put(about(by_ai(id, reads_only)));
+    let not_known = Call {
+        known: None,
+        ..by_ai("f", None)
+    };
+    for (id, call) in [
+        ("c", by_ai("c", Some(false))),
+        ("d", by_ai("d", None)),
+        ("f", not_known),
+    ] {
+        let asked = bench.put(about(call));
         bench.reaches(id, State::Waiting).await;
         bench.agree(id, None);
         assert_eq!(asked.await.unwrap(), gate::Answer::Pass);

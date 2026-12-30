@@ -105,6 +105,7 @@ impl Key {
 pub struct Up {
     pub gate: Gate,
     pub hook: Arc<Akasha<Reaching>>,
+    services: Vec<Connector>,
     /// The paths of this Gate, made once: what they count of the calls under
     /// way is theirs.
     paths: Router,
@@ -285,6 +286,7 @@ fn start(
                     paths: gate.router(),
                     gate,
                     hook,
+                    services: services.to_vec(),
                     runtime: runtime_of,
                 },
             ))
@@ -296,6 +298,14 @@ fn start(
             Err(error)
         }
     }
+}
+
+/// Gate also tells of accounts that were disconnected, and nothing goes there
+/// or comes from there.
+fn connected(gate: &Gate) -> Vec<Account> {
+    let mut accounts = gate.accounts();
+    accounts.retain(|one| one.ended.is_none());
+    accounts
 }
 
 pub fn receiver() -> ReceiverName {
@@ -324,28 +334,26 @@ impl Reaching {
     }
 
     fn known(&self) -> Vec<Account> {
-        self.gate().map(|gate| gate.accounts()).unwrap_or_default()
+        self.gate().map(|gate| connected(&gate)).unwrap_or_default()
     }
 }
 
 impl Directory for Reaching {
     fn accounts(&self) -> Vec<consent::Account> {
-        let known = self.known().into_iter();
-        known
-            .map(|one| consent::Account {
-                name: one.name,
-                connection: one.id.as_str().to_owned(),
-            })
-            .collect()
+        let known = self.gate().map(|gate| gate.accounts()).unwrap_or_default();
+        let known = known.into_iter().map(|one| consent::Account {
+            name: one.name,
+            connection: one.id.as_str().to_owned(),
+            ended: one.ended.is_some(),
+        });
+        known.collect()
     }
 
     /// Of an account that is out of order nobody can tell, and a rule for it
     /// is not wrong for that.
-    fn has_tool(&self, connection: &str, tool: &str) -> bool {
-        let tools = self
-            .gate()
-            .and_then(|gate| Ok(gate.tools(&AccountId::from(connection))?));
-        tools.map_or(true, |tools| tools.iter().any(|one| one.name == tool))
+    fn has_tool(&self, connection: &str, tool: &str) -> Option<bool> {
+        let tools = self.gate().ok()?.tools(&AccountId::from(connection));
+        Some(tools.ok()?.iter().any(|one| one.name == tool))
     }
 
     fn find(&self, connection: &str, name: &str) -> Result<Option<String>> {

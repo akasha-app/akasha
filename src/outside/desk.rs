@@ -1,12 +1,12 @@
 //! What the page needs of a Gate that runs. Every question blocks.
 
-use super::Outside;
 use super::notice::STATUS;
+use super::{Outside, connected};
 use crate::consent::Directory;
 use crate::error::{Error, Result};
 use akasha_gate::{
-    Account, AccountId, Ai, AiId, CallView, Confirmed, Entry, Filter, Gate, Grant, GrantAnswer,
-    KeyForm, LedgerFilter, NewAccount, Redirect, SignInAnswer, Tool, ToolRef,
+    Account, AccountId, Ai, AiId, CallView, Confirmed, Connector, Entry, Filter, Gate, Grant,
+    GrantAnswer, KeyForm, LedgerFilter, NewAccount, Redirect, SignInAnswer, Tool, ToolRef,
 };
 use axum::Router;
 use std::sync::Arc;
@@ -31,6 +31,10 @@ pub trait Beyond: Send + Sync {
     /// The person decided on something that waits.
     fn look_again(&self);
 
+    /// What accounts can be connected of.
+    fn services(&self) -> Result<Vec<Connector>>;
+
+    /// Those that are connected.
     fn accounts(&self) -> Result<Vec<Account>>;
 
     /// The latest calls of everybody that do more than read, latest first, and
@@ -116,8 +120,12 @@ impl Beyond for Outside {
         }
     }
 
+    fn services(&self) -> Result<Vec<Connector>> {
+        Ok(self.up().ok_or_else(not_running)?.services)
+    }
+
     fn accounts(&self) -> Result<Vec<Account>> {
-        Ok(self.gate()?.accounts())
+        Ok(connected(&self.gate()?))
     }
 
     fn calls(&self, most: usize) -> Result<Vec<CallView>> {

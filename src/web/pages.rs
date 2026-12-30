@@ -5,7 +5,7 @@ use super::html::{Html, html};
 use super::{Reply, Visit, ais, version};
 use crate::changed::Changed;
 use crate::config::Role;
-use crate::consent::{self, News};
+use crate::consent::{self, Consent, Decision, News};
 use crate::crew::{Asked, Crew, Errand};
 use crate::error::{Error, Result};
 use crate::folders::{self, WITH_REFERENCES};
@@ -251,6 +251,7 @@ fn why_asked(code: &str) -> &'static str {
         "not_judged" => "The model did not decide in time.",
         "unheard" => "What was said before could not be read yet, so the model was not asked.",
         "another_ai" => "Another AI asks for it, and no rule of yours allows that.",
+        "unknown" => "Nobody could tell what this action does.",
         "may_have_happened" => {
             "The same was tried before, and nobody can tell whether it happened. Look there first."
         }
@@ -380,7 +381,8 @@ impl Visit<'_> {
                 self.hidden()
             ),
         };
-        let trouble = self.trouble(&mut consent)?;
+        let flaws = self.flaws(&mut consent)?;
+        let lost = lost(&flaws.lost, &mut consent)?;
         let news = consent.news()?;
         let several = actions.len() > 1;
         let none_waits = actions.is_empty() && asking.is_empty() && crews.is_empty();
@@ -391,9 +393,10 @@ impl Visit<'_> {
             false => Html::none(),
         };
         let main = html!(
-            "{}{}{}{}{}{}{}{}{}",
+            "{}{}{}{}{}{}{}{}{}{}",
             outside.unwrap_or_else(Html::none),
-            trouble.map_or_else(Html::none, mended),
+            flaws.stops.map_or_else(Html::none, mended),
+            lost,
             self.news(news, &forgotten),
             nothing,
             actions
@@ -465,14 +468,23 @@ impl Visit<'_> {
             ),
             false => Html::none(),
         };
-        let text = match action["editable"] == true {
-            true => html!(
+        let own = action["text"].as_str();
+        let whole = match own {
+            Some(text) if text == shows => Html::none(),
+            _ if action["changed"] == true => html!(
+                "<pre>{}</pre><p>Your own text goes out in the place of the one above:</p>",
+                shows
+            ),
+            _ => html!("<pre>{}</pre>", shows),
+        };
+        let text = own.map_or_else(Html::none, |text| {
+            html!(
                 r#"<textarea name="text" aria-label="The text as it will be sent">{}</textarea>"#,
                 // A browser drops the first end of a line in there.
-                format!("\n{shows}")
-            ),
-            false => html!("<pre>{}</pre>", shows),
-        };
+                format!("\n{text}")
+            )
+        });
+        let text = html!("{}{}", whole, text);
         let said = action["words"]
             .as_array()
             .into_iter()
@@ -540,14 +552,18 @@ impl Visit<'_> {
                 r#"<span class="faint">To stop being asked about the like, <a href="/settings#passkeys">register this device</a>.</span>"#
             ),
         };
-        let unseen = hidden_characters(shows);
+        let to = match words(&action["target"]) {
+            nowhere if nowhere.is_empty() => nowhere,
+            there => format!(" to {there}"),
+        };
+        let unseen = hidden_characters(&format!("{shows}{}", own.unwrap_or_default()));
         let earlier = match action["class"] == "final" {
             true => html!(r#"<p class="alarm">This cannot be undone.</p>"#),
             false => Html::none(),
         };
         html!(
             r#"<form method="post" action="/actions" class="action sheet" data-signs="{}">{}<input type="hidden" name="ref" value="{}">
-            <div class="ends"><h3>{} to {}</h3>{}</div>
+            <div class="ends"><h3>{}{}</h3>{}</div>
             <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}{}{}{}{}{}
             <div class="row"><button class="main" name="do" value="send">Send</button>
             <button name="do" value="drop">Drop</button>{}</div><span class="says alarm" role="alert"></span></form>"#,
@@ -555,7 +571,7 @@ impl Visit<'_> {
             self.hidden(),
             reference,
             word(&action["action"]),
-            words(&action["target"]),
+            to,
             mark,
             word(&action["account"]),
             reach(&action["reach"]),
@@ -1170,6 +1186,37 @@ fn mended(why: String) -> Html {
         r#"<p class="alarm">Nothing goes out until the rules are mended: {}</p>"#,
         why
     )
+}
+
+/// The rules whose action is gone, and what holds in their place.
+fn lost(places: &[usize], consent: &mut Consent) -> Result<Html> {
+    if places.is_empty() {
+        return Ok(Html::none());
+    }
+    let today = jiff::ZonedDateTime::now().date();
+    let rules = consent.rules_named()?;
+    let rules = places.iter().filter_map(|at| rules.get(*at));
+    let rules = rules.filter(|one| one.rule.until.is_none_or(|until| today <= until));
+    let told = rules.map(|named| {
+        let holds = match named.rule.decision {
+            Decision::Never => "Until you change it, it forbids everything there.",
+            Decision::Ask => {
+                "Until you change it, you are asked about everything there, and the secretary cannot look anything up there."
+            }
+            Decision::Allow => "It allows nothing.",
+        };
+        let who = match named.rule.account.as_str() {
+            "*" => "An account has",
+            _ => "The account has",
+        };
+        html!(
+            r#"<p class="alarm">{} no action of the name in your rule “{}”. {} See the <a href="/settings#rules">rules</a>.</p>"#,
+            who,
+            named.describe(),
+            holds
+        )
+    });
+    Ok(told.collect())
 }
 
 pub fn list(lines: impl Iterator<Item = Html>, none: &'static str) -> Html {

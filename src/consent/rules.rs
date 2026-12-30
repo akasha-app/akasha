@@ -270,9 +270,32 @@ pub(super) struct Pinned {
     pub rule: Rule,
     /// Empty stands for every target.
     pub targets: Vec<String>,
+    /// The connections that have no action of its name now. It can have got
+    /// another name there.
+    pub lost: Vec<String>,
 }
 
 impl Pinned {
+    pub fn is_lost(&self, connection: &str) -> bool {
+        self.lost.iter().any(|one| one == connection)
+    }
+
+    /// What forbids or asks for an action nobody finds holds for each one, since
+    /// each can be the one that was meant.
+    fn is_about(&self, act: Act) -> bool {
+        match self.is_lost(act.connection) {
+            true => self.rule.decision != Decision::Allow,
+            false => {
+                self.rule.action == ANY || act.tool.is_none_or(|tool| self.rule.action == tool)
+            }
+        }
+    }
+
+    /// Of two that decide the same, the one that means just this counts.
+    fn strength(&self, act: Act) -> (Decision, bool) {
+        (self.rule.decision, !self.is_lost(act.connection))
+    }
+
     /// Consent is for exactly what it names. What forbids or asks holds within
     /// it too, and wherever it may lie in.
     fn holds_for(&self, target: &Target) -> bool {
@@ -280,7 +303,7 @@ impl Pinned {
         self.targets.is_empty()
             || names(&target.id)
             || self.rule.decision != Decision::Allow
-                && (target.unsure || target.within.iter().any(names))
+                && (target.unsure || target.id.is_empty() || target.within.iter().any(names))
     }
 }
 
@@ -289,7 +312,9 @@ impl Pinned {
 pub(super) struct Act<'a> {
     pub caller: &'a Caller,
     pub account: &'a str,
-    pub tool: &'a str,
+    pub connection: &'a str,
+    /// None where it can be any.
+    pub tool: Option<&'a str>,
 }
 
 /// The strictest rule that matches one target. `used_up` says whether a rule
@@ -307,7 +332,7 @@ fn strictest<'a, E>(
         let rule = &pinned.rule;
         let matches = (rule.account == ANY || rule.account == act.account)
             && rule.holds_by(act.caller)
-            && (rule.action == ANY || rule.action == act.tool)
+            && pinned.is_about(act)
             && pinned.holds_for(target)
             && rule.until.is_none_or(|until| today <= until);
         if !matches {
@@ -317,7 +342,7 @@ fn strictest<'a, E>(
             exhausted = true;
             continue;
         }
-        if strictest.is_none_or(|found| rule.decision > found.rule.decision) {
+        if strictest.is_none_or(|found| pinned.strength(act) > found.strength(act)) {
             strictest = Some(pinned);
         }
     }
@@ -346,7 +371,7 @@ pub(super) fn judge<'a, E>(
     let mut all = true;
     for target in targets {
         match strictest(rules, act, target, today, &mut used_up)? {
-            Some(one) if found.is_none_or(|it| one.rule.decision > it.rule.decision) => {
+            Some(one) if found.is_none_or(|it| one.strength(act) > it.strength(act)) => {
                 found = Some(one);
             }
             Some(_) => {}
@@ -396,6 +421,7 @@ mod tests {
         let pin = |rule: Rule| Pinned {
             targets: rule.to.clone(),
             rule,
+            lost: Vec::new(),
         };
         parse(text).unwrap().into_iter().map(pin).collect()
     }
@@ -412,7 +438,8 @@ mod tests {
         let act = Act {
             caller: &Caller::Secretary,
             account: "studio",
-            tool: "message.post",
+            connection: "c1",
+            tool: Some("message.post"),
         };
         let found = judge(&rules, act, targets, day, |_| Ok::<_, Infallible>(used));
         found.unwrap().map(|found| found.rule.decision)
@@ -496,6 +523,9 @@ mod tests {
     fn a_target_nobody_knows_may_be_any_that_is_forbidden() {
         assert_eq!(decide(NEVER, &[], DAY, false), Some(Decision::Never));
         assert_eq!(decide(ALLOW, &[], DAY, false), None);
+        // So may be what a search over the whole service finds.
+        assert_eq!(decide(NEVER, &[at("")], DAY, false), Some(Decision::Never));
+        assert_eq!(decide(ALLOW, &[at("")], DAY, false), None);
     }
 
     #[test]

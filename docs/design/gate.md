@@ -198,10 +198,21 @@ decision = "never"
 - A rule that allows holds for the secretary. With `who`, the id the Settings
   page shows for one of the [other AIs](desk.md#other-ais), it holds for that one
   instead.
-- An operation that Gate has no code for is refused. No rule can allow it.
+- A tool that Gate knows nothing of is never taken for a reading. The person is
+  asked about it, and never the model.
 - A rule file that cannot be read stops every action, and so does a rule that
   names an account, a target or an AI nobody knows. The Desk says why. The last
   good copy could be looser than what the person just tried to write.
+- **A rule for an action the account does not have holds for every action** at its
+  targets, reading included, where it forbids or asks, and for none where it
+  allows. The tools of a service can change while Akasha runs, and what the
+  person forbade can go on under another name. Meanwhile, what arrives from where
+  it forbids stays with Gate. The Desk names the rule to change. For a rule about
+  every account this goes for those that had the action, and for all where none
+  has it.
+- A rule for an account that was disconnected waits for the next one connected
+  under this name, and its targets are looked up there anew. Of what was said in
+  the old one, Akasha forgets whatever any rule that forbids can be about.
 
 Rules look at who and what, not at whether a text is wise. A run that was
 misled can still write something foolish to a target it is allowed to

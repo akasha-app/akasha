@@ -5,18 +5,17 @@ use crate::lab::Lab;
 use crate::wire::Answer;
 use akasha_gate::testing::Speaker;
 
-/// Goes on to the page the keys are typed on. The Desk knows the services there
-/// are and has no words for this one, so the form of another stands in for it.
+/// Goes on to the page the keys are typed on. With keys the service wants to be
+/// told who the person is.
 fn begin(desk: &Browser, name: &str, how: &str) -> Answer {
     let page = desk.open("/accounts/connect").body;
-    let other = match how {
-        "keys" => "github",
-        _ => "slack",
-    };
-    let page = page.replace(&format!("value=\"{other}\""), "value=\"made-up\"");
     let signs = format!("data-signs=\"made-up {how}\"");
-    let page = page.replace(&format!("data-signs=\"{other} {how}\""), &signs);
-    let asked = desk.send(&page, &[&signs], &[("name", name)]);
+    let typed = [("name", name), ("person", "haru")];
+    let typed = match how {
+        "keys" => &typed[..],
+        _ => &typed[..1],
+    };
+    let asked = desk.send(&page, &[&signs], typed);
     assert_eq!(asked.status, 200, "{}", asked.body);
     asked
 }
@@ -47,6 +46,7 @@ fn an_account_is_connected_with_keys_gets_new_ones_and_is_disconnected() {
     let told = desk.open(done.to()).body;
     assert!(told.contains("print is connected."), "{told}");
     let there = accounts(&desk);
+    assert!(there.contains("for haru"), "{there}");
     let id = between(there.split("print").nth(1).unwrap(), "id=\"account-", "\"").to_owned();
 
     let holds = ["/accounts/rekey", id.as_str()];
@@ -59,6 +59,7 @@ fn an_account_is_connected_with_keys_gets_new_ones_and_is_disconnected() {
     );
 
     let there = accounts(&desk);
+    assert!(there.contains("for haru"), "{there}");
     let holds = ["/accounts/disconnect", id.as_str()];
     let gone = desk.send(&there, &holds, &[]);
     assert_eq!(gone.to(), "/settings#accounts");

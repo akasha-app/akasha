@@ -5,7 +5,7 @@ use crate::run::Run;
 use akasha::inbox::Inbox;
 use akasha::records::Job;
 use akasha::tasks::{Moment, Tasks};
-use akasha_gate::testing::{Posted, Speaker};
+use akasha_gate::testing::{Next, Posted, Speaker};
 use serde_json::{Value, json};
 use std::process::Command;
 
@@ -106,6 +106,36 @@ fn what_the_person_drops_goes_nowhere() {
     desk.send(&page, &["/actions", TEXT], &[("do", "drop")]);
     comes_to(&run, &waits, "stopped");
     assert!(posted(&lab, "#proofs").is_empty());
+}
+
+/// Nobody but the person can look whether it is there.
+#[test]
+fn what_may_have_been_done_before_is_done_again_only_by_the_person() {
+    let (lab, run) = asked();
+    lab.board.next(Next::Lost);
+    let own = json!({ "text": "I will." });
+    assert_eq!(state(&run.call(POST, own.clone())), "unknown");
+    let again = run.call(POST, own);
+    assert_eq!(state(&again), "stopped", "{again}");
+    assert!(posted(&lab, "person").is_empty());
+
+    let waits = waits_for_all(&run);
+    let desk = lab.desk();
+    let sends = || {
+        let page = desk.open("/").body;
+        desk.send(&page, &["/actions", TEXT], &[("do", "send")]);
+        page
+    };
+    lab.board.next(Next::Lost);
+    assert!(!sends().contains("tried before"));
+    comes_to(&run, &waits, "unknown");
+    let again = waits_for_all(&run);
+    assert_ne!(again["gate"]["call"], waits["gate"]["call"]);
+    assert!(posted(&lab, "#proofs").is_empty());
+    let page = sends();
+    assert!(page.contains("The same was tried before"), "{page}");
+    comes_to(&run, &again, "done");
+    assert_eq!(posted(&lab, "#proofs").len(), 1);
 }
 
 /// What waits is still needed, so it goes only once that is over.

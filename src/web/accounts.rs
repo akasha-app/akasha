@@ -48,7 +48,7 @@ impl Visit<'_> {
         };
         html!(
             r#"<details id="{}"><summary>Change</summary><div class="row">{}{}</div>
-            <p class="faint">Disconnecting removes its keys and drops what still waits. Where a rule of yours names it, nothing goes out until you remove that rule. What you allowed at the service is taken back there.</p></details>"#,
+            <p class="faint">Disconnecting removes its keys and drops what still waits. A rule of yours that names it waits for the next account you connect under this name. What you allowed at the service is taken back there.</p></details>"#,
             format!("account-{}", account.id.as_str()),
             form("/accounts/rekey", "Give it new keys"),
             form("/accounts/disconnect", "Disconnect")
@@ -221,6 +221,7 @@ mod tests {
             listening: true,
             trouble: None,
             reading: None,
+            ended: None,
         }
     }
 

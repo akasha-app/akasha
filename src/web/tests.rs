@@ -1,11 +1,11 @@
 use super::passkey::tests::Device;
 use super::*;
-use crate::consent::tests::{Studio, post};
+use crate::consent::tests::{Studio, issue, post};
 use crate::consent::{Action, Answer as Told, Caller, Directory, State, Verdict};
 use crate::outside::Connecting;
 use akasha_gate::{
-    Account, AccountId, Ai, AiId, CallView, Confirmed, Entry, Grant, GrantAnswer, KeyForm,
-    LedgerFilter, Redirect, SignInAnswer, Tool, ToolRef,
+    Account, AccountId, Ai, AiId, CallView, Confirmed, Connector, Entry, Grant, GrantAnswer,
+    KeyForm, LedgerFilter, Redirect, SignInAnswer, Tool, ToolRef,
 };
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -63,6 +63,10 @@ impl Beyond for Away {
 
     fn look_again(&self) {}
 
+    fn services(&self) -> Result<Vec<Connector>> {
+        Err(outside::not_running())
+    }
+
     fn accounts(&self) -> Result<Vec<Account>> {
         Err(outside::not_running())
     }
@@ -101,7 +105,7 @@ impl Directory for Asked {
         self.0.accounts()
     }
 
-    fn has_tool(&self, connection: &str, tool: &str) -> bool {
+    fn has_tool(&self, connection: &str, tool: &str) -> Option<bool> {
         self.0.has_tool(connection, tool)
     }
 
@@ -130,6 +134,10 @@ impl Beyond for Near {
 
     fn look_again(&self) {
         self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn services(&self) -> Result<Vec<Connector>> {
+        Ok(Vec::new())
     }
 
     fn accounts(&self) -> Result<Vec<Account>> {
@@ -884,6 +892,45 @@ fn what_the_person_decides_is_what_happens_also_while_gate_is_away() {
 }
 
 #[test]
+fn the_text_is_changed_apart_from_what_is_shown_with_it() {
+    let site = Site::new();
+    site.waits(&issue("a"));
+    let desk = site.get(&site.enter(), "/").body;
+    assert!(
+        desk.contains("<pre>title: Paper\nbody: Order 90 g.</pre>"),
+        "{desk}"
+    );
+    let (_, there) = desk.split_once("<textarea").unwrap();
+    let there = there.split("</textarea>").next().unwrap();
+    assert!(there.ends_with(">\nOrder 90 g."), "{there}");
+
+    let mut consent = site.consent();
+    let now = Timestamp::now();
+    consent.agree("a", 1, Some("Order 80 g."), now).unwrap();
+    let mut wider = issue("a");
+    wider.reach.as_mut().unwrap().public = true;
+    assert_eq!(site.ask_again(&wider), Told::Waiting);
+    let desk = site.get(&site.enter(), "/").body;
+    assert!(
+        desk.contains("Your own text goes out in the place of the one above"),
+        "{desk}"
+    );
+    assert!(desk.contains(">\nOrder 80 g.</textarea>"), "{desk}");
+
+    // The browser sends the text along whether it was changed or not.
+    let send = |text: &str| {
+        let site = Site::new();
+        site.waits(&issue("a"));
+        let form = format!("ref=a%401&do=send&text={}", coded(text));
+        site.post(&site.enter(), "/actions", &form);
+        site.ask_again(&issue("a"))
+    };
+    assert_eq!(send("Order 90 g."), Told::Pass);
+    let arguments = json!({ "title": "Paper", "body": "Order 80 g." });
+    assert_eq!(send("Order 80 g."), Told::Rewrite { arguments });
+}
+
+#[test]
 fn nothing_goes_out_that_the_person_did_not_see_so() {
     let site = Site::new();
     let token = site.enter();
@@ -1055,6 +1102,52 @@ fn the_desk_says_why_nothing_goes_out_and_asks_the_service_once_for_the_same() {
     assert_eq!(near.1.load(Ordering::Relaxed), 1);
     std::fs::write(site.page.places.rules(), "").unwrap();
     assert!(!desk().contains("Nothing goes out"));
+}
+
+#[test]
+fn of_an_action_nobody_knows_the_person_sees_all_that_was_asked_for() {
+    let site = Site::new();
+    let action = post("a");
+    site.waits(&Action {
+        tool: "stock.burn".into(),
+        arguments: json!({ "sheets": 90 }),
+        targets: Vec::new(),
+        facts: Default::default(),
+        reach: None,
+        notifies: None,
+        acts_as: None,
+        summary: None,
+        shows: None,
+        wording: None,
+        ..action
+    });
+    let desk = site.get(&site.enter(), "/").body;
+    assert!(desk.contains("<h3>stock.burn</h3>"), "{desk}");
+    assert!(desk.contains("&quot;sheets&quot;: 90"), "{desk}");
+    assert!(desk.contains("Nobody could find out whether it changes anything"));
+}
+
+#[test]
+fn a_rule_whose_action_is_gone_is_told_of_with_what_holds_until_it_is_changed() {
+    let site = Site::beside(Near::default());
+    let token = site.enter();
+    let desk = |rules: &str| {
+        std::fs::write(site.page.places.rules(), rules).unwrap();
+        site.ask(PUBLISHED, &token, "/", None).body
+    };
+    let rule = crate::consent::tests::rule;
+    let there = desk(&rule("never", "message.post", "#proofs"));
+    assert!(!there.contains("has no action"), "{there}");
+    let burn = rule("never", "message.burn", "#proofs");
+    let told = desk(&burn);
+    let why = "in your rule “never message.burn to #proofs on studio”";
+    assert!(
+        told.contains(why) && told.contains("forbids everything there"),
+        "{told}"
+    );
+    assert!(!told.contains("Nothing goes out"));
+    let over = desk(&format!("{burn}until = 2026-01-01\n"));
+    assert!(!over.contains("has no action"), "{over}");
 }
 
 #[test]

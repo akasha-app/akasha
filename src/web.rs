@@ -12,7 +12,7 @@ mod passkey;
 mod request;
 
 use crate::config::Config;
-use crate::consent::{Consent, Limits, Taken};
+use crate::consent::{Consent, Flaws, Limits, Taken};
 use crate::crew::Crew;
 use crate::error::{Error, Result};
 use crate::inbox::Inbox;
@@ -252,7 +252,7 @@ struct Checked {
     /// The rules and accounts it was about.
     about: String,
     at: Instant,
-    trouble: Option<String>,
+    flaws: Flaws,
 }
 
 struct Challenge {
@@ -519,31 +519,34 @@ impl Visit<'_> {
             .recognizes(doors, &self.address, &self.form, &purpose)
     }
 
-    /// Why nothing goes out until the rules are mended.
-    fn trouble(&self, consent: &mut Consent) -> Result<Option<String>> {
-        let known = consent.trouble(None)?;
-        let Some(directory) = self.page.outside.directory().filter(|_| known.is_none()) else {
+    /// What the person has to change in their rules.
+    fn flaws(&self, consent: &mut Consent) -> Result<Flaws> {
+        let known = consent.flaws(None)?;
+        let is_read = known.stops.is_none();
+        let Some(directory) = self.page.outside.directory().filter(|_| is_read) else {
             return Ok(known);
         };
         let accounts = directory.accounts().into_iter();
-        let accounts: Vec<_> = accounts.map(|one| (one.name, one.connection)).collect();
+        let accounts: Vec<_> = accounts
+            .map(|one| (one.name, one.connection, one.ended))
+            .collect();
         let rules: Vec<_> = consent.rules_written()?;
         let about = digest(&format!("{accounts:?} {:?} {rules:?}", directory.ais()));
         {
             let checked = self.page.checked.lock().unwrap();
             let same = |one: &&Checked| one.about == about && one.at.elapsed() < CHECKED;
             if let Some(checked) = checked.as_ref().filter(same) {
-                return Ok(checked.trouble.clone());
+                return Ok(checked.flaws.clone());
             }
         }
         // Nobody else waits for the service meanwhile.
-        let trouble = consent.trouble(Some(&*directory))?;
+        let flaws = consent.flaws(Some(&*directory))?;
         *self.page.checked.lock().unwrap() = Some(Checked {
             about,
             at: Instant::now(),
-            trouble: trouble.clone(),
+            flaws: flaws.clone(),
         });
-        Ok(trouble)
+        Ok(flaws)
     }
 
     fn inbox(&self) -> Result<Inbox> {
@@ -779,9 +782,9 @@ impl Visit<'_> {
         }
         // Browsers send every end of a line as two characters.
         let plain = |text: &str| text.replace("\r\n", "\n");
-        let shows = asked.action.shows.as_deref().map(plain);
+        let there = asked.action.text().map(plain);
         let text = self.form.get("text").map(plain);
-        let text = text.filter(|text| Some(text) != shows.as_ref());
+        let text = text.filter(|text| Some(text) != there.as_ref());
         consent.agree(id, round, text.as_deref(), now)
     }
 

@@ -162,6 +162,12 @@ impl Action {
         }
     }
 
+    /// Whether nobody can say what it does, so that nobody but the person can
+    /// answer for it.
+    pub(super) fn is_unknown(&self) -> bool {
+        self.facts.only_reads.is_none() && self.facts.reaches_others.is_none()
+    }
+
     /// What nobody could find out, by name.
     pub fn unknown(&self) -> Vec<&'static str> {
         [
@@ -205,7 +211,9 @@ impl Action {
             (Some(_), None) => true,
             (None, _) => false,
         };
-        reach || notifies || self.class() > before.class() || self.acts_as != before.acts_as
+        let lost = self.is_unknown() && !before.is_unknown();
+        let class = lost || self.class() > before.class();
+        reach || notifies || class || self.acts_as != before.acts_as
     }
 
     /// Everything it does, for whoever decides on it.
@@ -240,9 +248,14 @@ impl Action {
             "shows": shows,
             "reason": self.reason,
             "may_have_happened": self.may_have_happened,
-            // Without the text itself what is shown are all the arguments.
-            "editable": self.wording.is_some() && self.shows.is_some(),
+            "text": self.text(),
         })
+    }
+
+    /// The text the person can write anew. What is shown can hold more.
+    pub fn text(&self) -> Option<&str> {
+        let place = self.arguments.pointer(self.wording.as_ref()?)?;
+        place.as_str()
     }
 }
 
@@ -291,7 +304,7 @@ mod tests {
         ];
         assert_eq!(shown["unknown"], json!(unknown));
         assert!(shown["shows"].as_str().unwrap().contains("everything"));
-        assert_eq!(shown["editable"], false);
+        assert_eq!(shown["text"], "everything");
         assert_eq!(post("a").shown()["unknown"], json!([]));
     }
 }

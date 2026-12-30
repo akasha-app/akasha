@@ -1,6 +1,6 @@
 //! What Akasha says itself, in messages that Gate posts for it.
 
-use super::{Outside, Up};
+use super::{Outside, Up, connected};
 use crate::consent::{Came, Notice, Stands};
 use crate::error::{Error, Result};
 use crate::progress::is_japanese;
@@ -88,7 +88,7 @@ impl Tells for Outside {
         let Some(up) = self.up() else {
             return Posting::Not;
         };
-        let accounts = up.gate.accounts();
+        let accounts = connected(&up.gate);
         // Without a place it goes to the person themselves.
         let Some(account) = accounts.iter().find(|one| has(&up, &one.id, POST)) else {
             return Posting::Not;
@@ -165,7 +165,7 @@ impl Tells for Outside {
         let (Some(up), Some((account, arguments))) = (self.up(), status(conversation, line)) else {
             return;
         };
-        let accounts = up.gate.accounts();
+        let accounts = connected(&up.gate);
         let known = accounts.iter().find(|one| one.name == account);
         if known.is_some_and(|one| has(&up, &one.id, STATUS)) {
             // It is worth no delay, and one that failed is not missed.

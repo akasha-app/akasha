@@ -8,7 +8,8 @@ use super::{Reply, Visit, not_accepted};
 use crate::error::{Error, Result};
 use crate::outside::Connecting;
 use crate::places::make_private;
-use akasha_gate::{AccountId, Confirmed, KeyForm, NewAccount, SignInAnswer};
+use akasha_gate::{AccountId, By, Confirmed, Connector, KeyForm, NewAccount, SignInAnswer, Way};
+use serde_json::Value;
 
 /// Where the browser comes back to, from Gate and from a service.
 pub(super) const BACK: &str = "/accounts/connect";
@@ -30,53 +31,112 @@ const WHILE_IT_STARTS: &str = match cfg!(target_os = "macos") {
     false => "This takes a moment.",
 };
 
-/// Gate does not tell how a service can be connected.
-struct Way {
-    service: &'static str,
-    how: &'static str,
-    title: &'static str,
-    steps: &'static [&'static str],
-    /// How to find out who the person is there, where the keys do not say so.
-    person: Option<&'static str>,
-}
-
 const SIGN_IN: &str = "sign-in";
 const KEYS: &str = "keys";
 
-const WAYS: &[Way] = &[
-    Way {
-        service: "slack",
-        how: SIGN_IN,
-        title: "Slack, with an app that is made for you",
-        steps: &[
-            "Open https://api.slack.com/apps. Under Your App Configuration Tokens, generate a token for the workspace and copy the access token, which begins with xoxe.",
-            "Go on here, and paste the token on the next page. It is used once and not kept.",
-            "Slack asks you to allow the app, and leads you back.",
-        ],
-        person: None,
-    },
-    Way {
-        service: "slack",
-        how: KEYS,
-        title: "Slack, with an app you have",
-        steps: &[
-            "At https://api.slack.com/apps, open the app and copy its bot token, which begins with xoxb-, and an app-level token with the scope connections:write, which begins with xapp-.",
-            "Copy your member ID from your Slack profile.",
-            "Go on here, and paste the tokens on the next page.",
-        ],
-        person: Some("Your member ID"),
-    },
-    Way {
-        service: "github",
-        how: KEYS,
-        title: "GitHub, with a token of your own",
-        steps: &[
-            "At https://github.com/settings/tokens, generate a personal access token (classic) with the scope repo, and give it an end date. GitHub shows its notifications to no other kind.",
-            "Go on here, and paste the token on the next page. What is done with it is done in your name.",
-        ],
-        person: None,
-    },
-];
+/// How the person goes one way to connect a service, in words.
+struct Words {
+    title: String,
+    steps: Vec<Html>,
+    /// How to find out who they are there, where the keys do not say so.
+    person: &'static str,
+}
+
+fn words(service: &Connector, way: &Way) -> Words {
+    let mut steps = Vec::new();
+    let mut step = |words: &'static str| steps.push(html!("{}", words));
+    let mut person = "Your id there";
+    let title = match (service.service(), way.by) {
+        ("slack", By::SignIn) => {
+            step(
+                "Open https://api.slack.com/apps. Under Your App Configuration Tokens, generate a token for the workspace and copy the access token, which begins with xoxe.",
+            );
+            step("Go on here, and paste the token on the next page. It is used once and not kept.");
+            step("Slack asks you to allow the app, and leads you back.");
+            step(INVITE);
+            "Slack, with an app that is made for you".into()
+        }
+        ("slack", By::Keys) => {
+            person = "Your member ID";
+            step(
+                "On the page of the app, choose Install to Workspace and allow it. Then copy the Bot User OAuth Token under OAuth & Permissions, which begins with xoxb-.",
+            );
+            step(
+                "Under Basic Information, App-Level Tokens, generate one with the scope connections:write and copy it. It begins with xapp-.",
+            );
+            step("In Slack, open your profile and choose Copy member ID in its menu.");
+            step("Go on here, and paste the tokens on the next page.");
+            step(INVITE);
+            "Slack, with an app you make yourself".into()
+        }
+        ("github", By::Keys) => {
+            step(
+                "At https://github.com/settings/tokens, generate a personal access token (classic) with the scope repo, and give it an end date. GitHub shows its notifications to no other kind.",
+            );
+            step(
+                "Go on here, and paste the token on the next page. What is done with it is done in your name.",
+            );
+            "GitHub, with a token of your own".into()
+        }
+        (other, By::SignIn) => {
+            step("Go on here, and type what is asked for on the next page.");
+            step("The service asks you to allow it, and leads you back.");
+            format!("{other}, by signing in there")
+        }
+        (other, By::Keys) => {
+            step("Go on here, and paste the keys on the next page.");
+            format!("{other}, with keys you have")
+        }
+    };
+    if way.by == By::Keys
+        && let Some(definition) = service.app_definition()
+    {
+        steps.insert(0, app(service.service(), definition));
+    }
+    Words {
+        title,
+        steps,
+        person,
+    }
+}
+
+const INVITE: &str = "Afterwards, invite the app to each channel it should know of, by typing /invite @Akasha there.";
+
+/// How the person makes the app the keys are those of.
+fn app(service: &str, definition: &str) -> Html {
+    let make = match service {
+        "slack" => {
+            // Slack takes no more room than it needs.
+            let short = serde_json::from_str::<Value>(definition);
+            let short = short.map_or_else(|_| definition.into(), |json| json.to_string());
+            let link = format!(
+                "https://api.slack.com/apps?new_app=1&manifest_json={}",
+                coded(&short)
+            );
+            html!(
+                r#"<a href="{}" target="_blank" rel="noopener noreferrer">Make the app at Slack</a>: choose the workspace there, look through what is filled in, and choose Create. Where you have made it before, go on with that one."#,
+                link
+            )
+        }
+        _ => html!("Make an app at the service from this definition."),
+    };
+    html!(
+        "{}<details><summary>What the app is made from</summary><pre>{}</pre></details>",
+        make,
+        definition
+    )
+}
+
+/// The text as a part of an address.
+fn coded(text: &str) -> String {
+    let coded = text.bytes().map(|byte| match byte {
+        b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+            char::from(byte).to_string()
+        }
+        _ => format!("%{byte:02X}"),
+    });
+    coded.collect()
+}
 
 /// What a field of Gate's takes, in words.
 fn label(field: &str) -> &str {
@@ -141,22 +201,24 @@ impl Visit<'_> {
             return self.finish_sign_in(state);
         }
         let told = self.what_came_of_it();
+        let services = self.page.outside.services();
         let (kept, main) = if let Some(instead) = self.no_way_to_change(doors, BACK, CHANGED)? {
             (Kept::Still, instead)
         } else if !self.has_gate() {
             (Kept::Still, self.set_up_form())
-        } else if self.page.outside.accounts().is_err() {
+        } else if let Ok(services) = services {
+            let ways = services.iter().flat_map(|service| {
+                let ways = service.ways().into_iter();
+                ways.map(move |way| self.way_form(service, &way))
+            });
+            (Kept::Still, ways.collect())
+        } else {
             let main = html!(
                 r#"<p class="sheet">Gate starts. {}</p>
                 <p class="faint">Where this lasts, <a href="/">the Desk</a> says what is wrong.</p>"#,
                 WHILE_IT_STARTS
             );
             (Kept::Live, main)
-        } else {
-            (
-                Kept::Still,
-                WAYS.iter().map(|way| self.way_form(way)).collect(),
-            )
         };
         let main = html!(
             r##"{}{}<p><a href="/settings#accounts">All accounts</a></p>"##,
@@ -177,14 +239,21 @@ impl Visit<'_> {
         )
     }
 
-    fn way_form(&self, way: &Way) -> Html {
-        let steps = way.steps.iter().map(|step| html!("<li>{}</li>", *step));
-        let person = match way.person {
-            Some(label) => html!(
+    fn way_form(&self, service: &Connector, way: &Way) -> Html {
+        let words = words(service, way);
+        let service = service.service();
+        let how = match way.by {
+            By::SignIn => SIGN_IN,
+            By::Keys => KEYS,
+        };
+        let steps = words.steps.into_iter();
+        let steps = steps.map(|step| html!("<li>{}</li>", step));
+        let person = match way.needs_person {
+            true => html!(
                 r#"<p><label>{} <input type="text" name="person" autocomplete="off" required></label></p>"#,
-                label
+                words.person
             ),
-            None => Html::none(),
+            false => Html::none(),
         };
         html!(
             r#"<details class="sheet"><summary>{}</summary><ol>{}</ol>
@@ -192,12 +261,12 @@ impl Visit<'_> {
             <input type="hidden" name="service" value="{}"><input type="hidden" name="how" value="{}">
             <p><label>What you call it <input type="text" name="name" autocomplete="off" autocapitalize="none" maxlength="32" pattern="[a-z0-9\-]+" title="Lower-case letters, digits and hyphens" required></label></p>{}
             <button class="main">Go on</button> <span class="says alarm" role="alert"></span></form></details>"#,
-            way.title,
+            words.title,
             steps.collect::<Html>(),
-            format!("{} {}", way.service, way.how),
+            format!("{service} {how}"),
             self.hidden(),
-            way.service,
-            way.how,
+            service,
+            how,
             person
         )
     }
