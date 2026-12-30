@@ -10,7 +10,7 @@ target=${2:-$host}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # The binary embeds the skills and the configuration examples under docs/.
-cp -R Cargo.toml Cargo.lock src skills docs "$work/"
+cp -R Cargo.toml Cargo.lock crates src skills docs "$work/"
 perl scripts/stamp-version.pl "${tag#v}" "$work"
 
 name=akasha-$tag-$target

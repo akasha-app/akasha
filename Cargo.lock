@@ -135,6 +135,7 @@ version = "0.0.0"
 dependencies = [
  "acp-adapter",
  "akasha-gate",
+ "akasha-task",
  "axum",
  "getrandom 0.4.4",
  "jiff 1.1.1",
@@ -285,6 +286,18 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "akasha-task"
+version = "0.0.0"
+dependencies = [
+ "jiff 1.1.1",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -1,5 +1,7 @@
-[package]
-name = "akasha"
+[workspace]
+members = ["crates/*"]
+
+[workspace.package]
 # A placeholder: the tag is the only record of the version, and the release
 # stamps it here before building.
 version = "0.0.0"
@@ -7,6 +9,22 @@ edition = "2024"
 license = "MIT"
 repository = "https://github.com/akasha-app/akasha"
 publish = false
+
+[workspace.dependencies]
+jiff = { version = "1.1.1", features = ["serde"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+
+[package]
+name = "akasha"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "akasha"
@@ -16,18 +34,19 @@ path = "src/main.rs"
 # It pins the ACP SDK exactly and re-exports it, so the SDK is not named here.
 acp-adapter = "0.22.4"
 akasha-gate = { git = "https://github.com/akasha-app/akasha-gate", rev = "932cc54ea556690daab5f7970dfbab5db11f3572" }
+akasha-task = { path = "crates/akasha-task" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 getrandom = "0.4.4"
-jiff = { version = "1.1.1", features = ["serde"] }
+jiff.workspace = true
 libc = "0.2.191"
 notify = "9.0.1"
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
-rusqlite = { version = "0.44.0", features = ["bundled"] }
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["raw_value"] }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.11.3"
-tempfile = "3.27.0"
-thiserror = "2.0.21"
+tempfile.workspace = true
+thiserror.workspace = true
 toml = "1.2.3"
 toml_edit = "0.25.22"
 tokio = { version = "1.54.2", features = ["io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }

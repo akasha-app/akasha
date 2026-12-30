@@ -1,4 +1,4 @@
-use akasha::tasks::{Moment, Tasks};
+use akasha_task::{Moment, Tasks};
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 

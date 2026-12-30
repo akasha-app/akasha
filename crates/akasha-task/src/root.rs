@@ -1,12 +1,5 @@
-use super::error::{Result, TaskError};
-use std::path::{Path, PathBuf};
-
-/// The directory the tasks are kept in, as the environment names it.
-pub fn directory() -> Result<PathBuf> {
-    let root = crate::places::directory()
-        .map_err(|_| TaskError::Configuration("AKASHA_DIR must be an absolute directory"))?;
-    Ok(crate::places::tasks(&root))
-}
+use super::error::Result;
+use std::path::Path;
 
 /// Creates the directory for this account alone, or closes it to others.
 pub(crate) fn make_private(path: &Path) -> Result<()> {
