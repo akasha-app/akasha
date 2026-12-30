@@ -174,6 +174,9 @@ pub(crate) fn trouble(what: &str, code: &str) -> String {
         let why = match code {
             "refused" => "the rules forbid it",
             "waiting" => "it waits for a decision",
+            "missing_permission" => {
+                "its account was connected without the permission for boards, so sign in to it again under Accounts in the settings"
+            }
             _ => "look at `tracker` in the settings and at the account",
         };
         return format!("The board of the tasks cannot be read ({code}): {why}.");
@@ -524,6 +527,12 @@ mod tests {
         assert!(told("already_running").contains("Gate does not run, so nothing reaches you"));
         assert!(told("storage_error").contains("failed with storage_error"));
         assert!(told("starting").contains("Gate is starting"));
+    }
+
+    #[test]
+    fn the_person_is_told_how_to_let_akasha_use_the_board() {
+        let told = trouble(outside::BOARD, "missing_permission");
+        assert!(told.contains("sign in to it again"), "{told}");
     }
 
     #[test]

@@ -71,6 +71,10 @@ Then:
 - When somebody changes what the item says, the task gets a new version as soon
   as it is read, so that nobody goes by what it said before.
 
+The account needs the permission `project` of GitHub. One connected before Gate
+asked for it goes on with all else, and the board is told of as
+`missing_permission` until the person signs in to the account again.
+
 Only a run of the secretary reaches the tracker, [through
 Gate](working-together.md) as that run. Anywhere else, such as in a terminal of the
 person, the state of such a task can be read and changed, and its item cannot:
@@ -384,6 +388,7 @@ request. With `--text` it goes to stderr instead.
 | `waiting` | A step at the tracker waits for a decision |
 | `refused` | A step at the tracker was refused |
 | `tracker_failed` | The tracker did not do a step |
+| `missing_permission` | The account may not use the tracker, and nothing was tried |
 | `outcome_unknown` | Nobody can tell whether a step at the tracker was done |
 | `item_gone` | The item is not there any more |
 | `invalid_configuration` | `AKASHA_DIR`, the home directory or `[tasks]` in `config.toml` cannot be used |

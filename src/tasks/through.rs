@@ -107,6 +107,9 @@ fn came(told: &Value) -> Result<Value> {
         Some("waiting") => Trouble::Waiting,
         Some("stopped") => Trouble::Refused,
         Some("unknown") => Trouble::Unknown,
+        _ if result["structuredContent"]["error"]["code"] == "missing_permission" => {
+            Trouble::NotAllowed
+        }
         // Gate refused the call itself, such as a tool it does not have.
         _ => Trouble::Failed,
     };

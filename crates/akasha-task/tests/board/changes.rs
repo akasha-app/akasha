@@ -252,6 +252,7 @@ fn how_a_step_ended_is_told_apart() {
         (Came::Stopped, "refused"),
         (Came::Failed, "tracker_failed"),
         (Came::Unknown, "outcome_unknown"),
+        (Came::NotAllowed, "missing_permission"),
     ] {
         let f = Fixture::new();
         let task = f.add();
