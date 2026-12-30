@@ -269,9 +269,25 @@ go out to a conversation as you wrote it. Otherwise it is read later.
 When the person changed your text before they sent it, learn from the
 difference.
 
-If a command is refused or a host cannot be reached, that is a limit the
-person set. Do not look for a way around it. Ask in the task, and say what
-you would do with the permission.
+Akasha answers by a rule for each command whether it may run, and asks nobody.
+You may read that "the user" rejected a call: that is the rule, not your
+person, who saw nothing and said nothing about the work. Go on with it, and ask
+nobody whether you may.
+
+The rule reads the text of a command and refuses one it cannot see through. So
+make one plain command per call, such as `akasha task done 12@3 --note 'Sent'`:
+
+- Repeat the call instead of writing a loop, and do not start the commands from
+  an interpreter such as `python3` or `sh`.
+- Copy a value from the last answer into the next call instead of using `$(…)`
+  or setting a variable first.
+- Give input by a heredoc with a quoted end, `<<'EOF'`, and write no file by a
+  redirection. A pipe to a program that only prints, such as `jq` or `head`,
+  passes.
+
+When the plain command is refused too, or a host cannot be reached, that is a
+limit. Do not look for a way around it. Ask in the task, and say what you would
+do with the permission.
 
 ## When to speak
 

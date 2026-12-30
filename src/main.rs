@@ -3,6 +3,7 @@ use akasha::error::{Error, Result};
 use akasha::inbox::Inbox;
 use akasha::journal::{Journal, shown};
 use akasha::outside::Key;
+use akasha::permission::BY_RULE;
 use akasha::places::Places;
 use akasha::records::Records;
 use akasha::{
@@ -276,10 +277,17 @@ fn internal() -> Option<ExitCode> {
                 Err(error) => error,
             }
         }
-        ("__permission", [address]) => match run::serve_permissions(address.to_str()?) {
-            Ok(()) => return Some(ExitCode::SUCCESS),
-            Err(error) => error,
-        },
+        ("__permission", [by_rule @ .., address]) => {
+            let by_rule = match by_rule {
+                [] => false,
+                [rule] if rule == BY_RULE => true,
+                _ => return None,
+            };
+            match run::serve_permissions(address.to_str()?, by_rule) {
+                Ok(()) => return Some(ExitCode::SUCCESS),
+                Err(error) => error,
+            }
+        }
         ("__ask", [role, outer]) => {
             return Some(match ask::answer_here(role.to_str()?, Path::new(outer)) {
                 true => ExitCode::SUCCESS,

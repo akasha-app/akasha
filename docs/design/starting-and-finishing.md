@@ -633,6 +633,14 @@ then waits for the person. A command is allowed only if each part of it is,
 and one whose effect cannot be read from its text, such as a substitution,
 is not.
 
+The agent has to learn that a rule refused, and which form passes. The adapter
+words every refusal as the user's, and a secretary that reads this takes it for
+the person's will and asks whether it may finish the work. Claude Code asks
+through a program of Akasha's, which puts the reason in the place of those
+words. The adapter leaves no such place for Codex and Pi, so the skill of a
+secretary, which each run is told, says it for all of them. The crew's
+requests are answered by the person, and a refusal there is told as theirs.
+
 A permission request depends on the agent asking. It is a convenience and
 an early stop. The confinement and Gate are what hold when it does not.
 

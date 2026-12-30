@@ -4,12 +4,19 @@
 //! This stops an agent early and is no protection: an agent may do things
 //! without asking. The confinement holds then.
 
+mod refusal;
+
+pub(crate) use refusal::*;
+
 use crate::outside::SERVER;
 use acp_adapter::acp::v1::schema::{
     PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
     SelectedPermissionOutcome, ToolKind,
 };
 use serde::Deserialize;
+
+/// Has a refusal told as that of a rule. Without it the person answers.
+pub const BY_RULE: &str = "--by-rule";
 
 /// Programs that only print. `jq` and its like are in almost every command
 /// an agent builds around a component's.
