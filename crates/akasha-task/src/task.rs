@@ -1,5 +1,6 @@
 use super::error::{Result, TaskError};
 use super::schedule::{Rule, read_zone};
+use super::tracker::Place;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use serde::{Deserialize, Serialize};
@@ -42,8 +43,49 @@ pub(crate) struct Task {
     /// The reports nobody has told in that flow yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub untold: Vec<Report>,
+    /// The item it is about, where that lives elsewhere. Its words are then
+    /// nowhere in here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<Linked>,
     pub created: Timestamp,
     pub updated: Timestamp,
+}
+
+/// The way to an item elsewhere.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Linked {
+    pub tracker: String,
+    /// The board, as the settings name it.
+    pub place: String,
+    pub id: String,
+    pub url: Option<String>,
+    /// Names what the item said when it was read last, to notice when others
+    /// changed it.
+    pub digest: Option<String>,
+    /// Names the title alone while nothing more was read of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// What a change is about to have it say, which can end after that alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub begun: Option<Begun>,
+    /// Whether the task was closed because the item was, and not by who works
+    /// on it.
+    #[serde(default)]
+    pub ended: bool,
+}
+
+/// The words a change wrote, before the rest of it was done.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Begun {
+    pub digest: String,
+    /// Names the key of the request.
+    pub key: String,
+}
+
+impl Linked {
+    pub fn is_in(&self, place: &Place) -> bool {
+        self.tracker == place.tracker && self.place == place.name
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -163,9 +205,19 @@ impl Task {
             unread: Vec::new(),
             flow: None,
             untold: Vec::new(),
+            item: None,
             created: now,
             updated: now,
         }
+    }
+
+    /// Nothing where only the tracker knows it.
+    pub fn title(&self) -> Option<&str> {
+        self.item.is_none().then_some(&self.title)
+    }
+
+    pub fn has_ended_elsewhere(&self) -> bool {
+        self.item.as_ref().is_some_and(|item| item.ended)
     }
 
     pub fn reference(&self) -> String {
@@ -187,6 +239,16 @@ impl Task {
     fn mark(&mut self) -> i64 {
         self.marks += 1;
         self.marks
+    }
+
+    /// Opens the task because its item is open again.
+    pub fn reopen_there(&mut self) {
+        self.closed = None;
+        self.hold = None;
+        self.moved();
+        if let Some(item) = &mut self.item {
+            item.ended = false;
+        }
     }
 
     /// Sets when to look again. Any time set is a new occasion, even the same.
@@ -290,7 +352,7 @@ impl Task {
             "id": self.id,
             "ref": self.reference(),
             "state": self.state(now).as_str(),
-            "title": self.title,
+            "title": self.title(),
             "why": self.why,
             "next": self.next,
             "waits_for": self.waits_for,
@@ -313,6 +375,13 @@ impl Task {
             "unread": self.reports(&self.unread),
             "flow": self.flow,
             "untold": self.reports(&self.untold),
+            "item": self.item.as_ref().map(|item| json!({
+                "id": item.id,
+                "tracker": item.tracker,
+                "url": item.url,
+                "stage": null,
+                "problem": null,
+            })),
             "created": self.created,
             "updated": self.updated,
         })

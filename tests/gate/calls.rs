@@ -248,3 +248,27 @@ fn nothing_that_is_called_gets_into_the_log() {
         assert!(!log.contains(hidden), "{hidden}: {log}");
     }
 }
+
+/// The board of these tests has no tools for tasks, so that Gate says there
+/// are none. Nobody but the run is answered at all.
+#[test]
+fn a_task_on_a_board_is_asked_for_as_the_run() {
+    let tracker = "tasks.tracker = { kind = \"github-project\", account = \"studio\", board = \"Studio\", repository = \"rin/desk\" }";
+    let (lab, run) = asked_with(tracker);
+    let add = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_akasha"))
+            .args(["task", "add", "Dry the proofs", "--brief"])
+            .env("AKASHA_DIR", lab.places.root())
+            .env(
+                "AKASHA_GATE_AT",
+                format!("http://127.0.0.1:{}/mcp", run.port),
+            )
+            .output()
+            .unwrap();
+        let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+        answer["error"]["code"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(add(), "tracker_failed");
+    run.stand_by();
+    assert_eq!(add(), "tracker_unreachable");
+}

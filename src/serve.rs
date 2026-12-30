@@ -410,6 +410,7 @@ impl Serve {
         if let Some(config) = self.note("config", config) {
             self.config = config;
         }
+        self.tasks.show_items_at(self.config.tasks.place());
         let variables = variables::read(&self.places);
         self.note(".env", variables);
         let limits = self.config.runs.clone();
@@ -772,6 +773,15 @@ impl Serve {
         Ok(self.tasks.handle(op, request, Moment::current)?)
     }
 
+    /// Adds a task of Akasha's own, which lives here: no run asks for it, so
+    /// there is no way to a board.
+    fn add_task(&mut self, request: Value) -> Result<Value> {
+        let Value::Object(request) = request else {
+            return Err(Error::Malformed("a request is an object".into()));
+        };
+        Ok(self.tasks.add_here(request, Moment::current)?)
+    }
+
     /// As `ask_tasks`, unless somebody else changed the task meanwhile, who
     /// knows more.
     fn change_task(&mut self, op: &str, request: Value) -> Result<Option<Value>> {
@@ -917,8 +927,7 @@ impl Serve {
             .map(|item| item.change.source.as_str())
             .collect();
         let sources: Vec<&str> = sources.into_iter().collect();
-        let added = self.ask_tasks(
-            "add",
+        let added = self.add_task(
             json!({
                 "title": format!("Could not handle what arrived from {}", sources.join(", ")),
                 "why": "It arrived, and every run that was to handle it failed. A run for this task finds it with `akasha inbox`.",
@@ -1153,8 +1162,7 @@ impl Serve {
         let now = ZonedDateTime::now();
         let night = next_reading(now.timestamp(), DREAM_AT, now.time_zone());
         let night = night.to_zoned_datetime(now.time_zone().clone());
-        let added = self.ask_tasks(
-            "add",
+        let added = self.add_task(
             json!({
                 "title": "Dream",
                 "why": "Memories link up better across a day than within one turn, and the person's corrections should not be needed twice.",
@@ -1435,7 +1443,8 @@ impl Serve {
         let Ok(shown) = self.ask_tasks("show", show) else {
             return Ok(true);
         };
-        if shown["log_more"] == true {
+        // Whoever can write on the board can.
+        if shown["log_more"] == true || shown["task"]["item"].is_object() {
             return Ok(true);
         }
         for entry in shown["log"].as_array().into_iter().flatten() {
@@ -1823,6 +1832,18 @@ mod tests {
         // A dream that no longer comes leaves the day to the clock.
         let long_ago: Timestamp = "2026-12-20T03:20:00Z".parse().unwrap();
         assert_eq!(day_began(Some(long_ago), midnight), midnight);
+    }
+
+    /// No run asks for it, so nothing would lead to the board.
+    #[test]
+    fn akasha_s_own_tasks_live_here_whatever_the_settings_say() {
+        let mut lab = Lab::new(false, "");
+        let tracker = "models.secretary.kind = \"claude\"\ntasks.tracker = { kind = \"github-project\", account = \"github\", board = \"Studio\" }";
+        std::fs::write(lab.serve.places.config(), tracker).unwrap();
+        lab.serve.step().unwrap();
+        let listed = lab.serve.ask_tasks("list", json!({})).unwrap();
+        assert_eq!(listed["tasks"][0]["title"], "Dream");
+        assert!(listed["tasks"][0]["item"].is_null());
     }
 
     #[test]

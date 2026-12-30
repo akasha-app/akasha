@@ -69,7 +69,14 @@ const OPERATIONS: &[Operation] = &[
             "every",
             "zone",
             "hold",
+            "stage",
         ],
+        changes: true,
+    },
+    Operation {
+        name: "comment",
+        arguments: &["task", "text"],
+        options: &[],
         changes: true,
     },
     Operation {

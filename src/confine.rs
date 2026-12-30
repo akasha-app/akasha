@@ -23,6 +23,8 @@ use crate::process::{self, Process};
 use crate::program;
 use crate::proxy::Proxy;
 use crate::repository;
+use crate::run::address_of_gate;
+use crate::tasks::GATE;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::io::Write;
@@ -233,6 +235,7 @@ impl Policy {
         for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
             confined.env(name, &proxy);
         }
+        confined.env(GATE, address_of_gate(self.door.port()));
         for name in ["NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"] {
             confined.env_remove(name);
         }
@@ -681,6 +684,26 @@ mod tests {
         assert_eq!(policy.write, [places.agent(AgentKind::Claude)]);
         let reads = |path: &Path| policy.read.iter().any(|opened| path.starts_with(opened));
         assert!(reads(&work) && !reads(&places.tasks()));
+    }
+
+    /// `akasha task` asks there, and the proxy says as which run.
+    #[test]
+    fn the_programs_of_a_run_are_told_where_its_own_proxy_leads_to_gate() {
+        let (dir, places, config) = places();
+        let work = places.work().join("items");
+        prepare(&places, AgentKind::Claude, &work).unwrap();
+        let door = match cfg!(target_os = "macos") {
+            true => Door::Port(4173),
+            false => Door::Socket(dir.path().join("door")),
+        };
+        let port = door.port();
+        let policy = Policy::of_run(&places, &config, &work, dir.path(), door, "/r".into());
+        let command = policy.unwrap().command(&["true".into()]).unwrap();
+        let told = command
+            .get_envs()
+            .find(|(name, _)| *name == "AKASHA_GATE_AT");
+        let address = format!("http://127.0.0.1:{port}/mcp");
+        assert_eq!(told.unwrap().1, Some(std::ffi::OsStr::new(&address)));
     }
 
     #[test]

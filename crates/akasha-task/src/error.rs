@@ -24,6 +24,16 @@ pub enum TaskError {
     UnknownReport,
     #[error("the key was used for a different request")]
     KeyReused,
+    #[error("the item of the task cannot do this: {0}")]
+    Unsupported(&'static str),
+    #[error("{}", .trouble.message())]
+    Tracker {
+        trouble: Trouble,
+        /// The call that Gate knows it by.
+        call: Option<String>,
+        /// Under it the same request goes on where it stopped.
+        key: Option<String>,
+    },
     #[error("invalid configuration: {0}")]
     Configuration(&'static str),
     #[error("a newer version of Akasha wrote the tasks")]
@@ -47,6 +57,8 @@ impl TaskError {
             Self::NoQuestion => "no_question",
             Self::UnknownReport => "unknown_report",
             Self::KeyReused => "key_reused",
+            Self::Unsupported(_) => "unsupported_by_item",
+            Self::Tracker { trouble, .. } => trouble.code(),
             Self::Configuration(_) => "invalid_configuration",
             Self::UnsupportedData => "unsupported_data",
             Self::Storage(_) => "storage_error",
@@ -55,11 +67,86 @@ impl TaskError {
     }
 
     pub fn to_response(&self) -> Value {
-        json!({ "error": { "code": self.code(), "message": self.to_string() } })
+        let mut error = json!({ "code": self.code(), "message": self.to_string() });
+        if let Self::Tracker { call, key, .. } = self {
+            for (name, value) in [("call", call), ("key", key)] {
+                if let Some(value) = value {
+                    error[name] = value.as_str().into();
+                }
+            }
+        }
+        json!({ "error": error })
+    }
+
+    pub fn tracker(trouble: Trouble) -> Self {
+        Self::Tracker {
+            trouble,
+            call: None,
+            key: None,
+        }
+    }
+
+    /// Names the call a step came to.
+    pub fn of_call(mut self, id: impl Into<String>) -> Self {
+        if let Self::Tracker { call, .. } = &mut self {
+            *call = Some(id.into());
+        }
+        self
+    }
+
+    /// Names the key to go on under, unless nothing was tried.
+    pub(crate) fn under(mut self, used: &str) -> Self {
+        if let Self::Tracker { trouble, key, .. } = &mut self
+            && *trouble != Trouble::Unreachable
+        {
+            *key = Some(used.into());
+        }
+        self
     }
 
     pub fn malformed(message: impl Into<String>) -> Self {
         Self::Malformed(message.into())
+    }
+}
+
+/// Why a step at a tracker was not done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    /// No way leads there from here.
+    Unreachable,
+    /// The person, or who decides for them, has not answered yet.
+    Waiting,
+    Refused,
+    Failed,
+    Unknown,
+    Gone,
+}
+
+impl Trouble {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Unreachable => "tracker_unreachable",
+            Self::Waiting => "waiting",
+            Self::Refused => "refused",
+            Self::Failed => "tracker_failed",
+            Self::Unknown => "outcome_unknown",
+            Self::Gone => "item_gone",
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::Unreachable => {
+                "the item is on a board that only a run of the secretary reaches; change it there"
+            }
+            Self::Waiting => {
+                "a step waits for a decision; repeat the same request under the same key after it"
+            }
+            Self::Refused => "a step at the board was refused",
+            Self::Failed => "the board did not do a step; look at the item before trying again",
+            Self::Unknown => "nobody can tell whether a step was done; look at the item first",
+            Self::Gone => "the item is not on the board any more",
+        }
     }
 }
 

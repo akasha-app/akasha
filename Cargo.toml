@@ -15,6 +15,7 @@ jiff = { version = "1.1.1", features = ["serde"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 
@@ -44,7 +45,7 @@ p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkc
 rusqlite.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
-sha2 = "0.11.3"
+sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 toml = "1.2.3"
