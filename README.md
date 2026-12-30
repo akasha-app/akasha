@@ -8,7 +8,8 @@ This repository holds the `akasha` command and the description of Akasha as a
 whole. The tools with a use of their own live in their own repositories.
 
 **Experimental.** The command was tried with invented notes and with
-stand-ins for the models and for Slack, never with a real account. See
+stand-ins for the models, Slack and GitHub. With real accounts, GitHub was
+tried by hand through Gate alone, and Slack briefly with an earlier version. See
 [what is built](docs/design/overview.md#what-is-built).
 
 | Component | Answers | State |

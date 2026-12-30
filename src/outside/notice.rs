@@ -89,8 +89,10 @@ impl Tells for Outside {
             return Posting::Not;
         };
         let accounts = connected(&up.gate);
+        // One in trouble may be the very thing that waits.
+        let mut accounts = accounts.iter().filter(|one| one.trouble.is_none());
         // Without a place it goes to the person themselves.
-        let Some(account) = accounts.iter().find(|one| has(&up, &one.id, POST)) else {
+        let Some(account) = accounts.find(|one| has(&up, &one.id, POST)) else {
             return Posting::Not;
         };
         let text = waits(link, language);

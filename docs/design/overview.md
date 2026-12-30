@@ -124,14 +124,14 @@ still started with its own instructions.
 
 | Part | State |
 | --- | --- |
-| Senses, Inbox, Triage, Alarm, Wake, Tasks, Journal, the Gate model, Desk and Web, erasing | Built as `akasha serve`; tried with stand-ins for the models and for Slack, never with a real account |
+| Senses, Inbox, Triage, Alarm, Wake, Tasks, Journal, the Gate model, Desk and Web, erasing | Built as `akasha serve`; tried with stand-ins for the models and for Slack, and with a real Slack only briefly in an earlier version |
 | Clerks holding flows, workers, reports told in the flow a task came from, the nightly dream | Built; tried with stand-ins for the agent only |
 | Holding runs back at a share of the usage limits | Built for what Claude Code and Codex report during a turn; never tried against a real window |
 | Keeping a writable folder in jj or Git and recording it before and after each run | Built; tried with temporary repositories |
 | Reading the archive through Archive's refresh | Built; tried with a stand-in for Archive |
 | The crew | Built; tried with a stand-in for the agent, never with a real one |
 | Confined runs of Claude Code, Codex and Pi | Built. Claude Code and Codex ran signed in |
-| Gate with Slack and GitHub | Built in Gate, and tried there against stand-ins for both. For GitHub it hands on the tools of GitHub's own MCP server, never tried with the real one |
+| Gate with Slack and GitHub | Built in Gate, and tried there against stand-ins for both. For GitHub it hands on the tools of GitHub's own MCP server, which was tried with a real account by hand, through Gate alone. A real Slack was tried briefly with an earlier version |
 | Cortex, Archive | Released as previews that can read [another record](several-secretaries.md) |
 | Changing settings on the Web page | Not built |
 | Installing the components together | Built as the [Homebrew formula](releasing.md#homebrew) |

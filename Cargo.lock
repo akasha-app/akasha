@@ -157,7 +157,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=ef787f625b17bde6f1400dbbbac5ff0795a9a38f#ef787f625b17bde6f1400dbbbac5ff0795a9a38f"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=932cc54ea556690daab5f7970dfbab5db11f3572#932cc54ea556690daab5f7970dfbab5db11f3572"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-connector-github",
@@ -177,7 +177,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=ef787f625b17bde6f1400dbbbac5ff0795a9a38f#ef787f625b17bde6f1400dbbbac5ff0795a9a38f"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=932cc54ea556690daab5f7970dfbab5db11f3572#932cc54ea556690daab5f7970dfbab5db11f3572"
 dependencies = [
  "jiff 1.1.1",
  "reqwest",
@@ -192,7 +192,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-github"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=ef787f625b17bde6f1400dbbbac5ff0795a9a38f#ef787f625b17bde6f1400dbbbac5ff0795a9a38f"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=932cc54ea556690daab5f7970dfbab5db11f3572#932cc54ea556690daab5f7970dfbab5db11f3572"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-connector-mcp",
@@ -209,7 +209,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-mcp"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=ef787f625b17bde6f1400dbbbac5ff0795a9a38f#ef787f625b17bde6f1400dbbbac5ff0795a9a38f"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=932cc54ea556690daab5f7970dfbab5db11f3572#932cc54ea556690daab5f7970dfbab5db11f3572"
 dependencies = [
  "akasha-gate-connector",
  "futures-util",
@@ -223,7 +223,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-slack"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=ef787f625b17bde6f1400dbbbac5ff0795a9a38f#ef787f625b17bde6f1400dbbbac5ff0795a9a38f"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=932cc54ea556690daab5f7970dfbab5db11f3572#932cc54ea556690daab5f7970dfbab5db11f3572"
 dependencies = [
  "akasha-gate-connector",
  "futures-util",
@@ -239,7 +239,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-core"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=ef787f625b17bde6f1400dbbbac5ff0795a9a38f#ef787f625b17bde6f1400dbbbac5ff0795a9a38f"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=932cc54ea556690daab5f7970dfbab5db11f3572#932cc54ea556690daab5f7970dfbab5db11f3572"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-vault",
@@ -259,7 +259,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-vault"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=ef787f625b17bde6f1400dbbbac5ff0795a9a38f#ef787f625b17bde6f1400dbbbac5ff0795a9a38f"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=932cc54ea556690daab5f7970dfbab5db11f3572#932cc54ea556690daab5f7970dfbab5db11f3572"
 dependencies = [
  "age",
  "akasha-gate-connector",
@@ -273,7 +273,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-web"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=ef787f625b17bde6f1400dbbbac5ff0795a9a38f#ef787f625b17bde6f1400dbbbac5ff0795a9a38f"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=932cc54ea556690daab5f7970dfbab5db11f3572#932cc54ea556690daab5f7970dfbab5db11f3572"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-core",
