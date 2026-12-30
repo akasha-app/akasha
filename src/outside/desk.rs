@@ -4,11 +4,13 @@ use super::notice::STATUS;
 use super::{Outside, connected};
 use crate::consent::Directory;
 use crate::error::{Error, Result};
+use crate::tasks::Place;
 use akasha_gate::{
     Account, AccountId, Ai, AiId, CallView, Confirmed, Connector, Entry, Filter, Gate, Grant,
     GrantAnswer, KeyForm, LedgerFilter, NewAccount, Redirect, SignInAnswer, Tool, ToolRef,
 };
 use axum::Router;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// What the person hands keys over for.
@@ -45,6 +47,12 @@ pub trait Beyond: Send + Sync {
 
     /// The person decided on something that waits.
     fn look_again(&self);
+
+    /// The board items of tasks live on, if one is set.
+    fn place(&self) -> Option<Place>;
+
+    /// What the items there are called, by their tasks.
+    fn titles(&self) -> HashMap<i64, String>;
 
     /// What accounts can be connected of.
     fn services(&self) -> Result<Vec<Connector>>;
@@ -133,6 +141,14 @@ impl Beyond for Outside {
         if let Some(up) = self.up() {
             up.hook.look_again();
         }
+    }
+
+    fn place(&self) -> Option<Place> {
+        Outside::place(self)
+    }
+
+    fn titles(&self) -> HashMap<i64, String> {
+        Outside::titles(self)
     }
 
     fn services(&self) -> Result<Vec<Connector>> {

@@ -170,6 +170,14 @@ pub(crate) fn report(places: &Places) -> Option<Report> {
 /// What does not work, in words where a code would not tell the person what
 /// they miss or can do.
 pub(crate) fn trouble(what: &str, code: &str) -> String {
+    if what == outside::BOARD {
+        let why = match code {
+            "refused" => "the rules forbid it",
+            "waiting" => "it waits for a decision",
+            _ => "look at `tracker` in the settings and at the account",
+        };
+        return format!("The board of the tasks cannot be read ({code}): {why}.");
+    }
     if what != outside::PART {
         return format!("Problem with {what}: {code}");
     }

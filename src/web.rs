@@ -29,6 +29,7 @@ use jiff::Timestamp;
 use passkey::{Act, Answer, Expected};
 use request::Form;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -48,6 +49,15 @@ const CHECKED: Duration = Duration::from_secs(5 * 60);
 const ASKED: usize = 64;
 
 const COOKIE: &str = "akasha";
+
+/// Gives a task the title of its item, which only the board and what was read
+/// of it know.
+fn with_title(task: &mut Value, titles: &HashMap<i64, String>) {
+    if task["item"].is_object() && task["title"].is_null() {
+        let title = task["id"].as_i64().and_then(|id| titles.get(&id));
+        task["title"] = title.map_or("A task on the board", String::as_str).into();
+    }
+}
 
 /// Prints a code that opens the page once.
 pub fn login(places: &Places) -> Result<Value> {
@@ -558,7 +568,14 @@ impl Visit<'_> {
             return Err(Error::Malformed("a request is an object".into()));
         };
         let mut tasks = Tasks::open(&self.page.places.tasks())?;
-        Ok(tasks.handle(op, request, Moment::current)?)
+        tasks.show_items_at(self.page.outside.place());
+        let mut answer = tasks.handle(op, request, Moment::current)?;
+        let titles = self.page.outside.titles();
+        with_title(&mut answer["task"], &titles);
+        for task in answer["tasks"].as_array_mut().into_iter().flatten() {
+            with_title(task, &titles);
+        }
+        Ok(answer)
     }
 
     /// Carries out what a form asks for.

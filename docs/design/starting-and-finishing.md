@@ -410,6 +410,35 @@ An edit names the version it read, so two turns cannot overwrite each other.
 The resident program notices the edit and looks at the list again. Alarm
 asks the same list for the next due time and needs nobody to report it.
 
+### An item on a board
+
+What a task says can live on a [board the person plans
+with](../spec/tasks.md#where-its-item-lives), while the state of the work on it
+stays here. See the
+[decision](../adr/20261230-keep-the-item-of-a-task-where-the-person-plans.md).
+
+- **The board goes first.** A change is tried here without writing it, made on
+  the board, and then written down here. A task never says something the board
+  does not. When a step in between waits, nothing is written here, and the same
+  request under its key goes on from there: each step has a key of its own made
+  from that of the request, under which Gate does it once.
+- **Akasha only reads.** `akasha serve` reads the open items every few minutes in
+  its own name, and makes, ends and reopens tasks by them. Only a whole reading
+  counts, since what is missing from it counts as ended. What changed here while
+  it was being read is left for the next one.
+- **Words of the board are nobody's in particular.** Anyone with access can have
+  written them, so a run for such a task counts as one that heard others.
+- **Titles are held in memory.** The Desk and Triage get them from the last
+  reading. The database holds the link and a digest by which a change of the
+  words is noticed.
+- **The reason and the next step share the text of the item.** The next step
+  stands under the last heading `Next step`, and the reason is all before it.
+  GitHub's tools clean the text they hand out, so a change of either writes back
+  the whole text as it was handed out.
+- **New items are issues.** GitHub's tools can neither make nor edit a draft.
+
+### Reports
+
 A task that ended, or that waits for the person, has a report that nobody has
 told yet. The clerk of the flow it came from is given a turn to tell it there,
 and marks it told. Such a report does not go to the [Desk](desk.md) as well:

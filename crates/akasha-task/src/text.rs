@@ -19,11 +19,7 @@ pub fn render(answer: &Value, zone: &TimeZone) -> String {
         }
     } else if let Some(due) = answer["due"].as_array() {
         for task in due {
-            lines.push(format!(
-                "{}  {}",
-                plain(&task["ref"]),
-                plain(&task["title"])
-            ));
+            lines.push(format!("{}  {}", plain(&task["ref"]), title(task)));
             lines.push(format!("    {}", page.due(task)));
         }
         if due.is_empty() {
@@ -37,6 +33,13 @@ pub fn render(answer: &Value, zone: &TimeZone) -> String {
             lines.push("Already done earlier under this key:".into());
         }
         lines.extend(page.task(&answer["task"]));
+        if let Some(comments) = answer["comments"].as_array().filter(|all| !all.is_empty()) {
+            lines.push(String::new());
+            if answer["comments_more"] == true {
+                lines.push("Earlier comments are on the board alone.".into());
+            }
+            lines.extend(comments.iter().map(|comment| page.comment(comment)));
+        }
         if let Some(log) = answer["log"].as_array() {
             lines.push(String::new());
             if answer["log_more"] == true {
@@ -53,6 +56,14 @@ pub fn render(answer: &Value, zone: &TimeZone) -> String {
         }
     }
     lines.join("\n")
+}
+
+/// What the task is called, if that could be read where its item lives.
+fn title(task: &Value) -> String {
+    match task["title"].is_null() {
+        true => "(on the board)".into(),
+        false => plain(&task["title"]),
+    }
 }
 
 struct Page<'a> {
@@ -84,7 +95,7 @@ impl Page<'_> {
             "{}  [{}] {}",
             plain(&task["ref"]),
             plain(&task["state"]),
-            plain(&task["title"])
+            title(task)
         )
     }
 
@@ -117,6 +128,15 @@ impl Page<'_> {
         }
         if task["next"].is_string() {
             line(format!("next: {}", plain(&task["next"])));
+        }
+        if task["item"].is_object() {
+            let item = &task["item"];
+            let words = [&item["stage"], &item["url"], &item["problem"]];
+            let words = words.into_iter().filter(|word| word.is_string());
+            line(format!(
+                "item: {}",
+                words.map(plain).collect::<Vec<_>>().join("  ")
+            ));
         }
         if task["waits_for"].is_string() {
             line(format!("waits for: {}", plain(&task["waits_for"])));
@@ -164,6 +184,14 @@ impl Page<'_> {
             lines.push(format!("    postponed: {} times", task["postponed"]));
         }
         lines
+    }
+
+    fn comment(&self, comment: &Value) -> String {
+        let mut line = format!("{}  comment", self.time(&comment["at"]).unwrap_or_default());
+        if comment["by"].is_string() {
+            line += &format!(" by {}", plain(&comment["by"]));
+        }
+        line + &format!(": {}", plain(&comment["text"]))
     }
 
     fn entry(&self, entry: &Value) -> String {

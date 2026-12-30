@@ -1,6 +1,9 @@
 //! Open work that a person and their secretary share.
 
+mod content;
+mod elsewhere;
 mod error;
+mod github;
 mod list;
 mod request;
 mod root;
@@ -8,11 +11,15 @@ mod schedule;
 mod store;
 mod task;
 mod text;
+mod tracker;
 
+pub use elsewhere::*;
 pub use error::*;
+pub use github::*;
 pub use list::*;
 pub use request::*;
 pub use text::*;
+pub use tracker::*;
 
 pub const HELP: &str = "\
 Keep open work where you and your secretary both find it.
@@ -34,6 +41,8 @@ Write down:
                            [--flow FLOW] where its reports are told
   edit TASK                [--title TEXT] [--why TEXT] [--next TEXT] [--waits-for TEXT]
                            [--at TIME] [--every RULE|once] [--zone ZONE] [--hold HOLD]
+                           [--stage not_started|in_progress] where its item is on a board
+  comment TASK TEXT        add to what is said about it
 
 Work:
   hold TASK --until TIME   take it, or with --hold HOLD keep it longer

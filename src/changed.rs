@@ -104,14 +104,19 @@ impl<'a> Changed<'a> {
     /// opens there and nowhere else counts.
     pub fn link(self) -> Option<(&'a str, String)> {
         let link = self.text(&self.0["link"]);
-        let link = link.or_else(|| self.text(&self.item()["link"]))?;
-        let uri: Uri = link.parse().ok()?;
-        let host = uri.host().filter(|host| !host.is_empty())?;
-        // What stands before an @ looks like the host and is none.
-        let is_plain = !uri.authority()?.as_str().contains('@');
-        let is_safe = uri.scheme_str() == Some("https") && is_plain;
-        is_safe.then(|| (link, host.to_owned()))
+        host(link.or_else(|| self.text(&self.item()["link"]))?)
     }
+}
+
+/// The link with the host it leads to, where a browser opens it there and
+/// nowhere else.
+pub(crate) fn host(link: &str) -> Option<(&str, String)> {
+    let uri: Uri = link.parse().ok()?;
+    let host = uri.host().filter(|host| !host.is_empty())?;
+    // What stands before an @ looks like the host and is none.
+    let is_plain = !uri.authority()?.as_str().contains('@');
+    let is_safe = uri.scheme_str() == Some("https") && is_plain;
+    is_safe.then(|| (link, host.to_owned()))
 }
 
 #[cfg(test)]

@@ -1,16 +1,36 @@
 //! The tasks as `akasha task` answers for them on this computer.
 
+mod settings;
+mod through;
+
 pub use akasha_task::*;
+pub use settings::*;
+pub use through::*;
 
 use serde_json::Value;
 use std::io::Read;
 use std::path::PathBuf;
 
-/// The directory the tasks are kept in, as the environment names it.
+/// The directory of everything, as the environment names it.
 fn directory() -> Result<PathBuf> {
-    let root = crate::places::directory()
-        .map_err(|_| TaskError::Configuration("AKASHA_DIR must be an absolute directory"))?;
-    Ok(crate::places::tasks(&root))
+    crate::places::directory()
+        .map_err(|_| TaskError::Configuration("AKASHA_DIR must be an absolute directory"))
+}
+
+/// The tasks with their items where the settings say. Only a run has a way to
+/// a tracker: there Gate knows who calls, and on whose words.
+fn open() -> Result<Tasks> {
+    let root = directory()?;
+    let mut tasks = Tasks::open(&crate::places::tasks(&root))?;
+    if let Some(board) = Settings::read(&crate::places::config(&root))?.board() {
+        let tracker = std::env::var(GATE).ok().map(|at| {
+            let calls = Through::new(at, board.account.clone());
+            Box::new(GithubProject::new(board.project(), Box::new(calls)))
+                as Box<dyn Tracker + Send>
+        });
+        tasks = tasks.with_items_at(board.place(), tracker);
+    }
+    Ok(tasks)
 }
 
 /// Answers one command line, or the error, and whether a person reads it.
@@ -43,7 +63,7 @@ fn answer(args: &[String]) -> Result<Value> {
             request.insert("flow".into(), flow.into());
         }
     }
-    Tasks::open(&directory()?)?.handle(op, request, Moment::current)
+    open()?.handle(op, request, Moment::current)
 }
 
 /// The flow a task added during a clerk's turn comes from: that of the item

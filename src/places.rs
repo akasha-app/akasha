@@ -74,7 +74,7 @@ impl Places {
     }
 
     pub fn config(&self) -> PathBuf {
-        self.root.join("config.toml")
+        config(&self.root)
     }
 
     /// What the person lets pass in advance, and what they forbid.
@@ -159,6 +159,11 @@ impl Places {
     pub fn agent(&self, kind: AgentKind) -> PathBuf {
         self.agents().join(kind.name())
     }
+}
+
+/// Where the settings are below the directory of everything.
+pub fn config(root: &Path) -> PathBuf {
+    root.join("config.toml")
 }
 
 /// Where the tasks are below the directory of everything.

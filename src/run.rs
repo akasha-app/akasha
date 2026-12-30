@@ -766,7 +766,7 @@ impl Work<'_> {
 
 /// Where the agent finds Gate's tools. The proxy adds what lets the run in, so
 /// that nothing here is a secret.
-fn address_of_gate(proxy: u16) -> String {
+pub(crate) fn address_of_gate(proxy: u16) -> String {
     format!("http://127.0.0.1:{proxy}{MCP}")
 }
 

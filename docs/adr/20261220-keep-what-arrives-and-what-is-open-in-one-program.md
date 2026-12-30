@@ -1,6 +1,7 @@
 # Keep what arrives and what is open in one program
 
-Status: Proposed
+Status: Proposed. Amended by
+20261230-keep-the-item-of-a-task-where-the-person-plans.md.
 
 ## Context
 

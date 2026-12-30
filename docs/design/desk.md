@@ -12,6 +12,9 @@ look when they wonder what it is doing.
 | What the crew asks while it works | Crew | Choose one of its options, or stop the errand |
 | The report of work that has ended and that no conversation told | Tasks | Say that they read it |
 
+A task whose item lives on a board is shown with the title that was read last
+and a link to it. Its item is changed there and not on the Desk.
+
 The Desk keeps nothing. It shows what Gate, Tasks and the errands hold and hands the
 answer back to them, so none of them can ever disagree with it.
 

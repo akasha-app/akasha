@@ -398,7 +398,7 @@ their own `erase` and Gate within Akasha.
 | ID | What goes |
 | --- | --- |
 | `inbox:7` | The content of an item. Its bare entry stays, so that it does not come in again |
-| `task:12` | A task with its history |
+| `task:12` | A task with its history. An item on a board stays there, and comes up as a new task while it is open |
 | `errand:4` | An errand with what was asked about it |
 | `run:31` | What was recorded of a run |
 | `action:12` | The texts of an action that was asked about. One that waits, or was agreed to and has not begun, does not happen |

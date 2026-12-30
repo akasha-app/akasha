@@ -8,6 +8,9 @@ use std::path::Path;
 use std::time::Duration;
 
 const FORMAT: i64 = 1;
+/// Written once an item lives elsewhere. A version that does not know of that
+/// would show a task without words.
+const LINKED: i64 = 2;
 const RECEIPTS_KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 pub(crate) struct Store {
@@ -27,11 +30,11 @@ impl Store {
         db.pragma_update(None, "secure_delete", true)?;
         // Every command is short, so waiting for others beats failing.
         db.busy_timeout(Duration::from_secs(20))?;
-        if format(&db)? != FORMAT {
+        if ![FORMAT, LINKED].contains(&format(&db)?) {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             // Another command may have created the tables in the meantime.
             match format(&tx)? {
-                FORMAT => {}
+                FORMAT | LINKED => {}
                 0 => tx.execute_batch(
                     "CREATE TABLE tasks (
                          id INTEGER PRIMARY KEY AUTOINCREMENT, open INTEGER NOT NULL,
@@ -55,6 +58,15 @@ impl Store {
     pub fn read<T>(&mut self, work: impl FnOnce(&Session) -> Result<T>) -> Result<T> {
         work(&Session {
             tx: self.db.transaction()?,
+        })
+    }
+
+    /// Tells whether `work` would succeed, and keeps nothing of it.
+    pub fn rehearse(&mut self, work: impl FnOnce(&Session) -> Result<()>) -> Result<()> {
+        work(&Session {
+            tx: self
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)?,
         })
     }
 
@@ -107,6 +119,26 @@ impl Session<'_> {
         task(id, &body.ok_or(TaskError::UnknownTask)?)
     }
 
+    /// The task of an item elsewhere.
+    pub fn linked(&self, tracker: &str, item: &str) -> Result<Option<Task>> {
+        let found: Option<(i64, String)> = self
+            .tx
+            .query_row(
+                "SELECT id, body FROM tasks WHERE json_extract(body, '$.item.id') = ?2
+                 AND json_extract(body, '$.item.tracker') = ?1",
+                [tracker, item],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        found.map(|(id, body)| task(id, &body)).transpose()
+    }
+
+    /// A key nobody used.
+    pub fn new_key(&self) -> Result<String> {
+        let key = "SELECT lower(hex(randomblob(16)))";
+        Ok(self.tx.query_row(key, [], |row| row.get(0))?)
+    }
+
     pub fn tasks(&self, closed_too: bool) -> Result<Vec<Task>> {
         let mut statement = self
             .tx
@@ -131,13 +163,22 @@ impl Session<'_> {
     }
 
     pub fn save(&self, task: &Task, entry: &Value) -> Result<()> {
-        self.tx.execute(
-            "UPDATE tasks SET open = ?2, body = ?3 WHERE id = ?1",
-            params![task.id, task.closed.is_none(), encode(task)?],
-        )?;
+        self.put(task)?;
         self.tx.execute(
             "INSERT INTO log (task, entry) VALUES (?1, ?2)",
             params![task.id, encode(entry)?],
+        )?;
+        Ok(())
+    }
+
+    /// Writes the task without a word in its history.
+    pub fn put(&self, task: &Task) -> Result<()> {
+        if task.item.is_some() && format(&self.tx)? != LINKED {
+            self.tx.pragma_update(None, "user_version", LINKED)?;
+        }
+        self.tx.execute(
+            "UPDATE tasks SET open = ?2, body = ?3 WHERE id = ?1",
+            params![task.id, task.closed.is_none(), encode(task)?],
         )?;
         Ok(())
     }
@@ -159,8 +200,9 @@ impl Session<'_> {
         Ok((entries, more))
     }
 
-    /// The answer an earlier request got under this key.
-    pub fn receipt(&self, key: &str, request: &str, now: Timestamp) -> Result<Option<Value>> {
+    /// The answer an earlier request got under this key. `requests` are the ways
+    /// this one can have been written down.
+    pub fn receipt(&self, key: &str, requests: &[String], now: Timestamp) -> Result<Option<Value>> {
         self.tx.execute(
             "DELETE FROM receipts WHERE created < ?1",
             [now.as_second() - RECEIPTS_KEPT.as_secs()],
@@ -175,9 +217,18 @@ impl Session<'_> {
             .optional()?;
         match found {
             None => Ok(None),
-            Some((earlier, answer)) if earlier == request => Ok(Some(decode(&answer)?)),
+            Some((earlier, answer)) if requests.contains(&earlier) => Ok(Some(decode(&answer)?)),
             Some(_) => Err(TaskError::KeyReused),
         }
+    }
+
+    /// Whether there is an answer under this key, to whichever request.
+    pub fn has_receipt(&self, key: &str, now: Timestamp) -> Result<bool> {
+        let kept = "SELECT EXISTS (SELECT 1 FROM receipts WHERE key = ?1 AND created >= ?2)";
+        let since = now.as_second() - RECEIPTS_KEPT.as_secs();
+        Ok(self
+            .tx
+            .query_row(kept, params![key, since], |row| row.get(0))?)
     }
 
     pub fn keep_receipt(

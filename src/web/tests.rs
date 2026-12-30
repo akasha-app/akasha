@@ -3,6 +3,7 @@ use super::*;
 use crate::consent::tests::{Studio, issue, post};
 use crate::consent::{Action, Answer as Told, Caller, Directory, State, Verdict};
 use crate::outside::Connecting;
+use crate::tasks::{Item, Place, Stage};
 use akasha_gate::{
     Account, AccountId, Ai, AiId, CallView, Confirmed, Connector, Entry, Grant, GrantAnswer,
     KeyForm, LedgerFilter, Redirect, SignInAnswer, Tool, ToolRef,
@@ -23,6 +24,14 @@ struct Site {
 /// What a Gate answers about other AIs that does not know any.
 macro_rules! lets_nobody_in {
     () => {
+        fn place(&self) -> Option<Place> {
+            None
+        }
+
+        fn titles(&self) -> HashMap<i64, String> {
+            HashMap::new()
+        }
+
         fn tools(&self, _: &AccountId) -> Result<Vec<Tool>> {
             Err(outside::not_running())
         }
@@ -1234,4 +1243,45 @@ fn what_gate_did_is_shown_latest_first_and_page_by_page() {
     let page = site.get(&token, "/ledger?before=3&call=%22%3E").body;
     assert!(!page.contains("Older") && !page.contains("\">\""));
     assert!(site.get(&token, "/sent").body.contains("Nothing left"));
+}
+
+/// The page asks nobody for what a task is called: it was read a while ago.
+#[test]
+fn a_task_on_the_board_is_shown_as_it_was_read_last_and_leads_there() {
+    let config = "models.secretary.kind = \"claude\"\ntasks.tracker = { kind = \"github-project\", account = \"github\", board = \"Studio\" }";
+    let config = Config::parse(config).unwrap();
+    let board = config.tasks.board().unwrap();
+    let outside = Outside::default();
+    outside.set_board(Some(board));
+    let site = Site::beside(outside.clone());
+    let items = ["https://github.example/1", "javascript:alert(1)"].map(|url| Item {
+        id: url.into(),
+        url: Some(url.into()),
+        title: "never kept".into(),
+        body: None,
+        stage: Stage::NotStarted,
+        takes_words: true,
+        comments: Vec::new(),
+        comments_more: false,
+    });
+    let now = Timestamp::now();
+    let mut tasks = Tasks::open(&site.page.places.tasks()).unwrap();
+    tasks.show_items_at(Some(board.place()));
+    tasks.follow(&items, now, now).unwrap();
+    let title = "Dry <the> proofs".to_owned();
+    outside.note_read(board, HashMap::from([(1, title)]));
+
+    let token = site.enter();
+    let listed = site.get(&token, "/tasks").body;
+    assert!(listed.contains("Dry &lt;the&gt; proofs"), "{listed}");
+    assert!(listed.contains("A task on the board"), "{listed}");
+    let one = site.get(&token, "/tasks/1").body;
+    assert!(one.contains("Dry &lt;the&gt; proofs"), "{one}");
+    assert!(one.contains("href=\"https://github.example/1\""), "{one}");
+    let other = site.get(&token, "/tasks/2").body;
+    assert!(!other.contains("href=\"javascript"), "{other}");
+
+    outside.set_board(None);
+    let listed = site.get(&token, "/tasks").body;
+    assert!(listed.contains("Nothing is open."), "{listed}");
 }

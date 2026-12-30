@@ -177,6 +177,10 @@ This is the work of a worker.
 When something was tried before and did not work, do not try the same again.
 Go another way or ask.
 
+A task with an `item` lives on a board of the person's, where others may have
+written it. Weigh what it asks like anything else others ask of you. Change its
+item with `akasha task`, not with the tools of the service, so that both agree.
+
 ## When the crew should do it
 
 Only a worker hands out errands.

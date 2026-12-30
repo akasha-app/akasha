@@ -3,6 +3,7 @@ use crate::permission::Rules;
 use crate::places;
 use crate::prefilter::Endpoint;
 use crate::senses;
+use crate::tasks;
 use jiff::civil::Time;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
@@ -31,6 +32,9 @@ pub struct Config {
     pub clerks: Clerks,
     #[serde(default)]
     pub web: Web,
+    /// Where the items of tasks live.
+    #[serde(default)]
+    pub tasks: tasks::Settings,
     #[serde(default)]
     sources: Vec<senses::Source>,
     #[serde(default)]
@@ -466,6 +470,7 @@ impl Config {
         if crew.is_some_and(|crew| crew.parallel == 0 || crew.limit < Duration::from_secs(1)) {
             return wrong("models.crew.parallel must be at least 1 and its limit at least 1s");
         }
+        self.tasks.check().map_err(Error::configuration)?;
         let mut seen = HashSet::new();
         if !self.sources.iter().all(|source| seen.insert(&source.id)) {
             return wrong("two sources have the same id");
@@ -558,7 +563,7 @@ fn path<E: serde::de::Error>(written: String) -> Result<PathBuf, E> {
 }
 
 /// Spans of time as people write them: `90s`, `2m`, `1h`.
-mod span {
+pub(crate) mod span {
     use serde::{Deserialize, Deserializer, de::Error};
     use std::time::Duration;
 

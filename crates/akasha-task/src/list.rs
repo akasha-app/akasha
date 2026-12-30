@@ -1,8 +1,11 @@
-use super::error::{Result, TaskError};
+use super::content::hash;
+use super::elsewhere::{Tracked, Went, concerns_item, stage, whole};
+use super::error::{Result, TaskError, Trouble};
 use super::request::{Request, check};
 use super::schedule::{Rule, read_time, read_zone, wall_clock};
 use super::store::{Session, Store};
 use super::task::{Closed, Every, State, Task};
+use super::tracker::Place;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Map, Value, json};
@@ -31,13 +34,15 @@ impl Moment {
 
 /// The list of tasks in one directory.
 pub struct Tasks {
-    store: Store,
+    pub(crate) store: Store,
+    pub(crate) tracked: Option<Tracked>,
 }
 
 impl Tasks {
     pub fn open(dir: &Path) -> Result<Self> {
         Ok(Self {
             store: Store::open(dir)?,
+            tracked: None,
         })
     }
 
@@ -70,26 +75,36 @@ impl Tasks {
         self.store.write(|session| session.erase(task))
     }
 
-    /// Answers one request. The clock is read only once nobody else can write:
-    /// a hold that was counted from before the waiting could be over already.
+    /// Answers one request, at the tracker as well where that concerns it.
     pub fn handle(
         &mut self,
         op: &str,
         request: Request,
-        clock: impl FnOnce() -> Moment,
+        mut clock: impl FnMut() -> Moment,
     ) -> Result<Value> {
         let op = check(op, &request)?;
+        match op {
+            "list" | "due" | "show" => {
+                let answer = self.here(op, &request, &mut clock, None)?;
+                self.with_words(op, &request, &mut clock, answer)
+            }
+            _ => self.change(op, &request, &mut clock),
+        }
+    }
+
+    /// Answers from what is kept here, and writes only here. The clock is read
+    /// only once nobody else can write: a hold that was counted from before
+    /// the waiting could be over already.
+    pub(crate) fn here(
+        &mut self,
+        op: &'static str,
+        request: &Request,
+        clock: &mut impl FnMut() -> Moment,
+        went: Option<&Went>,
+    ) -> Result<Value> {
+        let place = self.tracked.as_ref().map(|one| &one.place);
         let answer = |session: &Session| {
-            let moment = clock();
-            let change = Change {
-                op,
-                request: &request,
-                // Stored times are whole seconds, so that a task set to come
-                // up now is due within the same call.
-                now: Timestamp::from_second(moment.now.as_second())
-                    .map_err(|_| TaskError::malformed("the clock is out of range"))?,
-                zone: &moment.zone,
-            };
+            let change = Change::new(op, request, clock(), place, went)?;
             match op {
                 "list" => change.list(session),
                 "due" => change.due(session),
@@ -119,14 +134,41 @@ fn holds(value: &Value, text: &str) -> bool {
 }
 
 /// One request being answered.
-struct Change<'a> {
+pub(crate) struct Change<'a> {
     op: &'static str,
     request: &'a Request,
     now: Timestamp,
-    zone: &'a TimeZone,
+    zone: TimeZone,
+    /// Where the items of tasks are, if not here.
+    place: Option<&'a Place>,
+    /// What was done there already.
+    went: Option<&'a Went>,
 }
 
-impl Change<'_> {
+impl<'a> Change<'a> {
+    pub fn new(
+        op: &'static str,
+        request: &'a Request,
+        moment: Moment,
+        place: Option<&'a Place>,
+        went: Option<&'a Went>,
+    ) -> Result<Self> {
+        Ok(Self {
+            op,
+            request,
+            now: whole(moment.now)?,
+            zone: moment.zone,
+            place,
+            went,
+        })
+    }
+
+    /// Whether the task is one of those the settings are about.
+    fn is_shown(&self, task: &Task) -> bool {
+        let is_there = |place| task.item.as_ref().is_some_and(|item| item.is_in(place));
+        task.item.is_none() || self.place.is_some_and(is_there)
+    }
+
     fn text(&self, field: &str) -> Option<&str> {
         self.request.get(field).and_then(Value::as_str)
     }
@@ -164,6 +206,8 @@ impl Change<'_> {
         let mut tasks: Vec<(State, Task)> = session
             .tasks(closed_too)?
             .into_iter()
+            // A report waits to be read and told whatever the settings say.
+            .filter(|task| unread || untold || self.is_shown(task))
             .map(|task| (task.state(self.now), task))
             .filter(|(state, _)| wanted.as_ref().is_none_or(|states| states.contains(state)))
             .filter(|(_, task)| !unread || !task.unread.is_empty())
@@ -188,6 +232,9 @@ impl Change<'_> {
         let mut due = Vec::new();
         let mut next: Option<Timestamp> = None;
         for task in session.tasks(false)? {
+            if !self.is_shown(&task) {
+                continue;
+            }
             let Some(occasion) = task.occasion() else {
                 continue;
             };
@@ -201,11 +248,13 @@ impl Change<'_> {
         let due: Vec<Value> = due
             .iter()
             .map(|(occasion, task)| {
+                let whole = task.to_value(self.now);
                 json!({
                     "id": occasion.id,
                     "task": task.id,
                     "ref": task.reference(),
-                    "title": task.title,
+                    "title": whole["title"],
+                    "item": whole["item"],
                     "reason": occasion.reason,
                     "since": occasion.since,
                     "attempts": task.attempts,
@@ -228,27 +277,57 @@ impl Change<'_> {
         let Some(key) = self.text("key") else {
             return self.apply(session);
         };
-        let request = json!([self.op, self.request]).to_string();
-        if let Some(mut answer) = session.receipt(key, &request, self.now)? {
+        let [plain, hashed] = self.written();
+        let requests = [plain.clone(), hashed.clone()];
+        if let Some(mut answer) = session.receipt(key, &requests, self.now)? {
             answer["repeat"] = true.into();
             return Ok(answer);
         }
         let answer = self.apply(session)?;
+        let request = match answer["task"]["item"].is_null() {
+            true => plain,
+            false => hashed,
+        };
         session.keep_receipt(key, &request, &answer, self.now)?;
         Ok(answer)
     }
 
-    fn apply(&self, session: &Session) -> Result<Value> {
+    /// The request as a receipt names it: whole, or without its words for an
+    /// item whose words are not to be kept here.
+    fn written(&self) -> [String; 2] {
+        let whole = json!([self.op, self.request]).to_string();
+        let hashed = format!("sha256:{}", hash(&whole));
+        [whole, hashed]
+    }
+
+    /// Whether the key was used before, for this request or another.
+    pub fn is_known(&self, session: &Session) -> Result<bool> {
+        match self.text("key") {
+            Some(key) => session.has_receipt(key, self.now),
+            None => Ok(false),
+        }
+    }
+
+    pub fn apply(&self, session: &Session) -> Result<Value> {
         match self.op {
             "read" => return self.read(session),
             "told" => return self.told(session),
+            "comment" => return self.comment(session),
             _ => {}
         }
         let (before, mut task) = if self.op == "add" {
-            let title = self.owned("title").unwrap_or_default();
-            (None, Task::new(session.create()?, title, self.now))
+            let made = self.went.and_then(|went| went.made.as_ref());
+            let task = match made {
+                Some(link) => session.task_of(link, self.now)?,
+                None => {
+                    let title = self.owned("title").unwrap_or_default();
+                    Task::new(session.create()?, title, self.now)
+                }
+            };
+            (None, task)
         } else {
             let task = self.current(session)?;
+            self.went_for(&task)?;
             (Some(task.clone()), task)
         };
         match self.op {
@@ -267,13 +346,43 @@ impl Change<'_> {
             _ => return Err(TaskError::malformed("unknown operation")),
         }
         task.updated = self.now;
+        if let (Some(item), Some(went)) = (&mut task.item, self.went)
+            && went.digest.is_some()
+        {
+            item.digest = went.digest.clone();
+            item.title = None;
+            item.begun = None;
+        }
         if let Some(before) = &before {
             task.version += 1;
-            if wording(before) != wording(&task) {
+            let has_moved = self.went.is_some_and(|went| went.moved);
+            if has_moved || wording(before) != wording(&task) {
                 task.moved();
             }
         }
         session.save(&task, &self.entry(before.as_ref(), &task))?;
+        Ok(json!({ "task": task.to_value(self.now) }))
+    }
+
+    /// Refuses what has to be done at the tracker first, and was not.
+    fn went_for(&self, task: &Task) -> Result<()> {
+        let is_there = task.item.is_some();
+        match self.went.is_none() && is_there && concerns_item(self.op, self.request, task) {
+            true => Err(TaskError::tracker(Trouble::Unreachable)),
+            false => Ok(()),
+        }
+    }
+
+    /// Notes what is to be said about the task, or that it was said about its
+    /// item. As with reading, the version stays.
+    fn comment(&self, session: &Session) -> Result<Value> {
+        let (id, version) = self.named()?;
+        let task = session.find(id)?;
+        if version.is_some_and(|version| version != task.version) {
+            return Err(TaskError::Stale);
+        }
+        self.went_for(&task)?;
+        session.save(&task, &self.entry(None, &task))?;
         Ok(json!({ "task": task.to_value(self.now) }))
     }
 
@@ -322,7 +431,7 @@ impl Change<'_> {
     }
 
     /// The number the request names, and the version if it names one.
-    fn named(&self) -> Result<(i64, Option<i64>)> {
+    pub fn named(&self) -> Result<(i64, Option<i64>)> {
         let text = self.text("task").unwrap_or_default();
         let named = match text.split_once('@') {
             None => number(text).map(|id| (id, None)),
@@ -338,6 +447,10 @@ impl Change<'_> {
             TaskError::malformed("name the version you read along with the task, such as 12@3")
         })?;
         let task = session.find(id)?;
+        // Whoever worked on it has only what came of that left to say.
+        if self.op == "done" && task.has_ended_elsewhere() {
+            return Ok(task);
+        }
         match (self.op, task.closed) {
             ("reopen", None) => return Err(TaskError::NotClosed),
             ("reopen", Some(_)) | (_, None) => {}
@@ -398,15 +511,18 @@ impl Change<'_> {
     }
 
     fn word(&self, task: &mut Task) -> Result<()> {
-        if let Some(title) = self.owned("title") {
-            task.title = title;
-        }
-        if task.title.chars().any(char::is_control) {
+        let title = self.owned("title");
+        let mut words = title.iter().flat_map(|title| title.chars());
+        if words.any(char::is_control) {
             return Err(TaskError::malformed("title must be one line"));
         }
-        for (field, slot) in [("why", &mut task.why), ("next", &mut task.next)] {
-            if let Some(text) = self.owned(field) {
-                *slot = Some(text);
+        // The words of an item are where it lives.
+        if task.item.is_none() {
+            task.title = title.unwrap_or(std::mem::take(&mut task.title));
+            for (field, slot) in [("why", &mut task.why), ("next", &mut task.next)] {
+                if let Some(text) = self.owned(field) {
+                    *slot = Some(text);
+                }
             }
         }
         // A brief task may repeat before anybody said how; what is filled in
@@ -427,6 +543,11 @@ impl Change<'_> {
         let Some(rule) = self.text("every") else {
             return Ok(());
         };
+        if task.item.is_some() {
+            return Err(TaskError::Unsupported(
+                "a task whose item is on a board does not repeat",
+            ));
+        }
         if rule == "once" {
             task.every = None;
             return Ok(());
@@ -455,7 +576,7 @@ impl Change<'_> {
         self.word(task)?;
         task.flow = self.owned("flow").filter(|flow| !flow.trim().is_empty());
         let brief = self.flag("brief");
-        if !brief && (task.why.is_none() || task.next.is_none()) {
+        if !brief && (self.text("why").is_none() || self.text("next").is_none()) {
             return Err(TaskError::malformed(
                 "say why and the next step, so that others can continue, or mark it brief",
             ));
@@ -474,6 +595,11 @@ impl Change<'_> {
         {
             return Err(TaskError::malformed("name something to change"));
         }
+        if stage(self.request)?.is_some() && task.item.is_none() {
+            return Err(TaskError::Unsupported(
+                "only a task whose item is on a board has a stage",
+            ));
+        }
         self.word(task)?;
         if self.look_at(task)? && !task.held(self.now) {
             task.hold = None;
@@ -485,7 +611,7 @@ impl Change<'_> {
         let until = self
             .text("until")
             .ok_or_else(|| TaskError::malformed("until is missing"))?;
-        let until = read_time("until", until, self.now, self.zone)?;
+        let until = read_time("until", until, self.now, &self.zone)?;
         if until <= self.now {
             return Err(TaskError::malformed("until must be a time to come"));
         }
@@ -551,12 +677,18 @@ impl Change<'_> {
         } else {
             task.closed = Some(Closed::Done);
         }
+        if let Some(item) = &mut task.item {
+            item.ended = false;
+        }
         Ok(())
     }
 
     fn reopen(&self, task: &mut Task) -> Result<()> {
         self.word(task)?;
         task.closed = None;
+        if let Some(item) = &mut task.item {
+            item.ended = false;
+        }
         task.moved();
         if !self.look_at(task)? {
             task.look_at(Some(self.now));
@@ -585,6 +717,7 @@ impl Change<'_> {
         }
         let text = match self.op {
             "done" => self.text("report"),
+            "comment" => self.text("text").filter(|_| task.item.is_none()),
             _ => self.text("question").or_else(|| self.text("answer")),
         };
         json!({
