@@ -69,6 +69,13 @@ flowchart LR
 | A run | For one piece of work | A process of `akasha` that starts the secretary confined, or the crew as it is, and writes the Journal |
 | `akasha task`, `akasha errand`, `akasha-cortex`, `akasha-archive` | When called | One answer each |
 
+The system can [start `akasha serve` at login](../spec/akasha.md#starting-at-login).
+That is a command of its own and not a service of the Homebrew formula, because
+`brew services` knows neither the person's `PATH`, in which the agents lie, nor
+an `AKASHA_DIR`, and a program installed another way needs it too. systemd is
+told to end the program alone: a run is a process of its own and goes on while
+`akasha serve` starts anew.
+
 Inside Akasha the parts are modules of one program, not processes. Triage
 and Wake are functions that are called when something happened and keep
 nothing in between: what they decide from lies in the Inbox, the Tasks and

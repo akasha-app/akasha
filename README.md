@@ -66,7 +66,8 @@ used when their commands are installed. Gate is a part of Akasha.
    ```
 
    Homebrew takes the components along only from a tap you trust as a whole.
-   After an upgrade, start `akasha serve` again.
+   After an upgrade, start `akasha serve` again, which
+   `akasha install service` does where the system starts it.
 
    Without Homebrew, take the archive for your platform and its `.sha256`
    file from [GitHub Releases](https://github.com/akasha-app/akasha/releases).
@@ -138,11 +139,19 @@ used when their commands are installed. Gate is a part of Akasha.
    akasha check
    ```
 
-6. Start it and leave it running:
+6. Start it, now and each time you log in:
 
    ```sh
-   akasha serve
+   akasha install service
    ```
+
+   launchd starts it on macOS and your own systemd on Linux, and again when it
+   failed. `akasha uninstall service` ends it and has it start no more.
+   It gets your `PATH` as it is now, so repeat the command after you moved an
+   agent or a component, and no other variable of your terminal. What
+   `models.*.env` names has to be in `.env` then.
+
+   To start it yourself instead, leave `akasha serve` running.
 
 7. Open <http://localhost:4173> with the code from `akasha web login`. For
    the phone, publish the page in your own network with
@@ -163,6 +172,14 @@ used when their commands are installed. Gate is a part of Akasha.
    Linux has no such keychain. Start `akasha serve` there with a key in
    `AKASHA_GATE_KEY`, which `akasha-gate key` of
    [Gate's own program](https://github.com/akasha-app/akasha-gate#readme) prints.
+   Where systemd starts it, write `AKASHA_GATE_KEY=<the key>` into a file only
+   you can read, name that file with `systemctl --user edit akasha` as below, and
+   run `akasha install service` again, which leaves it in place:
+
+   ```ini
+   [Service]
+   EnvironmentFile=%h/.config/akasha-gate-key
+   ```
 
 The page shows what waits for you, what runs and why nothing happens. So do
 `akasha status --text` and `akasha log` in a terminal.

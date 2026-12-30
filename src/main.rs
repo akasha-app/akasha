@@ -7,7 +7,8 @@ use akasha::permission::BY_RULE;
 use akasha::places::Places;
 use akasha::records::Records;
 use akasha::{
-    ask, check, confine, crew, dream, erase, install, run, serve, skills, status, tasks, web,
+    ask, check, confine, crew, dream, erase, install, run, serve, service, skills, status, tasks,
+    web,
 };
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -41,6 +42,9 @@ usage: akasha <command>
                            start the agent of a role by hand with the state the
                            unattended runs use, to sign it in; this start is
                            not confined
+  install service          have `akasha serve` start when you log in, and start it
+                           now; again after an update, to start it anew
+  uninstall service        end that one, and have it start no more
   install skills <dir>     install the skills of a secretary below the directory
   install llama-server     fetch the build of llama-server the prefilter was
                            measured with
@@ -231,6 +235,8 @@ fn answer(args: &[&str], key: Key) -> Result<Value> {
             let status = status::status(&Places::from_env()?)?;
             Ok(serde_json::to_value(status).expect("plain data"))
         }
+        ["install", "service"] => service::install(&Places::from_env()?),
+        ["uninstall", "service"] => service::uninstall(&Places::from_env()?),
         ["install", "skills", dir] => skills::install(Path::new(dir)),
         ["install", "llama-server"] => install::llama_server(&Places::from_env()?),
         ["install", "model", rest @ ..] => {

@@ -8,6 +8,7 @@ use crate::places::Places;
 use crate::records::{Job, Records, Run, Usage, Whose};
 use crate::run::midnight;
 use crate::serve::Report;
+use crate::service::{self, Registered};
 use crate::tasks::Tasks;
 use crate::wake::{Waiting, Why};
 use jiff::Timestamp;
@@ -22,6 +23,8 @@ const LATEST: u32 = 10;
 pub struct Status {
     /// Since when `akasha serve` runs, or null when it does not.
     pub serving: Option<Timestamp>,
+    /// How it is registered to start when the person logs in, or null.
+    pub at_login: Option<Registered>,
     pub problems: BTreeMap<String, String>,
     pub today: BTreeMap<&'static str, Today>,
     pub running: Vec<Shown>,
@@ -136,6 +139,7 @@ pub fn status(places: &Places) -> Result<Status> {
     };
     Ok(Status {
         serving,
+        at_login: service::registered(places),
         problems,
         today,
         running: running.map(Shown::from).collect(),
@@ -215,6 +219,14 @@ impl Status {
             }
             Some(since) => line(format!("Akasha runs since {}.", time(since))),
         }
+        line(match &self.at_login {
+            Some(one) if one.works => "Akasha starts when you log in.".into(),
+            Some(one) => format!(
+                "Akasha cannot start when you log in, since {} is gone. Run `akasha install service` again.",
+                one.program.display()
+            ),
+            None => "Akasha does not start by itself when you log in. `akasha install service` has it do so.".into(),
+        });
         for (what, code) in &self.problems {
             line(trouble(what, code));
         }
@@ -454,6 +466,23 @@ mod tests {
     }
 
     #[test]
+    fn the_person_is_told_whether_akasha_starts_at_login() {
+        let (_dir, places) = places();
+        let mut status = status(&places).unwrap();
+        assert!(status.text().contains("`akasha install service`"));
+        let mut told = |works| {
+            status.at_login = Some(Registered {
+                file: "/studio/akasha.service".into(),
+                program: "/studio/akasha".into(),
+                works,
+            });
+            status.text()
+        };
+        assert!(told(true).contains("Akasha starts when you log in."));
+        assert!(told(false).contains("/studio/akasha is gone"));
+    }
+
+    #[test]
     fn nothing_waits_only_when_no_question_waits_for_the_person() {
         let (_dir, places) = places();
         let told = |questions| {
@@ -581,12 +610,14 @@ mod tests {
         assert_eq!(
             status.text_in(&TimeZone::UTC),
             "Akasha runs since Jan 01 00:00.\n\
+             Akasha does not start by itself when you log in. `akasha install service` has it do so.\n\
              Today: 0 of 5 runs of the secretary model.\n\
              Waiting: task 7, the limit of runs for today is reached, until Jan 01 00:00\n\
              Run 1 at Jan 01 00:00: task 3, timed out; 2 refused, see `allow` in config.toml"
         );
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["waiting"][0]["why"], "daily_limit");
+        assert!(json["at_login"].is_null());
         assert_eq!(json["latest"][0]["outcome"], "timed_out");
         assert_eq!(json["latest"][0]["for"], "task");
     }
