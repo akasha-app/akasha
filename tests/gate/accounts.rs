@@ -112,6 +112,22 @@ fn an_account_is_connected_by_signing_in_at_the_service() {
         again.to()
     );
 
+    // One who signs in again has the same account as before.
+    let there = accounts(&desk);
+    let id = between(&there, "id=\"account-", "\"").to_owned();
+    // The service made up here ends no sign-in, so its form is not shown.
+    let form = there.replace("/accounts/rekey", "/accounts/sign-in");
+    let asked = desk.send(&form, &["/accounts/sign-in", &id], &[]);
+    let led = desk.send(&asked.body, &["/gate/"], &[("setup", "any")]);
+    let state = between(led.to(), "state=", "&").to_owned();
+    let done = desk.open(&format!("{back}?state={state}&code=allowed"));
+    assert!(
+        done.to().ends_with(&format!("connected={id}")),
+        "{}",
+        done.to()
+    );
+    assert_eq!(accounts(&desk).matches("id=\"account-").count(), 1);
+
     let asked = begin(&desk, "press", "sign-in");
     let led = desk.send(&asked.body, &["/gate/"], &[("setup", "any")]);
     let state = between(led.to(), "state=", "&").to_owned();

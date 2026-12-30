@@ -385,7 +385,9 @@ impl Visit<'_> {
         let lost = lost(&flaws.lost, &mut consent)?;
         let news = consent.news()?;
         let several = actions.len() > 1;
-        let none_waits = actions.is_empty() && asking.is_empty() && crews.is_empty();
+        let signed_out = self.signed_out(doors)?;
+        let none_waits =
+            signed_out.is_empty() && actions.is_empty() && asking.is_empty() && crews.is_empty();
         let forgotten = doors.forgotten()?;
         let is_read = news.rules.is_none() && news.policy.is_none() && forgotten.is_empty();
         let nothing = match none_waits && reports.is_empty() && is_read {
@@ -393,12 +395,13 @@ impl Visit<'_> {
             false => Html::none(),
         };
         let main = html!(
-            "{}{}{}{}{}{}{}{}{}{}",
+            "{}{}{}{}{}{}{}{}{}{}{}",
             outside.unwrap_or_else(Html::none),
             flaws.stops.map_or_else(Html::none, mended),
             lost,
             self.news(news, &forgotten),
             nothing,
+            signed_out.into_iter().collect::<Html>(),
             actions
                 .iter()
                 .map(|action| self.action(action, several, passkey))

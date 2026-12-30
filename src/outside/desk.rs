@@ -18,6 +18,15 @@ pub enum Connecting {
     SignIn(NewAccount),
     Keys(NewAccount),
     NewKeys(AccountId),
+    /// The account stays the same. Not every service has this.
+    SignInAgain(AccountId),
+}
+
+/// Whether the person has to sign in to it again before it works. Gate says so
+/// only where the service has a way to do that.
+pub fn is_signed_out(account: &Account) -> bool {
+    let trouble = account.trouble.as_ref();
+    trouble.is_some_and(|code| code.as_str() == "sign_in_ended")
 }
 
 pub trait Beyond: Send + Sync {
@@ -152,6 +161,7 @@ impl Beyond for Outside {
             Connecting::SignIn(new) => gate.begin_sign_in(new, back, by),
             Connecting::Keys(new) => gate.begin_keys(new, back, by),
             Connecting::NewKeys(account) => gate.begin_rekey(&account, back, by),
+            Connecting::SignInAgain(account) => gate.begin_sign_in_again(&account, back, by),
         }?)
     }
 

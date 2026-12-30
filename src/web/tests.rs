@@ -8,7 +8,7 @@ use akasha_gate::{
     KeyForm, LedgerFilter, Redirect, SignInAnswer, Tool, ToolRef,
 };
 use serde_json::json;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
 mod ais;
