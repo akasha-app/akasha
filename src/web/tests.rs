@@ -38,11 +38,37 @@ impl Beyond for Away {
 
 /// A Gate that knows the studio, and counts how often its hook looks again.
 #[derive(Clone, Default)]
-struct Near(Arc<AtomicUsize>);
+struct Near(Arc<AtomicUsize>, Arc<AtomicUsize>);
+
+/// The studio, which counts how often it is asked for a name.
+struct Asked(Studio, Arc<AtomicUsize>);
+
+impl Directory for Asked {
+    fn accounts(&self) -> Vec<crate::consent::Account> {
+        self.0.accounts()
+    }
+
+    fn has_tool(&self, connection: &str, tool: &str) -> bool {
+        self.0.has_tool(connection, tool)
+    }
+
+    fn find(&self, connection: &str, name: &str) -> Result<Option<String>> {
+        self.1.fetch_add(1, Ordering::Relaxed);
+        self.0.find(connection, name)
+    }
+
+    fn reading(&self, connection: &str) -> Option<String> {
+        self.0.reading(connection)
+    }
+
+    fn ais(&self) -> Vec<String> {
+        self.0.ais()
+    }
+}
 
 impl Beyond for Near {
     fn directory(&self) -> Option<Arc<dyn Directory>> {
-        Some(Arc::new(Studio::default()))
+        Some(Arc::new(Asked(Studio::default(), self.1.clone())))
     }
 
     fn look_again(&self) {
@@ -89,6 +115,7 @@ impl Site {
             events,
             outside: Box::new(outside),
             challenges: Mutex::default(),
+            checked: Mutex::default(),
         };
         Self {
             _dir: dir,
@@ -382,7 +409,13 @@ fn signed_to(site: &Site, device: &Device, act: Act, origin: &str, purpose: &str
             act,
             challenge: &unhex(&challenge).unwrap(),
             origin,
-            host: "desk.example.ts.net",
+            host: origin
+                .split("://")
+                .nth(1)
+                .unwrap()
+                .split(':')
+                .next()
+                .unwrap(),
         },
         5,
     );
@@ -421,7 +454,7 @@ fn a_registered_device_opens_the_page_once_for_each_challenge() {
     let doors = Doors::open(&site.page.places).unwrap();
     let back = || {
         let key = doors.passkeys().unwrap().pop().unwrap();
-        doors.keep_passkey(&Passkey { counter: 1, ..key }).unwrap();
+        doors.note_counter(&key.id, 1).unwrap();
     };
     back();
     let form = get();
@@ -450,6 +483,196 @@ fn logging_out_everywhere_closes_every_browser() {
     for token in [here, phone] {
         assert_eq!(site.get(&token, "/").to.as_deref(), Some("/login"));
     }
+}
+
+#[test]
+fn only_a_passkey_lets_another_one_in_or_removes_one() {
+    let site = Site::new();
+    let (mine, theirs) = (Device::new(), Device::another());
+    let token = site.register(&mine);
+    let kept = || {
+        let doors = Doors::open(&site.page.places).unwrap();
+        doors.passkeys().unwrap().into_iter().map(|key| key.id)
+    };
+    let new = || {
+        let form = signed(&site, &theirs, Act::Create, PUBLISHED);
+        form.replace("id=ab", "id=cd")
+    };
+    let by = |device: &Device, purpose: &str| {
+        let form = signed_to(&site, device, Act::Get, PUBLISHED, purpose);
+        let fields = form.split('&').map(|field| format!("by_{field}"));
+        fields.collect::<Vec<_>>().join("&")
+    };
+    let register = |form: String| site.post(&token, "/passkey/register", &form).status;
+    let purpose = "/passkey/register";
+
+    assert_eq!(register(new()), StatusCode::FORBIDDEN, "a login alone");
+    let same = signed(&site, &theirs, Act::Create, PUBLISHED);
+    assert_eq!(register(same), StatusCode::FORBIDDEN, "in its place");
+    let own = format!("{}&{}", new(), by(&theirs, purpose));
+    assert_eq!(register(own), StatusCode::FORBIDDEN, "by itself");
+    let other = format!("{}&{}", new(), by(&mine, ""));
+    assert_eq!(register(other), StatusCode::FORBIDDEN, "given to log in");
+    // Those that belong to another address count as well.
+    let here = signed(&site, &theirs, Act::Create, HERE);
+    let here = format!("proof={}&{}", proof(&token), here.replace("id=ab", "id=cd"));
+    let elsewhere = site.ask(HERE, &token, "/passkey/register", Some(&here));
+    assert_eq!(elsewhere.status, StatusCode::FORBIDDEN);
+    assert_eq!(kept().collect::<Vec<_>>(), ["ab"]);
+
+    let both = format!("{}&{}", new(), by(&mine, purpose));
+    assert_eq!(register(both), StatusCode::SEE_OTHER);
+    assert_eq!(kept().collect::<Vec<_>>(), ["ab", "cd"]);
+
+    let count = |device: &Device, purpose: &str| {
+        let doors = Doors::open(&site.page.places).unwrap();
+        for key in doors.passkeys().unwrap() {
+            doors.note_counter(&key.id, 1).unwrap();
+        }
+        signed_to(&site, device, Act::Get, PUBLISHED, purpose)
+    };
+    let remove = |answer: &str| {
+        let form = format!("key=cd&{answer}");
+        site.post(&token, "/passkey/remove", &form).status
+    };
+    assert_eq!(remove(""), StatusCode::FORBIDDEN);
+    let another = count(&mine, "/passkey/remove ab");
+    assert_eq!(remove(&another), StatusCode::FORBIDDEN);
+    assert_eq!(kept().count(), 2);
+    let answer = count(&mine, "/passkey/remove cd");
+    assert_eq!(remove(&answer), StatusCode::SEE_OTHER);
+    assert_eq!(kept().collect::<Vec<_>>(), ["ab"]);
+}
+
+/// The code a page shows.
+fn shown_code(page: &str) -> String {
+    let (_, rest) = page.split_once("<code class=\"code\">").expect("a code");
+    rest.split('<').next().unwrap().to_owned()
+}
+
+#[test]
+fn a_passkey_at_one_address_lets_in_one_at_another_and_a_login_does_not() {
+    let site = Site::new();
+    let (here, phone) = (Device::new(), Device::another());
+    let token = site.register(&here);
+    let ask = |origin: &str, token: &str, path: &str, form: &str| {
+        let form = format!("proof={}&{form}", proof(token));
+        site.ask(origin, token, path, Some(&form))
+    };
+    let new = |id: &str| {
+        let form = signed(&site, &phone, Act::Create, HERE);
+        form.replace("id=ab", &format!("id={id}"))
+    };
+    let register = |token: &str, id: &str| ask(HERE, token, "/passkey/register", &new(id)).status;
+
+    let refused = ask(PUBLISHED, &token, "/passkey/invite", "");
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "a login alone");
+    let other = signed(&site, &here, Act::Get, PUBLISHED);
+    let refused = ask(PUBLISHED, &token, "/passkey/invite", &other);
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "given to log in");
+
+    let invite = || {
+        site.reset();
+        let answer = signed_to(&site, &here, Act::Get, PUBLISHED, "/passkey/invite ");
+        shown_code(&ask(PUBLISHED, &token, "/passkey/invite", &answer).body)
+    };
+    // Where nobody is logged in it does that as well.
+    let code = invite();
+    let entered = site.ask(HERE, "", "/login", Some(&format!("code={code}")));
+    assert_eq!(entered.to.as_deref(), Some("/settings#passkeys"));
+    let there = self::token(&entered);
+    let settings = site.ask(HERE, &there, "/settings", None).body;
+    assert!(settings.contains("id=\"passkey-register\"") && !settings.contains("data-further"));
+    let again = site.ask(HERE, "", "/login", Some(&format!("code={code}")));
+    assert_eq!(again.to.as_deref(), Some("/login?wrong"));
+    assert_eq!(
+        register(&token, "cd"),
+        StatusCode::FORBIDDEN,
+        "another login"
+    );
+    assert_eq!(register(&there, "cd"), StatusCode::SEE_OTHER);
+    assert_eq!(register(&there, "ef"), StatusCode::FORBIDDEN, "only one");
+
+    let doors = Doors::open(&site.page.places).unwrap();
+    let keys = || doors.passkeys().unwrap().into_iter().map(|key| key.host);
+    assert_eq!(
+        keys().collect::<Vec<_>>(),
+        ["desk.example.ts.net", "localhost"]
+    );
+    doors.remove_passkey("cd").unwrap();
+
+    // Whoever is logged in there types it on the Settings page.
+    let there = site.enter();
+    let claim = |code: &str| ask(HERE, &there, "/passkey/claim", &format!("code={code}")).to;
+    assert_eq!(register(&there, "cd"), StatusCode::FORBIDDEN);
+    assert!(
+        site.ask(HERE, &there, "/settings", None)
+            .body
+            .contains("/passkey/claim")
+    );
+    assert_eq!(
+        claim("AAAAA-AAAAA").as_deref(),
+        Some("/settings?wrong#passkeys")
+    );
+    assert_eq!(claim(&invite()).as_deref(), Some("/settings#passkeys"));
+    assert_eq!(register(&there, "cd"), StatusCode::SEE_OTHER);
+}
+
+#[test]
+fn who_lost_every_passkey_begins_anew_and_the_desk_tells_of_it() {
+    let site = Site::new();
+    let device = Device::new();
+    let old = site.register(&device);
+    let desk = |token: &str| site.ask(PUBLISHED, token, "/", None).body;
+    let told = "All passkeys were removed";
+    assert!(!desk(&old).contains(told));
+
+    let doors = Doors::open(&site.page.places).unwrap();
+    let invited = doors.invite("ab", &old, Timestamp::now()).unwrap().unwrap();
+    let login = forget_passkeys(&site.page.places).unwrap();
+    assert_eq!(site.get(&old, "/").to.as_deref(), Some("/login"));
+    let form = signed(&site, &device, Act::Get, PUBLISHED);
+    let refused = site.ask(PUBLISHED, "", "/passkey/login", Some(&form));
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let enter = |code: &str| site.ask(PUBLISHED, "", "/login", Some(&format!("code={code}")));
+    assert_eq!(enter(&invited).to.as_deref(), Some("/login?wrong"));
+
+    let token = token(&enter(login["code"].as_str().unwrap()));
+    let form = signed(&site, &Device::another(), Act::Create, PUBLISHED);
+    let first = site.post(&token, "/passkey/register", &form);
+    assert_eq!(first.to.as_deref(), Some("/settings"), "by the login alone");
+    let shown = desk(&token);
+    assert!(shown.contains(told) && !shown.contains("Nothing waits for you"));
+    let (_, mark) = shown.split_once("name=\"forgotten\" value=\"").unwrap();
+    let mark = mark.split('"').next().unwrap();
+
+    // It happens again before the person read of the first.
+    doors.forget_passkeys(Timestamp::now()).unwrap();
+    let token = site.enter();
+    assert_eq!(desk(&token).matches("<time>").count(), 2, "each of them");
+    let read = |mark: &str| site.post(&token, "/news", &format!("forgotten={mark}"));
+    assert_eq!(read(mark).to.as_deref(), Some("/"));
+    assert_eq!(desk(&token).matches("<time>").count(), 1);
+    read("2");
+    assert!(!desk(&token).contains(told));
+}
+
+#[test]
+fn the_page_offers_with_passkeys_only_what_can_be_done_here() {
+    let site = Site::new();
+    let at = |origin: &str, token: &str| site.ask(origin, token, "/settings", None).body;
+    let first = at(PUBLISHED, &site.enter());
+    assert!(first.contains("Register this device") && !first.contains("data-further"));
+
+    let token = site.register(&Device::new());
+    let known = at(PUBLISHED, &token);
+    assert!(known.contains("data-further") && known.contains("/passkey/remove"));
+    // The passkey may lie on another device than this one.
+    assert!(known.contains("/passkey/invite") && known.contains("/passkey/claim"));
+    let elsewhere = at(HERE, &token);
+    assert!(!elsewhere.contains("id=\"passkey-register\""));
+    assert!(!elsewhere.contains("/passkey/remove") && !elsewhere.contains("/passkey/invite"));
+    assert!(elsewhere.contains("They belong to desk.example.ts.net"));
 }
 
 /// A value as a browser puts it into a form.
@@ -498,7 +721,7 @@ impl Site {
     fn reset(&self) {
         let doors = Doors::open(&self.page.places).unwrap();
         let key = doors.passkeys().unwrap().pop().unwrap();
-        doors.keep_passkey(&Passkey { counter: 1, ..key }).unwrap();
+        doors.note_counter(&key.id, 1).unwrap();
     }
 
     fn rules(&self) -> String {
@@ -676,13 +899,15 @@ fn a_rule_is_shown_and_taken_back_only_with_a_passkey() {
             "[[rule]]\naccount = \"studio\"\naction = \"*\"\nto = [\"{to}\"]\ndecision = \"never\"\n"
         )
     };
-    let both = format!("{}\n{}", rule("#proofs"), rule("#payroll"));
+    let payroll = rule("C9").replace("\"C9\"]", "\"C9\"] # pay & roll");
+    let both = format!("{}\n{payroll}", rule("#proofs"));
     std::fs::write(site.page.places.rules(), &both).unwrap();
     std::fs::write(site.page.places.policy(), "Never <promise> a date.").unwrap();
     let settings = |token: &str| site.ask(PUBLISHED, token, "/settings", None).body;
     let before = settings(&site.enter());
-    let seen = "never * to #payroll on studio";
-    assert!(before.contains(seen) && before.contains("Never &lt;promise&gt; a date."));
+    let seen = "never * to C9 on studio";
+    assert!(before.contains("never * to C9 (pay &amp; roll) on studio"));
+    assert!(before.contains("Never &lt;promise&gt; a date."));
     assert!(!before.contains("Take back"), "it could not be done here");
 
     let device = Device::new();
@@ -717,6 +942,49 @@ fn rules_that_are_wrong_are_told_of_and_the_page_still_opens() {
     std::fs::write(site.page.places.rules(), "[[rule]]\nsecret = 1\n").unwrap();
     let settings = site.get(&site.enter(), "/settings").body;
     assert!(settings.contains("Nothing goes out until the rules are mended"));
+}
+
+#[test]
+fn a_change_of_the_rules_or_the_policy_stays_on_the_desk_until_it_is_read() {
+    let site = Site::new();
+    let token = site.enter();
+    let desk = || site.ask(PUBLISHED, &token, "/", None).body;
+    assert!(desk().contains("Nothing waits for you") && !desk().contains("/news"));
+    let rules = crate::consent::tests::rule("never", "*", "<b>");
+    std::fs::write(site.page.places.rules(), rules).unwrap();
+    std::fs::write(site.page.places.policy(), "Never a price.").unwrap();
+    let mut told = desk();
+    for _ in 0..2 {
+        told = desk();
+        assert!(told.contains("never * to &lt;b&gt; on studio"));
+        assert!(told.contains("policy</a> changed") && !told.contains("Nothing waits"));
+    }
+    let mark = |name: &str| {
+        let field = format!("name=\"{name}\" value=\"");
+        let (_, rest) = told.split_once(&field).unwrap();
+        rest.split('"').next().unwrap().to_owned()
+    };
+    std::fs::write(site.page.places.policy(), "Never a date.").unwrap();
+    let form = format!("rules={}&policy={}", mark("rules"), mark("policy"));
+    assert_eq!(site.post(&token, "/news", &form).to.as_deref(), Some("/"));
+    let left = desk();
+    assert!(!left.contains("never *") && left.contains("policy</a> changed"));
+}
+
+#[test]
+fn the_desk_says_why_nothing_goes_out_and_asks_the_service_once_for_the_same() {
+    let near = Near::default();
+    let site = Site::beside(near.clone());
+    let token = site.enter();
+    let desk = || site.ask(PUBLISHED, &token, "/", None).body;
+    let gone = crate::consent::tests::rule("never", "*", "#gone");
+    std::fs::write(site.page.places.rules(), &gone).unwrap();
+    for _ in 0..3 {
+        assert!(desk().contains("the service knows no target of this name"));
+    }
+    assert_eq!(near.1.load(Ordering::Relaxed), 1);
+    std::fs::write(site.page.places.rules(), "").unwrap();
+    assert!(!desk().contains("Nothing goes out"));
 }
 
 #[test]

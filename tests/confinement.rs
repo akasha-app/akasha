@@ -223,6 +223,49 @@ fn an_agent_that_cannot_be_confined_is_not_started() {
     assert!(!start(Command::new(AKASHA), &policy, &marker));
 }
 
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn the_agent_cannot_forget_the_passkeys_of_the_person() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let (file, _) = policy(dir.path());
+    let data = dir.path().canonicalize().unwrap().join("data");
+    std::fs::create_dir_all(data.join("data/task")).unwrap();
+    let config = "models.secretary.kind = \"claude\"";
+    std::fs::write(data.join("config.toml"), config).unwrap();
+    let mut opened: Policy = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    opened.read.push(data.join("config.toml"));
+    opened.write.push(data.join("data/task"));
+    std::fs::write(&file, serde_json::to_vec(&opened).unwrap()).unwrap();
+
+    let web = |mut command: Command, args: &[&str]| {
+        command.args(["web", "login"]).args(args);
+        command.env("AKASHA_DIR", &data).output().unwrap()
+    };
+    let kept = || {
+        let held = |name: &str| std::fs::read(data.join("local").join(name)).unwrap_or_default();
+        (held("web.sqlite3"), held("web.sqlite3-wal"))
+    };
+    assert!(web(Command::new(AKASHA), &[]).status.success());
+    let before = kept();
+    for args in [&["--forget-passkeys"][..], &[]] {
+        let mut confined = Command::new(AKASHA);
+        confined.arg("__confine").arg(&file).arg(AKASHA);
+        let out = web(confined, args);
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("io_error"), "{out:?}");
+        assert!(!out.status.success() && kept() == before);
+    }
+    // Without the command as well.
+    let by_hand = "cd \"$0\"; rm -f local/web.sqlite3; echo > local/web.sqlite3; mv local moved";
+    let mut confined = Command::new(AKASHA);
+    confined.arg("__confine").arg(&file);
+    confined.args(["/bin/sh", "-c", by_hand]).arg(&data);
+    confined.output().unwrap();
+    assert!(kept() == before);
+    let free = web(Command::new(AKASHA), &["--forget-passkeys"]);
+    assert!(free.status.success() && kept() != before);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "needs a machine outside any sandbox"]

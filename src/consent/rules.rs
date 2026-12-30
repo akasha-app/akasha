@@ -66,6 +66,48 @@ pub(super) fn parse(text: &str) -> Result<Vec<Rule>, String> {
         .collect()
 }
 
+/// A rule with what the file calls its targets in a comment beside them, as a
+/// rule does that names them by their ids.
+pub struct Named {
+    pub rule: Rule,
+    called: Option<String>,
+}
+
+impl Named {
+    /// The rule in one line, for the person.
+    pub fn describe(&self) -> String {
+        self.rule.line(&self.to())
+    }
+
+    fn to(&self) -> String {
+        match &self.called {
+            Some(called) => format!("{} ({called})", self.rule.targets()),
+            None => self.rule.targets(),
+        }
+    }
+}
+
+/// The rules as `parse` reads them, with those comments.
+pub(super) fn named(text: &str) -> Result<Vec<Named>, String> {
+    let rules = parse(text)?;
+    let file = text.parse::<toml_edit::DocumentMut>().ok();
+    let written = file
+        .as_ref()
+        .and_then(|file| file.get("rule")?.as_array_of_tables());
+    let called = |at: usize| {
+        let to = written?.get(at)?.get("to")?.as_value()?;
+        let comment = to.decor().suffix()?.as_str()?.trim();
+        let called = comment.strip_prefix('#')?.trim();
+        (!called.is_empty()).then(|| called.to_owned())
+    };
+    let rules = rules.into_iter().enumerate();
+    let rules = rules.map(|(at, rule)| Named {
+        called: called(at),
+        rule,
+    });
+    Ok(rules.collect())
+}
+
 fn check(written: Written) -> Result<Rule, &'static str> {
     let allows = written.decision == Decision::Allow;
     let names = [&written.account, &written.action];
@@ -114,16 +156,23 @@ fn check(written: Written) -> Result<Rule, &'static str> {
 }
 
 impl Rule {
-    /// The rule in one line, for the record and the person.
+    /// The rule in one line, for the record.
     pub fn describe(&self) -> String {
+        self.line(&self.targets())
+    }
+
+    fn targets(&self) -> String {
+        match self.to.is_empty() {
+            true => "anything".into(),
+            false => self.to.join(", "),
+        }
+    }
+
+    fn line(&self, to: &str) -> String {
         let decision = match self.decision {
             Decision::Allow => "allow",
             Decision::Ask => "ask",
             Decision::Never => "never",
-        };
-        let to = match self.to.is_empty() {
-            true => "anything".into(),
-            false => self.to.join(", "),
         };
         let mut line = format!("{decision} {} to {to} on {}", self.action, self.account);
         if let Some(who) = &self.who {
@@ -312,6 +361,36 @@ mod tests {
     use super::*;
     use jiff::civil::date;
     use std::convert::Infallible;
+
+    #[test]
+    fn a_comment_beside_the_targets_says_what_they_are_called() {
+        let rule = |to: &str| {
+            let rest = "account = \"studio\"\naction = \"*\"\ndecision = \"ask\"";
+            format!("[[rule]]\n{rest}\nto = {to}\n")
+        };
+        let text = [
+            rule("[\"C1\"] # proofs"),
+            rule("[\"C1\", \"C2\"]  # proofs, \u{6821}\u{6b63}"),
+            rule("[\"#proofs\"]"),
+            rule("[\"C1\"] #"),
+            format!("# above\n{}# below\n", rule("[\n  \"C1\", # inside\n]")),
+        ];
+        let named = |text: &str| -> Vec<String> {
+            let rules = named(text).unwrap();
+            rules.iter().map(|one| one.to()).collect()
+        };
+        let lines = [
+            "C1 (proofs)",
+            "C1, C2 (proofs, \u{6821}\u{6b63})",
+            "#proofs",
+            "C1",
+            "C1",
+        ];
+        assert_eq!(named(&text.join("\n")), lines);
+        let inline =
+            "rule = [{ account = \"a\", action = \"*\", to = [\"C1\"], decision = \"ask\" }]";
+        assert_eq!(named(inline), ["C1"]);
+    }
 
     fn pinned(text: &str) -> Vec<Pinned> {
         let pin = |rule: Rule| Pinned {

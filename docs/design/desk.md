@@ -110,6 +110,20 @@ tailscale serve --bg 4173
   `akasha web login` prints, and then registers a passkey, with which the
   device confirms who it is. A passkey belongs to one address, so the page
   has to know the address it is published under.
+- The code is enough for the first passkey alone. Another is added, and any is
+  removed, only with the answer of one there is: whoever sits at a browser that
+  is logged in could otherwise register a device of their own.
+- A passkey at one address cannot answer at another. It yields a code there
+  instead, which is good for one passkey at any address, for ten minutes, and
+  stands for the login as well where nobody is logged in. It belongs to the
+  first browser it is typed in, and ends with any passkey that is removed. A
+  login alone never yields one.
+- Who lost every passkey begins anew with `akasha web login --forget-passkeys`.
+  It removes them all, ends every login, and prints the code for the first one.
+  The confined agent cannot do this: who may open the page is written in
+  `local`, which no run can read or write. Other programs of the person's can,
+  the crew among them, so the Desk tells of each time it happened until the
+  person has read it.
 - Opening the page confirms the person. Single answers do not ask again.
 - The confined agent cannot reach it: the proxy refuses `localhost`.
 - What others wrote is shown as text and never as a page of its own. A
@@ -137,6 +151,12 @@ pastes once, and Slack leads back to the page when the person has allowed it.
   workspace.
 - Disconnecting removes the account and its keys from Gate. The app stays at
   Slack, since nothing Gate keeps could delete it, and the page says so.
+
+**A change of the rules or the policy is told on the Desk** until the person has
+read it, and not in the chat. Whoever wrote the files knows of it, and for
+whoever did not it belongs where they decide on what goes out. Why nothing goes
+out, such as a rule that names a place nobody knows, stands there for as long as
+it lasts.
 
 Settings that widen what the secretary may do show the difference and ask for
 the passkey again. They come last; until then they are written in the files.

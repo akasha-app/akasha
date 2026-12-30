@@ -20,7 +20,7 @@ use crate::tasks::{Moment, Tasks};
 use crate::{erase, serve};
 use axum::body::{Body, to_bytes};
 use axum::http::{self, HeaderMap, StatusCode, header};
-use doors::{Doors, Passkey, digest, hex, proof, random, unhex};
+use doors::{By, Doors, Passkey, digest, hex, proof, random, unhex};
 use jiff::Timestamp;
 use passkey::{Act, Answer, Expected};
 use request::Form;
@@ -35,6 +35,10 @@ const LONGEST: usize = 4 << 20;
 /// How long the browser may take to ask the person for their passkey.
 const PATIENCE: Duration = Duration::from_secs(300);
 
+/// How long the names in the same rules count as looked up. The Desk is read
+/// again every few seconds, and a name nobody knows is asked for at the service.
+const CHECKED: Duration = Duration::from_secs(5 * 60);
+
 /// How many questions for a passkey are open at once.
 const ASKED: usize = 64;
 
@@ -42,8 +46,21 @@ const COOKIE: &str = "akasha";
 
 /// Prints a code that opens the page once.
 pub fn login(places: &Places) -> Result<Value> {
+    with_code(places, Doors::new_code)
+}
+
+/// Removes every passkey, ends every login, and prints a code to begin anew.
+pub fn forget_passkeys(places: &Places) -> Result<Value> {
+    with_code(places, Doors::forget_passkeys)
+}
+
+fn with_code(
+    places: &Places,
+    issue: impl Fn(&Doors, Timestamp) -> Result<String>,
+) -> Result<Value> {
+    // First: a code nobody is told where to type is of no use.
     let config = Config::read(&places.config())?;
-    let code = Doors::open(places)?.new_code(Timestamp::now())?;
+    let code = issue(&Doors::open(places)?, Timestamp::now())?;
     Ok(json!({
         "code": code,
         "url": format!("{}/login", config.web.origin()),
@@ -60,6 +77,7 @@ pub fn listen(outside: &Outside, places: &Places, events: &Events) {
             events: events.clone(),
             outside: Box::new(outside.clone()),
             challenges: Mutex::default(),
+            checked: Mutex::default(),
         });
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -202,6 +220,15 @@ struct Page {
     outside: Box<dyn Beyond>,
     /// What the passkeys were asked to sign, each for one answer.
     challenges: Mutex<Vec<Challenge>>,
+    checked: Mutex<Option<Checked>>,
+}
+
+/// What came of looking whether the names in the rules are known.
+struct Checked {
+    /// The rules and accounts it was about.
+    about: String,
+    at: Instant,
+    trouble: Option<String>,
 }
 
 struct Challenge {
@@ -288,6 +315,9 @@ impl Page {
             (true, "/login") => {
                 let code = form.get("code").unwrap_or("");
                 return Ok(match doors.enter(code, now)? {
+                    Some(token) if doors.is_invited(&token, now)? => {
+                        self.let_in(&address, &token, "/settings#passkeys")
+                    }
                     Some(token) => self.let_in(&address, &token, "/"),
                     None => Reply::go("/login?wrong"),
                 });
@@ -299,10 +329,13 @@ impl Page {
                 ));
             }
             (true, "/passkey/login") => {
-                return Ok(match self.recognizes(&doors, &address, &form, "")? {
-                    true => self.let_in(&address, &doors.begin(now)?, "/"),
-                    false => not_accepted(),
-                });
+                let token = match self.recognizes(&doors, &address, &form, "")? {
+                    true => doors.begin_by(form.get("id").unwrap_or(""), now)?,
+                    false => None,
+                };
+                return Ok(
+                    token.map_or_else(not_accepted, |token| self.let_in(&address, &token, "/"))
+                );
             }
             _ => {}
         }
@@ -403,8 +436,7 @@ impl Page {
         if !answer.signed(&key.key, &signature) || !passkey::advances(key.counter, counter) {
             return Ok(false);
         }
-        doors.keep_passkey(&Passkey { counter, ..key })?;
-        Ok(true)
+        doors.note_counter(&key.id, counter)
     }
 }
 
@@ -440,6 +472,33 @@ impl Visit<'_> {
             .recognizes(doors, &self.address, &self.form, &purpose)
     }
 
+    /// Why nothing goes out until the rules are mended.
+    fn trouble(&self, consent: &mut Consent) -> Result<Option<String>> {
+        let known = consent.trouble(None)?;
+        let Some(directory) = self.page.outside.directory().filter(|_| known.is_none()) else {
+            return Ok(known);
+        };
+        let accounts = directory.accounts().into_iter();
+        let accounts: Vec<_> = accounts.map(|one| (one.name, one.connection)).collect();
+        let rules: Vec<_> = consent.rules_written()?;
+        let about = digest(&format!("{accounts:?} {rules:?}"));
+        {
+            let checked = self.page.checked.lock().unwrap();
+            let same = |one: &&Checked| one.about == about && one.at.elapsed() < CHECKED;
+            if let Some(checked) = checked.as_ref().filter(same) {
+                return Ok(checked.trouble.clone());
+            }
+        }
+        // Nobody else waits for the service meanwhile.
+        let trouble = consent.trouble(Some(&*directory))?;
+        *self.page.checked.lock().unwrap() = Some(Checked {
+            about,
+            at: Instant::now(),
+            trouble: trouble.clone(),
+        });
+        Ok(trouble)
+    }
+
     fn inbox(&self) -> Result<Inbox> {
         Inbox::open(&self.page.places.inbox())
     }
@@ -465,6 +524,14 @@ impl Visit<'_> {
                     _ => return Err(wrong()),
                 };
                 self.settle_actions(send, doors, now)
+            }
+            "/news" => {
+                let mark = |name| self.form.get(name);
+                self.consent()?.read_news(mark("rules"), mark("policy"))?;
+                if let Some(n) = mark("forgotten").and_then(|n| n.parse().ok()) {
+                    doors.read_forgotten(n)?;
+                }
+                Ok(Reply::go("/"))
             }
             "/rules" => self.drop_rule(field("at")?, field("rule")?, doors),
             "/tasks" => {
@@ -547,17 +614,48 @@ impl Visit<'_> {
                 let (Some((_, counter)), Some(key)) = (heard, key) else {
                     return Ok(not_accepted());
                 };
-                doors.keep_passkey(&Passkey {
+                let new = Passkey {
                     id: field("id")?.to_owned(),
                     host: self.address.host.clone(),
                     key,
                     counter,
                     created: now,
-                })?;
-                Ok(Reply::go("/settings"))
+                };
+                // A login alone would let whoever sits at this browser in for
+                // good. The first came with the code from the computer.
+                let register = |by| doors.register(&new, by, &self.token, now);
+                if register(By::First)? || register(By::Invite)? {
+                    return Ok(Reply::go("/settings"));
+                }
+                let by = self.form.under("by_");
+                let known = (self.page).recognizes(doors, &self.address, &by, path)?;
+                let id = by.get("id").unwrap_or("");
+                Ok(match known && register(By::Passkey(id))? {
+                    true => Reply::go("/settings"),
+                    false => not_accepted(),
+                })
+            }
+            "/passkey/invite" => {
+                if !self.is_signed(doors, path, "")? {
+                    return Ok(not_accepted());
+                }
+                let code = doors.invite(field("id")?, &self.token, now)?;
+                Ok(code.map_or_else(not_accepted, |code| Reply::page(self.invited(&code))))
+            }
+            "/passkey/claim" => {
+                let to = match doors.claim(field("code")?, &self.token, now)? {
+                    true => "/settings#passkeys",
+                    false => "/settings?wrong#passkeys",
+                };
+                Ok(Reply::go(to))
             }
             "/passkey/remove" => {
-                doors.remove_passkey(field("id")?)?;
+                // Without any left, the next one would be the first again.
+                let id = field("key")?;
+                if !self.is_signed(doors, path, id)? {
+                    return Ok(not_accepted());
+                }
+                doors.remove_passkey(id)?;
                 Ok(Reply::go("/settings"))
             }
             "/leave" => {

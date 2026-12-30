@@ -16,7 +16,7 @@ mod words;
 
 pub use action::{Action, ActsAs, Caller, Class, Facts, Reach, Target};
 pub use hook::{Akasha, Around};
-pub use rules::{Decision, Rule};
+pub use rules::{Decision, Named, Rule};
 pub use words::{Event, Happened, Origin, Said};
 
 use crate::error::{Error, Result};
@@ -269,14 +269,14 @@ pub enum Taken {
     TooLate,
 }
 
-/// Something about the person's limits they are to be told once.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum News {
-    /// The rules that hold now, each in one line.
-    Rules(Vec<String>),
-    /// Nothing passes until this is mended.
-    Unusable(String),
-    Policy,
+/// What changed in the person's limits since they read it last. Each names
+/// what it is about by a mark, so that nothing counts as read that changed
+/// meanwhile.
+#[derive(Default)]
+pub struct News {
+    /// The rules that hold now.
+    pub rules: Option<(String, Vec<Named>)>,
+    pub policy: Option<String>,
 }
 
 /// Why there are no rules to go by.
@@ -680,7 +680,8 @@ impl Consent {
             per_day: Some(per_day),
             until,
         };
-        let mut text = self.rules_text()?;
+        let before = self.rules_text()?;
+        let mut text = before.clone();
         if text.is_empty() {
             text.push_str(HEADING);
         } else if !text.ends_with('\n') {
@@ -700,7 +701,7 @@ impl Consent {
         if found.is_none_or(|one| one.rule.decision != Decision::Allow) {
             return Err(wrong("a stricter rule holds for this action"));
         }
-        replace(&self.rules, &text)?;
+        self.rewrite_rules(&before, &text)?;
         Ok(rule)
     }
 
@@ -708,6 +709,11 @@ impl Consent {
     /// them also where one names a place nobody knows any more.
     pub fn rules_written(&mut self) -> Result<Vec<Rule>> {
         rules::parse(&self.rules_text()?).map_err(Error::Malformed)
+    }
+
+    /// The same, with what the file calls the places beside their ids.
+    pub fn rules_named(&mut self) -> Result<Vec<Named>> {
+        rules::named(&self.rules_text()?).map_err(Error::Malformed)
     }
 
     /// Takes a rule out of the file. `at` is its place in the list, and `rule`
@@ -720,11 +726,21 @@ impl Consent {
             return Ok(false);
         }
         left.remove(at);
-        let text = rules::without(&text, at)
+        let after = rules::without(&text, at)
             .filter(|text| rules::parse(text).is_ok_and(|rules| rules == left))
             .ok_or_else(|| Error::Malformed("the rules have to be changed by hand".into()))?;
-        replace(&self.rules, &text)?;
+        self.rewrite_rules(&text, &after)?;
         Ok(true)
+    }
+
+    /// What the person changes here they know of, and nothing else.
+    fn rewrite_rules(&mut self, before: &str, after: &str) -> Result<()> {
+        let is_known = !self.is_new("rules", &digest(before), is_empty(before))?;
+        replace(&self.rules, after)?;
+        match is_known {
+            true => self.note_seen("rules", &digest(after)),
+            false => Ok(()),
+        }
     }
 
     fn rules_text(&mut self) -> Result<String> {
@@ -863,39 +879,48 @@ impl Consent {
         Ok(tx.commit()?)
     }
 
-    /// What the person has to be told about their rules and policy. Each
-    /// change is told once, also one made while nothing ran.
-    pub fn news(&mut self, directory: &impl Directory) -> Result<Vec<News>> {
-        let mut news = Vec::new();
-        let rules = self.rules(directory);
-        let policy = self.policy();
-        let text = read(&self.rules).unwrap_or_default();
-        let found = match rules {
-            Ok(rules) => {
-                let lines = rules.iter().map(|one| one.rule.describe()).collect();
-                Some((digest(&text), News::Rules(lines)))
-            }
-            Err(Trouble::File(why)) => {
-                let mark = format!("{} {why}", digest(&text));
-                Some((mark, News::Unusable(why)))
-            }
-            // Whether they can be used is not known yet.
-            Err(Trouble::Away) => None,
-            Err(Trouble::Failed(error)) => return Err(error),
-        };
-        // An empty file at the first look is no change.
-        if let Some((mark, one)) = found
-            && self.is_new("rules", &mark, one == News::Rules(Vec::new()))?
+    /// What the person has to be told about their rules and policy, also of
+    /// what changed while nothing ran.
+    pub fn news(&mut self) -> Result<News> {
+        let mut news = News::default();
+        if let Ok(text) = self.rules_text()
+            && let Ok(rules) = rules::named(&text)
+            && self.is_new("rules", &digest(&text), rules.is_empty())?
         {
-            news.push(one);
+            news.rules = Some((digest(&text), rules));
         }
-        // Where it cannot be read, what is known of the rules is told first.
-        if let Ok(policy) = policy
+        if let Ok(policy) = self.policy()
             && self.is_new("policy", &digest(&policy), policy.is_empty())?
         {
-            news.push(News::Policy);
+            news.policy = Some(digest(&policy));
         }
         Ok(news)
+    }
+
+    /// The person read it.
+    pub fn read_news(&mut self, rules: Option<&str>, policy: Option<&str>) -> Result<()> {
+        for (what, mark) in [("rules", rules), ("policy", policy)] {
+            if let Some(mark) = mark {
+                self.note_seen(what, mark)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Why nothing goes out until the person mends the rules. Without a
+    /// directory it does not look whether the names in them are known.
+    pub fn trouble(&mut self, directory: Option<&dyn Directory>) -> Result<Option<String>> {
+        let found = match directory {
+            Some(directory) => self.rules(directory).map(drop),
+            None => self
+                .usable_text()
+                .and_then(|text| rules::parse(&text).map(drop).map_err(Trouble::File)),
+        };
+        match found {
+            Ok(()) | Err(Trouble::Away) => Ok(None),
+            Err(Trouble::File(why)) => Ok(Some(why)),
+            Err(Trouble::Failed(error)) => Err(error),
+        }
     }
 
     /// Whether the person was told that something waits for them, since nothing
@@ -915,16 +940,23 @@ impl Consent {
         Ok(())
     }
 
+    /// An empty file at the first look is no change.
     fn is_new(&mut self, what: &str, mark: &str, empty: bool) -> Result<bool> {
-        let tx = self.begin()?;
         let sql = "SELECT mark FROM seen WHERE what=?";
-        let before: Option<String> = tx.query_row(sql, [what], |row| row.get(0)).optional()?;
-        tx.execute("INSERT OR REPLACE INTO seen VALUES(?,?)", [what, mark])?;
-        tx.commit()?;
+        let before: Option<String> = self
+            .connection
+            .query_row(sql, [what], |row| row.get(0))
+            .optional()?;
         Ok(match before {
             Some(before) => before != mark,
             None => !empty,
         })
+    }
+
+    fn note_seen(&mut self, what: &str, mark: &str) -> Result<()> {
+        let sql = "INSERT OR REPLACE INTO seen VALUES(?,?)";
+        self.connection.execute(sql, [what, mark])?;
+        Ok(())
     }
 
     /// The sentences the person wrote for the model.
@@ -935,13 +967,8 @@ impl Consent {
 
     /// The rules now in force. An older copy could be looser than what the
     /// person just wrote, so the file is read each time.
-    fn rules(&mut self, directory: &impl Directory) -> Result<Vec<Pinned>, Trouble> {
-        self.carry_over().map_err(|error| match error {
-            Error::Configuration(why) => Trouble::File(why),
-            Error::Component { .. } => Trouble::File("another Gate still goes by them".into()),
-            other => Trouble::Failed(other),
-        })?;
-        let text = read(&self.rules).map_err(|_| Trouble::File("it cannot be read".into()))?;
+    fn rules(&mut self, directory: &(impl Directory + ?Sized)) -> Result<Vec<Pinned>, Trouble> {
+        let text = self.usable_text()?;
         let (rules, used) = self.pin(&text, directory)?;
         let tx = self.begin()?;
         if used != pins(&tx)? {
@@ -952,6 +979,15 @@ impl Consent {
             tx.commit()?;
         }
         Ok(rules)
+    }
+
+    fn usable_text(&mut self) -> Result<String, Trouble> {
+        self.carry_over().map_err(|error| match error {
+            Error::Configuration(why) => Trouble::File(why),
+            Error::Component { .. } => Trouble::File("another Gate still goes by them".into()),
+            other => Trouble::Failed(other),
+        })?;
+        read(&self.rules).map_err(|_| Trouble::File("it cannot be read".into()))
     }
 
     /// Finds the service's identity for every name. One that was found before
@@ -1013,6 +1049,10 @@ impl Consent {
         }
         Ok((found, used))
     }
+}
+
+fn is_empty(rules: &str) -> bool {
+    rules::parse(rules).is_ok_and(|rules| rules.is_empty())
 }
 
 type Pins = BTreeMap<(String, String), String>;

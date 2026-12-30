@@ -30,7 +30,10 @@ usage: akasha <command>
                            latest that arrived
   log [<run>] [--follow]   what a run thought, did and was refused; in the run
                            that dreams, the runs of the day or one of them
-  web login                a code that opens the page once
+  web login [--forget-passkeys]
+                           a code that opens the page once; with the option,
+                           where every passkey is lost, it first removes them
+                           all and ends every login
   erase                    remove for good what must not be kept, with
                            {\"find\":\"…\"} or {\"ids\":[\"…\"]} on stdin
   agent [<role>] [-- <argument>...]
@@ -216,6 +219,7 @@ fn answer(args: &[&str], key: Key) -> Result<Value> {
         ["errand", rest @ ..] => crew::command(&Places::from_env()?, rest),
         ["inbox"] => inbox(&Places::from_env()?),
         ["web", "login"] => web::login(&Places::from_env()?),
+        ["web", "login", "--forget-passkeys"] => web::forget_passkeys(&Places::from_env()?),
         ["erase"] => {
             let request = serde_json::from_reader(std::io::stdin().lock());
             let request: Value =

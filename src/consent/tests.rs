@@ -164,7 +164,7 @@ fn private(id: &str) -> Action {
     }
 }
 
-pub(super) fn rule(decision: &str, action: &str, to: &str) -> String {
+pub(crate) fn rule(decision: &str, action: &str, to: &str) -> String {
     format!(
         "[[rule]]\naccount = \"studio\"\naction = \"{action}\"\nto = [\"{to}\"]\ndecision = \"{decision}\"\n"
     )
@@ -186,6 +186,23 @@ fn said(source: &str, by: Origin, text: &str) -> Said {
 }
 
 impl Bench {
+    fn read(&mut self, news: &News) {
+        let rules = news.rules.as_ref().map(|(mark, _)| mark.as_str());
+        self.consent
+            .read_news(rules, news.policy.as_deref())
+            .unwrap();
+    }
+
+    /// The rules in lines where they are news, and whether the policy is.
+    fn news(&mut self) -> (Option<Vec<String>>, bool) {
+        let news = self.consent.news().unwrap();
+        let lines = |rules: Vec<Named>| rules.iter().map(Named::describe).collect();
+        (
+            news.rules.map(|(_, rules)| lines(rules)),
+            news.policy.is_some(),
+        )
+    }
+
     fn new(rules: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let places = Places::at(dir.path().join("akasha")).unwrap();
@@ -605,6 +622,10 @@ fn do_not_ask_again_is_a_rule_of_the_persons() {
         .allow_always("a", 1, None, &bench.studio, now)
         .unwrap();
     assert_eq!(written.to, [PROOFS]);
+    let shown = bench.consent.rules_named().unwrap();
+    let lines: Vec<String> = shown.iter().map(Named::describe).collect();
+    let line = format!("allow message.post to {PROOFS} (#proofs) on studio, 1 in a day");
+    assert_eq!(lines, [line]);
     let text = std::fs::read_to_string(bench.places.rules()).unwrap();
     assert!(text.starts_with("# Mine\n"), "{text}");
     bench.restart();
@@ -795,22 +816,69 @@ fn what_the_model_let_pass_by_an_earlier_policy_is_judged_anew() {
 }
 
 #[test]
-fn every_change_of_the_persons_limits_is_told_once() {
+fn every_change_of_the_persons_limits_is_told_until_they_read_it() {
     let mut bench = Bench::new("");
-    let news = |bench: &mut Bench| bench.consent.news(&bench.studio).unwrap();
-    assert_eq!(news(&mut bench), []);
+    assert_eq!(bench.news(), (None, false));
     bench.write(ALLOW);
     std::fs::write(bench.places.policy(), "Never a price.").unwrap();
-    bench.restart();
     let line = "allow message.post to #proofs on studio, 2 in a day".to_owned();
-    assert_eq!(news(&mut bench), [News::Rules(vec![line]), News::Policy]);
-    assert_eq!(news(&mut bench), []);
-    bench.write("[[rule");
-    let told = news(&mut bench);
-    assert!(matches!(told.as_slice(), [News::Unusable(_)]), "{told:?}");
-    assert_eq!(news(&mut bench), []);
+    for _ in 0..2 {
+        bench.restart();
+        assert_eq!(bench.news(), (Some(vec![line.clone()]), true));
+    }
+    let seen = bench.consent.news().unwrap();
+    // It changed once more before the person read the first.
+    bench.write(&rule("ask", "*", "#proofs"));
+    bench.read(&seen);
+    let line = "ask * to #proofs on studio".to_owned();
+    assert_eq!(bench.news(), (Some(vec![line]), false));
+    let seen = bench.consent.news().unwrap();
+    bench.read(&seen);
+    assert_eq!(bench.news(), (None, false));
     bench.write("");
-    assert_eq!(news(&mut bench), [News::Rules(Vec::new())]);
+    assert_eq!(bench.news(), (Some(Vec::new()), false));
+}
+
+#[test]
+fn what_the_person_changes_on_the_desk_is_no_news_and_hides_none() {
+    let mut bench = Bench::new("");
+    bench.ask(&post("a"));
+    let now = bench.now;
+    let allow = |bench: &mut Bench| {
+        let consent = &mut bench.consent;
+        consent
+            .allow_always("a", 1, None, &bench.studio, now)
+            .unwrap()
+    };
+    let written = allow(&mut bench);
+    assert_eq!(bench.news(), (None, false));
+    assert!(bench.consent.drop_rule(0, &written).unwrap());
+    assert_eq!(bench.news(), (None, false));
+
+    bench.write(&rule("never", "*", "#payroll"));
+    allow(&mut bench);
+    let (rules, _) = bench.news();
+    assert_eq!(rules.map(|rules| rules.len()), Some(2));
+}
+
+#[test]
+fn the_person_learns_why_nothing_goes_out() {
+    let mut bench = Bench::new(ALLOW);
+    let trouble = |bench: &mut Bench| {
+        let known = bench.consent.trouble(Some(&bench.studio)).unwrap();
+        (known, bench.consent.trouble(None).unwrap())
+    };
+    assert_eq!(trouble(&mut bench), (None, None));
+    bench.write("[[rule");
+    let why = Some("line 1 is not understood".to_owned());
+    assert_eq!(trouble(&mut bench), (why.clone(), why));
+    assert_eq!(bench.news(), (None, false), "nobody knows what holds");
+    // Without the service nobody can tell whether it knows the name.
+    bench.write(&rule("never", "*", "#gone"));
+    let why = Some("rule 1: the service knows no target of this name".to_owned());
+    assert_eq!(trouble(&mut bench), (why, None));
+    bench.studio.away = true;
+    assert_eq!(trouble(&mut bench), (None, None));
 }
 
 #[test]
@@ -1437,14 +1505,13 @@ fn a_copy_that_stopped_halfway_is_no_lack_of_rules_and_goes_on() {
         bench.restart();
     }
     assert!(bench.places.rules().exists());
-    let told = bench.consent.news(&bench.studio).unwrap();
-    assert!(matches!(told.as_slice(), [News::Unusable(_)]), "{told:?}");
+    assert!(bench.consent.trouble(None).unwrap().is_some());
+    assert_eq!(bench.news(), (None, false));
     std::fs::remove_dir(bench.places.policy()).unwrap();
     assert_eq!(bench.ask(&post("a")), stop("rule"));
     assert_eq!(bench.consent.policy().unwrap(), "Never a price.");
-    let told = bench.consent.news(&bench.studio).unwrap();
-    assert!(matches!(told.as_slice(), [News::Rules(_), News::Policy]));
-    assert!(bench.consent.news(&bench.studio).unwrap().is_empty());
+    let (rules, policy) = bench.news();
+    assert!(rules.is_some() && policy);
     assert!(gate.join("rules.toml").exists());
 }
 
