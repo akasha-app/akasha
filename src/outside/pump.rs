@@ -98,7 +98,13 @@ impl Pump {
 
     /// False where it has to be asked about again.
     fn take(&mut self, gate: &impl Source, event: &Event) -> Result<bool> {
-        let arrival = arrival(event);
+        let mut arrival = arrival(event);
+        if event.kind == EventKind::Outcome
+            && let (Some(arrival), Some(call)) = (&mut arrival, event.body["call"].as_str())
+            && self.consent.tells_of(call)?
+        {
+            arrival["told"] = true.into();
+        }
         let arrival = arrival.filter(|arrival| !self.engine.excludes(arrival));
         let keeps = match arrival {
             Some(_) => gate.take(event)?,
@@ -134,6 +140,7 @@ fn without_text(event: &Event) -> Event {
 mod tests {
     use super::super::arrival::tests::event;
     use super::*;
+    use crate::consent::{Notice, Stands};
     use crate::error::Error;
     use crate::inbox::Item;
     use akasha_gate::Author;
@@ -250,6 +257,38 @@ mod tests {
         assert_eq!((lab.kept().len(), lab.left()), (1, 1));
         assert_eq!(lab.pump().round(&lab.gate).unwrap(), 1);
         assert_eq!((lab.kept().len(), lab.left()), (1, 0));
+    }
+
+    #[test]
+    fn what_came_of_an_action_says_whether_a_conversation_is_told_of_it() {
+        let lab = Lab::new("");
+        let mut pump = lab.pump();
+        let notice = Notice {
+            action: "12".into(),
+            conversation: "studio/C1/1.5".into(),
+            direct: false,
+            tool: "message.post".into(),
+            targets: Vec::new(),
+            stands: Stands::Untold { tries: 0 },
+        };
+        let now = Timestamp::now();
+        pump.consent.note_told(&notice, Some("m"), now).unwrap();
+        for call in ["12", "13"] {
+            let body = json!({
+                "call": call, "subject": "conversation:studio/C1/1.5",
+                "caller": { "kind": "run" }, "tool": "message.post", "state": "done",
+            });
+            let event = event(EventKind::Outcome, Author::Gate, body);
+            lab.gate.waiting.borrow_mut().push(Event {
+                id: call.into(),
+                ..event
+            });
+        }
+        assert_eq!(pump.round(&lab.gate).unwrap(), 2);
+        let items = pump.engine.inbox.latest(None, None, 10).unwrap();
+        let told = |item: &Item| item.change.arrival.as_ref().unwrap().get("told").cloned();
+        let told: Vec<_> = items.iter().rev().map(told).collect();
+        assert_eq!(told, [Some(true.into()), None]);
     }
 
     #[test]

@@ -2,6 +2,9 @@
 //! the line the secretary wrote for that. Until there is one, a phrase that
 //! follows from the command it runs stands in for it.
 
+use crate::error::Result;
+use crate::outside::SERVER;
+use crate::places::{Places, write_anew};
 use acp_adapter::acp::v1::schema::{
     ContentBlock, SessionUpdate, ToolCallStatus, ToolCallUpdateFields, ToolKind,
 };
@@ -9,29 +12,104 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// One thing that is shown, by the name Gate has a phrase for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doing {
+    Thinking,
+    Memory,
+    Archive,
+    Tasks,
+    Web,
+    Answer,
+    Decision,
+}
+
+/// The most a service shows of a line.
+const LONGEST: usize = 50;
+
+/// One thing that is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
-    pub doing: &'static str,
+    pub doing: Doing,
     /// The secretary's own words.
     pub words: Option<String>,
 }
 
 impl Line {
-    pub fn of(doing: &'static str) -> Self {
+    pub fn of(doing: Doing) -> Self {
         Self { doing, words: None }
+    }
+
+    /// The line as everybody reads it. Words that could notify somebody or
+    /// lead somewhere are not shown, but the phrase.
+    pub fn text(&self, language: Option<&str>) -> String {
+        let leads = |words: &String| {
+            let signs = ["://", "www.", "@", "<", ">"];
+            signs.iter().any(|sign| words.contains(sign))
+        };
+        if let Some(words) = self.words.as_ref().filter(|words| !leads(words)) {
+            return match words.char_indices().nth(LONGEST - 1) {
+                Some((cut, last)) if cut + last.len_utf8() < words.len() => {
+                    format!("{}…", &words[..cut])
+                }
+                _ => words.clone(),
+            };
+        }
+        let (english, japanese) = match self.doing {
+            Doing::Thinking => ("is thinking…", "考えています…"),
+            Doing::Memory => ("is looking into its memory…", "記憶を調べています…"),
+            Doing::Archive => ("is searching documents…", "文書を探しています…"),
+            Doing::Tasks => ("is looking at the tasks…", "タスクを見ています…"),
+            Doing::Web => ("is reading a web page…", "ウェブページを読んでいます…"),
+            Doing::Answer => ("is writing the answer…", "返事を書いています…"),
+            Doing::Decision => (
+                "is waiting for its answer to be let out…",
+                "返事を出してよいかの確認を待っています…",
+            ),
+        };
+        match is_japanese(language) {
+            true => japanese.into(),
+            false => english.into(),
+        }
     }
 }
 
+/// What Akasha says itself is there in Japanese and in English.
+pub fn is_japanese(language: Option<&str>) -> bool {
+    language.and_then(|language| language.split('-').next()) == Some("ja")
+}
+
+/// Where a run leaves its line for `akasha serve`, which alone reaches Gate for
+/// Akasha. The secretary cannot write there.
+fn left_at(places: &Places, run: i64) -> PathBuf {
+    places.run(run).join("doing")
+}
+
+/// Leaves the line of a run, or takes it away.
+pub fn leave(places: &Places, run: i64, line: Option<&str>) -> Result<()> {
+    let path = left_at(places, run);
+    match line {
+        Some(line) => write_anew(&path, line),
+        None => match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// The line a run left.
+pub fn left(places: &Places, run: i64) -> Option<String> {
+    std::fs::read_to_string(left_at(places, run)).ok()
+}
+
 /// What a conversation is shown when its turn is held back by a limit until
-/// `until`: the secretary would seem to think and then say nothing. Gate has
-/// phrases in Japanese and in English, so these are the two languages too.
-pub fn held(language: Option<&str>, until: Timestamp, zone: &TimeZone, now: Timestamp) -> Line {
-    let japanese = language.is_some_and(|language| language.split('-').next() == Some("ja"));
+/// `until`: the secretary would seem to think and then say nothing.
+pub fn held(language: Option<&str>, until: Timestamp, zone: &TimeZone, now: Timestamp) -> String {
+    let japanese = is_japanese(language);
     let until = until.to_zoned_datetime(zone.clone());
     let same_day = until.date() == now.to_zoned_datetime(zone.clone()).date();
     let when = match (same_day, japanese) {
@@ -39,30 +117,23 @@ pub fn held(language: Option<&str>, until: Timestamp, zone: &TimeZone, now: Time
         (false, true) => until.strftime("%-m/%-d %H:%M").to_string(),
         (false, false) => until.strftime("%b %-d %H:%M").to_string(),
     };
-    let words = match japanese {
+    match japanese {
         true => format!("上限のため、{when} 以降に答えます"),
-        false => format!("Held back by a limit: I will answer after {when}"),
-    };
-    Line {
-        doing: THINKING,
-        words: Some(words),
+        false => format!("Held back by a limit: I answer after {when}"),
     }
 }
 
-const THINKING: &str = "thinking";
-const WEB: &str = "web";
-const ANSWER: &str = "answer";
-const DECISION: &str = "decision";
-
-/// What a command tells about the work. An answer can quote any of the
-/// others, so it comes first.
-const COMMANDS: &[(&str, &str)] = &[
-    ("akasha-gate act ", ANSWER),
-    ("akasha-cortex ", "memory"),
-    ("akasha-archive ", "archive"),
-    ("akasha task ", "tasks"),
-    ("akasha errand ", "tasks"),
+/// What a command tells about the work.
+const COMMANDS: &[(&str, Doing)] = &[
+    ("akasha-cortex ", Doing::Memory),
+    ("akasha-archive ", Doing::Archive),
+    ("akasha task ", Doing::Tasks),
+    ("akasha errand ", Doing::Tasks),
 ];
+
+/// How the tool of Gate's ends that posts in a conversation. An account stands
+/// before it.
+const POST: &str = "__message_post";
 
 /// How long a line stands at least before the next takes its place.
 #[derive(Clone, Copy)]
@@ -99,16 +170,19 @@ pub struct Progress {
 #[derive(Default)]
 struct Call {
     kind: ToolKind,
+    title: String,
     input: Value,
     answers: bool,
 }
 
 impl Progress {
-    pub fn new(show: impl FnMut(&Line) + Send + 'static) -> Self {
+    /// `show` gets each line, and nothing where the service took the last one
+    /// away.
+    pub fn new(show: impl FnMut(Option<&Line>) + Send + 'static) -> Self {
         Self::at(PACE, show)
     }
 
-    fn at(pace: Pace, show: impl FnMut(&Line) + Send + 'static) -> Self {
+    fn at(pace: Pace, show: impl FnMut(Option<&Line>) + Send + 'static) -> Self {
         let (events, received) = channel();
         let mut progress = Self {
             events: Some(events),
@@ -117,7 +191,7 @@ impl Progress {
             said: String::new(),
             line: None,
         };
-        progress.does(Line::of(THINKING));
+        progress.does(Line::of(Doing::Thinking));
         progress
     }
 
@@ -148,7 +222,7 @@ impl Progress {
             // What it thinks stays in the Journal.
             SessionUpdate::AgentThoughtChunk(_) => {
                 if !self.has_words() {
-                    self.does(Line::of(THINKING));
+                    self.does(Line::of(Doing::Thinking));
                 }
             }
             SessionUpdate::ToolCall(call) => {
@@ -157,13 +231,14 @@ impl Progress {
                 let id = call.tool_call_id.0.to_string();
                 let begun = Call {
                     kind: call.kind,
+                    title: call.title.clone(),
                     ..Call::default()
                 };
                 self.calls.insert(id.clone(), begun);
                 if let Some(words) = words {
                     self.does(Line {
                         words: Some(words),
-                        ..Line::of(THINKING)
+                        ..Line::of(Doing::Thinking)
                     });
                 }
                 let fields = ToolCallUpdateFields::new()
@@ -186,12 +261,15 @@ impl Progress {
         if let Some(input) = &fields.raw_input {
             call.input = input.clone();
         }
+        if let Some(title) = &fields.title {
+            call.title = title.clone();
+        }
         let over = matches!(
             fields.status,
             Some(ToolCallStatus::Completed | ToolCallStatus::Failed)
         );
-        let doing = work(call.kind, &call.input);
-        call.answers |= doing == ANSWER;
+        let doing = work(call);
+        call.answers |= doing == Doing::Answer;
         let answers = call.answers;
         if over {
             self.calls.remove(id);
@@ -215,7 +293,7 @@ impl Drop for Progress {
     }
 }
 
-fn keep(events: &Receiver<Event>, pace: Pace, mut show: impl FnMut(&Line)) {
+fn keep(events: &Receiver<Event>, pace: Pace, mut show: impl FnMut(Option<&Line>)) {
     let mut next: Option<Line> = None;
     let mut standing: Option<Line> = None;
     let mut until = Instant::now();
@@ -227,21 +305,24 @@ fn keep(events: &Receiver<Event>, pace: Pace, mut show: impl FnMut(&Line)) {
         match event {
             Ok(Event::Does(line)) => next = (standing.as_ref() != Some(&line)).then_some(line),
             Ok(Event::Answered) => {
+                if standing.is_some() {
+                    show(None);
+                }
                 (next, standing) = (None, None);
                 until = Instant::now() + pace.answer;
             }
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {
                 let Some(line) = next.take() else { continue };
-                show(&line);
+                show(Some(&line));
                 until = Instant::now()
                     + match line.words {
                         Some(_) => pace.words,
                         None => pace.phrase,
                     };
-                if line.doing == ANSWER {
+                if line.doing == Doing::Answer {
                     // Gate carries out at once what needs no decision.
-                    next = Some(Line::of(DECISION));
+                    next = Some(Line::of(Doing::Decision));
                     until = Instant::now() + pace.answer;
                 }
                 standing = Some(line);
@@ -250,14 +331,20 @@ fn keep(events: &Receiver<Event>, pace: Pace, mut show: impl FnMut(&Line)) {
     }
 }
 
-fn work(kind: ToolKind, input: &Value) -> &'static str {
-    let command = input["command"].as_str().unwrap_or_default();
-    if let Some((_, doing)) = COMMANDS.iter().find(|(part, _)| command.contains(part)) {
-        return doing;
+fn work(call: &Call) -> Doing {
+    // Each agent names the tools of a server its own way.
+    let of_gate = [format!("mcp__{SERVER}__"), format!("{SERVER}.")];
+    let is_gates = of_gate.iter().any(|before| call.title.starts_with(before));
+    if is_gates && call.title.ends_with(POST) {
+        return Doing::Answer;
     }
-    match kind == ToolKind::Fetch || input["url"].is_string() {
-        true => WEB,
-        false => THINKING,
+    let command = call.input["command"].as_str().unwrap_or_default();
+    if let Some((_, doing)) = COMMANDS.iter().find(|(part, _)| command.contains(part)) {
+        return *doing;
+    }
+    match call.kind == ToolKind::Fetch || call.input["url"].is_string() {
+        true => Doing::Web,
+        false => Doing::Thinking,
     }
 }
 
@@ -287,7 +374,7 @@ mod tests {
         let now: Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();
         let tonight: Timestamp = "2026-12-22T14:30:00Z".parse().unwrap();
         let later: Timestamp = "2026-12-27T01:12:00Z".parse().unwrap();
-        let told = |language, until| held(language, until, &zone, now).words.unwrap();
+        let told = |language, until| held(language, until, &zone, now);
         assert_eq!(
             told(Some("ja"), tonight),
             "上限のため、23:30 以降に答えます"
@@ -298,14 +385,67 @@ mod tests {
         );
         assert_eq!(
             told(Some("de"), tonight),
-            "Held back by a limit: I will answer after 23:30"
+            "Held back by a limit: I answer after 23:30"
         );
-        assert_eq!(
-            told(None, later),
-            "Held back by a limit: I will answer after Dec 27 10:12"
-        );
-        assert_eq!(held(None, later, &zone, now).doing, THINKING);
+        let longest = told(None, later);
+        assert_eq!(longest, "Held back by a limit: I answer after Dec 27 10:12");
+        assert!(longest.chars().count() <= LONGEST);
     }
+
+    #[test]
+    fn a_line_is_short_and_neither_calls_anybody_nor_leads_anywhere() {
+        let says = |words: &str| {
+            let words = Some(words.to_owned());
+            Line {
+                words,
+                ..Line::of(Doing::Memory)
+            }
+        };
+        let words = "I look up when the paper comes.";
+        assert_eq!(says(words).text(Some("ja")), words);
+        let exact = "あ".repeat(50);
+        assert_eq!(says(&exact).text(None), exact);
+        let long = says(&"あ".repeat(51)).text(None);
+        assert_eq!(long, format!("{}…", "あ".repeat(49)));
+        for leads in [
+            "I ask @mika.",
+            "I read https://a.example.",
+            "I tell <!here>",
+        ] {
+            assert_eq!(says(leads).text(None), "is looking into its memory…");
+            assert_eq!(says(leads).text(Some("ja-JP")), "記憶を調べています…");
+        }
+        for doing in [
+            Doing::Thinking,
+            Doing::Memory,
+            Doing::Archive,
+            Doing::Tasks,
+            Doing::Web,
+            Doing::Answer,
+            Doing::Decision,
+        ] {
+            for language in [None, Some("ja")] {
+                assert!(Line::of(doing).text(language).chars().count() <= LONGEST);
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_leaves_its_line_for_akasha_serve() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path().join("data")).unwrap();
+        std::fs::create_dir_all(places.run(7)).unwrap();
+        assert_eq!(left(&places, 7), None);
+        for line in ["is thinking…", "I look it up."] {
+            leave(&places, 7, Some(line)).unwrap();
+            assert_eq!(left(&places, 7).as_deref(), Some(line));
+        }
+        for _ in 0..2 {
+            leave(&places, 7, None).unwrap();
+            assert_eq!(left(&places, 7), None);
+        }
+    }
+
     use std::sync::{Arc, Mutex};
 
     const SHORT: Pace = Pace {
@@ -316,17 +456,25 @@ mod tests {
 
     struct Screen {
         lines: Arc<Mutex<Vec<(Line, Instant)>>>,
+        /// How often the last line was taken away.
+        taken: Arc<Mutex<usize>>,
         progress: Progress,
     }
 
     impl Screen {
         fn new(pace: Pace) -> Self {
             let lines = Arc::new(Mutex::new(Vec::new()));
-            let shown = lines.clone();
-            let progress = Progress::at(pace, move |line| {
-                shown.lock().unwrap().push((line.clone(), Instant::now()));
+            let taken = Arc::new(Mutex::new(0));
+            let (shown, took) = (lines.clone(), taken.clone());
+            let progress = Progress::at(pace, move |line| match line {
+                Some(line) => shown.lock().unwrap().push((line.clone(), Instant::now())),
+                None => *took.lock().unwrap() += 1,
             });
-            Self { lines, progress }
+            Self {
+                lines,
+                taken,
+                progress,
+            }
         }
 
         fn says(&mut self, text: &str) {
@@ -343,7 +491,17 @@ mod tests {
 
         /// Starts a call whose input comes after it, as it does with Claude.
         fn calls(&mut self, id: &str, kind: ToolKind, input: Value) {
-            let call = ToolCall::new(id.to_owned(), "x").kind(kind);
+            self.calls_tool(id, "x", kind, input);
+        }
+
+        fn posts(&mut self, id: &str, title: &str) {
+            // An answer can quote a command.
+            let input = json!({ "text": "See", "command": "akasha-cortex " });
+            self.calls_tool(id, title, ToolKind::Other, input);
+        }
+
+        fn calls_tool(&mut self, id: &str, title: &str, kind: ToolKind, input: Value) {
+            let call = ToolCall::new(id.to_owned(), title.to_owned()).kind(kind);
             self.progress.update(&SessionUpdate::ToolCall(call));
             let fields = ToolCallUpdateFields::new().raw_input(input);
             self.changes(id, fields);
@@ -363,7 +521,7 @@ mod tests {
             self.changes(id, fields);
         }
 
-        fn doings(&self) -> Vec<&'static str> {
+        fn doings(&self) -> Vec<Doing> {
             let lines = self.lines.lock().unwrap();
             lines.iter().map(|(line, _)| line.doing).collect()
         }
@@ -381,12 +539,12 @@ mod tests {
     fn it_follows_what_the_secretary_does() {
         let mut screen = Screen::new(SHORT);
         pause();
-        assert_eq!(screen.doings(), ["thinking"]);
+        assert_eq!(screen.doings(), [Doing::Thinking]);
         for (n, (command, doing)) in [
-            ("/bin/zsh -lc 'akasha-cortex recall x'", "memory"),
-            ("akasha-archive search paper", "archive"),
-            ("akasha task list", "tasks"),
-            ("cat /s/akasha-cortex/SKILL.md", "thinking"),
+            ("/bin/zsh -lc 'akasha-cortex recall x'", Doing::Memory),
+            ("akasha-archive search paper", Doing::Archive),
+            ("akasha task list", Doing::Tasks),
+            ("cat /s/akasha-cortex/SKILL.md", Doing::Thinking),
         ]
         .into_iter()
         .enumerate()
@@ -399,15 +557,15 @@ mod tests {
         let url = json!({ "url": "https://me:pass@Paper.example:8080/a?q=SECRET" });
         screen.calls("w", ToolKind::Fetch, url);
         pause();
-        assert_eq!(screen.last(), Line::of("web"));
+        assert_eq!(screen.last(), Line::of(Doing::Web));
         screen.runs("t", "akasha task list");
         pause();
         screen.calls("q", ToolKind::Fetch, json!({ "query": "SECRET" }));
         pause();
-        assert_eq!(screen.last(), Line::of("web"));
+        assert_eq!(screen.last(), Line::of(Doing::Web));
         screen.thinks("SECRET");
         pause();
-        assert_eq!(screen.last(), Line::of("thinking"));
+        assert_eq!(screen.last(), Line::of(Doing::Thinking));
     }
 
     #[test]
@@ -416,7 +574,7 @@ mod tests {
         screen.says("I look up ");
         screen.says("PX-17. Then I answer.");
         pause();
-        assert_eq!(screen.doings(), ["thinking"]);
+        assert_eq!(screen.doings(), [Doing::Thinking]);
         screen.runs("1", "akasha-archive search PX-17");
         screen.thinks("hm");
         pause();
@@ -445,13 +603,16 @@ mod tests {
         screen.runs("2", "akasha task list");
         screen.ends("2");
         screen.thinks("hm");
-        screen.runs("3", "akasha-gate act studio message.post");
+        screen.posts("3", "mcp__gate__studio__message_post");
         pause();
         assert_eq!(screen.last(), line);
+        assert_eq!(*screen.taken.lock().unwrap(), 0);
         screen.ends("3");
+        pause();
+        assert_eq!(*screen.taken.lock().unwrap(), 1);
         screen.runs("4", "akasha task list");
         pause();
-        assert_eq!(screen.last(), Line::of("tasks"));
+        assert_eq!(screen.last(), Line::of(Doing::Tasks));
     }
 
     #[test]
@@ -461,23 +622,37 @@ mod tests {
             ..SHORT
         });
         pause();
-        let answer = "akasha-gate act studio message.post --input text='See akasha-cortex '";
-        screen.runs("1", answer);
+        screen.posts("1", "gate.studio__message_post");
         screen.ends("1");
         pause();
-        assert_eq!(screen.doings(), ["thinking"], "it was answered meanwhile");
+        assert_eq!(
+            screen.doings(),
+            [Doing::Thinking],
+            "it was answered meanwhile"
+        );
 
         let mut screen = Screen::new(SHORT);
-        screen.runs("1", answer);
+        screen.posts("1", "gate.studio__message_post");
         pause();
         screen.ends("1");
         // The answer took the status away, so the same one is shown again.
-        screen.runs("2", answer);
+        screen.posts("2", "mcp__gate__studio__message_post");
         pause();
-        // It may be seen thinking before the command is known.
+        // It may be seen thinking before the tool is known.
         let mut doings = screen.doings();
-        doings.retain(|doing| *doing != "thinking");
-        assert_eq!(doings, ["answer", "decision", "answer", "decision"]);
+        doings.retain(|doing| *doing != Doing::Thinking);
+        let once = [Doing::Answer, Doing::Decision];
+        assert_eq!(doings, once.repeat(2));
+
+        let mut screen = Screen::new(SHORT);
+        for (n, other) in ["gate.studio__messages_list", "mcp__docs__message_post"]
+            .iter()
+            .enumerate()
+        {
+            screen.posts(&n.to_string(), other);
+            pause();
+            assert!(!screen.doings().contains(&Doing::Answer), "{other}");
+        }
     }
 
     #[test]
@@ -498,7 +673,11 @@ mod tests {
         for two in lines.windows(2) {
             assert!(two[1].1 - two[0].1 >= pace);
         }
-        assert_eq!(lines.last().unwrap().0, Line::of("tasks"), "the latest");
+        assert_eq!(
+            lines.last().unwrap().0,
+            Line::of(Doing::Tasks),
+            "the latest"
+        );
     }
 
     #[test]

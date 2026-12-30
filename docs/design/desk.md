@@ -45,7 +45,9 @@ question of a task instead of one for each document.
 
 **The chat only says that something waits.** One message holds the link, and
 none follows while anything still waits. It has no button that gives consent.
-It stays there after everything was decided: taking it back is not built.
+It is taken back once nothing waits any more, so one that stands is true. The
+conversation an action was asked for in
+[learns of it as well](talking.md#when-something-waits-for-the-person).
 
 ## Looking into a run
 
@@ -59,7 +61,7 @@ Web page shows the rest:
 | Tasks | What is open, who has it and what was tried |
 | Journal | What one run thought, did, was refused and used, also while it runs |
 | Sent | What left through Gate, and what allowed it: a rule, the model or the person |
-| Settings | What is set, at first only for reading, and which accounts are connected, which are changed there |
+| Settings | What is set, at first only for reading, and which accounts are connected and which other AIs were let in, which are changed there |
 
 On the Inbox the person can say “this was not worth it” or “you should have
 woken up for this”. Triage gets these as examples. “Look at this now” hands
@@ -171,6 +173,28 @@ service leads back to the page when the person has allowed it.
   that too.
 - **Gate itself is set up there first**, since its start makes a key in the
   keychain and the system may ask about it.
+
+## Other AIs
+
+The person can let other AIs use the accounts through Gate, such as a chat app
+on their computer. Such an AI is given the address of the Desk with `/mcp` and
+leads the person's browser to a page of the Desk.
+
+- **The person picks which tools it sees, account by account.** None is marked
+  beforehand, and a tool that is not marked does not exist for it.
+- **Letting it in needs the answer of a passkey**, given for that AI and those
+  tools. So does every later change, in either direction. Refusing one and ending
+  one need none, since they open nothing.
+- **The name it gives itself proves nothing**, and the page says so. It shows
+  where the browser goes on to, which is what the AI cannot choose freely.
+- **Seeing a tool is no consent to use it.** What it reads passes, unless a rule
+  forbids it or wants to be asked. All else waits on the Desk each time, since
+  the model compares with what the person said to the secretary, and that is no
+  word to another AI.
+- **A rule that allows is meant for the secretary**, unless it names an AI in
+  `who`. One that forbids binds everybody.
+- **One that was ended stays known**, so that a rule that names it does not stop
+  everything. Let in again, it is another one.
 
 ## Why not only a command
 

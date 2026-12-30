@@ -38,6 +38,7 @@ pub mod run;
 pub mod said;
 pub mod senses;
 pub mod serve;
+pub mod shown;
 pub mod skills;
 pub mod status;
 pub mod tasks;

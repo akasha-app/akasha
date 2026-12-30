@@ -9,6 +9,7 @@ mod action;
 mod carried;
 mod erasing;
 mod hook;
+mod notices;
 mod rules;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -17,6 +18,7 @@ mod words;
 pub use action::{Action, ActsAs, Caller, Class, Facts, Reach, Target};
 pub(crate) use hook::subject_of;
 pub use hook::{Akasha, Around};
+pub use notices::{Came, Notice, Stands};
 pub use rules::{Decision, Named, Rule};
 pub use words::{Event, Happened, Origin, Said};
 
@@ -311,6 +313,7 @@ impl Consent {
         create_schema(&connection, SCHEMA)?;
         create_schema(&connection, words::SCHEMA)?;
         create_schema(&connection, carried::SCHEMA)?;
+        create_schema(&connection, notices::SCHEMA)?;
         Ok(Self {
             connection,
             rules: places.rules(),
@@ -887,6 +890,7 @@ impl Consent {
         tx.execute("DELETE FROM words WHERE kept<?", [before])?;
         tx.execute("DELETE FROM heard WHERE kept<?", [before])?;
         tx.execute("DELETE FROM followed WHERE kept<?", [before])?;
+        notices::forget(&tx, before)?;
         Ok(tx.commit()?)
     }
 
@@ -934,20 +938,19 @@ impl Consent {
         }
     }
 
-    /// Whether the person was told that something waits for them, since nothing
-    /// did.
-    pub fn is_waiting_told(&mut self) -> Result<bool> {
-        let sql = "SELECT count(*) FROM seen WHERE what='waiting'";
-        let told: i64 = self.connection.query_row(sql, [], |row| row.get(0))?;
-        Ok(told > 0)
+    /// What was noted when the person was told that something waits for them.
+    /// None when nobody told them since nothing did.
+    pub fn waiting_told(&mut self) -> Result<Option<String>> {
+        let sql = "SELECT mark FROM seen WHERE what='waiting'";
+        let found = self.connection.query_row(sql, [], |row| row.get(0));
+        Ok(found.optional()?)
     }
 
-    pub fn note_waiting(&mut self, told: bool) -> Result<()> {
-        let sql = match told {
-            true => "INSERT OR REPLACE INTO seen VALUES('waiting','told')",
-            false => "DELETE FROM seen WHERE what='waiting'",
-        };
-        self.connection.execute(sql, [])?;
+    pub fn note_waiting(&mut self, told: Option<&str>) -> Result<()> {
+        if let Some(told) = told {
+            return self.note_seen("waiting", told);
+        }
+        (self.connection).execute("DELETE FROM seen WHERE what='waiting'", [])?;
         Ok(())
     }
 

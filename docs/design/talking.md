@@ -50,13 +50,9 @@ where the conversation shows they are meant for it.
 
 ## What it does at the moment
 
-Not built since Gate runs within Akasha: a run would have to hand its line to
-`akasha serve`, which alone reaches Gate for Akasha. Until then nothing is shown.
-This is how it is meant to be.
-
 While a run works on a message, Slack's status line of the thread says what it
-does, such as "Looking for the decision on the delivery date". Gate takes the
-line away with the answer.
+does, such as "Looking for the decision on the delivery date". It goes with the
+answer, and at the latest with the end of the run.
 
 - **One rule holds everywhere.** Everybody in the conversation sees the line,
   so it says only what anybody may see, in the direct conversation as in a
@@ -72,18 +68,20 @@ line away with the answer.
 - **A message held back by a limit says when it is answered.** When the
   share of the usage limits is spent, or a number of runs set for the day is
   reached, a message that is not the person's words to the secretary waits.
-  The line then says until when, such as "Held back by a limit: I will answer
-  after 23:30", rather than that the secretary thinks.
-- **What it says rests on an instruction, not on a check.** Gate keeps to one
-  short line of plain text without mentions or links, and shows nothing where a
-  rule forbids posting. Whether the words give something away nobody judges
+  The line then says until when, such as "Held back by a limit: I answer after
+  23:30", rather than that the secretary thinks. Slack shows a line for two
+  minutes. Akasha renews that of a run, but not this one: hours of a line that
+  says something is under way would be wrong.
+- **What it says rests on an instruction, not on a check.** Akasha keeps to one
+  line of at most 50 characters. One with a link or a mention gives way to the
+  phrase, and nothing is shown where a rule forbids it. Whether the words give something away nobody judges
   before they stand there. A secretary that errs, or that a text it read
   misled, can tell others something this way, though not answer them. Fixed
   phrases alone would rule that out, but tell hardly more than that something
   happens.
 - **The confined agent has no command to set it.** The process around it takes
-  the line from what the agent says and hands it to `akasha serve`, for the
-  conversation of the run alone.
+  the line from what the agent says and leaves it in the folder of the run,
+  where `akasha serve` takes it for the conversation of that run alone.
 - **It is worth no delay.** A line that cannot be shown is dropped. The run
   neither waits for it nor fails with it.
 
@@ -92,29 +90,32 @@ happens, not what, and it needs a permission of its own.
 
 ## When something waits for the person
 
-Of this, only the message to the person alone is built, without what waits and
-without a change once it settled. This is how it is meant to be.
-
 An answer or another action that needs the person's consent waits on the
 [Desk](desk.md). Akasha, not the secretary, says so in the conversation the
 action was asked for, in one message of its own, and changes that message when
-the action settles: sent, sent with the person's text, not sent, expired, no
-longer needed, failed, or not known whether it went out.
+the action settles: done, done with the person's text, not done, expired, no
+longer needed, failed, or not known whether it was done.
 
 - **Only where the person spoke.** A conversation in which the person did not
-  speak to the secretary gets no such message; nobody there waits for it.
+  speak to the secretary gets no such message; nobody there waits for it. What a
+  task asks for is told where the person last said something it rests on.
 - **The direct conversation names what waits.** The kind of action and the
   target's name, and a link to the Desk. Never the text to be sent.
-- **A channel learns only that the answer waits for the person's
-  confirmation.** Nothing of its content, no target and no link.
+- **A channel learns only that something waits for confirmation**, and later
+  that it was confirmed or did not go ahead. Nothing of its content, no target
+  and no link, and not whether the person refused it, wrote it anew or let the
+  time pass.
 - **Fixed wordings.** Akasha fills them with plain data, in the person's language.
   The secretary cannot make it say something of its own this way.
+- **It is changed for an hour.** When the service cannot be reached for longer
+  after the action settled, the message stays as it is.
 - **No run tells it again.** What came of the action wakes the secretary only
   when [work follows](starting-and-finishing.md#triage). Otherwise the next run
   of the conversation learns of it, and the run that wakes for an outcome is
   told what happened, not that somebody wrote.
 
-The count of what waits on the Desk stays in the direct conversation as it is.
+Apart from that, the person gets one [message](desk.md#one-page-for-everything-that-waits)
+of their own while anything waits on the Desk, whatever it is.
 
 ## Conversations with others
 

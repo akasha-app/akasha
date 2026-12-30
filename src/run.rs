@@ -16,7 +16,7 @@ use crate::outside;
 use crate::places::{HOME, Places, home, make_private, write_anew};
 use crate::process::{self, Process};
 use crate::program;
-use crate::progress::Progress;
+use crate::progress::{self, Progress};
 use crate::proxy::{Desk, Hosts, MCP, Proxy};
 use crate::records::{Ended, Job, Limit, Outcome, Records, Usage, Whose};
 use crate::repository::{self, Moment};
@@ -285,6 +285,7 @@ fn processes(places: &Places, id: i64) -> PathBuf {
 /// cannot be taken out of it.
 pub fn clean_up(places: &Places, id: i64) -> Result<()> {
     let _ = outside::take_way(places, id);
+    let _ = progress::leave(places, id, None);
     process::end(&confine::recorded(&processes(places, id)));
     if let Ok(outer) = std::fs::read_link(places.run(id).join("tmp")) {
         if let Ok(tmp) = outer.join(OPENED).canonicalize() {
@@ -311,15 +312,17 @@ pub(crate) fn orders(places: &Places, id: i64) -> PathBuf {
     places.run(id).join("errands.jsonl")
 }
 
-/// Shows what the run does where somebody waits for an answer.
-fn show_progress(config: &Config, job: &Job) -> Option<Progress> {
-    let Job::Conversation { conversation, .. } = job else {
+/// Tells `akasha serve` what the run does where somebody waits for an answer.
+fn show_progress(places: &Places, config: &Config, run: i64, job: &Job) -> Option<Progress> {
+    if !matches!(job, Job::Conversation { .. }) {
         return None;
-    };
-    let conversation = conversation.clone();
+    }
+    let places = places.clone();
     let language = config.language().map(String::from);
     Some(Progress::new(move |line| {
-        outside::show(&conversation, language.as_deref(), line);
+        let line = line.map(|line| line.text(language.as_deref()));
+        // A line that cannot be shown is not missed.
+        let _ = progress::leave(&places, run, line.as_deref());
     }))
 }
 
@@ -430,7 +433,7 @@ fn work(
         prompt,
         refused: refused.clone(),
         journal: journal.clone(),
-        progress: Arc::new(Mutex::new(show_progress(&config, job))),
+        progress: Arc::new(Mutex::new(show_progress(places, &config, seat.home, job))),
     };
     let spoken = runtime.block_on(async {
         tokio::spawn(note_processes(record));
@@ -621,6 +624,7 @@ impl Work<'_> {
         let id = self.seat.current.load(Ordering::Relaxed);
         self.proxy.lead_as(None);
         drop(self.progress.lock().unwrap().take());
+        let _ = progress::leave(self.places, id, None);
         let tmp = self.outer.join(OPENED);
         take_orders(self.places, id, &tmp)?;
         let _ = std::fs::remove_file(crew::orders(&tmp));
@@ -717,7 +721,7 @@ impl Work<'_> {
         let prompt = prompt(&job, &items, self.limit, is_led);
         let note = json!({ "text": prompt });
         self.journal.lock().unwrap().note(Kind::Prompt, &note);
-        *self.progress.lock().unwrap() = show_progress(self.config, &job);
+        *self.progress.lock().unwrap() = show_progress(self.places, self.config, id, &job);
         Ok(Some(prompt))
     }
 
@@ -1040,7 +1044,7 @@ fn outcomes(items: &[Item]) -> Vec<&Item> {
 }
 
 /// What became of the actions, each in a sentence that begins with a space,
-/// and for each whether Gate told the conversation. It quotes nothing: the
+/// and for each whether Akasha told the conversation. It quotes nothing: the
 /// text that was sent is read with `akasha inbox`.
 fn came_of(outcomes: &[&Item]) -> String {
     let mut text = String::new();
@@ -1062,7 +1066,7 @@ fn came_of(outcomes: &[&Item]) -> String {
         };
         text.push_str(&format!(" An action you asked for {what}."));
         if field("told") == Some(&json!(true)) {
-            text.push_str(" Gate has told the conversation so: do not say it again.");
+            text.push_str(" Akasha has told the conversation so: do not say it again.");
         }
     }
     text
