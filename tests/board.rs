@@ -112,6 +112,10 @@ fn answer(mut stream: TcpStream, hub: &Hub, door: Door) {
 }
 
 fn tell(came: Came) -> Value {
+    if came == Came::NotAllowed {
+        let why = json!({ "code": "missing_permission", "message": "project" });
+        return json!({ "content": [], "isError": true, "structuredContent": { "error": why } });
+    }
     let (gate, result) = match came {
         Came::Done(answer) => (
             json!({ "state": "done", "withheld": false }),
@@ -124,6 +128,7 @@ fn tell(came: Came) -> Value {
             Value::Null,
         ),
         Came::Unknown => (json!({ "state": "unknown" }), Value::Null),
+        Came::NotAllowed => unreachable!(),
     };
     let mut gate = gate;
     gate["call"] = "7".into();
@@ -212,6 +217,7 @@ fn what_is_refused_fails_or_is_lost_is_told_apart() {
         (Came::Stopped, "refused"),
         (Came::Failed, "tracker_failed"),
         (Came::Unknown, "outcome_unknown"),
+        (Came::NotAllowed, "missing_permission"),
     ] {
         let lab = Lab::new(Door::Open);
         lab.hub.next("issue_write", came);

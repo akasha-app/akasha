@@ -3,12 +3,18 @@
 
 mod programs;
 
-use akasha::confine::{Door, Policy};
+use akasha::config::Config;
+use akasha::confine::{self, Door, Policy};
+use akasha::places::Places;
 use akasha::program::find;
+use akasha::proxy::{Desk, Hosts, Proxy};
 use serde_json::Value;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
 
 const AKASHA: &str = env!("CARGO_BIN_EXE_akasha");
 
@@ -265,6 +271,97 @@ fn the_agent_cannot_forget_the_passkeys_of_the_person() {
     assert!(kept() == before);
     let free = web(Command::new(AKASHA), &["--forget-passkeys"]);
     assert!(free.status.success() && kept() != before);
+}
+
+/// A Gate that lets no account use a board. It hands on the head of each
+/// request. Its answer has a code nothing on the way there gives.
+fn gate() -> (u16, mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tell, told) = mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = BufReader::new(stream.unwrap());
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") {
+                assert!(stream.read_line(&mut head).unwrap() > 0, "{head}");
+            }
+            head.make_ascii_lowercase();
+            let (_, length) = head.split_once("content-length:").unwrap();
+            let length = length.lines().next().unwrap().trim().parse().unwrap();
+            stream.read_exact(&mut vec![0; length]).unwrap();
+            tell.send(head).unwrap();
+            let answer =
+                r#"{"result":{"structuredContent":{"error":{"code":"missing_permission"}}}}"#;
+            write!(
+                stream.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{answer}",
+                answer.len()
+            )
+            .unwrap();
+        }
+    });
+    (port, told)
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn a_task_reaches_its_board_from_inside_only_through_the_proxy_of_its_run() {
+    let dir = confine::temporary().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    let (port, asked) = gate();
+    let places = Places::at(dir.join("data")).unwrap();
+    let config = format!(
+        r#"
+        models.secretary = {{ kind = "claude", program = {AKASHA:?} }}
+        web.port = {port}
+        tasks.tracker = {{ kind = "github-project", account = "hub", board = "Studio", repository = "rin/desk" }}
+        "#
+    );
+    std::fs::create_dir_all(places.root()).unwrap();
+    std::fs::write(places.config(), &config).unwrap();
+    let config = Config::parse(&config).unwrap();
+    let work = places.work().join("items");
+    confine::prepare(&places, config.models.secretary.kind, &work).unwrap();
+    std::fs::create_dir(dir.join("tmp")).unwrap();
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let proxy = Proxy::new(Hosts::new(&[]).unwrap(), Desk::of(&config.web));
+    let door = runtime.block_on(confine::open(&proxy, &dir)).unwrap();
+    let (tmp, record) = (dir.join("tmp"), dir.join("processes"));
+    let policy = Policy::of_run(&places, &config, &work, &tmp, door, record).unwrap();
+    let file = dir.join("policy.json");
+    std::fs::write(&file, serde_json::to_vec(&policy).unwrap()).unwrap();
+    let add = |at: Option<String>| {
+        let mut confined = Command::new(AKASHA);
+        confined.arg("__confine").arg(&file);
+        if let Some(at) = at {
+            confined.arg("/usr/bin/env").arg(at);
+        }
+        let out = confined
+            .args([AKASHA, "task", "add", "Dry the proofs", "--brief"])
+            .env("AKASHA_DIR", places.root())
+            .output()
+            .unwrap();
+        let answer: Value =
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+        answer["error"]["code"].as_str().unwrap().to_owned()
+    };
+
+    assert_eq!(add(None), "tracker_unreachable", "no run is let in");
+    assert!(asked.try_recv().is_err());
+    proxy.lead_as(Some("of-the-run".into()));
+    assert_eq!(add(None), "missing_permission");
+    let head = asked.try_recv().unwrap();
+    assert!(head.starts_with("post /mcp "), "{head}");
+    assert!(
+        head.contains("authorization: bearer of-the-run\r\n"),
+        "{head}"
+    );
+    // Gate itself is closed to it.
+    let past = format!("AKASHA_GATE_AT=http://127.0.0.1:{port}/mcp");
+    assert_ne!(add(Some(past)), "missing_permission");
+    assert!(asked.try_recv().is_err());
 }
 
 #[cfg(target_os = "macos")]

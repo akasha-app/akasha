@@ -62,6 +62,7 @@ impl Calls for Hub {
         match Hub::call(self, tool, &given, key) {
             Came::Done(answer) => Ok(answer),
             Came::Failed => Err(trouble(Trouble::Failed)),
+            Came::NotAllowed => Err(TaskError::tracker(Trouble::NotAllowed)),
             Came::Waiting => Err(trouble(Trouble::Waiting)),
             Came::Stopped => Err(trouble(Trouble::Refused)),
             Came::Unknown => Err(trouble(Trouble::Unknown)),

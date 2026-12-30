@@ -8,7 +8,7 @@ use crate::serve::{self, Event, Events};
 use crate::tasks::{
     Board, Calls, GithubProject, Place, TaskError, Tasks, Tracker, Trouble, answered,
 };
-use akasha_gate::{Request, State};
+use akasha_gate::{GateError, Request, State};
 use jiff::Timestamp;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -154,19 +154,22 @@ impl Calls for Reading {
             ..Request::default()
         };
         let asker = self.up.gate.akasha();
-        let state = self.up.wait(self.up.gate.call(&asker, request, LONGEST));
-        match state {
-            Ok(State::Done {
-                result,
-                withheld: false,
-            }) => answered(&result),
-            Ok(State::Waiting) => Err(TaskError::tracker(Trouble::Waiting)),
-            Ok(State::Stopped { .. } | State::Done { .. }) => {
-                Err(TaskError::tracker(Trouble::Refused))
-            }
-            Ok(_) | Err(_) => Err(TaskError::tracker(Trouble::Failed)),
-        }
+        came(self.up.wait(self.up.gate.call(&asker, request, LONGEST)))
     }
+}
+
+fn came(state: Result<State, GateError>) -> Result<Value, TaskError> {
+    let trouble = match state {
+        Ok(State::Done {
+            result,
+            withheld: false,
+        }) => return answered(&result),
+        Ok(State::Waiting) => Trouble::Waiting,
+        Ok(State::Stopped { .. } | State::Done { .. }) => Trouble::Refused,
+        Err(GateError::MissingPermission(_)) => Trouble::NotAllowed,
+        Ok(_) | Err(_) => Trouble::Failed,
+    };
+    Err(TaskError::tracker(trouble))
 }
 
 #[cfg(test)]
@@ -333,6 +336,14 @@ mod tests {
         lab.outside.set_board(Some(&board("1h")));
         lab.until(None);
         assert_eq!(lab.tasks().len(), 1);
+    }
+
+    #[test]
+    fn an_account_that_may_not_use_boards_is_told_from_one_that_fails() {
+        let lacks = came(Err(GateError::MissingPermission("project".into())));
+        assert_eq!(lacks.unwrap_err().code(), "missing_permission");
+        let failed = came(Err(GateError::UnknownAction));
+        assert_eq!(failed.unwrap_err().code(), "tracker_failed");
     }
 
     #[test]

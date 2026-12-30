@@ -15,6 +15,8 @@ pub enum Came {
     Done(Value),
     /// The service says no.
     Failed,
+    /// The account may not do it, so nothing was tried.
+    NotAllowed,
     /// The person has to be asked.
     Waiting,
     Stopped,

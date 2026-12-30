@@ -184,6 +184,9 @@ has the words for it. A way it has no words for is offered all the same.
 - **An account whose sign-in ended waits on the Desk** until the person has signed
   in again. That is for the same account: its history and the rules for it stay,
   and what happened meanwhile arrives.
+- **One that works can be signed in to again on the Settings page**, where the
+  service keeps it the same account. Gate can come to ask for more than it did
+  when the account was connected, and only the person can give it that.
 - Only the page with the form of a sign-in lets the browser go on to another
   site from a form. Browsers hold the answer to a form to the same limit as the
   form, and which sites a service leads through is its own.

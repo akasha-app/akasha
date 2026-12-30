@@ -118,6 +118,8 @@ pub enum Trouble {
     Waiting,
     Refused,
     Failed,
+    /// The account lacks the permission, and nothing was tried.
+    NotAllowed,
     Unknown,
     Gone,
 }
@@ -129,6 +131,7 @@ impl Trouble {
             Self::Waiting => "waiting",
             Self::Refused => "refused",
             Self::Failed => "tracker_failed",
+            Self::NotAllowed => "missing_permission",
             Self::Unknown => "outcome_unknown",
             Self::Gone => "item_gone",
         }
@@ -144,6 +147,9 @@ impl Trouble {
             }
             Self::Refused => "a step at the board was refused",
             Self::Failed => "the board did not do a step; look at the item before trying again",
+            Self::NotAllowed => {
+                "the account may not use the board; once the person signed in to it again, repeat the same request under the same key"
+            }
             Self::Unknown => "nobody can tell whether a step was done; look at the item first",
             Self::Gone => "the item is not on the board any more",
         }

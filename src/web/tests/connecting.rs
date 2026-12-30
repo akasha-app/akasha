@@ -460,6 +460,36 @@ fn whoever_has_no_app_at_slack_is_led_to_one_that_is_filled_in() {
     assert_eq!(whole(&bytes), whole(definition.as_bytes()));
 }
 
+/// Gate may ask the service for more than it did when the account was
+/// connected.
+#[test]
+fn an_account_at_github_that_works_can_be_signed_in_to_again() {
+    let (site, gate, token, device) = linked();
+    gate.ended.store(true, Ordering::Relaxed);
+    gate.in_doubt.store(true, Ordering::Relaxed);
+    let page = site.ask(PUBLISHED, &token, "/settings", None).body;
+    let form = "action=\"/accounts/sign-in\"";
+    let hub = page.split_once("id=\"account-a2\"").expect(&page).1;
+    assert!(hub.contains(form), "{page}");
+    assert!(
+        hub.contains(&format!("{PUBLISHED}/accounts/connect")),
+        "{hub}"
+    );
+    // Slack would make another account of it.
+    assert_eq!(page.matches(form).count(), 1, "{page}");
+
+    let answer = by(&site, &device, "/accounts/sign-in a2");
+    let page = site.post(&token, "/accounts/sign-in", &format!("account=a2&{answer}"));
+    assert!(page.body.contains("/gate/keys/ticket"), "{}", page.body);
+}
+
+#[test]
+fn the_steps_for_a_token_name_all_that_gate_needs_at_github() {
+    let (site, _, token, _) = linked();
+    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
+    assert!(page.contains("scopes repo and project"), "{page}");
+}
+
 #[test]
 fn an_account_whose_sign_in_ended_waits_on_the_desk_until_the_person_signs_in_again() {
     let (site, gate, token, device) = linked();
