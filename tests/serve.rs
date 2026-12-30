@@ -1,6 +1,8 @@
 //! `akasha serve` as a program. The secretary is one that fails at once, so
 //! each of its runs ends without moving anything. The crew is a stand-in.
 
+mod programs;
+
 use akasha::config::{AgentKind, Config};
 use akasha::crew::{Crew, Errand, Order, Stage, Wish};
 use akasha::inbox::{Inbox, New, State};
@@ -12,7 +14,7 @@ use akasha::tasks::{Moment, Tasks};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -426,9 +428,8 @@ fn an_item_waits_for_its_time_when_nothing_judges_it() {
 #[test]
 fn a_component_that_does_not_answer_does_not_hold_a_run_up() {
     let lab = Lab::new(1);
-    let hangs = lab.path("akasha-cortex");
-    std::fs::write(&hangs, "#!/bin/sh\nexec sleep 60\n").unwrap();
-    std::fs::set_permissions(hangs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let hangs = "#!/bin/sh\nexec sleep 60\n";
+    programs::put(&lab.path("akasha-cortex"), hangs.as_bytes());
     lab.add_task();
     let lab = lab.start();
     let status = lab.until(|status| status["latest"][0]["outcome"] == "failed");
@@ -438,10 +439,8 @@ fn a_component_that_does_not_answer_does_not_hold_a_run_up() {
 #[test]
 fn no_run_starts_while_a_component_cannot_make_its_folders() {
     let lab = Lab::new(1);
-    let refuses = lab.path("akasha-cortex");
     let script = "#!/bin/sh\ncase $1 in install) echo '{}';; *) exit 1;; esac\n";
-    std::fs::write(&refuses, script).unwrap();
-    std::fs::set_permissions(refuses, std::fs::Permissions::from_mode(0o755)).unwrap();
+    programs::put(&lab.path("akasha-cortex"), script.as_bytes());
     lab.add_task();
     let lab = lab.start();
     let status = lab.until(|status| status["latest"][0]["outcome"] == "failed");
@@ -451,9 +450,8 @@ fn no_run_starts_while_a_component_cannot_make_its_folders() {
 #[test]
 fn a_run_whose_task_was_erased_is_settled() {
     let lab = Lab::new(10);
-    let hangs = lab.path("akasha-cortex");
-    std::fs::write(&hangs, "#!/bin/sh\nexec sleep 60\n").unwrap();
-    std::fs::set_permissions(hangs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let hangs = "#!/bin/sh\nexec sleep 60\n";
+    programs::put(&lab.path("akasha-cortex"), hangs.as_bytes());
     lab.add_task();
     let lab = lab.start();
     lab.until(|_| lab.task("1")["task"]["state"] == "held");
@@ -1043,7 +1041,7 @@ fn a_clerk_stays_for_the_next_message_of_its_flow() {
 fn a_clerk_leaves_in_time_and_its_death_loses_nothing() {
     let mut lab = Lab::with_crew(STAND_IN);
     lab.akasha = lab.path("akasha");
-    std::fs::copy(AKASHA, &lab.akasha).unwrap();
+    programs::put(&lab.akasha, std::fs::File::open(AKASHA).unwrap());
     lab.say(0);
     let lab = lab.start();
     let first = lab.until_answered(1).remove(0);
@@ -1182,8 +1180,7 @@ fn cortex_is_asked_by_query_and_shown_while_it_cannot_recall() {
             lab.path("request")
         );
         let new = lab.path("new-cortex");
-        std::fs::write(&new, script).unwrap();
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+        programs::put(&new, script.as_bytes());
         std::fs::rename(new, lab.path("akasha-cortex")).unwrap();
     };
     recalls(

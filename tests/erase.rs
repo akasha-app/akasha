@@ -1,8 +1,9 @@
 //! `akasha erase` as a program, with the components it finds on `PATH`.
 
+mod programs;
+
 use serde_json::{Value, json};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -33,9 +34,7 @@ esac
 "#;
 
 fn install(bin: &Path, name: &str, script: &str) {
-    let program = bin.join(name);
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    programs::put(&bin.join(name), script.as_bytes());
 }
 
 fn erase(dir: &Path, request: &Value) -> Value {
