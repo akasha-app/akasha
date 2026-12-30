@@ -9,7 +9,8 @@ and the roles that only answer.
 
 **In short.** It works, on macOS with Seatbelt and on Linux with bubblewrap.
 One wrapper per system confines all three agents, sessions continue, and
-the vault, Gate's process and the person's socket stay out of reach.
+the vault, Gate's process and the person's socket stayed out of reach. Gate had
+a process and sockets of its own then.
 Allow what the agent needs instead of forbidding what it must not touch:
 every weaker variant that was tried had a way out.
 
@@ -105,6 +106,9 @@ dead run left behind.
 | The person's socket, while the agent's stays open | Denied | Denied | **Open** |
 | Starting a program outside, through `launchctl`, `open` or `systemd-run` | Denied | Denied | **Open** |
 | Network except one local proxy | Denied | Denied | Name lookups open |
+
+Gate has since become [a part of `akasha serve`](gate.md), so the rows about its
+process are about that one, and there is no socket of the person's any more.
 
 Not tried: cron, containers, controlling the screen, the person's browser
 data.

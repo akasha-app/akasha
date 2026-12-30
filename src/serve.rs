@@ -9,7 +9,7 @@ use crate::alarm::{Alarm, after, next_reading};
 use crate::components::{Components, Memory};
 use crate::config::{Config, Role, Runs};
 use crate::confine::temporary;
-use crate::consent::{Consent, Limits};
+use crate::consent::{self, Consent, Limits};
 use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
 use crate::inbox::{Inbox, Item, Settled, State, Verdict};
@@ -1243,9 +1243,25 @@ impl Serve {
         let Some(hold) = task["hold"]["id"].as_str().map(String::from) else {
             return Ok(false);
         };
+        let passed = match task["flow"].as_str() {
+            Some(flow) => self.pass_words_on(flow, due.task),
+            None => Ok(()),
+        };
+        self.note("consent", passed);
         let task = due.task;
         let items = self.inbox.of_task(task)?;
         self.start(&Job::Task { task, hold, items }, None, &[])
+    }
+
+    /// Lets what is done for the task rest on what the person said where it
+    /// came from.
+    fn pass_words_on(&mut self, flow: &str, task: i64) -> Result<()> {
+        if let Some(conversation) = self.inbox.conversation_of(flow)? {
+            let from = consent::subject_of(&conversation);
+            let to = format!("task:{task}");
+            self.consent.pass_on(&from, &to, Timestamp::now())?;
+        }
+        Ok(())
     }
 
     fn sources(&self, items: &[i64]) -> Result<Vec<String>> {
@@ -1960,6 +1976,50 @@ mod tests {
         lab.told_in_a_turn(&later, Outcome::SignedOut);
         assert_eq!(lab.serve.untold().unwrap()[0].report, later);
         assert_eq!(lab.on_the_desk(), [failed]);
+    }
+
+    #[test]
+    fn a_task_rests_on_what_the_person_said_where_it_came_from() {
+        let mut lab = Lab::new(false, "");
+        lab.says("Pack them", json!({ "person": true }));
+        let conversation = "conversation:studio/C1/1.5";
+        let said = |source: &str, by| consent::Said {
+            source: source.into(),
+            account: "studio".into(),
+            connection: "c1".into(),
+            target: None,
+            text: "Pack them".into(),
+            named: true,
+            by,
+            name: None,
+            at: Timestamp::now(),
+            conversation: None,
+        };
+        for (source, by) in [
+            ("m1", consent::Origin::Person),
+            ("m2", consent::Origin::Other),
+        ] {
+            let heard = said(source, by);
+            (lab.serve
+                .consent
+                .hear(conversation, &heard, Timestamp::now()))
+            .unwrap();
+        }
+        for flow in ["studio/C1", "studio/C9"] {
+            let add = json!({ "title": "Pack", "why": "x", "next": "y", "flow": flow });
+            lab.serve.ask_tasks("add", add).unwrap();
+        }
+        let due = lab.serve.ask_tasks("due", json!({})).unwrap();
+        let due: Vec<Due> = serde_json::from_value(due["due"].clone()).unwrap();
+        let limits = lab.serve.config.runs.clone();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _within = runtime.enter();
+        for due in &due {
+            lab.serve.start_task(due, &limits).unwrap();
+        }
+        let mut rests = |task: &str| lab.serve.consent.rests_on(task).unwrap();
+        assert!(rests("task:1").contains(conversation));
+        assert_eq!(rests("task:2"), ["task:2".to_owned()].into());
     }
 
     fn fake_prefilter(listener: UnixListener) {

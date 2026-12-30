@@ -3,12 +3,24 @@
 use super::Outside;
 use crate::consent::Directory;
 use crate::error::{Error, Result};
-use akasha_gate::{Account, CallView, Entry, Filter, Gate, LedgerFilter};
+use akasha_gate::{
+    Account, AccountId, CallView, Confirmed, Entry, Filter, Gate, KeyForm, LedgerFilter,
+    NewAccount, SignInAnswer,
+};
 use axum::Router;
 use std::sync::Arc;
 
 /// How many calls are looked through for those that did something.
 const LOOKED_THROUGH: usize = 400;
+
+/// What the person hands keys over for.
+#[derive(Debug)]
+pub enum Connecting {
+    /// They allow it at the service, which leads them back.
+    SignIn(NewAccount),
+    Keys(NewAccount),
+    NewKeys(AccountId),
+}
 
 pub trait Beyond: Send + Sync {
     /// The paths Gate has on the site. Nothing while it does not run.
@@ -28,6 +40,16 @@ pub trait Beyond: Send + Sync {
 
     /// What happened, oldest first, and whether there is more before.
     fn ledger(&self, filter: LedgerFilter) -> Result<(Vec<Entry>, bool)>;
+
+    /// The form the browser sends the keys to Gate with, which then sends it
+    /// to `back`.
+    fn connect(&self, what: Connecting, back: &str, by: Confirmed) -> Result<KeyForm>;
+
+    /// Nothing where the person did not allow it at the service.
+    fn finish_sign_in(&self, state: &str, answer: SignInAnswer) -> Result<Option<AccountId>>;
+
+    /// False where there is no such account any more.
+    fn disconnect(&self, account: &AccountId, by: Confirmed) -> Result<bool>;
 }
 
 /// What is answered while Gate does not run.
@@ -79,5 +101,24 @@ impl Beyond for Outside {
 
     fn ledger(&self, filter: LedgerFilter) -> Result<(Vec<Entry>, bool)> {
         Ok(self.gate()?.ledger(filter)?)
+    }
+
+    fn connect(&self, what: Connecting, back: &str, by: Confirmed) -> Result<KeyForm> {
+        let gate = self.gate()?;
+        Ok(match what {
+            Connecting::SignIn(new) => gate.begin_sign_in(new, back, by),
+            Connecting::Keys(new) => gate.begin_keys(new, back, by),
+            Connecting::NewKeys(account) => gate.begin_rekey(&account, back, by),
+        }?)
+    }
+
+    fn finish_sign_in(&self, state: &str, answer: SignInAnswer) -> Result<Option<AccountId>> {
+        let up = self.up().ok_or_else(not_running)?;
+        Ok(up.wait(up.gate.finish_sign_in(state, answer))?)
+    }
+
+    fn disconnect(&self, account: &AccountId, by: Confirmed) -> Result<bool> {
+        let up = self.up().ok_or_else(not_running)?;
+        Ok(up.wait(up.gate.disconnect(account, by))?)
     }
 }

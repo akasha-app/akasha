@@ -50,6 +50,10 @@ where the conversation shows they are meant for it.
 
 ## What it does at the moment
 
+Not built since Gate runs within Akasha: a run would have to hand its line to
+`akasha serve`, which alone reaches Gate for Akasha. Until then nothing is shown.
+This is how it is meant to be.
+
 While a run works on a message, Slack's status line of the thread says what it
 does, such as "Looking for the decision on the delivery date". Gate takes the
 line away with the answer.
@@ -78,8 +82,8 @@ line away with the answer.
   phrases alone would rule that out, but tell hardly more than that something
   happens.
 - **The confined agent has no command to set it.** The process around it takes
-  the line from what the agent says and hands it to Gate through the entrance
-  of Akasha, for the conversation of the run alone.
+  the line from what the agent says and hands it to `akasha serve`, for the
+  conversation of the run alone.
 - **It is worth no delay.** A line that cannot be shown is dropped. The run
   neither waits for it nor fails with it.
 
@@ -88,8 +92,11 @@ happens, not what, and it needs a permission of its own.
 
 ## When something waits for the person
 
+Of this, only the message to the person alone is built, without what waits and
+without a change once it settled. This is how it is meant to be.
+
 An answer or another action that needs the person's consent waits on the
-[Desk](desk.md). Gate, not the secretary, says so in the conversation the
+[Desk](desk.md). Akasha, not the secretary, says so in the conversation the
 action was asked for, in one message of its own, and changes that message when
 the action settles: sent, sent with the person's text, not sent, expired, no
 longer needed, failed, or not known whether it went out.
@@ -100,9 +107,8 @@ longer needed, failed, or not known whether it went out.
   target's name, and a link to the Desk. Never the text to be sent.
 - **A channel learns only that the answer waits for the person's
   confirmation.** Nothing of its content, no target and no link.
-- **Fixed wordings.** Gate fills them with plain data, in the language Akasha
-  tells it with the count of what waits. The secretary cannot make Gate say
-  something of its own this way.
+- **Fixed wordings.** Akasha fills them with plain data, in the person's language.
+  The secretary cannot make it say something of its own this way.
 - **No run tells it again.** What came of the action wakes the secretary only
   when [work follows](starting-and-finishing.md#triage). Otherwise the next run
   of the conversation learns of it, and the run that wakes for an outcome is
@@ -195,13 +201,13 @@ What an answer tells has a level. See the
 ## What the person asked for
 
 An action that only carries out what the person asked needs no consent. The
-secretary's word for that is not enough. Gate knows which conversation a run
-was opened for, and keeps every message the person typed in that
+secretary's word for that is not enough. Akasha knows which conversation a run
+is for, and keeps every message the person typed in that
 conversation, marked whether it named the secretary. What others typed there
-the Gate model sees only as quoted material. When the
-run makes a task, it passes these words on through the entrance Gate opened
-for this run, and later runs for the task stand on them too. A run that was
-opened for anything else has none to pass on.
+the Gate model sees only as quoted material. A task made in that conversation
+stands on these words too: Akasha passes them on each time a worker starts on
+it, so what the person added since counts as well. A task made anywhere else has
+none.
 
 The [Gate model](gate.md#the-model) compares the action with these words.
 

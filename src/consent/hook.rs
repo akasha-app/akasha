@@ -281,7 +281,7 @@ fn stop(code: &str) -> gate::Answer {
 }
 
 /// The name of the work a conversation is.
-fn subject_of(conversation: &str) -> String {
+pub(crate) fn subject_of(conversation: &str) -> String {
     format!("conversation:{conversation}")
 }
 

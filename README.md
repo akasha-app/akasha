@@ -52,11 +52,11 @@ what Akasha aims for. Nobody has asked the secretary anything.
 ## Set it up
 
 You need macOS, or Linux with [bubblewrap](https://github.com/containers/bubblewrap),
-and one of Claude Code, Codex and Pi. Cortex (v0.6.0 or later), Archive and
-Gate are used when their commands are installed.
+and one of Claude Code, Codex and Pi. Cortex (v0.6.0 or later) and Archive are
+used when their commands are installed. Gate is a part of Akasha.
 
 1. Install the command, on macOS with Apple Silicon or Linux on x86_64 or
-   ARM64. With [Homebrew](https://brew.sh), Cortex, Archive and Gate come
+   ARM64. With [Homebrew](https://brew.sh), Cortex and Archive come
    along, and bubblewrap on Linux:
 
    ```sh
@@ -148,12 +148,15 @@ Gate are used when their commands are installed.
    `tailscale serve --bg 4173` and name that address as `web.link` below.
    Then register a passkey on the Settings page.
 
-8. To talk with the secretary in Slack, start
-   [Gate](https://github.com/akasha-app/akasha-gate#readme) with
-   `akasha-gate serve`, leave it running too, and press “Connect” under Slack on
-   the Settings page. You paste one token there and allow the app in Slack.
-   Begin with a workspace nobody else is in. The same place connects Slack again
-   or disconnects it.
+8. To talk with the secretary in Slack, press “Connect an account” on the
+   Settings page. It first sets Gate up, which keeps the key to your accounts in
+   the keychain, and then says what each service needs. For Slack you paste one
+   token and allow the app there. Begin with a workspace nobody else is in.
+   GitHub is connected the same way. Each step asks for your passkey.
+
+   Linux has no such keychain. Start `akasha serve` there with a key in
+   `AKASHA_GATE_KEY`, which `akasha-gate key` of
+   [Gate's own program](https://github.com/akasha-app/akasha-gate#readme) prints.
 
 The page shows what waits for you, what runs and why nothing happens. So do
 `akasha status --text` and `akasha log` in a terminal.

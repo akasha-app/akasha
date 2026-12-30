@@ -7,7 +7,7 @@ look when they wonder what it is doing.
 
 | Kind | Comes from | The person can |
 | --- | --- | --- |
-| An action that needs consent | Gate | Send it, change it and send it, or drop it |
+| An action that needs consent | [Gate](gate.md#consent) | Send it, change it and send it, or drop it |
 | A question about work | Tasks | Answer, or drop the task. A question nobody answers stays |
 | What the crew asks while it works | Crew | Choose one of its options, or stop the errand |
 | The report of work that has ended and that no conversation told | Tasks | Say that they read it |
@@ -20,7 +20,7 @@ answer back to them, so none of them can ever disagree with it.
   it will be sent, the words of the person it rests on, and why the Gate
   model did not let it pass. The secretary's own reason stands apart from
   that, marked as its words.
-- “Do not ask about this target again” writes a rule into Gate, with a number
+- “Do not ask about this target again” adds a [rule](gate.md#rules), with a number
   of times a day as every rule that allows has.
 - A changed text is the person's own and is sent without another question.
   The difference goes to the secretary, because it is the best lesson there
@@ -43,9 +43,9 @@ Proposals from Archive, such as a better place for a document or a link to
 mend, need the person's acceptance too. The secretary collects them in one
 question of a task instead of one for each document.
 
-**The chat only says that something waits.** One message holds the number
-and the link, and is changed instead of sent again. It has no button that
-gives consent.
+**The chat only says that something waits.** One message holds the link, and
+none follows while anything still waits. It has no button that gives consent.
+It stays there after everything was decided: taking it back is not built.
 
 ## Looking into a run
 
@@ -59,7 +59,7 @@ Web page shows the rest:
 | Tasks | What is open, who has it and what was tried |
 | Journal | What one run thought, did, was refused and used, also while it runs |
 | Sent | What left through Gate, and what allowed it: a rule, the model or the person |
-| Settings | What is set, at first only for reading, and connects and disconnects Slack |
+| Settings | What is set, at first only for reading, and which accounts are connected, which are changed there |
 
 On the Inbox the person can say “this was not worth it” or “you should have
 woken up for this”. Triage gets these as examples. “Look at this now” hands
@@ -125,32 +125,12 @@ tailscale serve --bg 4173
   the crew among them, so the Desk tells of each time it happened until the
   person has read it.
 - Opening the page confirms the person. Single answers do not ask again.
-- The confined agent cannot reach it: the proxy refuses `localhost`.
+- The confined agent cannot reach it: of this address its proxy leads to the
+  [calls of its run](gate.md#how-the-secretary-reaches-it) and to nothing else.
 - What others wrote is shown as text and never as a page of its own. A
   message must not be able to press a button.
 - Every change carries a proof that it came from the page itself, so that
   another site in the same browser cannot send it.
-
-**Slack is connected on the page.** Making an app by hand, copying two keys and
-looking up one's own member ID put people off before the secretary has said a
-word. Gate makes the app instead, with a token the person generates at Slack and
-pastes once, and Slack leads back to the page when the person has allowed it.
-
-- The keys of the app never come here. The page passes on that token, which
-  lapses within 12 hours, and the code Slack leads back with, which is of no use
-  without a secret that Gate holds.
-- Slack leads back to `https` addresses and to `http://localhost`. It is the
-  browser of the person that follows, so the page needs no address others can
-  reach.
-- The code leaves the address bar at once, and what went wrong is told in words
-  of the page's own, since anybody can write a link to it.
-- It is connected again the same way, to another workspace too. The account that
-  is connected works until the new one is allowed, so that an attempt given up
-  halfway costs nothing. The rules of Gate go by the account's name and stay,
-  so the page warns that the channels they name are then those of the new
-  workspace.
-- Disconnecting removes the account and its keys from Gate. The app stays at
-  Slack, since nothing Gate keeps could delete it, and the page says so.
 
 **A change of the rules or the policy is told on the Desk** until the person has
 read it, and not in the chat. Whoever wrote the files knows of it, and for
@@ -161,10 +141,41 @@ it lasts.
 Settings that widen what the secretary may do show the difference and ask for
 the passkey again. They come last; until then they are written in the files.
 
+## Accounts
+
+Accounts are connected, given new keys and disconnected under Settings. Making
+an app by hand, copying two keys and looking up one's own member ID put people
+off before the secretary has said a word. So where a service allows it, Gate
+makes the app, with a token the person generates there and pastes once, and the
+service leads back to the page when the person has allowed it.
+
+- **Each step needs the answer of a passkey**, given for that account and that
+  step. A login alone changes no account.
+- **The keys never come to Akasha.** The browser posts them to a path of Gate's
+  own at the same address, which works once and for a quarter of an hour. Akasha
+  draws the form and hands the path through without reading what is sent. It
+  sees the code a service leads back with, which is of no use without a secret
+  that Gate holds.
+- **It works at one address**, that of `web.link` or `http://localhost` without
+  it, since Gate takes a form from there alone. Opened elsewhere, the page names
+  that address. It is the browser of the person that follows a service back, so
+  the page needs no address others can reach.
+- The code leaves the address bar at once, and what went wrong is told in words
+  of the page's own, since anybody can write a link to it.
+- Only the page with the form of a sign-in lets the browser go on to another
+  site from a form. Browsers hold the answer to a form to the same limit as the
+  form, and which sites a service leads through is its own.
+- Disconnecting removes the account and its keys. The app stays at the service,
+  since nothing Gate keeps could delete it, and the page says so. A rule that
+  still names the account stops everything until it is removed, and the page says
+  that too.
+- **Gate itself is set up there first**, since its start makes a key in the
+  keychain and the system may ask about it.
+
 ## Why not only a command
 
 A terminal is not at hand on the phone, and consent needs the whole text, a
 way to change it and several answers at once. What remains for the command
 is what must work before or without the page: `serve`, signing the agent in,
-`check`, installing skills, `status`, `log` and `erase`. If Akasha does not
-run, `akasha-gate approve` still answers a request.
+`check`, installing skills, `status`, `log` and `erase`. While Akasha does not
+run, nothing is sent, so there is nothing to answer either.

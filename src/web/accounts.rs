@@ -1,6 +1,7 @@
 //! What Gate is connected to and what it did, as the page shows it.
 
 use super::Visit;
+use super::doors::Doors;
 use super::html::{Html, html};
 use super::pages::{Kept, LISTED, list, time, words};
 use crate::error::{Error, Result};
@@ -8,23 +9,53 @@ use akasha_gate::{Account, CallView, Entry, LedgerFilter};
 use serde_json::{Value, json};
 
 impl Visit<'_> {
-    pub(super) fn accounts(&self) -> Html {
-        if !self.has_gate() {
-            return html!("<p>Gate is not set up.</p>");
-        }
+    pub(super) fn accounts(&self, doors: &Doors) -> Result<Html> {
+        let instead = self.no_way_to_change(doors)?;
+        let changes = |account: &Account| match instead {
+            Some(_) => Html::none(),
+            None => self.changes(account),
+        };
         let shown = match self.page.outside.accounts() {
-            Ok(accounts) => list(accounts.iter().map(account), "No account is connected."),
+            _ if !self.has_gate() => html!("<p>No account is connected.</p>"),
+            Ok(accounts) => {
+                let lines = accounts.iter().map(|one| account(one, changes(one)));
+                list(lines, "No account is connected.")
+            }
             Err(error) => html!(r#"<p class="alarm">{}</p>"#, error.to_string()),
         };
+        let record = match self.has_gate() {
+            true => html!(r#"<p><a href="/ledger">Everything Gate did</a></p>"#),
+            false => Html::none(),
+        };
+        let connect = instead.unwrap_or_else(|| {
+            html!(r#"<p><a href="/accounts/connect">Connect an account</a></p>"#)
+        });
+        Ok(html!("{}{}{}", shown, connect, record))
+    }
+
+    fn changes(&self, account: &Account) -> Html {
+        let form = |path: &'static str, words: &'static str| {
+            html!(
+                r#"<form method="post" action="{}" data-signs="{}" data-always>{}
+                <input type="hidden" name="account" value="{}"><button>{}</button> <span class="says alarm" role="alert"></span></form>"#,
+                path,
+                account.id.as_str(),
+                self.hidden(),
+                account.id.as_str(),
+                words
+            )
+        };
         html!(
-            r#"{}<p class="faint">Akasha cannot connect or disconnect an account yet.</p>
-            <p><a href="/ledger">Everything Gate did</a></p>"#,
-            shown
+            r#"<details id="{}"><summary>Change</summary><div class="row">{}{}</div>
+            <p class="faint">Disconnecting removes its keys and drops what still waits. Where a rule of yours names it, nothing goes out until you remove that rule. What you allowed at the service is taken back there.</p></details>"#,
+            format!("account-{}", account.id.as_str()),
+            form("/accounts/rekey", "Give it new keys"),
+            form("/accounts/disconnect", "Disconnect")
         )
     }
 
     /// Whether a Gate was ever set up.
-    fn has_gate(&self) -> bool {
+    pub(super) fn has_gate(&self) -> bool {
         self.page.places.component("gate").is_dir()
     }
 
@@ -77,7 +108,7 @@ impl Visit<'_> {
     }
 }
 
-fn account(account: &Account) -> Html {
+fn account(account: &Account, changes: Html) -> Html {
     let signed = &account.signed_in;
     let person = signed.person.as_ref();
     let person = person.map(|who| who.name.as_deref().unwrap_or(&who.id));
@@ -97,10 +128,11 @@ fn account(account: &Account) -> Html {
         None => "",
     };
     html!(
-        r#"<li>{} <span class="faint">{}</span> <span class="alarm">{}</span></li>"#,
+        r#"<li>{} <span class="faint">{}</span> <span class="alarm">{}</span>{}</li>"#,
         account.name.as_str(),
         parts.collect::<Vec<_>>().join(" "),
-        state
+        state,
+        changes
     )
 }
 
@@ -193,20 +225,24 @@ mod tests {
 
     #[test]
     fn an_account_is_shown_with_whom_it_is_signed_in_as_and_what_is_wrong() {
-        let shown = account(&studio()).into_string();
+        let shown = account(&studio(), Html::none()).into_string();
         assert!(shown.contains("slack in Paper &lt;Studio&gt; as akasha for haru"));
         assert!(!shown.contains("arrive"), "{shown}");
         let away = Account {
             listening: false,
             ..studio()
         };
-        assert!(account(&away).into_string().contains("does not arrive"));
+        assert!(
+            account(&away, Html::none())
+                .into_string()
+                .contains("does not arrive")
+        );
         let locked = Account {
             trouble: Some("keys_missing".parse().unwrap()),
             signed_in: SignedInAs::default(),
             ..away
         };
-        let shown = account(&locked).into_string();
+        let shown = account(&locked, Html::none()).into_string();
         assert!(shown.contains("keys are missing") && shown.contains(">slack<"));
     }
 

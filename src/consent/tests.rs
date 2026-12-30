@@ -1402,6 +1402,59 @@ fn what_the_person_says_meanwhile_makes_the_judgement_anew() {
 }
 
 #[test]
+fn what_the_person_says_later_reaches_the_task_that_came_from_there() {
+    let mut bench = Bench::new("");
+    let now = bench.now;
+    take(&mut bench, &event(1, Happened::New, "m1", "Post it."));
+    (bench.consent)
+        .pass_on("studio/C1/1.5", "task:4", now)
+        .unwrap();
+    let of_task = |id: &str| Action {
+        subject: "task:4".into(),
+        ..saying(id, id)
+    };
+    bench.ask(&of_task("a"));
+    bench.model("a", Verdict::Pass);
+
+    let mut other = event(2, Happened::New, "m2", "Go on.");
+    other.said.by = Origin::Other;
+    take(&mut bench, &other);
+    let mut elsewhere = event(3, Happened::New, "m3", "Post all.");
+    elsewhere.conversation = "studio/C2/1.1".into();
+    take(&mut bench, &elsewhere);
+    assert_eq!(bench.state("a"), State::Approved, "of no concern to it");
+
+    take(&mut bench, &event(4, Happened::New, "m4", "No, wait."));
+    assert_eq!(bench.ask(&of_task("a")), Answer::Waiting);
+    // What it asks about afterwards rests on it as well.
+    bench.ask(&of_task("b"));
+    for shown in bench.consent.pending(State::Judging).unwrap() {
+        let words = shown["words"].as_array().unwrap().iter();
+        let words: Vec<_> = words.map(|one| one["text"].as_str().unwrap()).collect();
+        assert_eq!(words, ["Post it.", "No, wait."]);
+        assert_eq!(shown["others"], json!([]));
+    }
+
+    // Also where they took back all they had said there.
+    for (n, source) in [(5, "m1"), (6, "m4")] {
+        take(&mut bench, &event(n, Happened::Deleted, source, ""));
+    }
+    bench.ask(&of_task("c"));
+    bench.model("c", Verdict::Pass);
+    let rests_on = bench.consent.rests_on("task:4").unwrap();
+    assert!(rests_on.contains("studio/C1/1.5"));
+    take(&mut bench, &event(7, Happened::New, "m7", "Leave it."));
+    assert_eq!(bench.ask(&of_task("c")), Answer::Waiting);
+    let shown = bench
+        .consent
+        .pending(State::Judging)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(shown["words"][0]["text"], "Leave it.");
+}
+
+#[test]
 fn an_event_from_where_the_person_forbade_to_read_leaves_nothing() {
     let mut bench = Bench::new(&rule("never", "messages.list", "#proofs"));
     let secret = event(1, Happened::New, "m1", "SECRET");

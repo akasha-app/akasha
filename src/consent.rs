@@ -15,6 +15,7 @@ pub(crate) mod tests;
 mod words;
 
 pub use action::{Action, ActsAs, Caller, Class, Facts, Reach, Target};
+pub(crate) use hook::subject_of;
 pub use hook::{Akasha, Around};
 pub use rules::{Decision, Named, Rule};
 pub use words::{Event, Happened, Origin, Said};
@@ -805,8 +806,14 @@ impl Consent {
                     conversation: Some(event.conversation.clone()),
                     ..said.clone()
                 };
-                words::add(&tx, &event.conversation, &said, now)?;
-                let joined = join_grounds(&tx, &event.conversation, &said, now)?;
+                let mut subjects = BTreeSet::from([event.conversation.clone()]);
+                if by_person {
+                    subjects.extend(words::following(&tx, &event.conversation)?);
+                }
+                for subject in &subjects {
+                    words::add(&tx, subject, &said, now)?;
+                }
+                let joined = join_grounds(&tx, &subjects, &said, now)?;
                 // The question came before it: the model is shown it, and what it
                 // said already stands.
                 if by_person {
@@ -822,7 +829,8 @@ impl Consent {
     /// The conversations in which was said what a piece of work rests on.
     pub fn rests_on(&mut self, subject: &str) -> Result<BTreeSet<String>> {
         let tx = self.begin()?;
-        let mut found = BTreeSet::from([subject.to_owned()]);
+        let mut found = words::followed(&tx, subject)?;
+        found.insert(subject.to_owned());
         for person in [true, false] {
             let said = words::of(&tx, subject, person)?;
             found.extend(said.into_iter().filter_map(|one| one.conversation));
@@ -842,7 +850,8 @@ impl Consent {
         })
     }
 
-    /// Lets one piece of work rest on what the person said for another. What
+    /// Lets one piece of work rest on what the person said for another, and on
+    /// what they say there later: it can take back what they asked for. What
     /// others said is never passed on. Returns how much there was.
     pub fn pass_on(&mut self, from: &str, to: &str, now: Timestamp) -> Result<usize> {
         let tx = self.begin()?;
@@ -852,6 +861,7 @@ impl Consent {
             one.conversation.get_or_insert_with(|| from.into());
             words::add(&tx, to, &one, now)?;
         }
+        words::follow(&tx, from, to, now)?;
         tx.commit()?;
         Ok(said.len())
     }
@@ -876,6 +886,7 @@ impl Consent {
         let before = before.as_millisecond();
         tx.execute("DELETE FROM words WHERE kept<?", [before])?;
         tx.execute("DELETE FROM heard WHERE kept<?", [before])?;
+        tx.execute("DELETE FROM followed WHERE kept<?", [before])?;
         Ok(tx.commit()?)
     }
 
@@ -1449,13 +1460,13 @@ fn is_forbidden(
 /// Returns the subjects it was added to.
 fn join_grounds(
     tx: &Transaction,
-    conversation: &str,
+    subjects: &BTreeSet<String>,
     said: &Said,
     now: Timestamp,
 ) -> Result<BTreeSet<String>> {
     let mut changed = BTreeSet::new();
     for asked in with_the_model(tx)? {
-        if asked.action.subject == conversation {
+        if subjects.contains(&asked.action.subject) {
             let grounds = grounds(&asked.action.id);
             words::add(tx, &grounds, said, now)?;
             changed.insert(grounds);

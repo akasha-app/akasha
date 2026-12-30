@@ -10,9 +10,10 @@ pub(super) fn leads_to_gate(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::*;
+    use crate::outside::Connecting;
     use crate::outside::tests::Lab;
     use crate::proxy::{Desk, Hosts, Proxy};
-    use akasha_gate::Subject;
+    use akasha_gate::{Confirmed, NewAccount, Subject};
     use std::io::{Read, Write};
     use std::net::TcpStream;
 
@@ -186,6 +187,41 @@ mod tests {
             assert_eq!(status, 303, "{path}");
             assert!(answer.contains("location: /login"), "{answer}");
         }
+    }
+
+    /// Gate looks at the kind of a token before it asks the service, so nothing
+    /// leaves this computer here.
+    #[test]
+    fn what_is_typed_into_the_form_goes_to_gate_and_the_page_tells_what_came_of_it() {
+        let site = Site::open();
+        let new = NewAccount {
+            name: "hub".into(),
+            service: "github".into(),
+            person: None,
+            replace: false,
+        };
+        let back = "/accounts/connect";
+        let begin = || {
+            let by = Confirmed::by_the_person();
+            Beyond::connect(&site.lab.outside, Connecting::Keys(new.clone()), back, by).unwrap()
+        };
+        let form = begin();
+        assert_eq!(form.fields, ["token"]);
+        assert!(entrance::leads_to_gate(&form.post_to));
+        let origin = format!("http://localhost:{}", site.port);
+        let hand_in = |path: &str, origin: &str| {
+            let head = format!(
+                "POST {path} HTTP/1.1\r\nOrigin: {origin}\r\nContent-Type: application/x-www-form-urlencoded"
+            );
+            site.ask(&head, "token=of-another-kind")
+        };
+        assert_eq!(hand_in(&form.post_to, "null").0, 403);
+        let (status, answer) = hand_in(&form.post_to, &origin);
+        assert_eq!(status, 303, "{answer}");
+        assert!(answer.contains("/accounts/connect?failed=malformed_request"));
+        assert!(!answer.contains("of-another-kind"), "{answer}");
+        assert_eq!(hand_in(&form.post_to, &origin).0, 404);
+        assert!(site.lab.outside.accounts().unwrap().is_empty());
     }
 
     #[test]

@@ -81,7 +81,8 @@ main.addEventListener("submit", async (event) => {
   if (what === undefined || !(again || form.dataset.always !== undefined)) return;
   event.preventDefault();
   try {
-    const answer = await signed(`${form.getAttribute("action")} ${what}`);
+    const typed = (form.dataset.with?.split(" ") ?? []).map((name) => form.elements[name]?.value ?? "");
+    const answer = await signed([form.getAttribute("action"), what, ...typed].join(" "));
     if (choice) answer.do = choice;
     // Those of an earlier try stay when the person goes back to the page.
     for (const old of form.querySelectorAll("[data-answer]")) old.remove();

@@ -1,0 +1,313 @@
+//! Accounts, connected and disconnected beside a Gate that only notes what it
+//! is asked for.
+
+use super::*;
+use crate::outside::Connecting;
+use akasha_gate::{AccountId, Confirmed, KeyForm, SignInAnswer, SignedInAs};
+
+#[derive(Clone, Default)]
+struct Linking {
+    asked: Arc<Mutex<Vec<String>>>,
+    /// The code it refuses with.
+    refuses: Arc<Mutex<Option<&'static str>>>,
+}
+
+impl Linking {
+    fn note<T>(&self, asked: String, answer: T) -> Result<T> {
+        self.asked.lock().unwrap().push(asked);
+        match *self.refuses.lock().unwrap() {
+            Some(code) => Err(Error::Component {
+                command: "Gate".into(),
+                code: code.into(),
+            }),
+            None => Ok(answer),
+        }
+    }
+
+    fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut self.asked.lock().unwrap())
+    }
+}
+
+impl Beyond for Linking {
+    fn paths(&self) -> Option<Router> {
+        None
+    }
+
+    fn directory(&self) -> Option<Arc<dyn Directory>> {
+        None
+    }
+
+    fn look_again(&self) {}
+
+    fn accounts(&self) -> Result<Vec<Account>> {
+        Ok(vec![Account {
+            id: "a1".into(),
+            name: "studio".into(),
+            service: "slack".into(),
+            signed_in: SignedInAs::default(),
+            listening: true,
+            trouble: None,
+            reading: None,
+        }])
+    }
+
+    fn calls(&self) -> Result<Vec<CallView>> {
+        Ok(Vec::new())
+    }
+
+    fn ledger(&self, _: LedgerFilter) -> Result<(Vec<Entry>, bool)> {
+        Ok((Vec::new(), false))
+    }
+
+    fn connect(&self, what: Connecting, back: &str, _: Confirmed) -> Result<KeyForm> {
+        let form = KeyForm {
+            fields: vec!["bot".into(), "new<field>".into()],
+            post_to: "/gate/keys/ticket".into(),
+            until: Timestamp::now(),
+        };
+        self.note(format!("{what:?} {back}"), form)
+    }
+
+    fn finish_sign_in(&self, state: &str, answer: SignInAnswer) -> Result<Option<AccountId>> {
+        let account = matches!(answer, SignInAnswer::Code(_)).then(|| "a1".into());
+        self.note(format!("{state} {answer:?}"), account)
+    }
+
+    fn disconnect(&self, account: &AccountId, _: Confirmed) -> Result<bool> {
+        self.note(
+            format!("disconnect {}", account.as_str()),
+            account.as_str() == "a1",
+        )
+    }
+}
+
+/// A site with a Gate, and a login where a passkey is registered.
+fn linked() -> (Site, Linking, String, Device) {
+    let gate = Linking::default();
+    let site = Site::beside(gate.clone());
+    std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
+    let device = Device::new();
+    let token = site.register(&device);
+    (site, gate, token, device)
+}
+
+fn by(site: &Site, device: &Device, purpose: &str) -> String {
+    site.reset();
+    signed_to(site, device, Act::Get, PUBLISHED, purpose)
+}
+
+const STUDIO: &str = "service=slack&how=sign-in&name=studio";
+
+#[test]
+fn an_account_is_connected_only_with_a_passkey_for_what_was_typed() {
+    let (site, gate, token, device) = linked();
+    let connect = |form: &str| site.post(&token, "/accounts/connect", form);
+    assert_eq!(connect(STUDIO).status, StatusCode::FORBIDDEN);
+    for purpose in [
+        "",
+        "/accounts/connect slack sign-in other ",
+        "/accounts/connect slack keys studio ",
+        "/accounts/rekey a1",
+    ] {
+        let form = format!("{STUDIO}&{}", by(&site, &device, purpose));
+        assert_eq!(connect(&form).status, StatusCode::FORBIDDEN, "{purpose}");
+    }
+    assert_eq!(gate.asked(), Vec::<String>::new());
+
+    let answer = by(&site, &device, "/accounts/connect slack sign-in studio ");
+    let page = connect(&format!("{STUDIO}&{answer}"));
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let asked = gate.asked().remove(0);
+    assert!(asked.starts_with("SignIn(") && asked.ends_with(" /accounts/connect"));
+    assert!(asked.contains("person: None"), "{asked}");
+
+    let answer = by(
+        &site,
+        &device,
+        "/accounts/connect slack keys studio U012AB3CD",
+    );
+    connect(&format!(
+        "service=slack&how=keys&name=studio&person=U012AB3CD&{answer}"
+    ));
+    let asked = gate.asked().remove(0);
+    assert!(asked.starts_with("Keys(") && asked.contains("U012AB3CD"));
+    assert!(asked.contains("replace: false"), "{asked}");
+}
+
+#[test]
+fn the_keys_are_typed_into_a_form_that_goes_to_gate_alone() {
+    let (site, _, token, device) = linked();
+    let answer = by(&site, &device, "/accounts/connect slack sign-in studio ");
+    let page = site.post(&token, "/accounts/connect", &format!("{STUDIO}&{answer}"));
+    let form = page.body.split("<form").nth(1).unwrap();
+    let form = form.split("</form>").next().unwrap();
+    assert!(form.contains(r#"action="/gate/keys/ticket""#), "{form}");
+    assert!(form.contains(r#"type="password" id="key-0" name="bot""#));
+    assert!(form.contains(r#"name="new&lt;field&gt;""#));
+    // Gate refuses a form with anything else in it, and whoever could open the
+    // Desk has no business there.
+    assert_eq!(form.matches("name=").count(), 2, "{form}");
+    assert!(!form.contains(&proof(&token)));
+}
+
+#[test]
+fn only_the_form_of_a_sign_in_may_lead_to_another_site() {
+    let (site, _, token, device) = linked();
+    let policy = |reply: Reply| {
+        let response = reply.into_response();
+        let policy = &response.headers()[header::CONTENT_SECURITY_POLICY];
+        policy.to_str().unwrap().to_owned()
+    };
+    let sign_in = by(&site, &device, "/accounts/connect slack sign-in studio ");
+    let page = site.post(&token, "/accounts/connect", &format!("{STUDIO}&{sign_in}"));
+    assert!(policy(page).contains("form-action 'self' https:;"));
+
+    let keys = by(&site, &device, "/accounts/connect github keys hub ");
+    let form = format!("service=github&how=keys&name=hub&{keys}");
+    let page = site.post(&token, "/accounts/connect", &form);
+    assert!(policy(page).contains("form-action 'self';"));
+    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None);
+    assert!(policy(page).contains("form-action 'self';"));
+}
+
+#[test]
+fn what_came_of_it_is_told_in_words_and_nothing_else_is_repeated() {
+    let (site, gate, token, _) = linked();
+    let get = |path: &str| site.ask(PUBLISHED, &token, path, None);
+    let done = get("/accounts/connect?connected=a1").body;
+    assert!(done.contains("studio is connected"), "{done}");
+    let failed = get("/accounts/connect?failed=service_refused&why=invalid_auth").body;
+    assert!(failed.contains("invalid_auth"), "{failed}");
+    let made_up = get("/accounts/connect?failed=Send+money&why=to+me+now").body;
+    assert!(!made_up.contains("money") && !made_up.contains("to me now"));
+    assert!(made_up.contains("did not work"), "{made_up}");
+
+    let back = get("/accounts/connect?state=s1&code=SECRET");
+    assert_eq!(back.to.as_deref(), Some("/accounts/connect?connected=a1"));
+    assert_eq!(gate.asked(), ["s1 Code(…)"]);
+    let back = get("/accounts/connect?state=s1&error=access_denied");
+    assert_eq!(back.to.as_deref(), Some("/accounts/connect?refused"));
+    assert_eq!(gate.asked(), ["s1 Refused"]);
+    assert!(
+        get("/accounts/connect?refused")
+            .body
+            .contains("not allowed")
+    );
+    *gate.refuses.lock().unwrap() = Some("unknown_setup");
+    let back = get("/accounts/connect?state=s1&code=SECRET");
+    let to = back.to.unwrap();
+    assert_eq!(to, "/accounts/connect?failed=unknown_setup");
+    assert!(get(&to).body.contains("over"));
+
+    gate.asked();
+    let nobody = site.ask(PUBLISHED, "", "/accounts/connect?state=s1&code=x", None);
+    assert_eq!(nobody.to.as_deref(), Some("/login"));
+    assert_eq!(gate.asked(), Vec::<String>::new());
+}
+
+#[test]
+fn what_gate_does_not_begin_is_told_on_the_page() {
+    let (site, gate, token, device) = linked();
+    *gate.refuses.lock().unwrap() = Some("account_exists");
+    let answer = by(&site, &device, "/accounts/connect slack sign-in studio ");
+    let reply = site.post(&token, "/accounts/connect", &format!("{STUDIO}&{answer}"));
+    let to = reply.to.unwrap();
+    assert_eq!(to, "/accounts/connect?failed=account_exists");
+    let page = site.ask(PUBLISHED, &token, &to, None).body;
+    assert!(page.contains("already has this name"), "{page}");
+}
+
+#[test]
+fn an_account_gets_new_keys_or_goes_only_with_a_passkey_for_that_account() {
+    let (site, gate, token, device) = linked();
+    let settings = site.ask(PUBLISHED, &token, "/settings", None).body;
+    for path in ["/accounts/rekey", "/accounts/disconnect"] {
+        assert!(settings.contains(path), "{settings}");
+        for purpose in ["", &format!("{path} a2"), "/accounts/connect a1"] {
+            let form = format!("account=a1&{}", by(&site, &device, purpose));
+            let reply = site.post(&token, path, &form);
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{path} {purpose}");
+        }
+    }
+    assert_eq!(gate.asked(), Vec::<String>::new());
+
+    let form = format!("account=a1&{}", by(&site, &device, "/accounts/rekey a1"));
+    let page = site.post(&token, "/accounts/rekey", &form);
+    assert!(page.body.contains("/gate/keys/ticket"), "{}", page.body);
+    assert_eq!(
+        gate.asked(),
+        [r#"NewKeys(AccountId("a1")) /accounts/connect"#]
+    );
+
+    let answer = by(&site, &device, "/accounts/disconnect a1");
+    let reply = site.post(
+        &token,
+        "/accounts/disconnect",
+        &format!("account=a1&{answer}"),
+    );
+    assert_eq!(reply.to.as_deref(), Some("/settings#accounts"));
+    assert_eq!(gate.asked(), ["disconnect a1"]);
+    let answer = by(&site, &device, "/accounts/disconnect a2");
+    let reply = site.post(
+        &token,
+        "/accounts/disconnect",
+        &format!("account=a2&{answer}"),
+    );
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn gate_is_set_up_when_the_person_wants_an_account_and_not_before() {
+    let site = Site::new();
+    let device = Device::new();
+    let token = site.register(&device);
+    let folder = site.page.places.component("gate");
+    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
+    assert!(page.contains(r#"action="/accounts/set-up""#), "{page}");
+    let reply = site.post(&token, "/accounts/set-up", "");
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert!(!folder.exists());
+
+    let answer = by(&site, &device, "/accounts/set-up ");
+    let reply = site.post(&token, "/accounts/set-up", &answer);
+    assert_eq!(reply.to.as_deref(), Some("/accounts/connect"));
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    // It starts by and by, and the page goes on by itself then.
+    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
+    assert!(
+        page.contains("data-live") && page.contains("Gate starts"),
+        "{page}"
+    );
+}
+
+#[test]
+fn accounts_are_changed_only_where_gate_and_a_passkey_can_be_had() {
+    let (site, _, token, _) = linked();
+    // Gate takes a form from one address alone.
+    for (origin, path) in [(HERE, "/accounts/connect"), (HERE, "/settings")] {
+        let page = site.ask(origin, &token, path, None).body;
+        assert!(!page.contains("data-signs=\"slack"), "{page}");
+        assert!(!page.contains("/accounts/disconnect"), "{page}");
+        assert!(page.contains(PUBLISHED), "{page}");
+    }
+    let site = Site::beside(Linking::default());
+    std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
+    let token = site.enter();
+    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
+    assert!(!page.contains("data-signs"), "{page}");
+    assert!(page.contains("/settings#passkeys"), "{page}");
+}
+
+#[test]
+fn the_person_is_told_how_to_connect_each_service_gate_knows() {
+    let (site, _, token, _) = linked();
+    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
+    for one in akasha_gate::connectors() {
+        let signs = format!(r#"data-signs="{} keys""#, one.service());
+        assert!(page.contains(&signs), "{signs}: {page}");
+    }
+    assert!(page.contains(r#"data-signs="slack sign-in""#));
+}
