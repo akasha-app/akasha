@@ -240,7 +240,8 @@ impl Action {
             "shows": shows,
             "reason": self.reason,
             "may_have_happened": self.may_have_happened,
-            "editable": self.wording.is_some(),
+            // Without the text itself what is shown are all the arguments.
+            "editable": self.wording.is_some() && self.shows.is_some(),
         })
     }
 }
@@ -275,6 +276,7 @@ mod tests {
             reach: None,
             acts_as: None,
             shows: None,
+            wording: Some("/purge".into()),
             arguments: json!({ "purge": "everything" }),
             ..post("a")
         };
@@ -289,6 +291,7 @@ mod tests {
         ];
         assert_eq!(shown["unknown"], json!(unknown));
         assert!(shown["shows"].as_str().unwrap().contains("everything"));
+        assert_eq!(shown["editable"], false);
         assert_eq!(post("a").shown()["unknown"], json!([]));
     }
 }

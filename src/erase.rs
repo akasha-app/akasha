@@ -3,6 +3,7 @@
 
 mod elsewhere;
 
+use crate::consent::{Consent, Limits};
 use crate::crew::Crew;
 use crate::error::{Error, Result};
 use crate::inbox::Inbox;
@@ -11,6 +12,7 @@ use crate::places::Places;
 use crate::records::Records;
 use crate::tasks::Tasks;
 use elsewhere::{Elsewhere, Outcome, Unreached};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
@@ -63,6 +65,7 @@ fn find(places: &Places, text: &str, elsewhere: &Elsewhere) -> Result<Value> {
     for run in Journal::open(places)?.find(text)? {
         ids.push(format!("run:{run}"));
     }
+    ids.extend(Consent::open(places, Limits::default())?.find(text)?);
     let escaped = Value::from(text).to_string();
     let forms = [text, escaped.trim_matches('"')];
     for path in files(places)? {
@@ -83,6 +86,12 @@ fn find(places: &Places, text: &str, elsewhere: &Elsewhere) -> Result<Value> {
     let mut unreached = Unreached::new();
     // Senses would find the text there again.
     let mut sources = inbox.sources_with(text)?;
+    sources.extend(
+        own_files(places)
+            .into_iter()
+            .filter(|(_, path)| holds(path, &forms))
+            .map(|(name, _)| name.into()),
+    );
     elsewhere.find(text, &mut items, &mut sources, &mut unreached);
     let mut answer = json!({ "items": items });
     if !unreached.is_empty() {
@@ -109,6 +118,7 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
     let journal = Journal::open(places)?;
     let crew = Crew::open(places)?;
     let mut tasks = Tasks::open(&places.tasks())?;
+    let mut consent = Consent::open(places, Limits::default())?;
     let (mut erased, mut unknown) = (Vec::new(), Vec::new());
     for &id in ids {
         let (kind, name) = id.split_once(':').unwrap_or(("", id));
@@ -118,6 +128,8 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
             ("task", Some(task)) => tasks.erase(task)?,
             ("errand", Some(errand)) => crew.erase(errand)?,
             ("run", Some(run)) => journal.erase(run)?,
+            ("action", _) => consent.erase_action(name, Timestamp::now())?,
+            ("said", _) => consent.erase_said(name)?,
             ("file", _) => remove_file(places, &records, name)?,
             ("cortex" | "archive" | "gate", _) => continue,
             _ => false,
@@ -142,6 +154,18 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
         answer["still_in"] = still_in.into();
     }
     Ok(answer)
+}
+
+/// What the person wrote about what may go out. Taking a line out of it could
+/// let something out, so it is left to them. Gate keeps those of before.
+fn own_files(places: &Places) -> [(&'static str, PathBuf); 4] {
+    let before = places.component("gate");
+    [
+        ("rules.toml", places.rules()),
+        ("policy.md", places.policy()),
+        ("gate/rules.toml", before.join("rules.toml")),
+        ("gate/policy.md", before.join("policy.md")),
+    ]
 }
 
 /// Has the clerks leave, since they remember what they read.
@@ -242,12 +266,12 @@ fn remove_file(places: &Places, records: &Records, name: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gate::Gate;
+    use crate::consent::tests::{Studio, post};
+    use crate::consent::{Action, Answer, State};
     use crate::journal::Kind;
     use crate::tasks::Moment;
-    use std::io::{BufRead, BufReader, Write};
+    use akasha_gate::{Gate, KeySource, MasterKey, Settings};
     use std::os::unix::fs::PermissionsExt;
-    use std::os::unix::net::UnixListener;
 
     const SECRET: &str = "9999 \"pine\"";
 
@@ -282,29 +306,41 @@ esac
         program
     }
 
-    /// A Gate that gives each question in turn one of the answers, and hands
-    /// back the questions.
-    fn gate(
-        answers: &[&'static str],
-    ) -> (tempfile::TempDir, Gate, std::thread::JoinHandle<Vec<Value>>) {
-        let dir = tempfile::tempdir_in("/tmp").unwrap();
-        let entrances = dir.path().join("local/entrances");
-        std::fs::create_dir_all(&entrances).unwrap();
-        let listener = UnixListener::bind(entrances.join("akasha.sock")).unwrap();
-        let answers = answers.to_vec();
-        let heard = std::thread::spawn(move || {
-            let mut heard = Vec::new();
-            for answer in answers {
-                let (stream, _) = listener.accept().unwrap();
-                let mut line = String::new();
-                BufReader::new(&stream).read_line(&mut line).unwrap();
-                (&stream).write_all(answer.as_bytes()).unwrap();
-                heard.push(serde_json::from_str(&line).unwrap());
-            }
-            heard
+    /// What a Gate that still judged for itself left. A Gate that starts now
+    /// carries it over, and nothing else fills one without a service.
+    const BEFORE: &str = include_str!("erase/gate-before.sql");
+
+    /// The folder of a Gate that ran and holds the text in the call 12 and in
+    /// what arrived.
+    fn gate(places: &Places) -> PathBuf {
+        let dir = places.component("gate");
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let db = rusqlite::Connection::open(dir.join("data/gate.sqlite3")).unwrap();
+        db.execute_batch(BEFORE).unwrap();
+        db.execute(
+            "UPDATE contents SET body=json_set(body,'$.shows',?1)",
+            [SECRET],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE arrivals SET body=json_set(body,'$.text',?1)",
+            [SECRET],
+        )
+        .unwrap();
+        drop(db);
+        let key = MasterKey::parse(&MasterKey::generate()).unwrap();
+        let settings = Settings {
+            dir: dir.clone(),
+            key: KeySource::Given(key),
+            connectors: Vec::new(),
+            hooks: Vec::new(),
+            receivers: vec!["akasha".into()],
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            Gate::start(settings).await.unwrap().stop().await;
         });
-        let gate = Gate::at(dir.path()).unwrap();
-        (dir, gate, heard)
+        dir
     }
 
     #[test]
@@ -312,8 +348,7 @@ esac
         let (dir, places) = filled();
         let cortex = cortex(dir.path(), None);
         let archive = archive(dir.path(), true);
-        let found = r#"{"items":[{"id":"request:12","under_way":true},{"id":"arrival:a1"}]}"#;
-        let (_gate_dir, gate, heard) = gate(&[found]);
+        let gate = gate(&places);
         let elsewhere = Elsewhere::with(&places, Some(cortex), Some(gate), Some(archive));
 
         let answer = erase_with(&places, &json!({ "find": SECRET }), &elsewhere).unwrap();
@@ -325,8 +360,8 @@ esac
             [
                 &json!({ "id": "cortex:c7" }),
                 &json!({ "id": "archive:d3" }),
-                &json!({ "id": "gate:request:12", "under_way": true }),
-                &json!({ "id": "gate:arrival:a1" }),
+                &json!({ "id": "gate:call:12" }),
+                &json!({ "id": "gate:event:a1" }),
             ]
         );
         assert_eq!(answer.get("unreached"), None);
@@ -345,10 +380,6 @@ esac
             ])
         );
         assert!(!answer.to_string().contains("9999"));
-        assert_eq!(
-            heard.join().unwrap(),
-            [json!({ "op": "erase", "find": SECRET })]
-        );
         let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
         let asked: Value = serde_json::from_str(asked.trim()).unwrap();
         assert_eq!(asked, json!({ "find": SECRET }));
@@ -358,43 +389,131 @@ esac
     fn what_cortex_and_gate_hold_is_erased_by_each_of_them() {
         let (dir, places) = filled();
         let cortex = cortex(dir.path(), None);
-        let (_gate_dir, gate, heard) =
-            gate(&[r#"{"erased":["request:12"],"unknown":["arrival:x"]}"#]);
-        let elsewhere = Elsewhere::with(&places, Some(cortex), Some(gate), None);
+        let gate = gate(&places);
+        let elsewhere = Elsewhere::with(&places, Some(cortex), Some(gate.clone()), None);
         let ids = [
             "cortex:c7",
-            "gate:request:12",
+            "gate:call:12",
             "cortex:c8",
-            "gate:arrival:x",
+            "gate:event:a1",
+            "gate:event:x",
             "run:4",
         ];
 
         let answer = erase_with(&places, &json!({ "ids": ids }), &elsewhere).unwrap();
 
-        let erased = ["run:4", "cortex:c7", "gate:request:12"];
-        let unknown = ["cortex:c8", "gate:arrival:x"];
+        let erased = ["run:4", "cortex:c7", "gate:call:12", "gate:event:a1"];
+        let unknown = ["cortex:c8", "gate:event:x"];
         assert_eq!(answer, json!({ "erased": erased, "unknown": unknown }));
-        let asked = json!({ "op": "erase", "ids": ["request:12", "arrival:x"] });
-        assert_eq!(heard.join().unwrap(), [asked]);
+        for file in ["gate.sqlite3", "gate.sqlite3-wal"] {
+            let held = std::fs::read(gate.join("data").join(file)).unwrap_or_default();
+            assert!(!held.windows(4).any(|window| window == b"pine"), "{file}");
+        }
     }
 
     #[test]
     fn a_component_that_does_not_answer_is_named_with_its_code_and_its_ids_stay() {
         let (dir, places) = filled();
         let cortex = cortex(dir.path(), Some("storage_error"));
-        let away = tempfile::tempdir_in("/tmp").unwrap();
-        let gate = Gate::at(away.path());
-        let elsewhere = Elsewhere::with(&places, Some(cortex), gate, None);
-        let unreached = json!({ "cortex": "storage_error", "gate": "not_running" });
+        // Nothing carried its data over yet.
+        let gate = places.component("gate");
+        std::fs::create_dir_all(gate.join("data")).unwrap();
+        let db = rusqlite::Connection::open(gate.join("data/gate.sqlite3")).unwrap();
+        db.execute_batch(BEFORE).unwrap();
+        let elsewhere = Elsewhere::with(&places, Some(cortex), Some(gate), None);
+        let unreached = json!({ "cortex": "storage_error", "gate": "unsupported_data" });
 
         let found = erase_with(&places, &json!({ "find": SECRET }), &elsewhere).unwrap();
         assert_eq!(found["unreached"], unreached);
         assert_eq!(found["items"].as_array().unwrap().len(), 5);
 
-        let ids = json!({ "ids": ["cortex:c7", "gate:request:12"] });
+        let ids = json!({ "ids": ["cortex:c7", "gate:call:12"] });
         let gone = erase_with(&places, &ids, &elsewhere).unwrap();
         let expected = json!({ "erased": [], "unknown": [], "unreached": unreached });
         assert_eq!(gone, expected);
+    }
+
+    #[test]
+    fn an_action_loses_its_texts_and_one_that_waits_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path()).unwrap();
+        let mut consent = Consent::open(&places, Limits::default()).unwrap();
+        let now = Timestamp::now();
+        let about = |id: &str, text: &str| Action {
+            arguments: json!({ "channel": "C1", "text": text }),
+            shows: Some(text.into()),
+            ..post(id)
+        };
+        let other = about("3", "Dust the shelves");
+        for action in [
+            &about("1", SECRET),
+            &about("2", &format!("{SECRET}!")),
+            &other,
+        ] {
+            consent.ask(action, &Studio::default(), now).unwrap();
+        }
+        consent.agree("1", 1, None, now).unwrap();
+        let mut named = about("4", "x");
+        named.targets[0].name = SECRET.into();
+        consent.ask(&named, &Studio::default(), now).unwrap();
+
+        let found = erase(&places, &json!({ "find": SECRET })).unwrap();
+        assert_eq!(ids(&found), ["action:1", "action:2", "action:4"]);
+        let gone = json!({ "ids": ["action:1", "action:2", "action:4", "action:9"] });
+        let gone = erase(&places, &gone).unwrap();
+        assert_eq!(gone["unknown"], json!(["action:9"]));
+
+        let again = erase(&places, &json!({ "find": SECRET })).unwrap();
+        assert_eq!(again, json!({ "items": [] }));
+        let stopped = consent.ask(&about("1", SECRET), &Studio::default(), now);
+        let why = "withdrawn".into();
+        assert_eq!(stopped.unwrap(), Answer::Stop { why });
+        assert_eq!(
+            consent.pending(State::Judging).unwrap().len(),
+            1,
+            "the other"
+        );
+        for ending in ["", "-wal"] {
+            let file = format!("{}{ending}", places.consent().display());
+            let held = std::fs::read(file).unwrap_or_default();
+            assert!(!held.windows(4).any(|window| window == b"pine"), "{ending}");
+        }
+    }
+
+    #[test]
+    fn what_was_said_is_erased_and_the_rules_of_the_person_are_only_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path()).unwrap();
+        let mut consent = Consent::open(&places, Limits::default()).unwrap();
+        let now = Timestamp::now();
+        let said = crate::consent::Said {
+            source: "c1:C1:1.5".into(),
+            account: "studio".into(),
+            connection: "c1".into(),
+            conversation: None,
+            target: None,
+            at: now,
+            by: crate::consent::Origin::Person,
+            name: None,
+            text: SECRET.into(),
+            named: true,
+        };
+        for subject in ["conversation:a", "conversation:b"] {
+            consent.hear(subject, &said, now).unwrap();
+        }
+        std::fs::write(places.policy(), format!("Never say {SECRET}.")).unwrap();
+        let found = erase(&places, &json!({ "find": SECRET })).unwrap();
+        assert_eq!(ids(&found), ["said:c1:C1:1.5"]);
+        assert_eq!(found["still_in"], json!(["policy.md"]));
+        let gone = erase(&places, &json!({ "ids": ["said:c1:C1:1.5"] })).unwrap();
+        assert_eq!(gone["erased"], json!(["said:c1:C1:1.5"]));
+        let again = erase(&places, &json!({ "find": SECRET })).unwrap();
+        assert_eq!(ids(&again), Vec::<&str>::new());
+        assert!(
+            std::fs::read_to_string(places.policy())
+                .unwrap()
+                .contains(SECRET)
+        );
     }
 
     /// An Archive that holds the passage `d3`, writes down what it is asked,
@@ -551,7 +670,7 @@ esac
             "data/task/task.sqlite3",
         ] {
             let held = std::fs::read(places.root().join(file)).unwrap_or_default();
-            assert!(!held.windows(4).any(|window| window == b"9999"), "{file}");
+            assert!(!held.windows(4).any(|window| window == b"pine"), "{file}");
         }
     }
 

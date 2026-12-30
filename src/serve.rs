@@ -12,10 +12,9 @@ use crate::confine::temporary;
 use crate::consent::{Consent, Limits};
 use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
-use crate::gate::Gate;
 use crate::inbox::{Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
-use crate::outside::{self, Key, Outside};
+use crate::outside::{self, Key, Outside, Tells};
 use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
@@ -33,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{File, TryLockError};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
@@ -51,7 +51,7 @@ const KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
 const SIGNED_OUT: Duration = Duration::from_secs(3600);
 /// How long after the person could not be told that something waits it is
 /// tried again.
-const AGAIN: Duration = Duration::from_secs(5);
+const AGAIN: Duration = Duration::from_secs(60);
 /// How many messages the local model reads in one batch. At tens of
 /// milliseconds a question, a batch takes about a second.
 const PREFILTERED_AT_ONCE: usize = 16;
@@ -100,8 +100,8 @@ pub enum Event {
     /// Which of the items that were asked about ask something of the
     /// secretary, and why.
     Meant(Vec<i64>, HashMap<i64, String>),
-    /// The person was told how much waits, in which language, or could not be.
-    Told(Option<(usize, Option<String>)>),
+    /// Whether the person was told that something waits.
+    Told(bool),
     /// The process of a run ended.
     Ended(i64),
 }
@@ -131,8 +131,8 @@ struct Serve {
     ways: HashMap<i64, prefilter::Way>,
     due: Vec<Due>,
     exited: HashSet<i64>,
-    /// What the person was told last of how much waits.
-    told: Option<(usize, Option<String>)>,
+    tells: Arc<dyn Tells>,
+    /// The person is being told that something waits.
     telling: bool,
     cleaned: Option<Timestamp>,
     report: Report,
@@ -155,6 +155,7 @@ pub fn serve(places: &Places, key: Key) -> Result<()> {
         .enable_all()
         .build()?;
     let (events, received) = mpsc::channel(64);
+    let outside = Outside::default();
     let serve = Serve {
         places: places.clone(),
         records: Records::open(places)?,
@@ -171,7 +172,7 @@ pub fn serve(places: &Places, key: Key) -> Result<()> {
         ways: HashMap::new(),
         due: Vec::new(),
         exited: HashSet::new(),
-        told: None,
+        tells: Arc::new(outside.clone()),
         telling: false,
         cleaned: None,
         report: Report {
@@ -184,11 +185,14 @@ pub fn serve(places: &Places, key: Key) -> Result<()> {
         written: None,
     };
     // Each has connections of its own and ends with this process.
-    for part in [watch_sources, web::listen] {
+    {
         let (places, events) = (places.clone(), events.clone());
-        std::thread::spawn(move || part(&places, &events));
+        std::thread::spawn(move || watch_sources(&places, &events));
     }
-    let outside = Outside::default();
+    {
+        let (outside, places, events) = (outside.clone(), places.clone(), events.clone());
+        std::thread::spawn(move || web::listen(&outside, &places, &events));
+    }
     {
         let (outside, places, events) = (outside.clone(), places.clone(), events.clone());
         std::thread::spawn(move || outside::take_arrivals(&outside, &places, &events));
@@ -280,7 +284,10 @@ impl Serve {
             }
             Event::Told(told) => {
                 self.telling = false;
-                self.told = told.or(self.told.take());
+                if told {
+                    let noted = self.consent.note_waiting(true);
+                    self.note("consent", noted);
+                }
             }
             Event::Ended(id) => {
                 self.exited.insert(id);
@@ -596,10 +603,7 @@ impl Serve {
                 || Line::of("thinking"),
                 |until| progress::held(language.as_deref(), until, &TimeZone::system(), now),
             );
-            let gate = Gate::there(&self.places);
-            std::thread::spawn(move || {
-                gate.map(|gate| gate.show(&conversation, language.as_deref(), &line))
-            });
+            outside::show(&conversation, language.as_deref(), &line);
         }
         Ok(())
     }
@@ -775,9 +779,10 @@ impl Serve {
             let told = item.said_to_secretary();
             if let Some(conversation) = item.conversation.clone().filter(|_| told) {
                 let key = format!("stuck-{n}");
-                let gate = Gate::there(&self.places);
+                let language = self.config.language().map(String::from);
+                let tells = self.tells.clone();
                 std::thread::spawn(move || {
-                    gate.map(|gate| gate.notify("stuck", &conversation, &key))
+                    tells.stuck(&conversation, language.as_deref(), &key);
                 });
             }
             // One that is left to a task already needs no second one.
@@ -1330,7 +1335,8 @@ impl Serve {
         ))
     }
 
-    /// Keeps the one message in the chat up to date that says how much waits.
+    /// Counts what waits for the person, and tells them once when something
+    /// begins to.
     fn tell_waiting(&mut self) {
         let asking = self.ask_tasks("list", json!({ "state": "asking" }));
         let asking = asking.map(|answer| answer["tasks"].as_array().map_or(0, Vec::len));
@@ -1347,23 +1353,26 @@ impl Serve {
         };
         let count = asking + actions + crew;
         self.report.questions = Some(count);
-        let language = self.config.language().map(String::from);
-        let wanted = (count, language);
-        if self.telling || self.told.as_ref() == Some(&wanted) {
+        if self.telling {
+            return;
+        }
+        let told = match count {
+            0 => self.consent.note_waiting(false).map(|()| true),
+            _ => self.consent.is_waiting_told(),
+        };
+        if self.note("consent", told) != Some(false) {
             return;
         }
         self.telling = true;
         let link = self.config.web.origin();
-        let (count, language) = wanted.clone();
-        let events = self.events.clone();
-        let gate = Gate::there(&self.places);
+        let language = self.config.language().map(String::from);
+        let (events, tells) = (self.events.clone(), self.tells.clone());
         std::thread::spawn(move || {
-            let told = gate
-                .is_some_and(|gate| gate.tell_waiting(count, &link, language.as_deref()).is_ok());
+            let told = tells.waits(&link, language.as_deref());
             if !told {
                 std::thread::sleep(AGAIN);
             }
-            let _ = events.blocking_send(Event::Told(told.then_some(wanted)));
+            let _ = events.blocking_send(Event::Told(told));
         });
     }
 
@@ -1619,9 +1628,55 @@ mod tests {
         _dir: tempfile::TempDir,
         serve: Serve,
         events: mpsc::Receiver<Event>,
+        told: Arc<Heard>,
+    }
+
+    /// Notes what Akasha says itself.
+    #[derive(Default)]
+    struct Heard(std::sync::Mutex<Vec<String>>);
+
+    impl Heard {
+        fn all(&self) -> Vec<String> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    impl Tells for Heard {
+        fn waits(&self, _: &str, language: Option<&str>) -> bool {
+            let mut all = self.0.lock().unwrap();
+            all.push(format!("waits {}", language.unwrap_or("-")));
+            true
+        }
+
+        fn stuck(&self, conversation: &str, _: Option<&str>, key: &str) {
+            let mut all = self.0.lock().unwrap();
+            all.push(format!("{key} {conversation}"));
+        }
     }
 
     impl Lab {
+        /// Counts what waits, and has the person told where they are to be.
+        fn count(&mut self) -> Option<usize> {
+            self.serve.tell_waiting();
+            if self.serve.telling {
+                let told = self.events.blocking_recv().unwrap();
+                self.serve.take(told).unwrap();
+            }
+            self.serve.report.questions
+        }
+
+        fn asks(&mut self, n: i64) {
+            let add = json!({ "title": "x", "why": "x", "next": "y" });
+            self.serve.ask_tasks("add", add).unwrap();
+            let ask = json!({ "task": format!("{n}@1"), "question": "Which one?" });
+            self.serve.ask_tasks("ask", ask).unwrap();
+        }
+
+        fn drops(&mut self, n: i64) {
+            let drop = json!({ "task": format!("{n}@2"), "by": "person" });
+            self.serve.ask_tasks("drop", drop).unwrap();
+        }
+
         fn new(prefilter: bool, triage: &str) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let places = Places::at(dir.path().join("data")).unwrap();
@@ -1638,6 +1693,7 @@ mod tests {
             }
             std::fs::write(places.config(), &config).unwrap();
             let (sender, events) = mpsc::channel(64);
+            let told = Arc::new(Heard::default());
             let serve = Serve {
                 records: Records::open(&places).unwrap(),
                 inbox: Inbox::open(&places.inbox()).unwrap(),
@@ -1654,7 +1710,7 @@ mod tests {
                 ways: HashMap::new(),
                 due: Vec::new(),
                 exited: HashSet::new(),
-                told: None,
+                tells: told.clone(),
                 telling: false,
                 cleaned: None,
                 report: Report {
@@ -1670,6 +1726,7 @@ mod tests {
                 _dir: dir,
                 serve,
                 events,
+                told,
             }
         }
 
@@ -1706,7 +1763,7 @@ mod tests {
                 real: RawText(Vec::new()),
                 rules: "",
                 conversation: Some("studio/C1/1.5"),
-                person: false,
+                person: with["person"] == true,
                 urgent: false,
                 during: None,
             };
@@ -1921,6 +1978,46 @@ mod tests {
         let n = lab.says("And PX-18?", json!({}));
         assert_eq!(lab.triage(n), None);
         assert_eq!(lab.item(n).state, State::Skipped);
+    }
+
+    #[test]
+    fn the_person_is_told_once_each_time_something_begins_to_wait() {
+        let mut lab = Lab::new(false, "");
+        let config = "language = \"ja\"\nmodels.secretary.kind = \"claude\"";
+        lab.serve.config = Config::parse(config).unwrap();
+        assert_eq!(lab.count(), Some(0));
+        assert!(lab.told.all().is_empty());
+        lab.asks(1);
+        assert_eq!(lab.count(), Some(1));
+        lab.asks(2);
+        assert_eq!(lab.count(), Some(2));
+        lab.drops(1);
+        // As after a restart.
+        lab.serve.consent = Consent::open(&lab.serve.places, Limits::default()).unwrap();
+        assert_eq!(lab.count(), Some(1));
+        assert_eq!(lab.told.all(), ["waits ja"]);
+        lab.drops(2);
+        assert_eq!(lab.count(), Some(0));
+        lab.asks(3);
+        lab.count();
+        assert_eq!(lab.told.all(), ["waits ja", "waits ja"]);
+    }
+
+    #[test]
+    fn only_the_person_s_words_to_the_secretary_are_told_that_no_run_could_handle_them() {
+        let mut lab = Lab::new(false, "");
+        let typed = json!({ "person": true, "by": "person" });
+        let overheard = lab.says("PX-17 is dry", typed);
+        let to_it = json!({ "person": true, "by": "person", "mentions": true });
+        let said = lab.says("Is PX-17 dry?", to_it);
+        lab.serve.give_up(&[overheard, said], None).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while lab.told.all().is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Both are told side by side, so the wrong one would be a moment late.
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(lab.told.all(), [format!("stuck-{said} studio/C1/1.5")]);
     }
 
     #[test]

@@ -76,6 +76,11 @@ impl<A: Around> Akasha<A> {
         }
     }
 
+    /// The accounts and places, as this hook knows them.
+    pub fn around(&self) -> Arc<A> {
+        self.around.clone()
+    }
+
     /// The person decided on something, or it was withdrawn. Every question
     /// that waits looks whether it was about it.
     pub fn look_again(&self) {

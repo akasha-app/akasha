@@ -1,9 +1,8 @@
-//! Has Cortex, Archive and Gate find and erase a text in what each holds,
-//! through their own commands.
+//! Has Cortex and Archive find and erase a text in what each holds, through
+//! their own commands, and Gate through its library.
 
 use crate::components::Components;
 use crate::error::Error;
-use crate::gate::Gate;
 use crate::inbox::unrepeated;
 use crate::places::Places;
 use crate::program;
@@ -32,7 +31,8 @@ pub enum Outcome {
 pub struct Elsewhere {
     components: Components,
     cortex: Option<PathBuf>,
-    gate: Option<Gate>,
+    /// The folder of Gate, where one was set up. It need not run.
+    gate: Option<PathBuf>,
     archive: Option<PathBuf>,
 }
 
@@ -43,7 +43,7 @@ impl Elsewhere {
         Self {
             components: Components::new(places),
             cortex: installed("akasha-cortex"),
-            gate: Gate::there(places),
+            gate: Some(places.component("gate")).filter(|gate| gate.is_dir()),
             archive: installed("akasha-archive"),
         }
     }
@@ -52,7 +52,7 @@ impl Elsewhere {
     pub fn with(
         places: &Places,
         cortex: Option<PathBuf>,
-        gate: Option<Gate>,
+        gate: Option<PathBuf>,
         archive: Option<PathBuf>,
     ) -> Self {
         Self {
@@ -111,18 +111,18 @@ impl Elsewhere {
             }
         }
         if let Some(gate) = &self.gate {
-            match gate.ask(&json!({ "op": "erase", "find": text })) {
-                Ok(answer) => {
-                    for (id, item) in ids(&answer) {
-                        let mut found = json!({ "id": format!("gate:{id}") });
-                        if item["under_way"] == true {
+            match akasha_gate::erase::find(gate, text) {
+                Ok(all) => {
+                    for one in all {
+                        let mut found = json!({ "id": format!("gate:{}", one.id) });
+                        if one.under_way {
                             found["under_way"] = true.into();
                         }
                         items.push(found);
                     }
                 }
                 Err(error) => {
-                    unreached.insert("gate".into(), code(&error).into());
+                    unreached.insert("gate".into(), code(&error.into()).into());
                 }
             }
         }
@@ -163,11 +163,11 @@ impl Elsewhere {
             settle(asked, of_archive, "archive", &mut outcomes, unreached);
         }
         if !of_gate.is_empty() {
-            let names: Vec<&str> = of_gate.iter().map(|(_, name)| *name).collect();
+            let names: Vec<String> = of_gate.iter().map(|(_, name)| (*name).into()).collect();
             let asked = match &self.gate {
-                Some(gate) => gate
-                    .ask(&json!({ "op": "erase", "ids": names }))
-                    .map_err(|error| code(&error)),
+                Some(gate) => akasha_gate::erase::remove(gate, &names)
+                    .map(|removed| json!({ "erased": removed.erased }))
+                    .map_err(|error| code(&error.into())),
                 None => Err("not_installed".into()),
             };
             settle(asked, of_gate, "gate", &mut outcomes, unreached);

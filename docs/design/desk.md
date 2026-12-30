@@ -85,9 +85,13 @@ second display for the terminal.
 
 When something was recorded that must not be kept, `akasha erase` and the
 Web page find it and remove it from the Inbox, the Tasks, the errands, the
-Journal and the sessions of the secretary's agent, and have Cortex, Archive and
-Gate do the same through their own `erase`. The form is that of `akasha-cortex erase`: `find`
-names what holds a text without repeating it, `ids` removes it for good. Only
+Journal, what was asked and said about an action, and the sessions of the
+secretary's agent. Cortex and Archive do the same through their own `erase`, and
+Gate, which is a part of Akasha, whether or not it runs. The form is that of
+`akasha-cortex erase`: `find` names what holds a text without repeating it,
+`ids` removes it for good. An action that waits ends when its text goes: left
+waiting, it could still go out. The rules and the policy are only named, since
+taking a line out of them could let something out. Only
 the person can do this, since the secretary cannot write the Inbox and the
 Journal.
 

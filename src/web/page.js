@@ -42,10 +42,6 @@ if (main.dataset.live !== undefined) {
   again();
 }
 
-// Not `assign`: going back would lead to a page that leads here again.
-const onward = document.querySelector("#go-on");
-if (onward) location.replace(onward.href);
-
 const send = async (path, fields) => {
   const answer = await fetch(path, {
     method: "POST",
@@ -61,19 +57,49 @@ const say = (words) => {
   document.querySelector("#passkey-says").textContent = words;
 };
 
+// What the answer is good for stands in the question, so that no answer can be
+// used for anything else.
+const signed = async (purpose) => {
+  const { challenge } = await send("/passkey/challenge", { purpose });
+  const passkey = await navigator.credentials.get({
+    publicKey: { challenge: bytes(challenge), userVerification: "required" },
+  });
+  return {
+    challenge,
+    id: hex(passkey.rawId),
+    client_data: hex(passkey.response.clientDataJSON),
+    authenticator_data: hex(passkey.response.authenticatorData),
+    signature: hex(passkey.response.signature),
+  };
+};
+
+main.addEventListener("submit", async (event) => {
+  const form = event.target;
+  const what = form.dataset.signs;
+  const choice = event.submitter?.value;
+  const again = form.elements.again?.checked && choice !== "drop";
+  if (what === undefined || !(again || form.dataset.always !== undefined)) return;
+  event.preventDefault();
+  try {
+    const answer = await signed(`${form.getAttribute("action")} ${what}`);
+    if (choice) answer.do = choice;
+    // Those of an earlier try stay when the person goes back to the page.
+    for (const old of form.querySelectorAll("[data-answer]")) old.remove();
+    for (const [name, value] of Object.entries(answer)) {
+      const field = document.createElement("input");
+      field.dataset.answer = "";
+      Object.assign(field, { type: "hidden", name, value });
+      form.append(field);
+    }
+    form.submit();
+  } catch (error) {
+    form.querySelector(".says").textContent = error.message;
+  }
+});
+
 document.querySelector("#passkey-login")?.addEventListener("click", async () => {
   try {
-    const { challenge } = await send("/passkey/challenge", {});
-    const passkey = await navigator.credentials.get({
-      publicKey: { challenge: bytes(challenge), userVerification: "required" },
-    });
-    await send("/passkey/login", {
-      challenge,
-      id: hex(passkey.rawId),
-      client_data: hex(passkey.response.clientDataJSON),
-      authenticator_data: hex(passkey.response.authenticatorData),
-      signature: hex(passkey.response.signature),
-    });
+    await send("/passkey/login", await signed(""));
     location.href = "/";
   } catch (error) {
     say(error.message);

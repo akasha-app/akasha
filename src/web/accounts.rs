@@ -1,0 +1,226 @@
+//! What Gate is connected to and what it did, as the page shows it.
+
+use super::Visit;
+use super::html::{Html, html};
+use super::pages::{Kept, LISTED, list, time, words};
+use crate::error::{Error, Result};
+use akasha_gate::{Account, CallView, Entry, LedgerFilter};
+use serde_json::{Value, json};
+
+impl Visit<'_> {
+    pub(super) fn accounts(&self) -> Html {
+        if !self.has_gate() {
+            return html!("<p>Gate is not set up.</p>");
+        }
+        let shown = match self.page.outside.accounts() {
+            Ok(accounts) => list(accounts.iter().map(account), "No account is connected."),
+            Err(error) => html!(r#"<p class="alarm">{}</p>"#, error.to_string()),
+        };
+        html!(
+            r#"{}<p class="faint">Akasha cannot connect or disconnect an account yet.</p>
+            <p><a href="/ledger">Everything Gate did</a></p>"#,
+            shown
+        )
+    }
+
+    /// Whether a Gate was ever set up.
+    fn has_gate(&self) -> bool {
+        self.page.places.component("gate").is_dir()
+    }
+
+    pub(super) fn sent(&self) -> Result<Html> {
+        if !self.has_gate() {
+            return Err(Error::Unknown("Gate"));
+        }
+        let calls = self.page.outside.calls()?;
+        let mut consent = self.consent()?;
+        let mut lines = Vec::new();
+        for call in calls.iter().take(LISTED as usize) {
+            // What was decided before Akasha judged is not known here.
+            let asked = consent.asked(call.call.id.as_str())?;
+            let decided = asked.and_then(|asked| asked.decided);
+            lines.push(call_line(call, &json!(decided)));
+        }
+        let main = list(lines.into_iter(), "Nothing left through Gate yet.");
+        Ok(self.frame("Sent", "/sent", Kept::Live, main))
+    }
+
+    pub(super) fn ledger(&self) -> Result<Html> {
+        if !self.has_gate() {
+            return Err(Error::Unknown("Gate"));
+        }
+        let number = |name| self.query.get(name).and_then(|n| n.parse::<u64>().ok());
+        let call = number("call");
+        let filter = LedgerFilter {
+            call: call.map(|n| n.to_string().into()),
+            before: number("before"),
+            limit: Some(LISTED as usize),
+        };
+        let (entries, more) = self.page.outside.ledger(filter)?;
+        let older = match entries.first().filter(|_| more) {
+            Some(first) => {
+                let call = call.map_or_else(String::new, |call| format!("&call={call}"));
+                html!(
+                    r#"<p><a href="/ledger?before={}{}">Older</a></p>"#,
+                    first.n.to_string(),
+                    call
+                )
+            }
+            None => Html::none(),
+        };
+        let main = html!(
+            "{}{}",
+            list(entries.iter().rev().map(entry_line), "Nothing here."),
+            older
+        );
+        Ok(self.frame("What Gate did", "/sent", Kept::Still, main))
+    }
+}
+
+fn account(account: &Account) -> Html {
+    let signed = &account.signed_in;
+    let person = signed.person.as_ref();
+    let person = person.map(|who| who.name.as_deref().unwrap_or(&who.id));
+    let parts = [
+        ("", Some(account.service.as_str())),
+        ("in ", signed.workspace.as_deref()),
+        ("as ", signed.app.as_deref()),
+        ("for ", person),
+    ];
+    let parts = parts.into_iter();
+    let parts = parts.filter_map(|(before, name)| Some(format!("{before}{}", name?)));
+    let state = match account.trouble.as_ref().map(|code| code.as_str()) {
+        Some("keys_missing") => "Its keys are missing, so nothing goes there and nothing arrives.",
+        Some("service_unsupported") => "This version of Akasha does not know the service.",
+        Some(_) => "It is out of order.",
+        None if !account.listening => "What happens there does not arrive at the moment.",
+        None => "",
+    };
+    html!(
+        r#"<li>{} <span class="faint">{}</span> <span class="alarm">{}</span></li>"#,
+        account.name.as_str(),
+        parts.collect::<Vec<_>>().join(" "),
+        state
+    )
+}
+
+fn call_line(view: &CallView, decided: &Value) -> Html {
+    let known = view.call.known.as_ref();
+    let targets = known.and_then(|known| known.targets.as_deref());
+    let targets = targets.unwrap_or_default().iter();
+    let targets: Vec<&str> = targets.map(|one| one.name.as_str()).collect();
+    let to = match targets.is_empty() {
+        true => String::new(),
+        false => format!(" to {}", targets.join(", ")),
+    };
+    let decided = match self::decided(decided) {
+        by if by.is_empty() => by,
+        by => format!("· {by}"),
+    };
+    html!(
+        r#"<li><div class="ends"><a href="/ledger?call={}">{}{}</a><span class="faint">{}, {}</span></div>
+        <div class="said">{}</div><span class="faint">{} {}</span></li>"#,
+        view.call.id.as_str(),
+        view.call.tool.as_str(),
+        to,
+        view.state.name(),
+        time(view.updated),
+        known
+            .and_then(|known| known.summary.as_deref())
+            .unwrap_or(""),
+        view.call.account.name.as_str(),
+        decided
+    )
+}
+
+/// Who decided on an action.
+fn decided(decided: &Value) -> String {
+    let word = |name: &str| decided[name].as_str().unwrap_or_default();
+    match word("by") {
+        "class" => "only you can see it".into(),
+        "rule" => format!("by your rule: {}", word("rule")),
+        "model" => format!("by the model: {}", word("why")),
+        "person" if decided["yes"] != true => "you said no".into(),
+        "person" if decided["changed"] == true => "you agreed, with a text of your own".into(),
+        "person" => "you agreed".into(),
+        "earlier_answer" => "you said no to the same before".into(),
+        _ => String::new(),
+    }
+}
+
+fn entry_line(entry: &Entry) -> Html {
+    let call = match &entry.call {
+        Some(call) => html!(
+            r#" · <a href="/ledger?call={}">call {}</a>"#,
+            call.as_str(),
+            call.as_str()
+        ),
+        None => Html::none(),
+    };
+    html!(
+        r#"<li><div class="ends"><span>{}{}</span><span class="faint">{}</span></div>
+        <span class="faint">{}</span></li>"#,
+        entry.event.replace('_', " "),
+        call,
+        time(entry.at),
+        words(&entry.detail)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use akasha_gate::{SignedInAs, Who};
+
+    fn studio() -> Account {
+        Account {
+            id: "a1".into(),
+            name: "studio".into(),
+            service: "slack".into(),
+            signed_in: SignedInAs {
+                workspace: Some("Paper <Studio>".into()),
+                app: Some("akasha".into()),
+                person: Some(Who {
+                    id: "U1".into(),
+                    name: Some("haru".into()),
+                }),
+            },
+            listening: true,
+            trouble: None,
+            reading: None,
+        }
+    }
+
+    #[test]
+    fn an_account_is_shown_with_whom_it_is_signed_in_as_and_what_is_wrong() {
+        let shown = account(&studio()).into_string();
+        assert!(shown.contains("slack in Paper &lt;Studio&gt; as akasha for haru"));
+        assert!(!shown.contains("arrive"), "{shown}");
+        let away = Account {
+            listening: false,
+            ..studio()
+        };
+        assert!(account(&away).into_string().contains("does not arrive"));
+        let locked = Account {
+            trouble: Some("keys_missing".parse().unwrap()),
+            signed_in: SignedInAs::default(),
+            ..away
+        };
+        let shown = account(&locked).into_string();
+        assert!(shown.contains("keys are missing") && shown.contains(">slack<"));
+    }
+
+    #[test]
+    fn who_let_an_action_out_is_told_in_words() {
+        let person = |yes, changed| json!({ "by": "person", "yes": yes, "changed": changed });
+        for (value, expected) in [
+            (json!({ "by": "class" }), "only you can see it"),
+            (person(true, false), "you agreed"),
+            (person(true, true), "you agreed, with a text of your own"),
+            (person(false, false), "you said no"),
+            (Value::Null, ""),
+        ] {
+            assert_eq!(decided(&value), expected);
+        }
+    }
+}

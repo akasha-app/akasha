@@ -2,9 +2,10 @@
 
 use super::doors::Doors;
 use super::html::{Html, html};
-use super::{Reply, Visit, connect, version};
+use super::{Reply, Visit, version};
 use crate::changed::Changed;
 use crate::config::Role;
+use crate::consent;
 use crate::crew::{Asked, Crew, Errand};
 use crate::error::{Error, Result};
 use crate::folders::{self, WITH_REFERENCES};
@@ -18,12 +19,11 @@ use crate::triage;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
-use std::time::Duration;
 
 /// How often a day a target is not asked about after the person said so.
 pub const PER_DAY: u32 = 20;
 
-const LISTED: u32 = 50;
+pub const LISTED: u32 = 50;
 /// How many entries of its history the page of a task shows.
 const HISTORY: usize = 200;
 /// How much of an item a list shows.
@@ -55,7 +55,7 @@ fn document(title: &str, nav: Html, main: Html) -> Html {
 
 /// How a page goes on by itself.
 #[derive(Clone, Copy, PartialEq)]
-enum Kept {
+pub enum Kept {
     Still,
     Live,
     /// Live, and it stays at its end.
@@ -134,7 +134,7 @@ pub fn erase(visit: &Visit, answer: Option<&Value>) -> Html {
     let unreached = unreached.into_iter().flatten();
     let unreached = unreached.map(|(name, code)| format!("{name}: {}", word(code)).into());
     let main = html!(
-        r#"<p>This removes for good what must not be kept, from the Inbox, the Tasks, the errands, the Journal and what the agent left, and has Cortex and Gate erase it from what they hold.</p>
+        r#"<p>This removes for good what must not be kept, from the Inbox, the Tasks, the errands, the Journal, what was asked before something went outside and what the agent left, and has Cortex, Archive and Gate erase it from what they hold. An action that waits for you and holds it does not happen.</p>
         <form method="post" action="/erase" class="sheet">{}<label for="text">Text to find</label>
         <input type="text" id="text" name="text" autocomplete="off" required>
         <p><button name="do" value="find">Find</button></p></form>{}{}{}{}{}"#,
@@ -154,18 +154,7 @@ pub fn erase(visit: &Visit, answer: Option<&Value>) -> Html {
     visit.frame("Erase", "/settings", Kept::Still, main)
 }
 
-/// Leads on to where the person allows the app. A form could not lead there
-/// itself: the policy of the page keeps forms from other sites.
-pub fn on_to_slack(visit: &Visit, link: &str) -> Html {
-    let main = html!(
-        r#"<p class="sheet">Slack asks next whether the app may be added. Press “Allow” there, and you come back here.</p>
-        <p><a id="go-on" href="{}">Go on to Slack</a></p>"#,
-        link
-    );
-    visit.frame("Connect Slack", "/settings", Kept::Still, main)
-}
-
-fn time(at: Timestamp) -> String {
+pub fn time(at: Timestamp) -> String {
     let at = at.to_zoned_datetime(TimeZone::system());
     let today = jiff::ZonedDateTime::now().date() == at.date();
     let form = if today { "%H:%M" } else { "%b %-d %H:%M" };
@@ -202,7 +191,7 @@ fn unseen(text: &str) -> Vec<String> {
 }
 
 /// A value of Gate in words, such as where an action goes.
-fn words(value: &Value) -> String {
+pub fn words(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
@@ -241,38 +230,46 @@ fn reach(value: &Value) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
-/// Who let an action out.
-fn decided(decision: &Value) -> String {
-    let Some(map) = decision.as_object() else {
-        return word(decision).to_owned();
-    };
-    let by = match map.get("by").map(word).unwrap_or_default() {
-        "class" => "only you can see it",
-        by => by,
-    };
-    let more = ["rule", "why", "answer"]
-        .iter()
-        .filter_map(|name| map.get(*name)?.as_str());
-    let changed = map.get("changed") == Some(&json!(true));
-    let mut text = [by].into_iter().chain(more).collect::<Vec<_>>().join(": ");
-    if changed {
-        text.push_str(", with a changed text");
+/// Why the person is asked, by the code of it.
+fn why_asked(code: &str) -> &'static str {
+    match code {
+        "rule" => "One of your rules says that you are asked.",
+        "model" => "The model did not let it pass.",
+        "not_judged" => "The model did not decide in time.",
+        "unheard" => "What was said before could not be read yet, so the model was not asked.",
+        "another_ai" => "Another AI asks for it, and no rule of yours allows that.",
+        "may_have_happened" => {
+            "The same was tried before, and nobody can tell whether it happened. Look there first."
+        }
+        "it_changed" => "It changed since it was agreed to, or more people would see it now.",
+        _ => "",
     }
-    text
+}
+
+/// What could not be found out about an action, by the name of it.
+fn not_known(name: &str) -> &str {
+    match name {
+        "only_reads" => "whether it changes anything",
+        "reaches_others" => "whether others learn of it",
+        "can_be_undone" => "whether it can be undone",
+        "target" => "what it is done to",
+        "within" => "where that lies",
+        "reach" => "who can see it",
+        "as" => "in whose name it goes out",
+        "notifies" => "who is notified",
+        other => other,
+    }
 }
 
 impl Visit<'_> {
     pub(super) fn show(&self, path: &str, doors: &Doors) -> Result<Reply> {
-        if path == connect::PATH {
-            return self.finish_slack();
-        }
         let (page, id) = match path[1..].split_once('/') {
             Some((page, id)) => (page, Some(id)),
             None => (&path[1..], None),
         };
         let id = id.map(|id| id.parse::<i64>().map_err(|_| Error::Unknown("page")));
         let page = match (page, id.transpose()?) {
-            ("", None) => self.desk(),
+            ("", None) => self.desk(doors),
             ("now", None) => self.now(),
             ("inbox", None) => self.items(),
             ("inbox", Some(n)) => self.item(n),
@@ -281,6 +278,7 @@ impl Visit<'_> {
             ("journal", None) => self.runs(),
             ("journal", Some(run)) => self.run(run),
             ("sent", None) => self.sent(),
+            ("ledger", None) => self.ledger(),
             ("settings", None) => self.settings(doors),
             ("erase", None) => Ok(erase(self, None)),
             _ => Err(Error::Unknown("page")),
@@ -295,7 +293,7 @@ impl Visit<'_> {
         )
     }
 
-    fn frame(&self, title: &str, at: &str, kept: Kept, main: Html) -> Html {
+    pub(super) fn frame(&self, title: &str, at: &str, kept: Kept, main: Html) -> Html {
         let links = PAGES.iter().map(|&(path, name)| match path == at {
             true => html!(r#"<a href="{}" aria-current="page">{}</a>"#, path, name),
             false => html!(r#"<a href="{}">{}</a>"#, path, name),
@@ -320,21 +318,17 @@ impl Visit<'_> {
         document(title, nav, main)
     }
 
-    fn desk(&self) -> Result<Html> {
-        let (actions, trouble) = match self
-            .gate()
-            .and_then(|gate| gate.pending(None, Duration::ZERO))
-        {
-            Ok(pending) => (pending.waiting, Html::none()),
-            Err(Error::Unknown(_)) => (Vec::new(), Html::none()),
-            Err(error) => (
-                Vec::new(),
-                html!(
-                    r#"<p class="alarm">What waits in Gate cannot be shown: {}</p>"#,
-                    error.to_string()
-                ),
-            ),
-        };
+    /// Whether a passkey can be asked for under this address.
+    fn has_passkey(&self, doors: &Doors) -> Result<bool> {
+        let keys = doors.passkeys()?;
+        Ok(keys.iter().any(|key| key.host == self.address.host))
+    }
+
+    fn desk(&self, doors: &Doors) -> Result<Html> {
+        let mut consent = self.consent()?;
+        consent.tidy(Timestamp::now())?;
+        let actions = consent.pending(consent::State::Waiting)?;
+        let passkey = self.has_passkey(doors)?;
         let outside = status::report(&self.page.places)
             .and_then(|report| report.problems.get(outside::PART).cloned())
             .map(|code| {
@@ -374,13 +368,12 @@ impl Visit<'_> {
             false => Html::none(),
         };
         let main = html!(
-            "{}{}{}{}{}{}{}{}",
+            "{}{}{}{}{}{}{}",
             outside.unwrap_or_else(Html::none),
-            trouble,
             nothing,
             actions
                 .iter()
-                .map(|action| self.action(action, several))
+                .map(|action| self.action(action, several, passkey))
                 .collect::<Html>(),
             together,
             crews.into_iter().collect::<Html>(),
@@ -393,8 +386,9 @@ impl Visit<'_> {
         Ok(self.frame("Desk", "/", Kept::Live, main))
     }
 
-    fn action(&self, action: &Value, several: bool) -> Html {
-        let reference = word(&action["ref"]);
+    fn action(&self, action: &Value, several: bool, passkey: bool) -> Html {
+        let reference = format!("{}@{}", word(&action["id"]), action["round"]);
+        let reference = reference.as_str();
         let shows = word(&action["shows"]);
         let mark = match several {
             true => html!(
@@ -428,13 +422,30 @@ impl Visit<'_> {
             }
             said => Html::made(said),
         };
-        let judged = match word(&action["judged"]["why"]) {
-            "" => Html::none(),
-            why => html!("<p>The Gate model did not let it pass: {}</p>", why),
+        let asked = match (word(&action["doubt"]), why_asked(word(&action["why"]))) {
+            ("", "") => Html::none(),
+            ("", why) => html!("<p>{}</p>", why),
+            (doubt, why) => html!("<p>{} It says: <q>{}</q></p>", why, doubt),
+        };
+        let caller = match action["caller"]["is"] == "ai" {
+            true => html!(
+                "<p>Another AI asks for this. It calls itself <q>{}</q>.</p>",
+                word(&action["caller"]["name"])
+            ),
+            false => Html::none(),
+        };
+        let unknown = action["unknown"].as_array().into_iter().flatten();
+        let unknown: Vec<&str> = unknown.map(word).map(not_known).collect();
+        let unknown = match unknown.is_empty() {
+            true => Html::none(),
+            false => html!(
+                r#"<p class="alarm">Nobody could find out {}.</p>"#,
+                unknown.join(", ")
+            ),
         };
         let reason = match word(&action["reason"]) {
             "" => Html::none(),
-            reason => html!(r#"<p>The secretary's reason: <q>{}</q></p>"#, reason),
+            reason => html!("<p>The reason it gives: <q>{}</q></p>", reason),
         };
         let summary = match word(&action["summary"]) {
             "" => Html::none(),
@@ -450,13 +461,16 @@ impl Visit<'_> {
             true => Html::none(),
             false => html!("<p>It also reaches {}.</p>", notified.join(", ")),
         };
-        let again = match action["target"]["name"].is_string() {
-            true => html!(
+        let again = match (action["target"].is_null(), passkey) {
+            (true, _) => Html::none(),
+            (false, true) => html!(
                 r#"<label><input type="checkbox" name="again" value="1"> Do not ask about {} again, up to {} a day</label>"#,
                 words(&action["target"]),
                 i64::from(PER_DAY)
             ),
-            false => Html::none(),
+            (false, false) => html!(
+                r#"<span class="faint">To stop being asked about the like, <a href="/settings#passkeys">register this device</a>.</span>"#
+            ),
         };
         let unseen = hidden_characters(shows);
         let earlier = match action["class"] == "final" {
@@ -464,11 +478,12 @@ impl Visit<'_> {
             false => Html::none(),
         };
         html!(
-            r#"<form method="post" action="/actions" class="action sheet">{}<input type="hidden" name="ref" value="{}">
+            r#"<form method="post" action="/actions" class="action sheet" data-signs="{}">{}<input type="hidden" name="ref" value="{}">
             <div class="ends"><h3>{} to {}</h3>{}</div>
-            <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}{}{}{}
+            <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}{}{}{}{}{}
             <div class="row"><button class="main" name="do" value="send">Send</button>
-            <button name="do" value="drop">Drop</button>{}</div></form>"#,
+            <button name="do" value="drop">Drop</button>{}</div><span class="says alarm" role="alert"></span></form>"#,
+            reference,
             self.hidden(),
             reference,
             word(&action["action"]),
@@ -478,19 +493,20 @@ impl Visit<'_> {
             reach(&action["reach"]),
             told_time(&action["created"]),
             summary,
+            caller,
             name,
             notified,
+            unknown,
             earlier,
             text,
             unseen,
             said,
-            judged,
+            asked,
             reason,
             again
         )
     }
 
-    /// Somebody else's words made the secretary want this done.
     /// What the crew asks in the middle of its work.
     fn asked(&self, errand: &Errand, asked: &Asked) -> Html {
         let choices = asked.question.options.iter().map(|choice| {
@@ -861,29 +877,63 @@ impl Visit<'_> {
         Ok(self.frame("Run", "/journal", kept, main))
     }
 
-    fn sent(&self) -> Result<Html> {
-        let requests = self
-            .gate()?
-            .ask(&json!({ "op": "requests", "limit": LISTED }))?;
-        let requests = requests["requests"].as_array().cloned().unwrap_or_default();
-        let lines = requests.iter().map(|request| {
+    /// The person's rules, each with a way to take it back, and their policy.
+    fn rules(&self, doors: &Doors) -> Result<Html> {
+        let passkey = self.has_passkey(doors)?;
+        let mut consent = self.consent()?;
+        let rules = match consent.rules_written() {
+            Ok(rules) => {
+                let rules = rules.iter().enumerate();
+                let rules = rules.map(|(at, rule)| self.rule(at, &rule.describe(), passkey));
+                list(rules, "No rules.")
+            }
+            Err(error) => html!(
+                r#"<p class="alarm">Nothing goes out until the rules are mended: {}</p>"#,
+                error.to_string()
+            ),
+        };
+        let hint = match passkey {
+            true => Html::none(),
+            false => html!(
+                r#"<p class="faint">A rule is taken back with a passkey. Register this device below.</p>"#
+            ),
+        };
+        let places = &self.page.places;
+        let files = [("rules", places.rules()), ("policy", places.policy())];
+        let files = files.map(|(id, path)| {
+            let name = path.file_name().unwrap_or_default();
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|_| "not there".into());
             html!(
-                r#"<li><div class="ends"><span>{} to {}</span><span class="faint">{}, {}</span></div>
-                <div class="said">{}</div><span class="faint">{} {}</span></li>"#,
-                word(&request["action"]),
-                words(&request["target"]),
-                word(&request["state"]),
-                told_time(&request["updated"]),
-                word(&request["summary"]),
-                word(&request["account"]),
-                match decided(&request["decided"]) {
-                    by if by.is_empty() => String::new(),
-                    by => format!("· {by}"),
-                }
+                r#"<details id="file-{}"><summary>{}</summary><pre>{}</pre></details>"#,
+                id,
+                name.to_string_lossy().into_owned(),
+                text
             )
         });
-        let main = list(lines, "Nothing left through Gate yet.");
-        Ok(self.frame("Sent", "/sent", Kept::Live, main))
+        Ok(html!(
+            "{}{}{}",
+            rules,
+            hint,
+            files.into_iter().collect::<Html>()
+        ))
+    }
+
+    fn rule(&self, at: usize, rule: &str, passkey: bool) -> Html {
+        let button = match passkey {
+            true => html!("<button>Take back</button>"),
+            false => Html::none(),
+        };
+        html!(
+            r#"<li><form method="post" action="/rules" class="ends" data-signs="{}" data-always>{}
+            <input type="hidden" name="at" value="{}"><input type="hidden" name="rule" value="{}">
+            <span>{} <span class="says alarm" role="alert"></span></span>{}</form></li>"#,
+            rule,
+            self.hidden(),
+            at.to_string(),
+            rule,
+            rule,
+            button
+        )
     }
 
     fn settings(&self, doors: &Doors) -> Result<Html> {
@@ -931,25 +981,6 @@ impl Visit<'_> {
                 text
             )
         });
-        let policy = self.gate().and_then(|gate| {
-            let rules = gate.ask(&json!({ "op": "rules" }))?;
-            Ok((gate.policy()?, rules))
-        });
-        let gate = match policy {
-            Ok((policy, rules)) => {
-                let rules = rules["rules"].as_array().cloned().unwrap_or_default();
-                let rules = rules
-                    .iter()
-                    .map(|rule| html!("<li>{}</li>", word(&rule["rule"])));
-                html!(
-                    r#"<h2>Gate</h2>{}<details id="policy"><summary>policy.md</summary><pre>{}</pre></details>"#,
-                    list(rules, "No rules."),
-                    policy
-                )
-            }
-            Err(Error::Unknown(_)) => html!("<h2>Gate</h2><p>Not set up.</p>"),
-            Err(error) => html!(r#"<h2>Gate</h2><p class="alarm">{}</p>"#, error.to_string()),
-        };
         let keys = doors.passkeys()?;
         let keys = keys.iter().map(|key| {
             html!(
@@ -962,16 +993,16 @@ impl Visit<'_> {
             )
         });
         let main = html!(
-            r#"{}<h2>Models</h2>{}<h2>Files</h2><p class="faint">They are changed on the computer, not here.</p>{}{}
-            <h2>Passkeys</h2>{}<div class="row"><button type="button" id="passkey-register" data-proof="{}">Register this device</button>
+            r#"<h2 id="accounts">Accounts</h2>{}<h2 id="rules">What may go out</h2>{}<h2>Models</h2>{}<h2>Files</h2><p class="faint">They are changed on the computer, not here.</p>{}
+            <h2 id="passkeys">Passkeys</h2>{}<div class="row"><button type="button" id="passkey-register" data-proof="{}">Register this device</button>
             <span id="passkey-says" class="alarm" role="alert"></span></div>
             <h2>Sessions</h2><form method="post" action="/leave" class="row">{}
             <button name="do" value="this">Log out</button><button name="do" value="all">Log out everywhere</button></form>
             <h2>Erase</h2><p><a href="/erase">Remove for good what must not be kept</a></p>"#,
-            self.slack(),
+            self.accounts(),
+            self.rules(doors)?,
             list(models, ""),
             files.collect::<Html>(),
-            gate,
             list(keys, "None is registered."),
             self.proof(),
             self.hidden()
@@ -980,7 +1011,7 @@ impl Visit<'_> {
     }
 }
 
-fn list(lines: impl Iterator<Item = Html>, none: &'static str) -> Html {
+pub fn list(lines: impl Iterator<Item = Html>, none: &'static str) -> Html {
     match lines.collect::<Html>().into_string() {
         lines if lines.is_empty() => html!("<p>{}</p>", none),
         lines => html!(r#"<ul class="list sheet">{}</ul>"#, Html::made(lines)),

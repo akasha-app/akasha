@@ -7,10 +7,11 @@
 
 mod action;
 mod carried;
+mod erasing;
 mod hook;
 mod rules;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod words;
 
 pub use action::{Action, ActsAs, Caller, Class, Facts, Reach, Target};
@@ -230,6 +231,8 @@ pub struct Asked {
     /// Why it stands so, as a bare code.
     pub why: Option<String>,
     pub decided: Option<Decided>,
+    /// What the model has against it, for the person who decides instead.
+    doubt: Option<String>,
     /// Marks the policy the model went by.
     policy: Option<String>,
     /// Grows when what there is to decide on changes, also where whoever
@@ -491,11 +494,15 @@ impl Consent {
                 return false;
             }
             asked.policy = Some(digest(policy));
-            let decided = Some(Decided::Model { why });
             match verdict {
-                Verdict::Pass => asked.put(State::Approved, None, decided),
-                Verdict::Ask => asked.put(State::Waiting, Some("model"), None),
-                Verdict::Refuse => asked.put(State::Refused, Some("model"), decided),
+                Verdict::Pass => asked.put(State::Approved, None, Some(Decided::Model { why })),
+                Verdict::Ask => {
+                    asked.put(State::Waiting, Some("model"), None);
+                    asked.doubt = Some(why);
+                }
+                Verdict::Refuse => {
+                    asked.put(State::Refused, Some("model"), Some(Decided::Model { why }));
+                }
             }
             true
         })
@@ -651,7 +658,7 @@ impl Consent {
         id: &str,
         per_day: u32,
         until: Option<Date>,
-        directory: &impl Directory,
+        directory: &(impl Directory + ?Sized),
         now: Timestamp,
     ) -> Result<Rule> {
         let wrong = |why: &str| Error::Malformed(why.into());
@@ -891,6 +898,23 @@ impl Consent {
         Ok(news)
     }
 
+    /// Whether the person was told that something waits for them, since nothing
+    /// did.
+    pub fn is_waiting_told(&mut self) -> Result<bool> {
+        let sql = "SELECT count(*) FROM seen WHERE what='waiting'";
+        let told: i64 = self.connection.query_row(sql, [], |row| row.get(0))?;
+        Ok(told > 0)
+    }
+
+    pub fn note_waiting(&mut self, told: bool) -> Result<()> {
+        let sql = match told {
+            true => "INSERT OR REPLACE INTO seen VALUES('waiting','told')",
+            false => "DELETE FROM seen WHERE what='waiting'",
+        };
+        self.connection.execute(sql, [])?;
+        Ok(())
+    }
+
     fn is_new(&mut self, what: &str, mark: &str, empty: bool) -> Result<bool> {
         let tx = self.begin()?;
         let sql = "SELECT mark FROM seen WHERE what=?";
@@ -935,7 +959,7 @@ impl Consent {
     fn pin(
         &mut self,
         text: &str,
-        directory: &impl Directory,
+        directory: &(impl Directory + ?Sized),
     ) -> Result<(Vec<Pinned>, Pins), Trouble> {
         let known = pins(&self.begin()?)?;
         let accounts = directory.accounts();
@@ -1014,6 +1038,7 @@ impl Asked {
         self.state = state;
         self.why = why.map(Into::into);
         self.decided = decided;
+        self.doubt = None;
     }
 
     /// Puts the person's text in the place of the first. False where the text
@@ -1139,6 +1164,7 @@ fn first(
         state: State::Judging,
         why: None,
         decided: None,
+        doubt: None,
         policy: None,
         round,
         created: now,
@@ -1463,6 +1489,8 @@ fn show(tx: &Transaction, asked: &Asked) -> Result<Value> {
     shown["asker"] = json!(asker);
     shown["state"] = json!(asked.state);
     shown["why"] = json!(asked.why);
+    shown["doubt"] = json!(asked.doubt);
+    shown["created"] = json!(asked.created);
     shown["round"] = asked.round.into();
     shown["expires"] = json!(asked.expires);
     Ok(shown)
