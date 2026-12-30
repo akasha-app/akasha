@@ -541,6 +541,42 @@ async fn who_calls_decides_whose_rules_hold() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn another_ai_reads_at_once_and_the_person_decides_on_the_rest() {
+    let bench = bench();
+    // What the person let pass is let pass for their secretary.
+    bench.write(&(rule("allow", "message.post", "#proofs") + "per_day = 9\n"));
+    let by_ai = |id: &str, reads_only| {
+        let call = post(id);
+        let known = gate::Known {
+            reads_only,
+            ..call.known.clone().unwrap()
+        };
+        Call {
+            caller: gate::Caller::Ai {
+                id: "ai1".into(),
+                name: "Draft helper".into(),
+            },
+            known: Some(known),
+            ..call
+        }
+    };
+    let read = bench.ask(about(by_ai("a", Some(true)))).await;
+    assert_eq!(read, gate::Answer::Pass);
+    assert_eq!(bench.ask(about(post("b"))).await, gate::Answer::Pass);
+    // Where the connector cannot tell, it is no reading.
+    for (id, reads_only) in [("c", Some(false)), ("d", None)] {
+        let asked = bench.put(about(by_ai(id, reads_only)));
+        bench.reaches(id, State::Waiting).await;
+        bench.agree(id, None);
+        assert_eq!(asked.await.unwrap(), gate::Answer::Pass);
+    }
+    assert_eq!(bench.judged.load(Ordering::SeqCst), 0, "not the model");
+    bench.write(&rule("never", "*", "#proofs"));
+    let read = bench.ask(about(by_ai("e", Some(true)))).await;
+    assert_eq!(read, stop("rule"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_cannot_be_judged_does_not_pass() {
     let bench = bench();
     std::fs::write(bench.places.consent(), "no database").unwrap();

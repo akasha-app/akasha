@@ -1,6 +1,7 @@
 //! What Gate is connected to and what it did, as the page shows it.
 
 use super::Visit;
+use super::connect::{BACK, CHANGED};
 use super::doors::Doors;
 use super::html::{Html, html};
 use super::pages::{Kept, LISTED, list, time, words};
@@ -10,7 +11,7 @@ use serde_json::{Value, json};
 
 impl Visit<'_> {
     pub(super) fn accounts(&self, doors: &Doors) -> Result<Html> {
-        let instead = self.no_way_to_change(doors)?;
+        let instead = self.no_way_to_change(doors, BACK, CHANGED)?;
         let changes = |account: &Account| match instead {
             Some(_) => Html::none(),
             None => self.changes(account),

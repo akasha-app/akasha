@@ -37,6 +37,9 @@ const KEY: &str = "AKASHA_GATE_KEY";
 /// What Akasha is called by Gate, as a hook and as who gets what arrives.
 const NAME: &str = "akasha";
 
+/// The page on which the person lets an AI in.
+pub const ASKED_AT: &str = "/ais/ask";
+
 /// The part of `akasha serve` its problems are told of under.
 pub const PART: &str = "gate";
 
@@ -254,7 +257,10 @@ fn start(places: &Places, events: &Events, key: &Key) -> Result<(Runtime, Up)> {
         connectors: connectors(),
         hooks: vec![hook.clone()],
         receivers: vec![receiver()],
-        web: Web { origin },
+        web: Web {
+            origin,
+            grant_page: ASKED_AT.into(),
+        },
     };
     let started = runtime.block_on(async {
         let gate = Gate::start(settings).await?;
@@ -351,9 +357,11 @@ impl Directory for Reaching {
             .and_then(|one| one.reading)
     }
 
-    /// Gate lets no AI in but the secretary.
+    /// Those that ended too, so that a rule for one stays a rule.
     fn ais(&self) -> Vec<String> {
-        Vec::new()
+        let known = self.gate().map(|gate| gate.ais()).unwrap_or_default();
+        let ids = known.into_iter().map(|one| one.id.as_str().to_owned());
+        ids.collect()
     }
 }
 

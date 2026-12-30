@@ -4,8 +4,8 @@ use super::Outside;
 use crate::consent::Directory;
 use crate::error::{Error, Result};
 use akasha_gate::{
-    Account, AccountId, CallView, Confirmed, Entry, Filter, Gate, KeyForm, LedgerFilter,
-    NewAccount, SignInAnswer,
+    Account, AccountId, Ai, AiId, CallView, Confirmed, Entry, Filter, Gate, Grant, GrantAnswer,
+    KeyForm, LedgerFilter, NewAccount, Redirect, SignInAnswer, Tool, ToolRef,
 };
 use axum::Router;
 use std::sync::Arc;
@@ -50,6 +50,22 @@ pub trait Beyond: Send + Sync {
 
     /// False where there is no such account any more.
     fn disconnect(&self, account: &AccountId, by: Confirmed) -> Result<bool>;
+
+    fn tools(&self, account: &AccountId) -> Result<Vec<Tool>>;
+
+    /// What an AI that asks to be let in says of itself.
+    fn grant_asked(&self, id: &str) -> Result<Grant>;
+
+    /// Where the browser goes with the answer. The address lets the AI in.
+    fn grant(&self, id: &str, by: Confirmed, say: GrantAnswer) -> Result<Redirect>;
+
+    /// Those that ended as well.
+    fn ais(&self) -> Result<Vec<Ai>>;
+
+    fn change_ai(&self, id: &AiId, by: Confirmed, tools: Vec<ToolRef>) -> Result<()>;
+
+    /// False where it had ended before.
+    fn end_ai(&self, id: &AiId) -> Result<bool>;
 }
 
 /// What is answered while Gate does not run.
@@ -120,5 +136,29 @@ impl Beyond for Outside {
     fn disconnect(&self, account: &AccountId, by: Confirmed) -> Result<bool> {
         let up = self.up().ok_or_else(not_running)?;
         Ok(up.wait(up.gate.disconnect(account, by))?)
+    }
+
+    fn tools(&self, account: &AccountId) -> Result<Vec<Tool>> {
+        Ok(self.gate()?.tools(account)?)
+    }
+
+    fn grant_asked(&self, id: &str) -> Result<Grant> {
+        Ok(self.gate()?.grant_asked(id)?)
+    }
+
+    fn grant(&self, id: &str, by: Confirmed, say: GrantAnswer) -> Result<Redirect> {
+        Ok(self.gate()?.grant(id, by, say)?)
+    }
+
+    fn ais(&self) -> Result<Vec<Ai>> {
+        Ok(self.gate()?.ais())
+    }
+
+    fn change_ai(&self, id: &AiId, by: Confirmed, tools: Vec<ToolRef>) -> Result<()> {
+        Ok(self.gate()?.change_ai(id, by, tools)?)
+    }
+
+    fn end_ai(&self, id: &AiId) -> Result<bool> {
+        Ok(self.gate()?.end_ai(id)?)
     }
 }

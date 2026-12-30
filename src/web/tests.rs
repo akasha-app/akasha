@@ -4,18 +4,49 @@ use crate::consent::tests::{Studio, post};
 use crate::consent::{Action, Answer as Told, Caller, Directory, State, Verdict};
 use crate::outside::Connecting;
 use akasha_gate::{
-    Account, AccountId, CallView, Confirmed, Entry, KeyForm, LedgerFilter, SignInAnswer,
+    Account, AccountId, Ai, AiId, CallView, Confirmed, Entry, Grant, GrantAnswer, KeyForm,
+    LedgerFilter, Redirect, SignInAnswer, Tool, ToolRef,
 };
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
+mod ais;
 mod connecting;
 
 struct Site {
     _dir: tempfile::TempDir,
     page: Page,
     _events: mpsc::Receiver<Event>,
+}
+
+/// What a Gate answers about other AIs that does not know any.
+macro_rules! lets_nobody_in {
+    () => {
+        fn tools(&self, _: &AccountId) -> Result<Vec<Tool>> {
+            Err(outside::not_running())
+        }
+
+        fn grant_asked(&self, _: &str) -> Result<Grant> {
+            Err(outside::not_running())
+        }
+
+        fn grant(&self, _: &str, _: Confirmed, _: GrantAnswer) -> Result<Redirect> {
+            Err(outside::not_running())
+        }
+
+        fn ais(&self) -> Result<Vec<Ai>> {
+            Err(outside::not_running())
+        }
+
+        fn change_ai(&self, _: &AiId, _: Confirmed, _: Vec<ToolRef>) -> Result<()> {
+            Err(outside::not_running())
+        }
+
+        fn end_ai(&self, _: &AiId) -> Result<bool> {
+            Err(outside::not_running())
+        }
+    };
 }
 
 /// A Gate that does not run.
@@ -55,6 +86,7 @@ impl Beyond for Away {
     fn disconnect(&self, _: &AccountId, _: Confirmed) -> Result<bool> {
         Err(outside::not_running())
     }
+    lets_nobody_in!();
 }
 
 /// A Gate that knows the studio, and counts how often its hook looks again.
@@ -131,6 +163,7 @@ impl Beyond for Near {
     fn disconnect(&self, _: &AccountId, _: Confirmed) -> Result<bool> {
         Err(outside::not_running())
     }
+    lets_nobody_in!();
 }
 
 const HERE: &str = "http://localhost:4173";

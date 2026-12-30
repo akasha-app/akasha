@@ -81,7 +81,8 @@ main.addEventListener("submit", async (event) => {
   if (what === undefined || !(again || form.dataset.always !== undefined)) return;
   event.preventDefault();
   try {
-    const typed = (form.dataset.with?.split(" ") ?? []).map((name) => form.elements[name]?.value ?? "");
+    const fields = new FormData(form);
+    const typed = (form.dataset.with?.split(" ") ?? []).map((name) => fields.getAll(name).join(" "));
     const answer = await signed([form.getAttribute("action"), what, ...typed].join(" "));
     if (choice) answer.do = choice;
     // Those of an earlier try stay when the person goes back to the page.
@@ -98,10 +99,11 @@ main.addEventListener("submit", async (event) => {
   }
 });
 
-document.querySelector("#passkey-login")?.addEventListener("click", async () => {
+document.querySelector("#passkey-login")?.addEventListener("click", async (event) => {
+  const { then } = event.target.dataset;
   try {
     await send("/passkey/login", await signed(""));
-    location.href = "/";
+    location.href = then;
   } catch (error) {
     say(error.message);
   }
