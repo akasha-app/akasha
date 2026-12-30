@@ -76,7 +76,6 @@ pub fn check(places: &Places, config: &Config) -> Result<Value> {
         config,
         &work,
         &opened,
-        None,
         door,
         lab.path().join("processes"),
     )?;

@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 # It pins the ACP SDK exactly and re-exports it, so the SDK is not named here.
 acp-adapter = "0.22.4"
+akasha-gate = { git = "https://github.com/akasha-app/akasha-gate", rev = "9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 getrandom = "0.4.4"
 jiff = { version = "1.1.1", features = ["serde"] }

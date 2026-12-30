@@ -3,6 +3,7 @@
 use crate::config::{Config, Role};
 use crate::error::Result;
 use crate::inbox::{Inbox, State};
+use crate::outside;
 use crate::places::Places;
 use crate::records::{Job, Records, Run, Usage, Whose};
 use crate::run::midnight;
@@ -84,10 +85,7 @@ impl From<Run> for Shown {
 pub fn status(places: &Places) -> Result<Status> {
     let config = Config::read(&places.config())?;
     let records = Records::open(places)?;
-    let report = std::fs::read(places.report()).ok();
-    let report: Option<Report> = report.and_then(|text| serde_json::from_slice(&text).ok());
-    // What an ended one said last is not true any more.
-    let report = report.filter(|report| report.process.runs());
+    let report = report(places);
     let midnight = midnight();
     let mut today = BTreeMap::new();
     for role in Role::ALL {
@@ -157,6 +155,41 @@ pub fn status(places: &Places) -> Result<Status> {
     })
 }
 
+/// What `akasha serve` says about itself, if it runs.
+pub(crate) fn report(places: &Places) -> Option<Report> {
+    let report = std::fs::read(places.report()).ok()?;
+    let report: Report = serde_json::from_slice(&report).ok()?;
+    // What an ended one said last is not true any more.
+    report.process.runs().then_some(report)
+}
+
+/// What does not work, in words where a code would not tell the person what
+/// they miss or can do.
+pub(crate) fn trouble(what: &str, code: &str) -> String {
+    if what != outside::PART {
+        return format!("Problem with {what}: {code}");
+    }
+    let why = match code {
+        outside::STARTING => {
+            return "Gate is starting. The system may be asking you whether Akasha may use its key."
+                .into();
+        }
+        outside::PART_ENDED => {
+            return "A part of Gate ended. Start `akasha serve` again.".into();
+        }
+        "already_running" => "another Gate holds its folder. Stop that one.".into(),
+        "master_key" if cfg!(target_os = "macos") => {
+            "its key could not be had from the keychain, or AKASHA_GATE_KEY is set, which is not safe here. Then start `akasha serve` again.".into()
+        }
+        "master_key" => {
+            "its key is missing or wrong. Set AKASHA_GATE_KEY and start `akasha serve` again."
+                .into()
+        }
+        code => format!("it failed with {code}. Its log may tell more."),
+    };
+    format!("Gate does not run, so nothing reaches you from outside and nothing goes out: {why}")
+}
+
 fn unread(places: &Places) -> Result<usize> {
     let tasks = Tasks::open(&places.tasks())?.unread(Timestamp::now())?;
     let unread = tasks.iter().filter_map(|task| task["unread"].as_array());
@@ -183,7 +216,7 @@ impl Status {
             Some(since) => line(format!("Akasha runs since {}.", time(since))),
         }
         for (what, code) in &self.problems {
-            line(format!("Problem with {what}: {code}"));
+            line(trouble(what, code));
         }
         for (role, today) in &self.today {
             let calls = match *role {
@@ -381,6 +414,20 @@ mod tests {
                 "{told}"
             );
         }
+    }
+
+    #[test]
+    fn the_person_is_told_in_words_that_nothing_goes_out_without_gate() {
+        let (_dir, places) = places();
+        let told = |code: &str| {
+            let problems = BTreeMap::from([("gate".to_owned(), code.to_owned())]);
+            let idle = idle(Process::current().unwrap());
+            write(&places, &Report { problems, ..idle });
+            status(&places).unwrap().text()
+        };
+        assert!(told("already_running").contains("Gate does not run, so nothing reaches you"));
+        assert!(told("storage_error").contains("failed with storage_error"));
+        assert!(told("starting").contains("Gate is starting"));
     }
 
     #[test]

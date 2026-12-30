@@ -127,7 +127,7 @@ fn profile(policy: &Policy) -> Result<String> {
     for path in SYSTEM.iter().map(Path::new) {
         open.push(filter("subpath", path)?);
     }
-    let readable = || policy.read.iter().chain(&policy.gate);
+    let readable = || policy.read.iter();
     for path in readable().chain(writable.iter().copied()) {
         open.push(filter("subpath", path)?);
     }
@@ -156,8 +156,7 @@ fn profile(policy: &Policy) -> Result<String> {
     );
 
     let own = filter("subpath", &policy.tmp)?;
-    let mut outbound = vec![format!("(remote ip \"localhost:{port}\")"), own.clone()];
-    outbound.extend(filters("subpath", &policy.gate)?);
+    let outbound = [format!("(remote ip \"localhost:{port}\")"), own.clone()];
     rule("allow network-outbound", &outbound);
     rule(
         "allow network-bind network-inbound",
@@ -197,7 +196,6 @@ mod tests {
             write: vec!["/Users/me/state".into()],
             protect: vec!["/Users/me/state/a/settings.json".into()],
             tmp: "/private/tmp/akasha-x".into(),
-            gate: Some("/Users/me/gate/entrances/runs/r1".into()),
             door: Door::Port(4242),
             record: "/r".into(),
         }
@@ -221,23 +219,6 @@ mod tests {
         assert!(fixed.contains(r#"(literal "/Users/me/state")"#));
         assert!(fixed.contains(r#"(literal "/Users/me/state/a")"#));
         assert!(!fixed.contains(r#"(literal "/Users/me")"#));
-    }
-
-    #[test]
-    fn the_entrance_to_gate_can_be_reached_and_not_replaced() {
-        let profile = profile(&policy()).unwrap();
-        let entrance = r#"(subpath "/Users/me/gate/entrances/runs/r1")"#;
-        let rule = |name: &str| {
-            profile
-                .split(name)
-                .nth(1)
-                .unwrap()
-                .split("\n(")
-                .next()
-                .unwrap()
-        };
-        assert!(rule("(allow network-outbound").contains(entrance));
-        assert!(!rule("(allow file-write* file-link").contains(entrance));
     }
 
     #[test]

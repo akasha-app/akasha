@@ -40,6 +40,10 @@ pub fn rule(item: &Item, only_mentions: &[String], open_tasks: &HashSet<i64>) ->
     if text("kind") == Some("outcome") {
         return Some(outcome(item, open_tasks));
     }
+    if text("kind") == Some("gap") {
+        let why = "Something can have been missed there";
+        return Some(Verdict::rule(State::Later, why));
+    }
     if is("mentions") {
         return now("It names the secretary");
     }
@@ -516,6 +520,13 @@ mod tests {
     fn what_the_secretary_wrote_does_not_wake_it() {
         let own = json!({ "arrival": { "own": 12, "mentions": true } });
         assert_eq!(decided(own), Some(State::Skipped));
+    }
+
+    #[test]
+    fn that_something_can_have_been_missed_is_read_with_the_rest() {
+        let gap = json!({ "arrival": { "kind": "gap", "text": "Something in studio" } });
+        assert!(!item(1, gap.clone()).is_by_others());
+        assert_eq!(decided(gap), Some(State::Later));
     }
 
     #[test]

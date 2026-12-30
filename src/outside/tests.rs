@@ -1,0 +1,145 @@
+use super::*;
+use std::fs::File;
+use std::path::PathBuf;
+use std::thread::JoinHandle;
+use tokio::sync::mpsc;
+
+struct Lab {
+    _dir: tempfile::TempDir,
+    places: Places,
+    outside: Outside,
+    events: Events,
+    told: mpsc::Receiver<Event>,
+    key: Key,
+}
+
+fn key() -> Key {
+    Key::Given(MasterKey::parse(&MasterKey::generate()).unwrap())
+}
+
+impl Lab {
+    fn new() -> Self {
+        // The system limits the length of a socket's path.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let places = Places::at(dir.path().join("data")).unwrap();
+        std::fs::create_dir_all(places.root().join("data")).unwrap();
+        let (events, told) = mpsc::channel(64);
+        Self {
+            _dir: dir,
+            places,
+            outside: Outside::default(),
+            events,
+            told,
+            key: key(),
+        }
+    }
+
+    fn set_up() -> Self {
+        let lab = Self::new();
+        std::fs::create_dir_all(lab.gate()).unwrap();
+        lab
+    }
+
+    fn gate(&self) -> PathBuf {
+        self.places.component("gate")
+    }
+
+    fn start(&self) -> JoinHandle<()> {
+        let (outside, places) = (self.outside.clone(), self.places.clone());
+        let (events, key) = (self.events.clone(), self.key.clone());
+        std::thread::spawn(move || outside.keep(&places, &events, &key))
+    }
+
+    /// Returns once this is told of Gate, and what was told before.
+    fn until(&mut self, problem: Option<&str>) -> Vec<Option<String>> {
+        let mut before = Vec::new();
+        loop {
+            match self.told.blocking_recv().unwrap() {
+                Event::Works(PART, told) if told.as_deref() == problem => return before,
+                Event::Works(PART, told) => before.push(told),
+                _ => {}
+            }
+        }
+    }
+
+    /// As another Gate would.
+    fn lock(&self) -> File {
+        std::fs::create_dir_all(self.gate().join("local")).unwrap();
+        let lock = File::create(self.gate().join("local/lock")).unwrap();
+        lock.lock().unwrap();
+        lock
+    }
+}
+
+#[test]
+fn gate_runs_with_akasha_as_its_hook_until_akasha_ends() {
+    let mut lab = Lab::set_up();
+    let kept = lab.start();
+    assert_eq!(lab.until(None), [Some(STARTING.to_owned())]);
+    let up = lab.outside.up().unwrap();
+    assert_eq!(up.gate.status().hooks, [NAME]);
+    let none = up.wait(up.gate.events(&receiver(), 10, Duration::ZERO));
+    assert!(none.unwrap().is_empty(), "Akasha gets what arrives");
+
+    lab.outside.stop();
+    assert!(!up.gate.status().running && lab.outside.up().is_none());
+    kept.join().unwrap();
+
+    lab.outside = Outside::default();
+    lab.start();
+    lab.until(None);
+    lab.outside.stop();
+}
+
+#[test]
+fn who_never_set_gate_up_gets_none() {
+    let mut lab = Lab::new();
+    let kept = lab.start();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(lab.told.try_recv().is_err() && !lab.gate().exists());
+    lab.outside.stop();
+    kept.join().unwrap();
+}
+
+#[test]
+fn a_gate_that_cannot_start_is_told_of_and_starts_once_it_can() {
+    let mut lab = Lab::set_up();
+    let lock = lab.lock();
+    lab.start();
+    lab.until(Some("already_running"));
+    assert!(lab.outside.up().is_none());
+    drop(lock);
+    lab.until(None);
+    assert!(lab.outside.up().is_some());
+    lab.outside.stop();
+}
+
+#[test]
+fn without_the_persons_rules_there_is_no_gate() {
+    let mut lab = Lab::set_up();
+    std::fs::write(lab.places.rules(), "# mine\n").unwrap();
+    std::fs::write(lab.gate().join("rules.toml"), "# another\n").unwrap();
+    lab.start();
+    lab.until(Some("invalid_configuration"));
+    assert!(!lab.gate().join("data").exists(), "Gate was started");
+    lab.outside.stop();
+}
+
+#[test]
+fn a_key_that_cannot_be_had_is_asked_for_once() {
+    let mut lab = Lab::set_up();
+    lab.key = Key::Unfit;
+    let kept = lab.start();
+    lab.until(Some("master_key"));
+    kept.join().unwrap();
+    assert!(lab.outside.up().is_none());
+}
+
+#[test]
+fn a_key_in_the_environment_counts_only_where_others_cannot_read_it() {
+    let given = || Some(MasterKey::generate().into());
+    assert!(matches!(Key::read(None, true), Key::Keychain));
+    assert!(matches!(Key::read(given(), false), Key::Given(_)));
+    assert!(matches!(Key::read(given(), true), Key::Unfit));
+    assert!(matches!(Key::read(Some("x".into()), false), Key::Unfit));
+}

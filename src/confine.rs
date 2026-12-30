@@ -55,9 +55,6 @@ pub struct Policy {
     pub protect: Vec<PathBuf>,
     /// The run's own temporary folder, also writable.
     pub tmp: PathBuf,
-    /// A folder with the entrance to Gate that belongs to this run.
-    #[serde(default)]
-    pub gate: Option<PathBuf>,
     pub door: Door,
     /// Where each process the wrapper becomes is written down.
     pub record: PathBuf,
@@ -70,7 +67,6 @@ impl Policy {
         config: &Config,
         work: &Path,
         tmp: &Path,
-        gate: Option<PathBuf>,
         door: Door,
         record: PathBuf,
     ) -> Result<Self> {
@@ -138,7 +134,6 @@ impl Policy {
             write,
             protect,
             tmp: tmp.canonicalize()?,
-            gate,
             door,
             record,
         };
@@ -166,7 +161,6 @@ impl Policy {
             write: vec![state.canonicalize()?],
             protect: settings(agent.kind, &state),
             tmp: tmp.canonicalize()?,
-            gate: None,
             door,
             record,
         };
@@ -450,7 +444,6 @@ mod tests {
             write: write.iter().map(PathBuf::from).collect(),
             protect: Vec::new(),
             tmp: "/tmp/akasha-x".into(),
-            gate: None,
             door: Door::Port(1),
             record: "/r".into(),
         }
@@ -560,7 +553,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let door = Door::Port(1);
         let policy =
-            Policy::of_run(&places, &config, &work, tmp.path(), None, door, "/r".into()).unwrap();
+            Policy::of_run(&places, &config, &work, tmp.path(), door, "/r".into()).unwrap();
 
         let within = |path: &Path, folders: &[PathBuf]| {
             folders.iter().any(|folder| path.starts_with(folder))
@@ -625,7 +618,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let door = Door::Port(1);
         let policy =
-            Policy::of_run(&places, &config, &work, tmp.path(), None, door, "/r".into()).unwrap();
+            Policy::of_run(&places, &config, &work, tmp.path(), door, "/r".into()).unwrap();
         assert!(policy.write.contains(&dir.join("real")));
         assert!(policy.read.contains(&dir.join("link")));
         assert!(places.tasks().is_dir(), "before the first task");
@@ -641,7 +634,7 @@ mod tests {
         prepare(&places, AgentKind::Claude, &work).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let door = Door::Port(1);
-        let refused = Policy::of_run(&places, &config, &work, tmp.path(), None, door, "/r".into());
+        let refused = Policy::of_run(&places, &config, &work, tmp.path(), door, "/r".into());
         assert!(matches!(refused, Err(Error::Configuration(_))));
     }
 
@@ -654,7 +647,7 @@ mod tests {
         prepare(&places, AgentKind::Claude, &work).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let door = Door::Port(1);
-        let refused = Policy::of_run(&places, &config, &work, tmp.path(), None, door, "/r".into());
+        let refused = Policy::of_run(&places, &config, &work, tmp.path(), door, "/r".into());
         let Err(Error::Configuration(message)) = refused else {
             panic!("a missing folder is a configuration error");
         };

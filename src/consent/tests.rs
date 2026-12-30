@@ -240,10 +240,23 @@ fn a_rule_lets_pass_as_many_in_a_day_as_it_says_and_one_that_failed_is_none() {
     assert_eq!(bench.ask(&saying("a", "1")), Answer::Pass, "the same again");
     assert_eq!(bench.ask(&saying("b", "2")), Answer::Pass);
     assert_eq!(bench.ask(&saying("c", "3")), Answer::Waiting);
-    bench.consent.did_not_happen("b", bench.now).unwrap();
+    bench.consent.ended("a", true, bench.now).unwrap();
+    assert_eq!(bench.ask(&saying("c", "3")), Answer::Waiting);
+    bench.consent.ended("b", false, bench.now).unwrap();
     assert_eq!(bench.ask(&saying("d", "4")), Answer::Pass);
     bench.later(24 * 60 + 1);
     assert_eq!(bench.ask(&saying("e", "5")), Answer::Pass);
+}
+
+#[test]
+fn what_is_over_waits_for_nobody() {
+    let mut bench = Bench::new("");
+    assert_eq!(bench.ask(&post("a")), Answer::Waiting);
+    bench.model("a", Verdict::Ask);
+    assert_eq!(bench.consent.waiting(bench.now).unwrap(), 1);
+    bench.consent.ended("a", false, bench.now).unwrap();
+    assert_eq!(bench.consent.waiting(bench.now).unwrap(), 0);
+    assert_eq!(bench.agree("a", None), Taken::TooLate);
 }
 
 #[test]
@@ -1431,6 +1444,21 @@ fn a_copy_that_stopped_halfway_is_no_lack_of_rules_and_goes_on() {
     assert!(matches!(told.as_slice(), [News::Rules(_), News::Policy]));
     assert!(bench.consent.news(&bench.studio).unwrap().is_empty());
     assert!(gate.join("rules.toml").exists());
+}
+
+#[test]
+fn nothing_is_taken_over_while_the_gate_of_before_still_goes_by_it() {
+    let mut bench = Bench::new("");
+    let gate = gate_before(&bench.places);
+    std::fs::create_dir_all(gate.join("local")).unwrap();
+    let lock = std::fs::File::create(gate.join("local/lock")).unwrap();
+    lock.lock().unwrap();
+    assert!(bench.consent.carry_over().is_err());
+    assert_eq!(bench.ask(&post("a")), stop("rules_unusable"));
+    std::fs::write(gate.join("policy.md"), "Never a date.").unwrap();
+    drop(lock);
+    assert_eq!(bench.consent.policy().unwrap(), "Never a date.");
+    assert_eq!(bench.ask(&post("a")), stop("rule"));
 }
 
 #[test]

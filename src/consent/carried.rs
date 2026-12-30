@@ -2,9 +2,12 @@
 //! Akasha's. The originals stay as they are.
 
 use super::{Pins, read, replace, rules};
+use crate::error::{self, Error};
 use crate::places::Places;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction};
 use serde::Deserialize;
+use std::fs::{File, TryLockError};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -47,6 +50,24 @@ impl Before {
             (folder.join("policy.md"), places.policy()),
         ];
         Self { folder, files }
+    }
+
+    /// Keeps a Gate from starting. One that runs still goes by its own files,
+    /// and what the person changes there would be left behind.
+    pub fn alone(&self) -> error::Result<Option<File>> {
+        let lock = match File::open(self.folder.join("local").join("lock")) {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        match lock.try_lock() {
+            Ok(()) => Ok(Some(lock)),
+            Err(TryLockError::WouldBlock) => Err(Error::Component {
+                command: "Gate".into(),
+                code: "already_running".into(),
+            }),
+            Err(TryLockError::Error(error)) => Err(error.into()),
+        }
     }
 
     /// Takes everything over, once. Done again after it stopped halfway, it
@@ -156,7 +177,7 @@ fn is_there(path: &Path) -> Result<bool, Trouble> {
             Ok(_) => Ok(true),
             Err(_) => Err(UNREADABLE),
         },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
         Err(_) => Err(UNREADABLE),
     }
 }

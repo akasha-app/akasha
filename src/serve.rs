@@ -9,11 +9,13 @@ use crate::alarm::{Alarm, after, next_reading};
 use crate::components::{Components, Memory};
 use crate::config::{Config, Role, Runs};
 use crate::confine::temporary;
+use crate::consent::{Consent, Limits};
 use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
 use crate::gate::Gate;
 use crate::inbox::{Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
+use crate::outside::{self, Key, Outside};
 use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
@@ -24,14 +26,13 @@ use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
 use crate::variables;
 use crate::wake::{self, Due, Seat, Situation, Untold, Waiting, plan_errands, spent_until};
-use crate::{ask, judge, planted, run, said, triage, web};
+use crate::{ask, planted, run, said, triage, web};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{File, TryLockError};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
@@ -64,8 +65,9 @@ const ARRIVED: &str = "Something arrived about it";
 const ERRAND: &str = "The crew is done with errand ";
 /// When the task to dream comes up each night.
 const DREAM_AT: jiff::civil::Time = jiff::civil::Time::constant(3, 0, 0, 0);
-/// How long one request to Gate waits for something new.
-const WAIT: Duration = Duration::from_secs(60);
+/// How long is kept what the person was asked to consent to, and what was
+/// said to it.
+const KEEP_CONSENT: SignedDuration = SignedDuration::from_hours(90 * 24);
 
 /// What this program says about itself, for whoever asks why nothing
 /// happens.
@@ -76,8 +78,8 @@ pub struct Report {
     /// What does not work, with the code of its error.
     pub problems: BTreeMap<String, String>,
     pub waiting: Vec<Waiting>,
-    /// How many questions are known to wait for the person on the Desk. Null
-    /// when none is and Gate, which may have more, was never heard.
+    /// How many questions wait for the person on the Desk. Null until they
+    /// were counted.
     #[serde(default)]
     pub questions: Option<usize>,
 }
@@ -98,8 +100,6 @@ pub enum Event {
     /// Which of the items that were asked about ask something of the
     /// secretary, and why.
     Meant(Vec<i64>, HashMap<i64, String>),
-    /// How many actions wait for the person.
-    Consent(usize),
     /// The person was told how much waits, in which language, or could not be.
     Told(Option<(usize, Option<String>)>),
     /// The process of a run ended.
@@ -114,6 +114,7 @@ struct Serve {
     inbox: Inbox,
     tasks: Tasks,
     crew: Crew,
+    consent: Consent,
     config: Config,
     events: Events,
     /// The items the model is asked about at the moment, by question. One of
@@ -130,9 +131,7 @@ struct Serve {
     ways: HashMap<i64, prefilter::Way>,
     due: Vec<Due>,
     exited: HashSet<i64>,
-    /// How many actions wait for the person, and what they were told last.
-    /// Unknown until Gate answered once.
-    consent: Option<usize>,
+    /// What the person was told last of how much waits.
     told: Option<(usize, Option<String>)>,
     telling: bool,
     cleaned: Option<Timestamp>,
@@ -141,7 +140,8 @@ struct Serve {
 }
 
 /// Runs until it is asked to end. The runs it started go on.
-pub fn serve(places: &Places) -> Result<()> {
+pub fn serve(places: &Places, key: Key) -> Result<()> {
+    akasha_gate::harden();
     let lock = File::create(places.lock())?;
     match lock.try_lock() {
         Ok(()) => {}
@@ -161,6 +161,7 @@ pub fn serve(places: &Places) -> Result<()> {
         inbox: Inbox::open(&places.inbox())?,
         tasks: Tasks::open(&places.tasks())?,
         crew: Crew::open(places)?,
+        consent: Consent::open(places, Limits::default())?,
         config,
         events: events.clone(),
         triaging: HashSet::new(),
@@ -170,7 +171,6 @@ pub fn serve(places: &Places) -> Result<()> {
         ways: HashMap::new(),
         due: Vec::new(),
         exited: HashSet::new(),
-        consent: None,
         told: None,
         telling: false,
         cleaned: None,
@@ -184,12 +184,22 @@ pub fn serve(places: &Places) -> Result<()> {
         written: None,
     };
     // Each has connections of its own and ends with this process.
-    for part in [watch_sources, take_arrivals, judge_actions, web::listen] {
+    for part in [watch_sources, web::listen] {
         let (places, events) = (places.clone(), events.clone());
         std::thread::spawn(move || part(&places, &events));
     }
-    drop(events);
-    runtime.block_on(serve.stay(received))
+    let outside = Outside::default();
+    {
+        let (outside, places, events) = (outside.clone(), places.clone(), events.clone());
+        std::thread::spawn(move || outside::take_arrivals(&outside, &places, &events));
+    }
+    {
+        let (outside, places) = (outside.clone(), places.clone());
+        std::thread::spawn(move || outside.keep(&places, &events, &key));
+    }
+    let ended = runtime.block_on(serve.stay(received));
+    outside.stop();
+    ended
 }
 
 impl Serve {
@@ -268,7 +278,6 @@ impl Serve {
                     }
                 }
             }
-            Event::Consent(count) => self.consent = Some(count),
             Event::Told(told) => {
                 self.telling = false;
                 self.told = told.or(self.told.take());
@@ -1332,9 +1341,12 @@ impl Serve {
         let Some(crew) = self.note("crew_errands", crew) else {
             return;
         };
-        let count = asking + self.consent.unwrap_or(0) + crew;
-        let is_known = self.consent.is_some() || count > 0;
-        self.report.questions = is_known.then_some(count);
+        let actions = self.consent.waiting(Timestamp::now());
+        let Some(actions) = self.note("consent", actions) else {
+            return;
+        };
+        let count = asking + actions + crew;
+        self.report.questions = Some(count);
         let language = self.config.language().map(String::from);
         let wanted = (count, language);
         if self.telling || self.told.as_ref() == Some(&wanted) {
@@ -1368,6 +1380,7 @@ impl Serve {
         self.inbox.forget_old(now)?;
         Journal::open(&self.places)?.forget_old(now)?;
         self.crew.forget_old(now)?;
+        self.consent.forget(now - KEEP_CONSENT)?;
         let old = |entry: &std::fs::DirEntry| {
             let modified = entry.metadata().and_then(|meta| meta.modified());
             modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEEP))
@@ -1411,7 +1424,7 @@ fn reason(ended: &Ended) -> String {
 }
 
 /// What went wrong, in one word where the part that failed has one.
-fn code(error: &Error) -> String {
+pub(crate) fn code(error: &Error) -> String {
     match error {
         Error::Component { code, .. } => code.clone(),
         error => error.code().into(),
@@ -1434,7 +1447,7 @@ fn write(places: &Places, report: &Report) -> Result<()> {
 
 /// Has `ask` recall what it needs. A memory that cannot be recalled is a clue
 /// less and holds nothing up, but the status says so.
-fn with_memories<T>(
+pub(crate) fn with_memories<T>(
     places: &Places,
     events: &Events,
     ask: impl FnOnce(&mut dyn FnMut(&str) -> Vec<Memory>) -> T,
@@ -1480,7 +1493,7 @@ fn ask_hosted(
 
 /// The sources as the person set them. What Akasha and its runs write is
 /// never news.
-fn sources(places: &Places) -> Result<senses::Config> {
+pub(crate) fn sources(places: &Places) -> Result<senses::Config> {
     let mut config = Config::read(&places.config())?.senses();
     if let Ok(archive) = crate::folders::Folders::of(places, "archive") {
         config = config.with_archive(&archive.data);
@@ -1491,7 +1504,7 @@ fn sources(places: &Places) -> Result<senses::Config> {
     Ok(config)
 }
 
-fn engine(places: &Places) -> Result<Engine> {
+pub(crate) fn engine(places: &Places) -> Result<Engine> {
     let inbox = Inbox::open(&places.inbox())?;
     let records = Records::open(places)?;
     let settings = places.config();
@@ -1548,90 +1561,6 @@ fn watch_sources(places: &Places, events: &Events) {
         };
         let _ = events.blocking_send(Event::Works("senses", None));
         watch.run()
-    });
-}
-
-/// Moves what Gate received into the Inbox. Confirmed only then, nothing is
-/// lost in between.
-fn take_arrivals(places: &Places, events: &Events) {
-    keep_at("gate", events, || {
-        let mut engine = engine(places)?;
-        loop {
-            let Some(gate) = Gate::there(places) else {
-                std::thread::sleep(WAIT);
-                continue;
-            };
-            let arrivals = gate.arrivals(WAIT)?;
-            let _ = events.blocking_send(Event::Works("gate", None));
-            if arrivals.is_empty() {
-                continue;
-            }
-            engine.config = sources(places)?;
-            let mut stored = Vec::new();
-            for arrival in &arrivals {
-                let Some(id) = arrival["id"].as_str() else {
-                    continue;
-                };
-                engine.receive(arrival)?;
-                stored.push(id);
-            }
-            gate.confirm(&stored)?;
-            let _ = events.blocking_send(Event::Changed);
-        }
-    });
-}
-
-/// Gives Gate the verdict of its model, each in a thread of its own.
-fn judge_actions(places: &Places, events: &Events) {
-    let busy: Arc<Mutex<HashSet<String>>> = Arc::default();
-    keep_at("gate_model", events, || {
-        let mut seen = None;
-        loop {
-            let Some(gate) = Gate::there(places) else {
-                let _ = events.blocking_send(Event::Consent(0));
-                std::thread::sleep(WAIT);
-                continue;
-            };
-            let pending = match gate.pending(seen, WAIT) {
-                Ok(pending) => pending,
-                // That Gate is away is told by what takes its arrivals.
-                Err(_) => {
-                    std::thread::sleep(Duration::from_secs(5));
-                    seen = None;
-                    continue;
-                }
-            };
-            seen = Some(pending.revision);
-            let _ = events.blocking_send(Event::Consent(pending.waiting.len()));
-            for request in pending.judge {
-                let Some(reference) = request["ref"].as_str().map(String::from) else {
-                    continue;
-                };
-                // Read first: a request that is noted as busy needs the thread
-                // that takes the note away again.
-                let config = Config::read(&places.config())?;
-                if !busy.lock().unwrap().insert(reference.clone()) {
-                    continue;
-                }
-                let (places, gate, busy) = (places.clone(), gate.clone(), busy.clone());
-                let events = events.clone();
-                std::thread::spawn(move || {
-                    let policy = gate.policy();
-                    let judgment = match policy {
-                        Ok(policy) => with_memories(&places, &events, |recall| {
-                            judge::judge(&places, &config, &request, &policy, recall)
-                        }),
-                        // Without the policy something it forbids could pass.
-                        Err(error) => judge::Judgment {
-                            passes: false,
-                            why: format!("The policy could not be read: {error}"),
-                        },
-                    };
-                    let _ = gate.judge(&reference, judgment.passes, &judgment.why);
-                    busy.lock().unwrap().remove(&reference);
-                });
-            }
-        }
     });
 }
 
@@ -1714,6 +1643,7 @@ mod tests {
                 inbox: Inbox::open(&places.inbox()).unwrap(),
                 tasks: Tasks::open(&places.tasks()).unwrap(),
                 crew: Crew::open(&places).unwrap(),
+                consent: Consent::open(&places, Limits::default()).unwrap(),
                 config: Config::parse(&config).unwrap(),
                 places,
                 events: sender,
@@ -1724,7 +1654,6 @@ mod tests {
                 ways: HashMap::new(),
                 due: Vec::new(),
                 exited: HashSet::new(),
-                consent: None,
                 told: None,
                 telling: false,
                 cleaned: None,

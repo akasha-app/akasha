@@ -35,7 +35,7 @@ const QUESTIONS: [(&str, &[&str], &str); 3] = [
 ];
 
 /// The commands of the components, which the agent may run.
-pub const COMPONENTS: [&str; 4] = ["akasha", "akasha-cortex", "akasha-archive", "akasha-gate"];
+pub const COMPONENTS: [&str; 3] = ["akasha", "akasha-cortex", "akasha-archive"];
 
 #[derive(Clone)]
 pub struct Components {
