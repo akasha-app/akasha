@@ -30,6 +30,10 @@ fn asked_with(settings: &str) -> (Lab, Run) {
     let words = "Tell them that the proofs are dry.";
     lab.board.say(Speaker::Person, "person", None, words);
     let run = lab.run();
+    // Akasha writes that itself, and `Board::next` would hit it.
+    until("a line says that it thinks", || {
+        (!lab.board.shown().is_empty()).then_some(())
+    });
     (lab, run)
 }
 
@@ -126,6 +130,9 @@ fn what_may_have_been_done_before_is_done_again_only_by_the_person() {
         desk.send(&page, &["/actions", TEXT], &[("do", "send")]);
         page
     };
+    until("the person is told that it waits", || {
+        (!posted(&lab, "person").is_empty()).then_some(())
+    });
     lab.board.next(Next::Lost);
     assert!(!sends().contains("tried before"));
     comes_to(&run, &waits, "unknown");
