@@ -25,6 +25,7 @@ use akasha_gate::{
 };
 use axum::Router;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -164,7 +165,9 @@ impl Outside {
                     pause = SHORTEST;
                     self.stand().up = Some(up.clone());
                     self.0.1.notify_all();
-                    self.watch(&up, tell);
+                    self.watch(&up, tell, |now| {
+                        let _ = events.blocking_send(Event::SignedOut(now));
+                    });
                     up.wait(up.gate.stop());
                     self.stand().up = None;
                     self.0.1.notify_all();
@@ -187,12 +190,18 @@ impl Outside {
     }
 
     /// Returns once Gate ended or is to end.
-    fn watch(&self, up: &Up, tell: impl Fn(Option<String>)) {
+    fn watch(&self, up: &Up, tell: impl Fn(Option<String>), signed_out: impl Fn(SignedOut)) {
         let mut told = Some(STARTING.to_owned());
+        let (mut sent, mut known) = (None, BTreeSet::new());
         loop {
             let status = up.gate.status();
             if !status.running {
                 return;
+            }
+            let now = SignedOut::of(&status.accounts, &mut known);
+            if sent.as_ref() != Some(&now) {
+                signed_out(now.clone());
+                sent = Some(now);
             }
             let problem = (!status.broken.is_empty()).then(|| PART_ENDED.to_owned());
             if problem != told {
@@ -306,6 +315,31 @@ fn connected(gate: &Gate) -> Vec<Account> {
     let mut accounts = gate.accounts();
     accounts.retain(|one| one.ended.is_none());
     accounts
+}
+
+/// How the accounts stand with their sign-ins, by identity.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignedOut {
+    /// The person has to sign in to these again.
+    pub ended: BTreeSet<String>,
+    /// Since Gate started, it could not tell of these yet.
+    pub in_doubt: BTreeSet<String>,
+}
+
+impl SignedOut {
+    /// `known` gathers the accounts Gate could tell of.
+    fn of(accounts: &[Account], known: &mut BTreeSet<String>) -> Self {
+        let those = |which: fn(&Account) -> bool| -> BTreeSet<String> {
+            let those = accounts.iter().filter(|one| which(one));
+            those.map(|one| one.id.as_str().to_owned()).collect()
+        };
+        known.extend(those(|one| !is_in_doubt(one)));
+        let in_doubt = those(is_in_doubt);
+        Self {
+            ended: those(is_signed_out),
+            in_doubt: in_doubt.difference(known).cloned().collect(),
+        }
+    }
 }
 
 pub fn receiver() -> ReceiverName {

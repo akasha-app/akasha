@@ -25,6 +25,7 @@ pub use words::{Event, Happened, Origin, Said};
 use crate::error::{Error, Result};
 use crate::inbox::create_schema;
 use crate::judge::Judgment;
+use crate::outside::SignedOut;
 use crate::places::Places;
 use carried::Before;
 use jiff::civil::Date;
@@ -979,6 +980,22 @@ impl Consent {
         }
         (self.connection).execute("DELETE FROM seen WHERE what='waiting'", [])?;
         Ok(())
+    }
+
+    /// The accounts the person has to sign in to again, as was known last.
+    pub fn signed_out(&mut self) -> Result<BTreeSet<String>> {
+        let sql = "SELECT mark FROM seen WHERE what='signed_out'";
+        let found = self.connection.query_row(sql, [], |row| row.get(0));
+        let mark: Option<String> = found.optional()?;
+        Ok(mark.map_or_else(|| Ok(BTreeSet::new()), |mark| serde_json::from_str(&mark))?)
+    }
+
+    /// Of one in doubt, what was known before stands.
+    pub fn note_signed_out(&mut self, now: SignedOut) -> Result<()> {
+        let before = self.signed_out()?;
+        let mut signed_out = now.ended;
+        signed_out.extend(before.intersection(&now.in_doubt).cloned());
+        self.note_seen("signed_out", &serde_json::to_string(&signed_out)?)
     }
 
     /// An empty file at the first look is no change.

@@ -72,10 +72,12 @@ fn words(service: &Connector, way: &Way, site: &str) -> Words {
         }
         ("github", By::SignIn) => {
             step(&format!(
-                "At https://github.com/settings/developers, under OAuth Apps, register a new app. Its Authorization callback URL is {site}{BACK}; the rest is up to you. Expire user access tokens has to be switched off there. An app that is registered from January 5, 2027 on cannot do that: then use a token of your own."
+                "At https://github.com/settings/developers, under OAuth Apps, register a new app. Its Authorization callback URL is {site}{BACK}; the rest is up to you, and Expire user access tokens can stay on."
             ));
             step("Generate a client secret there, and copy it and the Client ID.");
-            step("Go on here, and paste both on the next page. They are used once and not kept.");
+            step(
+                "Go on here, and paste both on the next page. Where the tokens of the app expire, Gate keeps both in its vault, encrypted, to renew them. Otherwise they are used once and not kept.",
+            );
             step("GitHub asks you to allow the app, and leads you back.");
             step(MIGHT);
             "GitHub, with an app of your own".into()
@@ -107,6 +109,23 @@ fn words(service: &Connector, way: &Way, site: &str) -> Words {
         title,
         steps,
         person,
+    }
+}
+
+/// How the person signs in again to an account there is.
+pub(super) fn steps_again(service: &str, site: &str) -> Vec<String> {
+    match service {
+        "github" => vec![
+            format!(
+                "At https://github.com/settings/developers, under OAuth Apps, open the app you made. Its Authorization callback URL has to be {site}{BACK}."
+            ),
+            "Copy its Client ID. GitHub shows a client secret only once, so generate a new one if you did not keep it.".into(),
+            "Press the button here, and paste both on the next page. GitHub leads you back.".into(),
+        ],
+        _ => vec![
+            "Press the button here, and type what is asked for on the next page.".into(),
+            "The service leads you back.".into(),
+        ],
     }
 }
 
@@ -171,7 +190,7 @@ fn failure(code: &str) -> &'static str {
         "account_exists" => "An account already has this name. Choose another, or disconnect it.",
         "one_account_only" => "Only one account of this service can be connected.",
         "account_differs" => {
-            "These keys belong to another account. Nothing was changed; to use them, connect it as a new one."
+            "That belongs to another account there. Nothing was changed; to use it, connect it as a new one."
         }
         "unknown_account" => "This account is not connected any more.",
         "malformed_request" => "Something is missing, or is not of the kind that is asked for.",
@@ -367,6 +386,15 @@ impl Visit<'_> {
         self.key_form(what, Confirmed::by_the_person())
     }
 
+    pub(super) fn sign_in_again(&self, doors: &Doors) -> Result<Reply> {
+        let account = self.form.get("account").unwrap_or_default();
+        if !self.is_signed(doors, "/accounts/sign-in", account)? {
+            return Ok(not_accepted());
+        }
+        let what = Connecting::SignInAgain(AccountId::from(account));
+        self.key_form(what, Confirmed::by_the_person())
+    }
+
     pub(super) fn disconnect_account(&self, doors: &Doors) -> Result<Reply> {
         let account = self.form.get("account").unwrap_or_default();
         if !self.is_signed(doors, "/accounts/disconnect", account)? {
@@ -384,7 +412,8 @@ impl Visit<'_> {
     fn key_form(&self, what: Connecting, by: Confirmed) -> Result<Reply> {
         // Which sites a service leads through until the person can sign in is
         // its own.
-        let leads_to = matches!(what, Connecting::SignIn(_)).then(|| "https:".to_owned());
+        let is_sign_in = matches!(what, Connecting::SignIn(_) | Connecting::SignInAgain(_));
+        let leads_to = is_sign_in.then(|| "https:".to_owned());
         let form = match self.page.outside.connect(what, BACK, by) {
             Ok(form) => form,
             Err(error) => return failed(error),

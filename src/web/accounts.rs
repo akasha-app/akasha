@@ -1,13 +1,15 @@
 //! What Gate is connected to and what it did, as the page shows it.
 
 use super::Visit;
-use super::connect::{BACK, CHANGED};
+use super::connect::{BACK, CHANGED, steps_again};
 use super::doors::Doors;
 use super::html::{Html, html};
 use super::pages::{Kept, LISTED, list, time, words};
 use crate::error::{Error, Result};
+use crate::outside::{is_in_doubt, is_signed_out};
 use akasha_gate::{Account, CallView, Entry, LedgerFilter};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 impl Visit<'_> {
     pub(super) fn accounts(&self, doors: &Doors) -> Result<Html> {
@@ -35,24 +37,59 @@ impl Visit<'_> {
     }
 
     fn changes(&self, account: &Account) -> Html {
-        let form = |path: &'static str, words: &'static str| {
-            html!(
-                r#"<form method="post" action="{}" data-signs="{}" data-always>{}
-                <input type="hidden" name="account" value="{}"><button>{}</button> <span class="says alarm" role="alert"></span></form>"#,
-                path,
-                account.id.as_str(),
-                self.hidden(),
-                account.id.as_str(),
-                words
-            )
-        };
         html!(
             r#"<details id="{}"><summary>Change</summary><div class="row">{}{}</div>
             <p class="faint">Disconnecting removes its keys and drops what still waits. A rule of yours that names it waits for the next account you connect under this name. What you allowed at the service is taken back there.</p></details>"#,
             format!("account-{}", account.id.as_str()),
-            form("/accounts/rekey", "Give it new keys"),
-            form("/accounts/disconnect", "Disconnect")
+            self.step(account, "/accounts/rekey", "Give it new keys"),
+            self.step(account, "/accounts/disconnect", "Disconnect")
         )
+    }
+
+    /// A step with the account that takes the passkey.
+    fn step(&self, account: &Account, path: &'static str, words: &'static str) -> Html {
+        html!(
+            r#"<form method="post" action="{}" data-signs="{}" data-always>{}
+            <input type="hidden" name="account" value="{}"><button>{}</button> <span class="says alarm" role="alert"></span></form>"#,
+            path,
+            account.id.as_str(),
+            self.hidden(),
+            account.id.as_str(),
+            words
+        )
+    }
+
+    /// The accounts the person has to sign in to again, for the Desk. `known`
+    /// are those Akasha remembers.
+    pub(super) fn signed_out(&self, doors: &Doors, known: &BTreeSet<String>) -> Result<Vec<Html>> {
+        let mut accounts = self.page.outside.accounts().unwrap_or_default();
+        accounts.retain(|one| {
+            is_signed_out(one) || is_in_doubt(one) && known.contains(one.id.as_str())
+        });
+        let mut shown = Vec::new();
+        for account in &accounts {
+            let way = match self.no_way_to_change(doors, "/", CHANGED)? {
+                Some(instead) => instead,
+                None => {
+                    let steps = steps_again(&account.service, &self.config.web.origin());
+                    let steps = steps.into_iter().map(|step| html!("<li>{}</li>", step));
+                    html!(
+                        r#"<ol>{}</ol><div class="row">{}{}</div>
+                        <p class="faint">Where you connected it with a token of your own, give it a new one instead.</p>"#,
+                        steps.collect::<Html>(),
+                        self.step(account, "/accounts/sign-in", "Sign in again"),
+                        self.step(account, "/accounts/rekey", "Give it a new token")
+                    )
+                }
+            };
+            shown.push(html!(
+                r#"<section class="sheet"><h3>Sign in to {} again</h3>
+                <p>The sign-in to this account has ended, so nothing goes there and nothing arrives. It stays the same account, with its history and your rules, and what happened meanwhile arrives afterwards.</p>{}</section>"#,
+                account.name.as_str(),
+                way
+            ));
+        }
+        Ok(shown)
     }
 
     /// Whether a Gate was ever set up.
@@ -122,6 +159,9 @@ fn account(account: &Account, changes: Html) -> Html {
     let parts = parts.into_iter();
     let parts = parts.filter_map(|(before, name)| Some(format!("{before}{}", name?)));
     let state = match account.trouble.as_ref().map(|code| code.as_str()) {
+        Some("sign_in_ended") => {
+            "Its sign-in has ended, so nothing goes there and nothing arrives. The Desk leads you through signing in again."
+        }
         Some("keys_missing") => "Its keys are missing, so nothing goes there and nothing arrives.",
         Some("service_unsupported") => "This version of Akasha does not know the service.",
         Some(_) => "It is out of order.",

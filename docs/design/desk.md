@@ -163,12 +163,19 @@ has the words for it. A way it has no words for is offered all the same.
   draws the form and hands the path through without reading what is sent. It
   sees the code a service leads back with, which is of no use without a secret
   that Gate holds.
+- **What is kept of the person's own app is said there.** The tokens of an app at
+  GitHub end after some hours, and Gate renews them with the id and the secret of
+  the app. Both then stay in its vault, and the page says so before they are
+  typed.
 - **It works at one address**, that of `web.link` or `http://localhost` without
   it, since Gate takes a form from there alone. Opened elsewhere, the page names
   that address. It is the browser of the person that follows a service back, so
   the page needs no address others can reach.
 - The code leaves the address bar at once, and what went wrong is told in words
   of the page's own, since anybody can write a link to it.
+- **An account whose sign-in ended waits on the Desk** until the person has signed
+  in again. That is for the same account: its history and the rules for it stay,
+  and what happened meanwhile arrives.
 - Only the page with the form of a sign-in lets the browser go on to another
   site from a form. Browsers hold the answer to a form to the same limit as the
   form, and which sites a service leads through is its own.

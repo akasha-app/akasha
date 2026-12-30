@@ -2,7 +2,7 @@
 //! is asked for.
 
 use super::*;
-use crate::outside::Connecting;
+use crate::outside::{Connecting, SignedOut};
 use akasha_gate::{By, SignedInAs};
 
 #[derive(Clone, Default)]
@@ -10,6 +10,10 @@ pub(super) struct Linking {
     asked: Arc<Mutex<Vec<String>>>,
     /// The code it refuses with.
     refuses: Arc<Mutex<Option<&'static str>>>,
+    /// Whether the sign-in to an account at GitHub ended.
+    ended: Arc<AtomicBool>,
+    /// Whether Gate cannot tell so.
+    in_doubt: Arc<AtomicBool>,
 }
 
 impl Linking {
@@ -46,7 +50,7 @@ impl Beyond for Linking {
     }
 
     fn accounts(&self) -> Result<Vec<Account>> {
-        Ok(vec![Account {
+        let studio = Account {
             id: "a1".into(),
             name: "studio".into(),
             service: "slack".into(),
@@ -55,7 +59,18 @@ impl Beyond for Linking {
             trouble: None,
             reading: None,
             ended: None,
-        }])
+        };
+        let hub = Account {
+            id: "a2".into(),
+            name: "hub".into(),
+            service: "github".into(),
+            listening: false,
+            trouble: (!self.in_doubt.load(Ordering::Relaxed))
+                .then(|| "sign_in_ended".parse().unwrap()),
+            ..studio.clone()
+        };
+        let hub = self.ended.load(Ordering::Relaxed).then_some(hub);
+        Ok([studio].into_iter().chain(hub).collect())
     }
 
     fn calls(&self, _: usize) -> Result<Vec<CallView>> {
@@ -407,6 +422,8 @@ fn an_app_at_github_is_registered_with_the_address_of_this_page() {
         "{way}"
     );
     assert!(way.contains("merge, push and delete"), "{way}");
+    assert!(!way.contains("switched off"), "{way}");
+    assert!(way.contains("keeps both in its vault"), "{way}");
 
     let answer = by(&site, &device, "/accounts/connect github sign-in hub ");
     let form = format!("service=github&how=sign-in&name=hub&{answer}");
@@ -433,4 +450,59 @@ fn whoever_has_no_app_at_slack_is_led_to_one_that_is_filled_in() {
     let definition = slack.unwrap().app_definition().unwrap();
     let whole = |text: &[u8]| serde_json::from_slice::<Value>(text).unwrap();
     assert_eq!(whole(&bytes), whole(definition.as_bytes()));
+}
+
+#[test]
+fn an_account_whose_sign_in_ended_waits_on_the_desk_until_the_person_signs_in_again() {
+    let (site, gate, token, device) = linked();
+    let desk = |origin| site.ask(origin, &token, "/", None).body;
+    assert!(desk(PUBLISHED).contains("Nothing waits for you"));
+    gate.ended.store(true, Ordering::Relaxed);
+    // Gate, started again, cannot tell before it reached the service.
+    gate.in_doubt.store(true, Ordering::Relaxed);
+    assert!(desk(PUBLISHED).contains("Nothing waits for you"));
+    let known = SignedOut {
+        ended: ["a1".to_owned(), "a2".to_owned()].into(),
+        ..SignedOut::default()
+    };
+    site.consent().note_signed_out(known).unwrap();
+    let page = desk(PUBLISHED);
+    assert!(page.contains("hub") && !page.contains("studio"), "{page}");
+    site.consent()
+        .note_signed_out(SignedOut::default())
+        .unwrap();
+    gate.in_doubt.store(false, Ordering::Relaxed);
+
+    let page = desk(PUBLISHED);
+    assert!(!page.contains("Nothing waits for you"), "{page}");
+    assert_eq!(page.matches("action=\"/accounts/sign-in\"").count(), 1);
+    assert!(page.contains("hub") && !page.contains("studio"), "{page}");
+    let elsewhere = desk(HERE);
+    assert!(elsewhere.contains("hub") && !elsewhere.contains("/accounts/sign-in"));
+    assert!(elsewhere.contains(PUBLISHED), "{elsewhere}");
+    let settings = site.ask(PUBLISHED, &token, "/settings", None).body;
+    assert!(settings.contains("Its sign-in has ended"), "{settings}");
+
+    let send = |purpose: &str| {
+        let form = format!("account=a2&{}", by(&site, &device, purpose));
+        site.post(&token, "/accounts/sign-in", &form)
+    };
+    for purpose in ["", "/accounts/sign-in a1", "/accounts/rekey a2"] {
+        assert_eq!(send(purpose).status, StatusCode::FORBIDDEN, "{purpose}");
+    }
+    assert_eq!(gate.asked(), Vec::<String>::new());
+    let page = send("/accounts/sign-in a2");
+    assert!(page.body.contains("/gate/keys/ticket"), "{}", page.body);
+    assert_eq!(
+        gate.asked(),
+        [r#"SignInAgain(AccountId("a2")) /accounts/connect"#]
+    );
+    let response = page.into_response();
+    let policy = &response.headers()[header::CONTENT_SECURITY_POLICY];
+    assert!(
+        policy
+            .to_str()
+            .unwrap()
+            .contains("form-action 'self' https:;")
+    );
 }
