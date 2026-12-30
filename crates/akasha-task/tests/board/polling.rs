@@ -1,4 +1,5 @@
 use crate::fixture::Fixture;
+use akasha_task::Tracker;
 use serde_json::json;
 
 #[test]
@@ -18,6 +19,23 @@ fn a_new_item_comes_up_once() {
     let followed = f.follow();
     assert!(followed.came.is_empty() && !followed.is_changed);
     assert_eq!(f.due(), due);
+}
+
+#[test]
+fn the_kind_of_an_item_is_known_however_it_is_spelled() {
+    let f = Fixture::new();
+    for kind in ["ISSUE", "issue", "DRAFT_ISSUE", "PULL_REQUEST"] {
+        f.hub.enter(kind, kind, "", None);
+    }
+    let listed = f.tracker().list_open().unwrap();
+    let found: Vec<_> = listed
+        .iter()
+        .map(|one| (one.title.as_str(), one.takes_words))
+        .collect();
+    assert_eq!(
+        found,
+        [("ISSUE", true), ("issue", true), ("DRAFT_ISSUE", false)]
+    );
 }
 
 #[test]

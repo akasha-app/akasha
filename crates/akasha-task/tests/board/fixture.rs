@@ -19,7 +19,7 @@ impl Hub {
         let mut room = self.room();
         room.last += 1;
         let id = 1000 + room.last;
-        let issue = (kind != "DraftIssue").then_some(room.last);
+        let issue = (!kind.to_lowercase().starts_with("draft")).then_some(room.last);
         room.entries.push(Entry {
             id,
             issue,

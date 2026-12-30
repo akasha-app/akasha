@@ -210,14 +210,14 @@ impl GithubProject {
     /// request, which is no open work of its own, for what was archived and for
     /// what this account may not see.
     fn item(&self, shown: &Value) -> Result<Option<Item>> {
-        let kind = text(shown, "content_type").unwrap_or_default();
+        let kind = plain(text(shown, "content_type").unwrap_or_default());
         let content = &shown["content"];
         let is_away = !shown["archived_at"].is_null() || content.is_null();
-        if is_away || !["Issue", "DraftIssue"].contains(&kind) {
+        if is_away || !["issue", "draftissue"].contains(&kind.as_str()) {
             return Ok(None);
         }
-        let issue = match kind {
-            "Issue" => Some(Issue::of(content).ok_or_else(unreadable)?),
+        let issue = match kind.as_str() {
+            "issue" => Some(Issue::of(content).ok_or_else(unreadable)?),
             _ => None,
         };
         let id = shown["id"].as_u64().ok_or_else(unreadable)?.to_string();
@@ -435,6 +435,11 @@ fn list<'a>(shown: &'a Value, field: &str) -> Result<&'a Vec<Value>> {
 
 fn text<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
     value[field].as_str()
+}
+
+/// A name of the service's without what only its spelling adds.
+fn plain(name: &str) -> String {
+    name.replace('_', "").to_lowercase()
 }
 
 /// The key of one step. That of the whole may be longer than Gate takes.
