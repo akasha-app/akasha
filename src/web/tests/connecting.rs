@@ -407,6 +407,8 @@ fn an_app_at_github_is_registered_with_the_address_of_this_page() {
         "{way}"
     );
     assert!(way.contains("merge, push and delete"), "{way}");
+    assert!(!way.contains("switched off"), "{way}");
+    assert!(way.contains("keeps both in its vault"), "{way}");
 
     let answer = by(&site, &device, "/accounts/connect github sign-in hub ");
     let form = format!("service=github&how=sign-in&name=hub&{answer}");

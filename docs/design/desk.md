@@ -163,6 +163,10 @@ has the words for it. A way it has no words for is offered all the same.
   draws the form and hands the path through without reading what is sent. It
   sees the code a service leads back with, which is of no use without a secret
   that Gate holds.
+- **What is kept of the person's own app is said there.** The tokens of an app at
+  GitHub end after some hours, and Gate renews them with the id and the secret of
+  the app. Both then stay in its vault, and the page says so before they are
+  typed.
 - **It works at one address**, that of `web.link` or `http://localhost` without
   it, since Gate takes a form from there alone. Opened elsewhere, the page names
   that address. It is the browser of the person that follows a service back, so

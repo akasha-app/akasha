@@ -72,10 +72,12 @@ fn words(service: &Connector, way: &Way, site: &str) -> Words {
         }
         ("github", By::SignIn) => {
             step(&format!(
-                "At https://github.com/settings/developers, under OAuth Apps, register a new app. Its Authorization callback URL is {site}{BACK}; the rest is up to you. Expire user access tokens has to be switched off there. An app that is registered from January 5, 2027 on cannot do that: then use a token of your own."
+                "At https://github.com/settings/developers, under OAuth Apps, register a new app. Its Authorization callback URL is {site}{BACK}; the rest is up to you, and Expire user access tokens can stay on."
             ));
             step("Generate a client secret there, and copy it and the Client ID.");
-            step("Go on here, and paste both on the next page. They are used once and not kept.");
+            step(
+                "Go on here, and paste both on the next page. Where the tokens of the app expire, Gate keeps both in its vault, encrypted, to renew them. Otherwise they are used once and not kept.",
+            );
             step("GitHub asks you to allow the app, and leads you back.");
             step(MIGHT);
             "GitHub, with an app of your own".into()

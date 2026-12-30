@@ -85,6 +85,10 @@ who does not use Akasha. It hands no key to anyone, neither to Akasha nor to the
 secretary. What arrives from a service it keeps until whoever it is for has
 taken it.
 
+Where the sign-in to a service ends after some hours, Gate renews it by itself.
+What that takes stays in its vault with the keys: at GitHub the id and the secret
+of the app the person registered.
+
 It judges nothing itself. Before an action goes out, and before the result of
 one or an event goes in, it asks the hooks: those the person set, then Akasha
 where Gate runs inside it. It brings none of its own and knows nothing of their
