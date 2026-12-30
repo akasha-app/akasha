@@ -66,4 +66,5 @@ Homebrew loads the formulas it depends on only from a trusted tap, so
   that job alone fails.
 - Homebrew replaces a program in place, unlike a Nix profile, which leaves the
   version a running `akasha serve` began with. So start it again after an
-  upgrade.
+  upgrade. What the system starts at login leads to the link of Homebrew and
+  not to the folder of a version, so it survives one.

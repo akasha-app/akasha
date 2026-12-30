@@ -23,11 +23,41 @@ message holds text of a person.
 | `akasha erase` | Removing a text for good |
 | `akasha agent` | Signing the agent of a role in |
 | `akasha check` | Trying the ways out of the confinement, and whether the components work in it |
+| `akasha install service`, `akasha uninstall service` | [Starting `akasha serve` at login](#starting-at-login), or no more |
 | `akasha install skills` | The skills of a secretary |
 | `akasha install llama-server`, `akasha install model` | What `triage.prefilter` was measured with: a build of llama-server and d1-2B, the latter once its license is accepted with `--accept-license` |
 
 `status`, `task` and `inbox` take `--text` for a person. `log` always prints
 text.
+
+## Starting at login
+
+`akasha install service` has the system start `akasha serve` when the person
+logs in, and starts it at once. On macOS launchd does so, from a file in
+`~/Library/LaunchAgents`; on Linux the person's own systemd, from one in
+`~/.config/systemd/user`.
+
+- It answers with the file as `service`, the `program` it starts and the
+  `state`: `started`; `runs_already` when one started by hand goes on, and the
+  system starts its own at the next login; or `not_started`, on macOS with the
+  `log` that tells why.
+- `program` is a path that an update leaves in place, such as the link of
+  Homebrew. Where only the path of one version leads to the program, nothing is
+  registered.
+- A second call replaces what was registered and starts `akasha serve` anew, as
+  after an update. Runs under way go on.
+- One that fails is started again after a minute.
+- An `AKASHA_DIR` other than the usual one is written into the file, and each
+  such directory has a file of its own. Of the other variables only `PATH` is
+  written, without the folders of one version. No key ever is.
+- `akasha uninstall service` ends the one the system started and removes the
+  file. `removed` tells whether there was one.
+
+What starts at login is `akasha serve` and nothing else: it starts the
+secretary and the small models confined or not at all, as it always does.
+
+`akasha status` gives `at_login`: the `file`, the `program`, and as `works`
+whether that program is still there; or null when nothing is registered.
 
 ## Sources
 
