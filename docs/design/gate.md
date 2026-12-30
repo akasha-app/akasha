@@ -292,7 +292,8 @@ something foreign or confidential in the same run is no reason to ask. If it
 were, nearly everything would be.
 
 Without an answer, or when its calls for the day are used up, the person is
-asked. What the model said is kept with the request. The Web page lists what
+asked. Where they changed the policy before the action left, the model judges
+it again. What the model said is kept with the request. The Web page lists what
 passed by its judgment, so that the person can find a mistake and write a
 rule or change the policy.
 

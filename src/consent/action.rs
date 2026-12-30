@@ -1,0 +1,294 @@
+//! An action somebody asks about, as far as whoever carries it out knows it.
+//! What is not known is unset, and never taken for harmless.
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Action {
+    /// Names this one action. Asked about again, such as after a restart, it
+    /// has the same.
+    pub id: String,
+    /// Grows when whoever carries it out asks anew, such as after it changed.
+    pub round: u32,
+    pub caller: Caller,
+    /// The kind of service, such as `slack`.
+    pub service: String,
+    /// The name the person gave the account.
+    pub account: String,
+    /// Which account that was when it was asked, since another can be
+    /// connected under the name.
+    pub connection: String,
+    pub tool: String,
+    pub arguments: Value,
+    /// What it is done to. Empty where that is not known.
+    pub targets: Vec<Target>,
+    pub facts: Facts,
+    /// Who sees it.
+    pub reach: Option<Reach>,
+    /// Whom it notifies besides those.
+    pub notifies: Option<Vec<String>>,
+    pub acts_as: Option<ActsAs>,
+    /// What is done, such as “Post a message”.
+    pub summary: Option<String>,
+    /// The text as others will see it.
+    pub shows: Option<String>,
+    /// A JSON pointer to the argument that holds a text the person may write anew.
+    pub wording: Option<String>,
+    /// The task or conversation the run is for.
+    pub subject: String,
+    pub run: Option<String>,
+    /// The conversation it answers in.
+    pub replies_in: Option<String>,
+    /// Why, in the words of whoever asks for it.
+    pub reason: Option<String>,
+    /// When it is of no use any more.
+    pub until: Option<Timestamp>,
+    /// The same was tried before, and nobody can tell whether it happened.
+    pub may_have_happened: bool,
+}
+
+/// Who wants it done.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Caller {
+    /// A run of the secretary's.
+    Secretary,
+    /// Akasha itself, such as to show how work goes.
+    Akasha,
+    /// Another AI the person let in.
+    Ai {
+        id: String,
+        /// It chose the name itself, so nothing may go by it.
+        name: String,
+    },
+}
+
+impl Caller {
+    /// Whether it is the same one, whatever it calls itself now.
+    pub(super) fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Ai { id, .. }, Self::Ai { id: other, .. }) => id == other,
+            _ => self == other,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Target {
+    /// The service's own identity, which a new name does not change.
+    pub id: String,
+    pub name: String,
+    /// The identities of what it lies in, such as a space or an owner.
+    #[serde(default)]
+    pub within: Vec<String>,
+    /// Whether it may lie in more than that.
+    #[serde(default)]
+    pub unsure: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Facts {
+    pub only_reads: Option<bool>,
+    pub reaches_others: Option<bool>,
+    pub can_be_undone: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActsAs {
+    /// Others take it for what the person did themselves.
+    Person,
+    /// It appears under the name of the secretary's app.
+    App,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reach {
+    /// Such as “public channel”.
+    pub kind: String,
+    /// Whether anybody at all can see it. Nobody is counted then.
+    pub public: bool,
+    pub people: usize,
+    /// How many of them come from outside.
+    pub outside: usize,
+    pub apps: usize,
+    /// Everyone who may see it besides the person, programs included.
+    pub members: Vec<String>,
+}
+
+impl Reach {
+    /// Whether somebody can see it now who could not before.
+    fn grew_since(&self, before: &Self) -> bool {
+        self.kind != before.kind
+            || self.public && !before.public
+            || self.outside > before.outside
+            || self.members.iter().any(|one| !before.members.contains(one))
+    }
+}
+
+/// How far an action goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Class {
+    Read,
+    /// Only the person sees it, and it can be undone.
+    Private,
+    /// Only the person sees it, and it cannot be undone.
+    Final,
+    /// Somebody else sees it or is told, which nothing takes back.
+    Reaching,
+}
+
+impl Action {
+    pub fn class(&self) -> Class {
+        match self.facts {
+            Facts {
+                only_reads: Some(true),
+                ..
+            } => Class::Read,
+            Facts {
+                reaches_others: Some(false),
+                can_be_undone: Some(true),
+                ..
+            } => Class::Private,
+            Facts {
+                reaches_others: Some(false),
+                ..
+            } => Class::Final,
+            _ => Class::Reaching,
+        }
+    }
+
+    /// What nobody could find out, by name.
+    pub fn unknown(&self) -> Vec<&'static str> {
+        [
+            (self.facts.only_reads.is_none(), "only_reads"),
+            (self.facts.reaches_others.is_none(), "reaches_others"),
+            (self.facts.can_be_undone.is_none(), "can_be_undone"),
+            (self.targets.is_empty(), "target"),
+            (self.targets.iter().any(|one| one.unsure), "within"),
+            (self.reach.is_none(), "reach"),
+            (self.acts_as.is_none(), "as"),
+            (self.notifies.is_none(), "notifies"),
+        ]
+        .into_iter()
+        .filter_map(|(unknown, name)| unknown.then_some(name))
+        .collect()
+    }
+
+    /// Names what is done, to notice the same asked for again.
+    pub(super) fn digest(&self) -> String {
+        let targets: Vec<&str> = self.targets.iter().map(|one| one.id.as_str()).collect();
+        let caller = match &self.caller {
+            Caller::Ai { id, .. } => json!(["ai", id]),
+            own => json!(own),
+        };
+        let named = json!([caller, self.connection, self.tool, targets, self.arguments]);
+        Sha256::digest(named.to_string())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// Whether it does more now than when it was decided on.
+    pub(super) fn grew_since(&self, before: &Self) -> bool {
+        let reach = match (&before.reach, &self.reach) {
+            (Some(before), Some(now)) => now.grew_since(before),
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        let notifies = match (&before.notifies, &self.notifies) {
+            (Some(before), Some(now)) => now.iter().any(|one| !before.contains(one)),
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        reach || notifies || self.class() > before.class() || self.acts_as != before.acts_as
+    }
+
+    /// Everything it does, for whoever decides on it.
+    pub(super) fn shown(&self) -> Value {
+        let target = match self.targets.as_slice() {
+            [] => Value::Null,
+            [one] => json!(one),
+            several => json!(several),
+        };
+        // Whoever decides has to see all of it, also where nobody rendered it.
+        let shows = match &self.shows {
+            Some(shows) => shows.clone(),
+            None => format!("{:#}", self.arguments),
+        };
+        json!({
+            "id": self.id,
+            "caller": self.caller,
+            "subject": self.subject,
+            "service": self.service,
+            "account": self.account,
+            "action": self.tool,
+            "summary": self.summary,
+            "as": self.acts_as,
+            "target": target,
+            "reach": self.reach.as_ref().map(|reach| json!({
+                "kind": reach.kind, "public": reach.public, "people": reach.people,
+                "outside": reach.outside, "apps": reach.apps,
+            })),
+            "notifies": self.notifies,
+            "class": self.class(),
+            "unknown": self.unknown(),
+            "shows": shows,
+            "reason": self.reason,
+            "may_have_happened": self.may_have_happened,
+            "editable": self.wording.is_some(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::post;
+    use super::*;
+
+    #[test]
+    fn a_fact_nobody_could_establish_counts_as_the_stricter_one() {
+        let class = |only_reads, reaches_others, can_be_undone| {
+            let facts = Facts {
+                only_reads,
+                reaches_others,
+                can_be_undone,
+            };
+            Action { facts, ..post("a") }.class()
+        };
+        assert_eq!(class(Some(true), None, None), Class::Read);
+        assert_eq!(class(None, Some(false), Some(true)), Class::Private);
+        assert_eq!(class(Some(false), Some(false), None), Class::Final);
+        assert_eq!(class(Some(false), None, Some(true)), Class::Reaching);
+        assert_eq!(class(None, None, None), Class::Reaching);
+    }
+
+    #[test]
+    fn what_is_not_known_is_said_and_shown_as_it_was_asked() {
+        let action = Action {
+            facts: Facts::default(),
+            targets: Vec::new(),
+            reach: None,
+            acts_as: None,
+            shows: None,
+            arguments: json!({ "purge": "everything" }),
+            ..post("a")
+        };
+        let shown = action.shown();
+        let unknown = [
+            "only_reads",
+            "reaches_others",
+            "can_be_undone",
+            "target",
+            "reach",
+            "as",
+        ];
+        assert_eq!(shown["unknown"], json!(unknown));
+        assert!(shown["shows"].as_str().unwrap().contains("everything"));
+        assert_eq!(post("a").shown()["unknown"], json!([]));
+    }
+}

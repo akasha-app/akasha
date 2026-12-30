@@ -396,6 +396,9 @@ impl Closed {
     fn of(places: &Places) -> Self {
         let mut to_both = vec![
             places.variables(),
+            places.rules(),
+            places.policy(),
+            places.consent(),
             places.inbox(),
             places.crew(),
             places.journal(),
@@ -588,6 +591,9 @@ mod tests {
         );
         for path in [
             places.variables(),
+            places.rules(),
+            places.policy(),
+            places.consent(),
             places.inbox(),
             places.crew(),
             places.journal(),
