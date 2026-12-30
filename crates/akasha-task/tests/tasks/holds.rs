@@ -1,5 +1,5 @@
 use crate::fixture::{Fixture, text};
-use akasha::tasks::{Moment, Tasks};
+use akasha_task::{Moment, Tasks};
 use serde_json::{Value, json};
 use std::sync::Barrier;
 

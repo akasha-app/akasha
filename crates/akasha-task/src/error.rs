@@ -58,7 +58,7 @@ impl TaskError {
         json!({ "error": { "code": self.code(), "message": self.to_string() } })
     }
 
-    pub(crate) fn malformed(message: impl Into<String>) -> Self {
+    pub fn malformed(message: impl Into<String>) -> Self {
         Self::Malformed(message.into())
     }
 }

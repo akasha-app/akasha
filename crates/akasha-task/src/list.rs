@@ -3,7 +3,6 @@ use super::request::{Request, check};
 use super::schedule::{Rule, read_time, read_zone, wall_clock};
 use super::store::{Session, Store};
 use super::task::{Closed, Every, State, Task};
-use crate::journal::holds;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Map, Value, json};
@@ -107,6 +106,16 @@ impl Tasks {
 
 fn encoded(task: &Task) -> Result<Value> {
     serde_json::to_value(task).map_err(|_| TaskError::Storage("unwritable record".into()))
+}
+
+/// Whether a text is somewhere in the value.
+fn holds(value: &Value, text: &str) -> bool {
+    match value {
+        Value::String(held) => held.contains(text),
+        Value::Array(values) => values.iter().any(|value| holds(value, text)),
+        Value::Object(map) => map.values().any(|value| holds(value, text)),
+        _ => false,
+    }
 }
 
 /// One request being answered.
