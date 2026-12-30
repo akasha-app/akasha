@@ -116,7 +116,8 @@ fn an_account_is_connected_by_signing_in_at_the_service() {
     // One who signs in again has the same account as before.
     let there = accounts(&desk);
     let id = between(&there, "id=\"account-", "\"").to_owned();
-    // One still signed in is not asked to, so the form is not shown.
+    // The page does not know that this service keeps the account the same, and
+    // shows no form.
     let form = there.replace("/accounts/rekey", "/accounts/sign-in");
     let asked = desk.send(&form, &["/accounts/sign-in", &id], &[]);
     let led = desk.send(&asked.body, &["/gate/"], &[("setup", "any")]);

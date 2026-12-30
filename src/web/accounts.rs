@@ -37,10 +37,24 @@ impl Visit<'_> {
     }
 
     fn changes(&self, account: &Account) -> Html {
+        // Elsewhere signing in again makes another account.
+        let again = match account.service.as_str() {
+            "github" => {
+                let steps = steps_again(&account.service, &self.config.web.origin());
+                let steps = steps.into_iter().map(|step| html!("<li>{}</li>", step));
+                html!(
+                    r#"<p>Sign in again where it lacks a permission, such as the one for boards. It stays the same account.</p><ol>{}</ol><div class="row">{}</div>"#,
+                    steps.collect::<Html>(),
+                    self.step(account, "/accounts/sign-in", "Sign in again")
+                )
+            }
+            _ => Html::none(),
+        };
         html!(
-            r#"<details id="{}"><summary>Change</summary><div class="row">{}{}</div>
+            r#"<details id="{}"><summary>Change</summary>{}<div class="row">{}{}</div>
             <p class="faint">Disconnecting removes its keys and drops what still waits. A rule of yours that names it waits for the next account you connect under this name. What you allowed at the service is taken back there.</p></details>"#,
             format!("account-{}", account.id.as_str()),
+            again,
             self.step(account, "/accounts/rekey", "Give it new keys"),
             self.step(account, "/accounts/disconnect", "Disconnect")
         )

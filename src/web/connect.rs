@@ -84,7 +84,7 @@ fn words(service: &Connector, way: &Way, site: &str) -> Words {
         }
         ("github", By::Keys) => {
             step(
-                "At https://github.com/settings/tokens, generate a personal access token (classic) with the scope repo, and give it an end date. GitHub shows its notifications to no other kind.",
+                "At https://github.com/settings/tokens, generate a personal access token (classic) with the scopes repo and project, and give it an end date. GitHub shows its notifications to no other kind.",
             );
             step("Go on here, and paste the token on the next page.");
             step(MIGHT);
