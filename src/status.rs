@@ -251,7 +251,10 @@ impl Status {
                 about(&run.job)
             ));
         }
-        for waiting in &self.waiting {
+        for held in held_errands(&self.waiting) {
+            line(held.text(time));
+        }
+        for waiting in self.waiting.iter().filter(|one| !is_held_errand(one)) {
             let what = what_waits(waiting);
             let until = waiting.until.map(|at| format!(", until {}", time(at)));
             line(format!(
@@ -318,6 +321,62 @@ pub(crate) fn about(job: &Job) -> String {
         Job::Conversation { conversation, .. } => format!("conversation {conversation}"),
         Job::Task { task, .. } => format!("task {task}"),
         Job::Errand { errand, task } => format!("errand {errand} of task {task}"),
+    }
+}
+
+/// Errands that all wait for the same: a time, or that the person changes
+/// something.
+#[derive(Debug, PartialEq)]
+pub(crate) struct HeldErrands {
+    pub why: Why,
+    pub until: Option<Timestamp>,
+    pub errands: Vec<i64>,
+}
+
+/// Whether nothing the crew does now lets the errand start. One that only
+/// waits for another to end is none.
+fn is_held_errand(waiting: &Waiting) -> bool {
+    let holds = [Why::UsageShare, Why::DailyLimit, Why::NoCrew];
+    waiting.errand.is_some() && waiting.why.is_some_and(|why| holds.contains(&why))
+}
+
+pub(crate) fn held_errands(waiting: &[Waiting]) -> Vec<HeldErrands> {
+    let mut all: Vec<HeldErrands> = Vec::new();
+    for one in waiting.iter().filter(|one| is_held_errand(one)) {
+        let (Some(errand), Some(why)) = (one.errand, one.why) else {
+            continue;
+        };
+        let same = |held: &&mut HeldErrands| (held.why, held.until) == (why, one.until);
+        match all.iter_mut().find(same) {
+            Some(held) => held.errands.push(errand),
+            None => all.push(HeldErrands {
+                why,
+                until: one.until,
+                errands: vec![errand],
+            }),
+        }
+    }
+    all
+}
+
+impl HeldErrands {
+    pub fn text(&self, time: impl Fn(Timestamp) -> String) -> String {
+        let numbers: Vec<String> = self.errands.iter().map(i64::to_string).collect();
+        let who = match self.errands.len() {
+            1 => format!("Errand {} waits", numbers[0]),
+            _ => format!("Errands {} wait", numbers.join(", ")),
+        };
+        let until = self.until.map(|at| format!(" until {}", time(at)));
+        let why = match self.why {
+            Why::UsageShare => {
+                "more of the usage limits of your crew's agent is spent than `runs.share` in config.toml allows"
+            }
+            Why::DailyLimit => {
+                "as many errands started today as `models.crew.per_day` in config.toml allows"
+            }
+            why => explain(why),
+        };
+        format!("{who}{}: {why}.", until.unwrap_or_default())
     }
 }
 
@@ -428,6 +487,41 @@ mod tests {
         assert!(told("already_running").contains("Gate does not run, so nothing reaches you"));
         assert!(told("storage_error").contains("failed with storage_error"));
         assert!(told("starting").contains("Gate is starting"));
+    }
+
+    #[test]
+    fn the_person_is_told_which_errands_wait_why_and_until_when() {
+        let (_dir, places) = places();
+        let until = Timestamp::from_second(3 * 3600).unwrap();
+        let errand = |id, why, until| Waiting {
+            errand: Some(id),
+            why: Some(why),
+            until,
+            ..Waiting::default()
+        };
+        let waiting = vec![
+            errand(4, Why::UsageShare, Some(until)),
+            errand(5, Why::Running, None),
+            errand(6, Why::UsageShare, Some(until)),
+        ];
+        let idle = idle(Process::current().unwrap());
+        write(&places, &Report { waiting, ..idle });
+        let told = status(&places).unwrap().text_in(&TimeZone::UTC);
+        assert!(
+            told.contains(
+                "Errands 4, 6 wait until Jan 01 03:00: more of the usage limits of your crew's agent is spent than `runs.share` in config.toml allows."
+            ),
+            "{told}"
+        );
+        assert!(told.contains("Waiting: errand 5, after the run"), "{told}");
+        let told = |why, until| held_errands(&[errand(4, why, until)])[0].text(|_| "noon".into());
+        assert!(
+            told(Why::DailyLimit, Some(until)).starts_with("Errand 4 waits until noon: as many")
+        );
+        assert_eq!(
+            told(Why::NoCrew, None),
+            "Errand 4 waits: config.toml names no crew."
+        );
     }
 
     #[test]

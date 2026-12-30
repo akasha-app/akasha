@@ -39,6 +39,11 @@ The report lies with its task
 and not in a place of its own, so that one history tells the work and its
 outcome, and erasing the task removes both.
 
+**Errands that nothing under way will let start are told as well.** They ask
+nothing of the person, who otherwise takes the silence of a crew held back at
+`runs.share` for progress. The Desk says which wait, why and until when, below
+what does ask something, and they are not among what a chat is told of.
+
 Proposals from Archive, such as a better place for a document or a link to
 mend, need the person's acceptance too. The secretary collects them in one
 question of a task instead of one for each document.
