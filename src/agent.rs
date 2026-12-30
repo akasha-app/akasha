@@ -4,6 +4,7 @@
 use crate::config::{self, AgentKind};
 use crate::error::Result;
 use crate::outside::SERVER;
+use crate::permission::BY_RULE;
 use crate::program;
 use acp_adapter::acp::v1::schema::{McpServer, McpServerHttp};
 use acp_adapter::acp::{self, Client, ConnectTo};
@@ -79,7 +80,7 @@ impl Launch {
         }
         Ok(match self.kind {
             AgentKind::Claude => {
-                let helper = vec![program::own()?.path.into(), "__permission".into()];
+                let helper = helper(program::own()?.path, state.is_some());
                 let mut claude = claude::ClaudeConfig::new(helper);
                 claude.program = program;
                 claude.model = model;
@@ -111,6 +112,13 @@ impl Launch {
             }
         })
     }
+}
+
+/// What Claude Code starts to have its permission requests answered.
+fn helper(program: PathBuf, by_rule: bool) -> Vec<OsString> {
+    let mut helper = vec![program.into(), "__permission".into()];
+    helper.extend(by_rule.then(|| BY_RULE.into()));
+    helper
 }
 
 fn arguments(kind: AgentKind, tools: bool, instructions: &Path) -> Vec<OsString> {
@@ -248,6 +256,14 @@ mod tests {
         let mut pairs = args.windows(2).filter(|pair| pair[0] == "-c");
         let lines: Vec<&str> = pairs.by_ref().map(|pair| pair[1].as_str()).collect();
         lines.join("\n").parse().unwrap()
+    }
+
+    #[test]
+    fn only_an_agent_of_akasha_s_is_told_that_a_rule_refused() {
+        let program = PathBuf::from("/bin/akasha");
+        let own = helper(program.clone(), true);
+        assert_eq!(own, ["/bin/akasha", "__permission", "--by-rule"]);
+        assert_eq!(helper(program, false), ["/bin/akasha", "__permission"]);
     }
 
     #[test]

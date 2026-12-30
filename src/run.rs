@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::inbox::{Inbox, Item};
 use crate::journal::{Journal, Kind, Writer};
 use crate::outside;
+use crate::permission;
 use crate::places::{HOME, Places, home, make_private, write_anew};
 use crate::process::{self, Process};
 use crate::program;
@@ -1171,13 +1172,19 @@ pub(crate) async fn note_processes(record: PathBuf) {
     }
 }
 
-/// Serves Claude Code's permission prompts, started by Claude Code itself.
-pub fn serve_permissions(address: &str) -> Result<()> {
+/// Serves Claude Code's permission prompts, started by Claude Code itself. An
+/// agent that rules answer is told so; the crew is answered by the person.
+pub fn serve_permissions(address: &str, by_rule: bool) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let served = claude::permission::serve(address, tokio::io::stdin(), tokio::io::stdout());
-    Ok(runtime.block_on(served)?)
+    let (input, output) = (tokio::io::stdin(), tokio::io::stdout());
+    Ok(runtime.block_on(async {
+        match by_rule {
+            true => permission::serve(address, input, output).await,
+            false => claude::permission::serve(address, input, output).await,
+        }
+    })?)
 }
 
 #[cfg(test)]
