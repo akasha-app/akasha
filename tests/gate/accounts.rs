@@ -1,7 +1,8 @@
 //! Accounts, as the person connects and disconnects them on the Desk.
 
+use crate::calls::posted;
 use crate::desk::{Browser, between};
-use crate::lab::Lab;
+use crate::lab::{Lab, until};
 use crate::wire::Answer;
 use akasha_gate::testing::Speaker;
 
@@ -115,7 +116,7 @@ fn an_account_is_connected_by_signing_in_at_the_service() {
     // One who signs in again has the same account as before.
     let there = accounts(&desk);
     let id = between(&there, "id=\"account-", "\"").to_owned();
-    // The service made up here ends no sign-in, so its form is not shown.
+    // One still signed in is not asked to, so the form is not shown.
     let form = there.replace("/accounts/rekey", "/accounts/sign-in");
     let asked = desk.send(&form, &["/accounts/sign-in", &id], &[]);
     let led = desk.send(&asked.body, &["/gate/"], &[("setup", "any")]);
@@ -134,6 +135,46 @@ fn an_account_is_connected_by_signing_in_at_the_service() {
     let refused = desk.open(&format!("{back}?state={state}&error=access_denied"));
     assert_eq!(refused.to(), "/accounts/connect?refused");
     assert!(!accounts(&desk).contains("press"));
+}
+
+#[test]
+fn a_sign_in_that_ended_is_told_of_once_and_waits_until_the_person_signs_in_again() {
+    let lab = Lab::new();
+    let desk = lab.desk();
+    let id = between(&accounts(&desk), "id=\"account-", "\"").to_owned();
+    // It comes after the studio, and the message has to go through it.
+    let asked = begin(&desk, "yard", "keys");
+    desk.send(&asked.body, &["/gate/"], &[("pin", "1234")]);
+    assert!(!desk.open("/").body.contains("/accounts/sign-in"));
+
+    lab.board.end_sign_in("studio");
+    let notice = until("the person is told", || {
+        posted(&lab, "person").into_iter().next()
+    });
+    let begins = "Something waits for you on the Desk.";
+    assert!(notice.text.starts_with(begins), "{}", notice.text);
+    let page = desk.open("/").body;
+    assert!(page.contains("Sign in to studio again"), "{page}");
+    assert!(!page.contains("Sign in to yard again"), "{page}");
+
+    let asked = desk.send(&page, &["/accounts/sign-in", &id], &[]);
+    let led = desk.send(&asked.body, &["/gate/"], &[("setup", "any")]);
+    let state = between(led.to(), "state=", "&");
+    let done = desk.open(&format!("/accounts/connect?state={state}&code=allowed"));
+    assert!(
+        done.to().ends_with(&format!("connected={id}")),
+        "{}",
+        done.to()
+    );
+    until("nothing waits any more", || {
+        posted(&lab, "person").is_empty().then_some(())
+    });
+    let page = desk.open("/").body;
+    assert!(page.contains("Nothing waits for you."), "{page}");
+    assert!(!page.contains("/accounts/sign-in"), "{page}");
+    // One taken back would leave no trace on the board.
+    let sent = desk.open("/sent").body;
+    assert_eq!(sent.matches("message.post").count(), 1, "{sent}");
 }
 
 #[test]
