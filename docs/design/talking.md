@@ -114,8 +114,11 @@ longer needed, failed, or not known whether it was done.
   of the conversation learns of it, and the run that wakes for an outcome is
   told what happened, not that somebody wrote.
 
-Apart from that, the person gets one [message](desk.md#one-page-for-everything-that-waits)
-of their own while anything waits on the Desk, whatever it is.
+For everything else the person gets one [message](desk.md#one-page-for-everything-that-waits)
+of their own while it waits on the Desk: a question of a task or the crew, an
+action asked for in a channel or by another AI, and one whose message in the
+direct conversation could not be posted. An action the direct conversation
+names brings no second message there.
 
 ## Conversations with others
 

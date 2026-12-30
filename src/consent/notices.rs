@@ -131,6 +131,28 @@ impl Consent {
         Ok(())
     }
 
+    /// How many of the actions that wait the person learns of in the direct
+    /// conversation. One that could not be told there, and one of which nobody
+    /// knows whether it was, is none of them.
+    pub fn told_in_private(&mut self) -> Result<usize> {
+        let tx = self.begin()?;
+        let mut told = 0;
+        for asked in in_state(&tx, State::Waiting)? {
+            let sql = "SELECT direct AND message IS NOT NULL FROM notices WHERE id=?";
+            let noted = tx.query_row(sql, [&asked.action.id], |row| row.get(0));
+            let is_told = match noted.optional()? {
+                Some(is_told) => is_told,
+                // It is told of in a moment.
+                None => {
+                    asked.action.caller == Caller::Secretary
+                        && asked_in(&tx, &asked)?.is_some_and(|(_, direct)| direct)
+                }
+            };
+            told += usize::from(is_told);
+        }
+        Ok(told)
+    }
+
     /// Whether a conversation is told what comes of the action, so that the
     /// secretary need not say it.
     pub fn tells_of(&self, id: &str) -> Result<bool> {
@@ -221,6 +243,7 @@ mod tests {
     use super::super::tests::{Bench, by_ai, post, said};
     use super::super::{Action, Origin, Said, Verdict};
     use super::*;
+    use serde_json::json;
 
     const THREAD: &str = "conversation:studio/C1/1.5";
 
@@ -314,6 +337,44 @@ mod tests {
             bench.waits(&asked_for("a", THREAD));
             assert_eq!(bench.untold(), []);
         }
+    }
+
+    #[test]
+    fn who_asked_in_private_learns_of_it_there_unless_that_failed() {
+        let direct = "conversation:studio/D1/1.1";
+        let mut bench = Bench::new("");
+        let told = |bench: &mut Bench| bench.consent.told_in_private().unwrap();
+        let heard = in_private("1", direct);
+        bench.consent.hear(direct, &heard, bench.now).unwrap();
+        for id in ["a", "b", "c"] {
+            bench.waits(&Action {
+                arguments: json!({ "text": format!("{id} is dry.") }),
+                ..asked_for(id, direct)
+            });
+        }
+        assert_eq!(told(&mut bench), 3, "they are about to be told of");
+        let notices = bench.consent.notices(bench.now).unwrap();
+        let now = bench.now;
+        bench
+            .consent
+            .note_told(&notices[0], Some("m"), now)
+            .unwrap();
+        assert_eq!(told(&mut bench), 3);
+        bench.consent.note_untold(&notices[1], now).unwrap();
+        // Nobody knows whether this one arrived.
+        bench.consent.note_told(&notices[2], None, now).unwrap();
+        assert_eq!(told(&mut bench), 1);
+        bench
+            .consent
+            .note_told(&notices[1], Some("m"), now)
+            .unwrap();
+        assert_eq!(told(&mut bench), 2);
+
+        let mut bench = Bench::new("");
+        let heard = said("1", Origin::Person, "Tell them.");
+        bench.consent.hear(THREAD, &heard, bench.now).unwrap();
+        bench.waits(&asked_for("a", THREAD));
+        assert_eq!(told(&mut bench), 0, "a channel names nothing");
     }
 
     #[test]

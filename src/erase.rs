@@ -138,15 +138,19 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
     }
     inbox.flush()?;
     let mut unreached = Unreached::new();
-    let mut still_in = Vec::new();
+    let (mut still_in, mut under_way) = (Vec::new(), Vec::new());
     for (id, outcome) in elsewhere.erase(ids, &mut still_in, &mut unreached) {
         match outcome {
             Outcome::Erased => erased.push(id),
+            Outcome::UnderWay => under_way.push(id),
             Outcome::Unknown => unknown.push(id),
             Outcome::Unreached => {}
         }
     }
     let mut answer = json!({ "erased": erased, "unknown": unknown });
+    if !under_way.is_empty() {
+        answer["under_way"] = under_way.into();
+    }
     if !unreached.is_empty() {
         answer["unreached"] = unreached.into();
     }
@@ -270,8 +274,12 @@ mod tests {
     use crate::consent::{Action, Answer, State};
     use crate::journal::Kind;
     use crate::tasks::Moment;
-    use akasha_gate::{Gate, KeySource, MasterKey, Settings, Web};
+    use akasha_gate::testing::Board;
+    use akasha_gate::{
+        Gate, Hook, KeySource, MasterKey, Question, Request, Settings, Waiting, Web,
+    };
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Arc, LazyLock};
 
     const SECRET: &str = "9999 \"pine\"";
 
@@ -306,6 +314,24 @@ esac
         program
     }
 
+    /// One key for all, since a Gate that runs again needs the same.
+    static KEY: LazyLock<MasterKey> =
+        LazyLock::new(|| MasterKey::parse(&MasterKey::generate()).unwrap());
+
+    fn settings(dir: &Path) -> Settings {
+        Settings {
+            dir: dir.into(),
+            key: KeySource::Given(KEY.clone()),
+            connectors: Vec::new(),
+            hooks: Vec::new(),
+            receivers: vec!["akasha".into()],
+            web: Web {
+                origin: "http://localhost:4173".into(),
+                grant_page: "/ask".into(),
+            },
+        }
+    }
+
     /// What a Gate that still judged for itself left. A Gate that starts now
     /// carries it over, and nothing else fills one without a service.
     const BEFORE: &str = include_str!("erase/gate-before.sql");
@@ -328,18 +354,7 @@ esac
         )
         .unwrap();
         drop(db);
-        let key = MasterKey::parse(&MasterKey::generate()).unwrap();
-        let settings = Settings {
-            dir: dir.clone(),
-            key: KeySource::Given(key),
-            connectors: Vec::new(),
-            hooks: Vec::new(),
-            receivers: vec!["akasha".into()],
-            web: Web {
-                origin: "http://localhost:4173".into(),
-                grant_page: "/ask".into(),
-            },
-        };
+        let settings = settings(&dir);
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
             Gate::start(settings).await.unwrap().stop().await;
@@ -413,6 +428,59 @@ esac
             let held = std::fs::read(gate.join("data").join(file)).unwrap_or_default();
             assert!(!held.windows(4).any(|window| window == b"pine"), "{file}");
         }
+    }
+
+    struct Undecided;
+
+    impl Hook for Undecided {
+        fn name(&self) -> &str {
+            "undecided"
+        }
+
+        fn ask<'a>(
+            &'a self,
+            _: &'a Question,
+            _: &'a Waiting,
+        ) -> akasha_gate::Task<'a, akasha_gate::Answer> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[test]
+    fn what_gate_still_needs_stays_and_is_named_beside_what_went() {
+        let (_dir, places) = filled();
+        let gate = gate(&places);
+        let board = Board::new();
+        let settings = Settings {
+            connectors: vec![board.connector()],
+            hooks: vec![Arc::new(Undecided)],
+            ..settings(&gate)
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let gate = Gate::start(settings).await.unwrap();
+            board.connect(&gate, "press").await.unwrap();
+            let request = Request {
+                account: "press".into(),
+                tool: "message.post".into(),
+                arguments: json!({ "to": "#proofs", "text": SECRET }),
+                ..Request::default()
+            };
+            let patience = std::time::Duration::from_millis(100);
+            gate.call(&gate.akasha(), request, patience).await.unwrap();
+            gate.stop().await;
+        });
+        let elsewhere = Elsewhere::with(&places, None, Some(gate), None);
+        let found = erase_with(&places, &json!({ "find": SECRET }), &elsewhere).unwrap();
+        let items = found["items"].as_array().unwrap();
+        let open = items.iter().find(|item| item["under_way"] == true);
+        let open = open.unwrap()["id"].as_str().unwrap();
+
+        let ids = json!({ "ids": [open, "gate:call:12"] });
+        let answer = erase_with(&places, &ids, &elsewhere).unwrap();
+
+        let expected = json!({ "erased": ["gate:call:12"], "unknown": [], "under_way": [open] });
+        assert_eq!(answer, expected);
     }
 
     #[test]

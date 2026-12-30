@@ -1,0 +1,213 @@
+//! What a run calls, and what becomes of it.
+
+use crate::lab::{Lab, until};
+use crate::run::Run;
+use akasha::inbox::Inbox;
+use akasha::records::Job;
+use akasha::tasks::{Moment, Tasks};
+use akasha_gate::testing::{Posted, Speaker};
+use serde_json::{Value, json};
+use std::process::Command;
+
+const POST: &str = "studio__message_post";
+const READ: &str = "studio__messages_list";
+
+/// The text of what is to go to others, by which it is found on the Desk.
+pub const TEXT: &str = "The proofs are dry, all nine.";
+
+fn to_all() -> Value {
+    json!({ "to": "#proofs", "text": TEXT })
+}
+
+/// Akasha with a run for something the person just said.
+pub fn asked() -> (Lab, Run) {
+    asked_with("")
+}
+
+/// The same with these settings besides.
+fn asked_with(settings: &str) -> (Lab, Run) {
+    let lab = Lab::with(settings);
+    let words = "Tell them that the proofs are dry.";
+    lab.board.say(Speaker::Person, "person", None, words);
+    let run = lab.run();
+    (lab, run)
+}
+
+/// What Gate posted there.
+pub fn posted(lab: &Lab, place: &str) -> Vec<Posted> {
+    let mut posted = lab.board.posted();
+    posted.retain(|one| one.place == place);
+    posted
+}
+
+/// How Gate says that the call stands.
+fn state(answered: &Value) -> &str {
+    let state = answered["gate"]["state"].as_str();
+    state.unwrap_or_else(|| panic!("{answered}"))
+}
+
+/// Asks for something that others would read.
+pub fn waits_for_all(run: &Run) -> Value {
+    let waits = run.call(POST, to_all());
+    assert_eq!(state(&waits), "waiting", "{waits}");
+    waits
+}
+
+/// How the call stands once it stands so.
+pub fn comes_to(run: &Run, asked: &Value, ends: &str) {
+    let call = json!({ "call": asked["gate"]["call"] });
+    until(ends, || {
+        let told = run.call("gate__call", call.clone());
+        (told["call"]["state"] == ends).then_some(())
+    });
+}
+
+#[test]
+fn a_run_calls_through_its_proxy_and_what_reaches_others_waits_for_the_person() {
+    let (lab, run) = asked();
+    let answered = run.call(POST, json!({ "text": "I will." }));
+    assert_eq!(state(&answered), "done", "{answered}");
+    assert_eq!(posted(&lab, "person")[0].text, "I will.");
+    let read = run.call(READ, json!({ "in": "#proofs" }));
+    assert_eq!(state(&read), "done", "{read}");
+
+    let waits = waits_for_all(&run);
+    let desk = lab.desk();
+    let page = desk.open("/").body;
+    assert!(
+        page.contains("Tell them that the proofs are dry."),
+        "{page}"
+    );
+    assert!(posted(&lab, "#proofs").is_empty());
+    let sent = desk.send(&page, &["/actions", TEXT], &[("do", "send")]);
+    assert_eq!(sent.status, 303, "{}", sent.body);
+    comes_to(&run, &waits, "done");
+    let there = posted(&lab, "#proofs");
+    assert_eq!(there.len(), 1);
+    assert_eq!(there[0].text, TEXT);
+    assert!(!desk.open("/").body.contains(TEXT));
+
+    let call = waits["gate"]["call"].as_str().unwrap();
+    let ledger = desk.open(&format!("/ledger?call={call}")).body;
+    for part in ["called", "answered", "done"] {
+        assert!(ledger.contains(part), "{part}: {ledger}");
+    }
+    assert!(!ledger.contains(TEXT), "{ledger}");
+    let sent = desk.open("/sent").body;
+    assert!(sent.contains("#proofs"), "{sent}");
+}
+
+#[test]
+fn what_the_person_drops_goes_nowhere() {
+    let (lab, run) = asked();
+    let waits = waits_for_all(&run);
+    let desk = lab.desk();
+    let page = desk.open("/").body;
+    desk.send(&page, &["/actions", TEXT], &[("do", "drop")]);
+    comes_to(&run, &waits, "stopped");
+    assert!(posted(&lab, "#proofs").is_empty());
+}
+
+/// What waits is still needed, so it goes only once that is over.
+#[test]
+fn a_text_that_is_still_needed_is_named_where_it_is_erased() {
+    let (lab, run) = asked();
+    let waits = waits_for_all(&run);
+    let call = format!("gate:call:{}", waits["gate"]["call"].as_str().unwrap());
+    let desk = lab.desk();
+    let erase = desk.open("/erase").body;
+    let erased = desk.send(&erase, &["/erase"], &[("do", "remove"), ("id", &call)]);
+    let page = erased.body;
+    assert!(
+        page.contains("Still needed") && page.contains(&call),
+        "{page}"
+    );
+    assert!(!page.contains("Not found"), "{page}");
+}
+
+/// Without an answer of the model nobody has decided anything yet.
+#[test]
+fn what_is_judged_is_taken_back_when_its_run_is_cut_off() {
+    let (lab, run) = asked_with("models.gate.kind = \"claude\"\n");
+    let desk = lab.desk();
+    let ledger = || desk.open("/ledger").body;
+    std::thread::scope(|scope| {
+        // Its proxy ends with it, so nobody answers this one.
+        scope.spawn(|| run.is_cut_off_in(POST, to_all()));
+        lab.asks_model();
+        assert!(!ledger().contains("withdrawn"));
+        run.kill();
+    });
+    until("it is taken back", || {
+        ledger().contains("withdrawn").then_some(())
+    });
+    assert!(!desk.open("/").body.contains(TEXT));
+    assert!(posted(&lab, "#proofs").is_empty());
+}
+
+#[test]
+fn what_comes_of_a_call_after_its_run_ended_reaches_the_conversation() {
+    let (lab, run) = asked();
+    let mut arguments = to_all();
+    arguments["gate"] = json!({ "goes_on": true });
+    let waits = run.call(POST, arguments);
+    assert_eq!(state(&waits), "waiting", "{waits}");
+    run.end();
+
+    let desk = lab.desk();
+    let page = desk.open("/").body;
+    desk.send(&page, &["/actions", TEXT], &[("do", "send")]);
+    let next = lab.run();
+    assert_eq!(posted(&lab, "#proofs").len(), 1);
+    let (before, items) = (run.conversation(), next.conversation());
+    assert_eq!(items.0, before.0);
+    let inbox = Inbox::open(&lab.places.inbox()).unwrap();
+    let item = inbox.item(items.1[0]).unwrap().unwrap();
+    let told = item.change.arrival.unwrap();
+    assert_eq!(told["request"], waits["gate"]["call"]);
+    assert_eq!(told["state"], "done");
+}
+
+#[test]
+fn an_action_of_a_task_rests_on_the_words_of_the_conversation_it_came_from() {
+    let (lab, run) = asked();
+    let inbox = Inbox::open(&lab.places.inbox()).unwrap();
+    let flow = inbox.item(run.conversation().1[0]).unwrap().unwrap().flow;
+    let add =
+        json!({ "title": "Tell them", "why": "It was asked for", "next": "Post it", "flow": flow });
+    let Value::Object(add) = add else {
+        unreachable!()
+    };
+    let mut tasks = Tasks::open(&lab.places.tasks()).unwrap();
+    tasks.handle("add", add, Moment::current).unwrap();
+    run.end();
+
+    let worker = lab.run();
+    assert!(matches!(worker.job, Job::Task { .. }), "{:?}", worker.job);
+    let waits = waits_for_all(&worker);
+    let desk = lab.desk();
+    let page = desk.open("/").body;
+    let mut forms = page.split("<form ");
+    let form = forms.find(|form| form.contains(TEXT)).expect(&page);
+    let quoted = "<blockquote>Tell them that the proofs are dry.</blockquote>";
+    assert!(form.contains(quoted), "{page}");
+    desk.send(&page, &["/actions", TEXT], &[("do", "send")]);
+    comes_to(&worker, &waits, "done");
+}
+
+/// The keys of the account are made up as well: `4711`.
+#[test]
+fn nothing_that_is_called_gets_into_the_log() {
+    let whole = "calls::a_run_calls_through_its_proxy_and_what_reaches_others_waits_for_the_person";
+    let ended = Command::new(std::env::current_exe().unwrap())
+        .args([whole, "--exact", "--nocapture"])
+        .env("RUST_LOG", "trace")
+        .output()
+        .unwrap();
+    let log = [ended.stdout, ended.stderr].concat();
+    let log = String::from_utf8_lossy(&log);
+    assert!(ended.status.success() && log.contains(whole), "{log}");
+    for hidden in [TEXT, "Tell them", "I will.", "4711", "Bearer"] {
+        assert!(!log.contains(hidden), "{hidden}: {log}");
+    }
+}

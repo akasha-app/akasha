@@ -52,7 +52,7 @@ impl Beyond for Linking {
         }])
     }
 
-    fn calls(&self) -> Result<Vec<CallView>> {
+    fn calls(&self, _: usize) -> Result<Vec<CallView>> {
         Ok(Vec::new())
     }
 

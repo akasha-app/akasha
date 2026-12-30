@@ -20,8 +20,8 @@ use crate::judge::{self, Judgment};
 use crate::places::Places;
 use crate::serve::{Event, Events, code, with_memories};
 use akasha_gate::{
-    Account, AccountId, EventMark, Gate, HeldEvent, Hook, KeySource, MasterKey, ReceiverName,
-    Settings, Task, Web, connectors,
+    Account, AccountId, Connector, EventMark, Gate, HeldEvent, Hook, KeySource, MasterKey,
+    ReceiverName, Settings, Task, Web,
 };
 use axum::Router;
 use serde_json::Value;
@@ -147,7 +147,7 @@ impl Outside {
     /// Has Gate run until [`Self::stop`], beginning anew where it ended. There
     /// is none before Gate was set up: starting one would leave a key in the
     /// keychain of a person who never asked for it.
-    pub fn keep(&self, places: &Places, events: &Events, key: &Key) {
+    pub fn keep(&self, places: &Places, events: &Events, key: &Key, services: &[Connector]) {
         let tell = |problem: Option<String>| {
             let _ = events.blocking_send(Event::Works(PART, problem));
         };
@@ -158,7 +158,7 @@ impl Outside {
                 continue;
             }
             tell(Some(STARTING.into()));
-            match start(places, events, key) {
+            match start(places, events, key, services) {
                 Ok((runtime, up)) => {
                     pause = SHORTEST;
                     self.stand().up = Some(up.clone());
@@ -228,7 +228,12 @@ impl Outside {
     }
 }
 
-fn start(places: &Places, events: &Events, key: &Key) -> Result<(Runtime, Up)> {
+fn start(
+    places: &Places,
+    events: &Events,
+    key: &Key,
+    services: &[Connector],
+) -> Result<(Runtime, Up)> {
     let failed = |code: &str| Error::Component {
         command: "Gate".into(),
         code: code.into(),
@@ -254,7 +259,7 @@ fn start(places: &Places, events: &Events, key: &Key) -> Result<(Runtime, Up)> {
     let settings = Settings {
         dir: places.component("gate"),
         key,
-        connectors: connectors(),
+        connectors: services.to_vec(),
         hooks: vec![hook.clone()],
         receivers: vec![receiver()],
         web: Web {

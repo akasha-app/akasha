@@ -86,6 +86,10 @@
               build
               // {
                 cargoArtifacts = craneLib.buildDepsOnly build;
+                doInstallCheck = true;
+                installCheckPhase = ''
+                  bash ${./scripts/check-keychain.sh} "$out/bin/akasha"
+                '';
                 meta.mainProgram = "akasha";
               }
             )

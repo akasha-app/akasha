@@ -382,8 +382,9 @@ Nothing of a run can be erased while one is under way, which fails with
 
 `unreached` names each installed component that was not asked or did not
 answer, with its code, or `unsupported` for an Archive
-too old to erase a text. Gate need not run. It refuses with `under_way` while a
-call still needs the text, which `under_way` marks among the items. The IDs
+too old to erase a text. Gate need not run. `under_way` marks an item whose text
+a call still needs. The answer to `ids` lists it under `under_way` and leaves it
+as it is, to be erased once the call is over. The IDs
 of a component that was not reached are neither erased nor unknown, and the
 text stays there until it is asked again. The sessions of the crew lie with
 the person's own, and are for the person to remove.
