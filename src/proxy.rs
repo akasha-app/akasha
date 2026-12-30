@@ -1,6 +1,8 @@
+use crate::config::Web;
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional};
@@ -13,6 +15,22 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const HEAD_START: Duration = Duration::from_millis(250);
 /// How many refused hosts are remembered: the agent chooses the names.
 const REMEMBERED: usize = 100;
+
+/// Where Gate is called on the page of the person.
+pub const MCP: &str = "/mcp";
+
+/// What of a request for Gate is passed on. Anything else could tell Gate who
+/// asks, or have the connection go on as another one.
+const PASSED: [&str; 6] = [
+    "accept",
+    "content-length",
+    "content-type",
+    "expect",
+    "transfer-encoding",
+    "user-agent",
+];
+/// As the headers of the protocol begin.
+const PROTOCOL: &str = "mcp-";
 
 /// The hosts that may be reached. Neither confinement can tell hosts apart,
 /// so the only way out is this proxy, which does.
@@ -49,14 +67,65 @@ fn target(text: &str, default: u16) -> Option<(String, u16)> {
 pub struct Proxy {
     hosts: Hosts,
     refused: Arc<Mutex<BTreeSet<String>>>,
+    desk: Desk,
+    /// The port the agent knows this by.
+    known_as: Arc<AtomicU16>,
+    /// The token of the run, for what goes to Gate.
+    token: Arc<Mutex<Option<String>>>,
+}
+
+/// The page of the person, which no host the agent may reach leads to.
+#[derive(Clone, Debug)]
+pub struct Desk {
+    port: u16,
+    published: Option<(String, u16)>,
+}
+
+impl Desk {
+    pub fn of(web: &Web) -> Self {
+        let published = web.link.as_deref().and_then(|link| {
+            let (_, host) = link.trim_end_matches('/').split_once("://")?;
+            target(host, 443)
+        });
+        Self {
+            port: web.port,
+            published,
+        }
+    }
+
+    fn is_at(&self, address: &SocketAddr) -> bool {
+        let ip = address.ip().to_canonical();
+        address.port() == self.port && (ip.is_loopback() || ip.is_unspecified())
+    }
 }
 
 impl Proxy {
-    pub fn new(hosts: Hosts) -> Self {
+    pub fn new(hosts: Hosts, desk: Desk) -> Self {
         Self {
             hosts,
             refused: Arc::default(),
+            desk,
+            known_as: Arc::default(),
+            token: Arc::default(),
         }
+    }
+
+    /// Has the proxy take what the agent sends to this port of its own
+    /// computer for something meant for the proxy itself.
+    pub(crate) fn is_known_as(&self, port: u16) {
+        self.known_as.store(port, Ordering::Relaxed);
+    }
+
+    /// Leads what is meant for Gate there as the run with this token, or
+    /// nowhere without one.
+    pub fn lead_as(&self, token: Option<String>) {
+        *self.token.lock().unwrap() = token;
+    }
+
+    /// Whether the agent means the proxy itself.
+    fn is_self(&self, (name, port): &(String, u16)) -> bool {
+        *port == self.known_as.load(Ordering::Relaxed)
+            && matches!(name.as_str(), "127.0.0.1" | "localhost")
     }
 
     /// The hosts that were asked for and refused since this was last asked.
@@ -94,41 +163,140 @@ impl Proxy {
         Ok(())
     }
 
+    /// The head to send to Gate for a request to the proxy itself, or why
+    /// there is none.
+    fn for_gate(&self, head: &str) -> Result<String, &'static str> {
+        const WRONG: &str = "400 Bad Request";
+        let (line, headers) = head.split_once("\r\n").ok_or(WRONG)?;
+        let words: Vec<&str> = line.split(' ').collect();
+        let [method, at, "HTTP/1.1"] = words[..] else {
+            return Err(WRONG);
+        };
+        let path = match at.strip_prefix("http://") {
+            Some(at) => at.find('/').map_or("/", |from| &at[from..]),
+            None => at,
+        };
+        if path != MCP {
+            return Err("404 Not Found");
+        }
+        if !method.bytes().all(|b| b.is_ascii_uppercase()) {
+            return Err(WRONG);
+        }
+        let mut sent = format!("{method} {MCP} HTTP/1.1\r\n");
+        let mut lengths = 0;
+        for header in headers.split("\r\n").filter(|header| !header.is_empty()) {
+            let (name, value) = header.split_once(':').ok_or(WRONG)?;
+            let name = name.to_ascii_lowercase();
+            // What the two sides could read differently would be a second
+            // request to one of them.
+            if !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                || value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0))
+            {
+                return Err(WRONG);
+            }
+            if matches!(name.as_str(), "content-length" | "transfer-encoding") {
+                lengths += 1;
+            }
+            if PASSED.contains(&name.as_str()) || name.starts_with(PROTOCOL) {
+                sent.push_str(&format!("{name}:{value}\r\n"));
+            }
+        }
+        if lengths > 1 {
+            return Err(WRONG);
+        }
+        let token = self.token.lock().unwrap().clone();
+        let token = token.ok_or("503 Service Unavailable")?;
+        let desk = self.desk.port;
+        sent.push_str(&format!(
+            "host: 127.0.0.1:{desk}\r\nauthorization: Bearer {token}\r\nconnection: close\r\n\r\n"
+        ));
+        Ok(sent)
+    }
+
+    /// Where a request to the proxy itself goes, and with what head.
+    async fn to_gate(&self, head: &str) -> Result<(TcpStream, Option<String>), &'static str> {
+        let head = self.for_gate(head)?;
+        let desk = (Ipv4Addr::LOCALHOST, self.desk.port);
+        match TcpStream::connect(desk).await {
+            Ok(server) => Ok((server, Some(head))),
+            Err(_) => Err("502 Bad Gateway"),
+        }
+    }
+
+    async fn to_host(
+        &self,
+        Request { target, head }: Request,
+    ) -> Result<(TcpStream, Option<String>), &'static str> {
+        if !self.hosts.allow(&target) || self.desk.published.as_ref() == Some(&target) {
+            let mut refused = self.refused.lock().unwrap();
+            if refused.len() < REMEMBERED {
+                refused.insert(format!("{}:{}", target.0, target.1));
+            }
+            return Err("403 Forbidden");
+        }
+        let server = connected((&target.0, target.1), &self.desk);
+        match tokio::time::timeout(PATIENCE, server).await {
+            Ok(Some(server)) => Ok((server, head)),
+            _ => Err("502 Bad Gateway"),
+        }
+    }
+
     async fn serve(self, mut client: impl AsyncRead + AsyncWrite + Unpin) {
-        let head = tokio::time::timeout(PATIENCE, read_head(&mut client)).await;
-        let Ok(Some((head, rest))) = head else {
+        let read = tokio::time::timeout(PATIENCE, read_head(&mut client, Vec::new())).await;
+        let Ok(Some((head, mut rest))) = read else {
             return;
         };
-        let refusal = match Request::parse(&head) {
-            None => "400 Bad Request",
-            Some(request) if !self.hosts.allow(&request.target) => {
-                let mut refused = self.refused.lock().unwrap();
-                if refused.len() < REMEMBERED {
-                    refused.insert(format!("{}:{}", request.target.0, request.target.1));
+        let led = match Request::parse(&head) {
+            Some(request) if !self.is_self(&request.target) => self.to_host(request).await,
+            // Some clients make a tunnel to every address there is.
+            Some(Request { head: None, .. }) => {
+                if client.write_all(TUNNEL).await.is_err() {
+                    return;
                 }
-                "403 Forbidden"
+                let read = tokio::time::timeout(PATIENCE, read_head(&mut client, rest)).await;
+                let Ok(Some((head, after))) = read else {
+                    return;
+                };
+                rest = after;
+                self.to_gate(&head).await
             }
-            Some(request) => {
-                let target = (request.target.0.as_str(), request.target.1);
-                match tokio::time::timeout(PATIENCE, connected(target)).await {
-                    Ok(Some(server)) => {
-                        let _ = request.pass(client, server, &rest).await;
-                        return;
-                    }
-                    _ => "502 Bad Gateway",
+            _ => self.to_gate(&head).await,
+        };
+        let refusal = match led {
+            Ok((mut server, head)) => {
+                let begun = match head {
+                    Some(head) => server.write_all(head.as_bytes()).await,
+                    None => client.write_all(TUNNEL).await,
+                };
+                if begun.is_ok() && server.write_all(&rest).await.is_ok() {
+                    let _ = copy_bidirectional(&mut client, &mut server).await;
                 }
+                return;
             }
+            Err(refusal) => refusal,
         };
         let answer =
             format!("HTTP/1.1 {refusal}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         let _ = client.write_all(answer.as_bytes()).await;
         let _ = client.shutdown().await;
+        // What is left unread as the connection closes takes the answer with
+        // it, before whoever still writes has read it.
+        let mut nowhere = tokio::io::sink();
+        let left = tokio::io::copy(&mut client, &mut nowhere);
+        let _ = tokio::time::timeout(PATIENCE, left).await;
     }
 }
 
-/// The request line and headers, and what came after them.
-async fn read_head(client: &mut (impl AsyncRead + Unpin)) -> Option<(String, Vec<u8>)> {
-    let mut got = Vec::new();
+/// What a tunnel begins with.
+const TUNNEL: &[u8] = b"HTTP/1.1 200 OK\r\n\r\n";
+
+/// The request line and headers, and what came after them. `got` came before.
+async fn read_head(
+    client: &mut (impl AsyncRead + Unpin),
+    mut got: Vec<u8>,
+) -> Option<(String, Vec<u8>)> {
     loop {
         if let Some(end) = got.windows(4).position(|four| four == b"\r\n\r\n") {
             let rest = got.split_off(end + 4);
@@ -184,25 +352,11 @@ impl Request {
             head: Some(sent),
         })
     }
-
-    async fn pass(
-        &self,
-        mut client: impl AsyncRead + AsyncWrite + Unpin,
-        mut server: TcpStream,
-        rest: &[u8],
-    ) -> std::io::Result<()> {
-        match &self.head {
-            Some(head) => server.write_all(head.as_bytes()).await?,
-            None => client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?,
-        }
-        server.write_all(rest).await?;
-        copy_bidirectional(&mut client, &mut server).await?;
-        Ok(())
-    }
 }
 
-async fn connected(target: (&str, u16)) -> Option<TcpStream> {
+async fn connected(target: (&str, u16), desk: &Desk) -> Option<TcpStream> {
     let addresses = lookup_host(target).await.ok()?;
+    let addresses = addresses.filter(|address| !desk.is_at(address));
     first(addresses.collect(), TcpStream::connect).await
 }
 
@@ -339,7 +493,8 @@ mod tests {
                 stream.write_all(&got[..count]).await.unwrap();
             }
         });
-        let proxy = Proxy::new(Hosts::new(&[format!("localhost:{there}")]).unwrap());
+        let hosts = Hosts::new(&[format!("localhost:{there}")]).unwrap();
+        let proxy = Proxy::new(hosts, Desk::of(&Web::default()));
         let port = proxy.listen().await.unwrap();
 
         let plain = ask(
@@ -357,5 +512,111 @@ mod tests {
         assert!(other.starts_with("HTTP/1.1 403"), "{other}");
         assert_eq!(proxy.take_refused(), [format!("127.0.0.1:{there}")]);
         assert!(proxy.take_refused().is_empty());
+    }
+
+    /// A proxy known by its own port, before a Desk that answers with what
+    /// reached it.
+    async fn before_a_desk(hosts: &[String]) -> (Proxy, u16, u16) {
+        let desk = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let there = desk.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = desk.accept().await {
+                let mut got = Vec::new();
+                while !got.ends_with(b"{}") {
+                    assert!(stream.read_buf(&mut got).await.unwrap() > 0);
+                }
+                stream.write_all(&got).await.unwrap();
+            }
+        });
+        let web = Web {
+            port: there,
+            link: Some("https://desk.example.ts.net/".into()),
+        };
+        let proxy = Proxy::new(Hosts::new(hosts).unwrap(), Desk::of(&web));
+        let port = proxy.listen().await.unwrap();
+        proxy.is_known_as(port);
+        (proxy, port, there)
+    }
+
+    #[tokio::test]
+    async fn what_is_meant_for_gate_goes_there_as_the_run_and_as_nobody_else() {
+        let (proxy, port, desk) = before_a_desk(&[]).await;
+        proxy.lead_as(Some("ours".into()));
+        let headers = "Host: localhost\r\nOrigin: http://localhost\r\nAuthorization: Bearer theirs\r\nX-Forwarded-Host: a\r\nCookie: a=b\r\nConnection: keep-alive, Upgrade\r\nUpgrade: h2c\r\nAccept: text/event-stream\r\nMcp-Method: tools/call\r\nContent-Length: 2\r\n\r\n{}";
+        let expected = format!(
+            "POST /mcp HTTP/1.1\r\naccept: text/event-stream\r\nmcp-method: tools/call\r\ncontent-length: 2\r\nhost: 127.0.0.1:{desk}\r\nauthorization: Bearer ours\r\nconnection: close\r\n\r\n{{}}"
+        );
+        for at in [
+            "/mcp".to_owned(),
+            format!("http://127.0.0.1:{port}/mcp"),
+            format!("http://localhost:{port}/mcp"),
+        ] {
+            let got = ask(port, format!("POST {at} HTTP/1.1\r\n{headers}")).await;
+            assert_eq!(got, expected, "{at}");
+        }
+        let tunnel =
+            format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\nPOST /mcp HTTP/1.1\r\n{headers}");
+        let got = ask(port, tunnel).await;
+        assert_eq!(got, format!("HTTP/1.1 200 OK\r\n\r\n{expected}"));
+    }
+
+    #[tokio::test]
+    async fn no_other_path_of_the_desk_is_reached_and_none_without_a_token() {
+        let (proxy, port, _) = before_a_desk(&[]).await;
+        let status = async |request: String| ask(port, request).await[9..12].to_owned();
+        let post = |at: &str| format!("POST {at} HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+        assert_eq!(status(post("/mcp")).await, "503");
+        proxy.lead_as(Some("ours".into()));
+        for at in [
+            "/",
+            "/login",
+            "/settings",
+            "/gate/keys/x",
+            "/mcp/",
+            "/mcp?a",
+            "/mcp/../login",
+            "//mcp",
+            "/%6dcp",
+            &format!("http://127.0.0.1:{port}/login"),
+            &format!("http://127.0.0.1:{port}"),
+        ] {
+            assert_eq!(status(post(at)).await, "404", "{at}");
+        }
+        for wrong in [
+            "POST /mcp HTTP/1.0\r\n\r\n",
+            "POST /mcp  HTTP/1.1\r\n\r\n",
+            "POST /mcp HTTP/1.1\r\nAccept: a\nX: b\r\n\r\n",
+            "POST /mcp HTTP/1.1\r\nAccept : a\r\n\r\n",
+            "POST /mcp HTTP/1.1\r\n folded\r\n\r\n",
+            "POST /mcp HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
+            "POST /mcp HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+        ] {
+            assert_eq!(status(wrong.into()).await, "400", "{wrong:?}");
+        }
+        proxy.lead_as(None);
+        assert_eq!(status(post("/mcp")).await, "503");
+    }
+
+    #[tokio::test]
+    async fn the_desk_is_closed_also_where_its_host_may_be_reached() {
+        let through = async |port, to: &str| {
+            let tunnel = format!("CONNECT {to} HTTP/1.1\r\n\r\nhello");
+            ask(port, tunnel).await[9..12].to_owned()
+        };
+        let (_, port, desk) = before_a_desk(&["desk.example.ts.net".into()]).await;
+        assert_eq!(through(port, "desk.example.ts.net:443").await, "403");
+        let open: Vec<String> = ["localhost", "127.0.0.1", "0.0.0.0"]
+            .iter()
+            .map(|name| format!("{name}:{desk}"))
+            .collect();
+        let web = Web {
+            port: desk,
+            link: None,
+        };
+        let proxy = Proxy::new(Hosts::new(&open).unwrap(), Desk::of(&web));
+        let port = proxy.listen().await.unwrap();
+        for to in &open {
+            assert_eq!(through(port, to).await, "502", "{to}");
+        }
     }
 }

@@ -17,6 +17,10 @@ struct Site {
 struct Away;
 
 impl Beyond for Away {
+    fn paths(&self) -> Option<Router> {
+        None
+    }
+
     fn directory(&self) -> Option<Arc<dyn Directory>> {
         None
     }
@@ -67,6 +71,10 @@ impl Directory for Asked {
 }
 
 impl Beyond for Near {
+    fn paths(&self) -> Option<Router> {
+        None
+    }
+
     fn directory(&self) -> Option<Arc<dyn Directory>> {
         Some(Arc::new(Asked(Studio::default(), self.1.clone())))
     }

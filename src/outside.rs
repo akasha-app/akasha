@@ -6,10 +6,12 @@ mod arrival;
 mod desk;
 mod notice;
 mod pump;
+mod way;
 
 pub use desk::*;
 pub use notice::*;
 pub use pump::take_arrivals;
+pub use way::*;
 
 use crate::config::Config;
 use crate::consent::{self, Akasha, Around, Consent, Directory, Limits};
@@ -19,8 +21,9 @@ use crate::places::Places;
 use crate::serve::{Event, Events, code, with_memories};
 use akasha_gate::{
     Account, AccountId, EventMark, Gate, HeldEvent, Hook, KeySource, MasterKey, ReceiverName,
-    Settings, Task, connectors,
+    Settings, Task, Web, connectors,
 };
+use axum::Router;
 use serde_json::Value;
 use std::ffi::OsString;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -99,6 +102,9 @@ impl Key {
 pub struct Up {
     pub gate: Gate,
     pub hook: Arc<Akasha<Reaching>>,
+    /// The paths of this Gate, made once: what they count of the calls under
+    /// way is theirs.
+    paths: Router,
     runtime: Handle,
 }
 
@@ -225,6 +231,7 @@ fn start(places: &Places, events: &Events, key: &Key) -> Result<(Runtime, Up)> {
         code: code.into(),
     };
     let key = key.source().ok_or_else(|| failed("master_key"))?;
+    let origin = Config::read(&places.config())?.web.origin();
     let limits = Limits::default();
     // First: a Gate without rules removes what it still knew of them.
     Consent::open(places, limits)?.carry_over()?;
@@ -247,6 +254,7 @@ fn start(places: &Places, events: &Events, key: &Key) -> Result<(Runtime, Up)> {
         connectors: connectors(),
         hooks: vec![hook.clone()],
         receivers: vec![receiver()],
+        web: Web { origin },
     };
     let started = runtime.block_on(async {
         let gate = Gate::start(settings).await?;
@@ -263,6 +271,7 @@ fn start(places: &Places, events: &Events, key: &Key) -> Result<(Runtime, Up)> {
             Ok((
                 runtime,
                 Up {
+                    paths: gate.router(),
                     gate,
                     hook,
                     runtime: runtime_of,
@@ -378,4 +387,4 @@ impl Around for Reaching {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

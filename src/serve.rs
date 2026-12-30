@@ -52,6 +52,9 @@ const SIGNED_OUT: Duration = Duration::from_secs(3600);
 /// How long after the person could not be told that something waits it is
 /// tried again.
 const AGAIN: Duration = Duration::from_secs(60);
+/// How long nothing starts while Gate does: a turn that begins without a way
+/// to it cannot answer.
+const GATE_START: SignedDuration = SignedDuration::from_secs(20);
 /// How many messages the local model reads in one batch. At tens of
 /// milliseconds a question, a batch takes about a second.
 const PREFILTERED_AT_ONCE: usize = 16;
@@ -131,6 +134,11 @@ struct Serve {
     ways: HashMap<i64, prefilter::Way>,
     due: Vec<Due>,
     exited: HashSet<i64>,
+    outside: Outside,
+    /// The accounts Gate had when it was last looked, and since when they are
+    /// others than before.
+    accounts: Option<Vec<(String, String)>>,
+    accounts_since: Timestamp,
     tells: Arc<dyn Tells>,
     /// The person is being told that something waits.
     telling: bool,
@@ -139,7 +147,8 @@ struct Serve {
     written: Option<Report>,
 }
 
-/// Runs until it is asked to end. The runs it started go on.
+/// Runs until it is asked to end. The runs it started go on, and the clerks
+/// leave after theirs.
 pub fn serve(places: &Places, key: Key) -> Result<()> {
     akasha_gate::harden();
     let lock = File::create(places.lock())?;
@@ -172,6 +181,9 @@ pub fn serve(places: &Places, key: Key) -> Result<()> {
         ways: HashMap::new(),
         due: Vec::new(),
         exited: HashSet::new(),
+        outside: outside.clone(),
+        accounts: None,
+        accounts_since: Timestamp::MIN,
         tells: Arc::new(outside.clone()),
         telling: false,
         cleaned: None,
@@ -221,8 +233,10 @@ impl Serve {
                     }
                 }
                 () = tokio::time::sleep(sleep) => {}
-                _ = asked.recv() => return Ok(()),
-                _ = interrupted.recv() => return Ok(()),
+                // By itself a clerk could not tell this from a crash, after
+                // which it is needed again.
+                _ = asked.recv() => return self.records.dismiss(),
+                _ = interrupted.recv() => return self.records.dismiss(),
             }
         }
     }
@@ -331,6 +345,8 @@ impl Serve {
         self.clean()?;
         self.tend()?;
         let running = self.settle()?;
+        let closed = self.outside.close_ways(&self.records);
+        self.note("gate_closing", closed);
         let told = self.triage()?;
         alarm.ring_at(told);
         self.hand_back()?;
@@ -346,6 +362,12 @@ impl Serve {
 
         let now = Timestamp::now();
         let mut plan = self.situation(&running)?.plan(&limits, now);
+        if self.waits_for_gate(now) {
+            plan.conversations.clear();
+            plan.readings.clear();
+            plan.tasks.clear();
+            alarm.ring_at(Some(after(now, GLANCE)));
+        }
         let mut started = false;
         for due in &plan.ask {
             let question = self.tried_enough(due)?;
@@ -396,6 +418,14 @@ impl Serve {
             alarm.ring_at(Some(after(now, soon)));
         }
         Ok(alarm)
+    }
+
+    fn waits_for_gate(&self, now: Timestamp) -> bool {
+        let problem = self.report.problems.get(outside::PART);
+        now.duration_since(self.report.since) < GATE_START
+            && self
+                .outside
+                .is_starting(&self.places, problem.map(String::as_str))
     }
 
     /// Gives the items that arrived their verdict, by rule at once and by
@@ -835,6 +865,9 @@ impl Serve {
             .map(|task| self.records.ended_last(task))
             .transpose()?;
         let dreamt = day_began(dreamt.flatten(), run::midnight());
+        if let Some(accounts) = self.outside.names() {
+            self.heed(accounts, Timestamp::now());
+        }
         let mut idle = Vec::new();
         let mut staying = 0;
         for one in self.records.clerks()? {
@@ -842,7 +875,12 @@ impl Serve {
                 self.clear_away(&one)?;
                 continue;
             }
-            let stale = one.stamp != stamp || one.begun < dreamt;
+            // An agent learns of Gate's tools when its session begins.
+            let leads_nowhere = self.outside.up().is_some() && !self.records.has_way(one.run)?;
+            let stale = one.stamp != stamp
+                || one.begun < dreamt
+                || one.begun < self.accounts_since
+                || leads_nowhere;
             if one.leaves || (stale && self.records.leave(one.run)?) {
                 continue;
             }
@@ -862,6 +900,14 @@ impl Serve {
             }
         }
         Ok(())
+    }
+
+    /// Notes which accounts there are.
+    fn heed(&mut self, accounts: Vec<(String, String)>, now: Timestamp) {
+        let known = self.accounts.replace(accounts);
+        if known.is_some() && known != self.accounts {
+            self.accounts_since = now;
+        }
     }
 
     /// Follows up the end of a clerk. A turn it was handed and did not begin
@@ -1230,6 +1276,8 @@ impl Serve {
         let Some(id) = id else {
             return Ok(false);
         };
+        let opened = self.outside.open_way(&self.places, &self.records, id, job);
+        self.note("gate_opening", opened);
         if job.is_clerks() {
             let stamp = run::stamp(&self.places);
             if let Some(clerk) = seat
@@ -1654,6 +1702,60 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_clerk_that_learned_nothing_of_gate_leaves_once_there_is_one() {
+        let mut lab = Lab::new(false, "");
+        let mut agents = Vec::new();
+        let mut stays = |serve: &Serve| {
+            // Being told to leave ends it, as it does not listen.
+            let agent = std::process::Command::new("sleep").arg("60").spawn();
+            let agent = agent.unwrap();
+            let process = Process::of(agent.id().try_into().unwrap()).unwrap();
+            agents.push(agent);
+            let now = Timestamp::now();
+            let job = Job::Items {
+                items: Vec::new(),
+                sources: Vec::new(),
+            };
+            let run = serve.records.create(&job, now).unwrap();
+            let stamp = run::stamp(&serve.places);
+            serve.records.stand_by(run, process, &stamp, now).unwrap();
+            run
+        };
+        let (without, with) = (stays(&lab.serve), stays(&lab.serve));
+        lab.serve.records.note_way(with, "r1").unwrap();
+        let leaves = |serve: &Serve, run| serve.records.clerk(run).unwrap().unwrap().leaves;
+        lab.serve.tend().unwrap();
+        assert!(!leaves(&lab.serve, without) && !leaves(&lab.serve, with));
+
+        lab.serve.outside = outside::tests::run_in(&lab.serve.places, &lab.serve.events);
+        lab.serve.tend().unwrap();
+        assert!(leaves(&lab.serve, without) && !leaves(&lab.serve, with));
+
+        let another = vec![("c1".to_owned(), "studio".to_owned())];
+        lab.serve.heed(another, after(Timestamp::now(), GLANCE));
+        lab.serve.accounts = Some(Vec::new());
+        lab.serve.tend().unwrap();
+        assert!(leaves(&lab.serve, with), "it knows none of its tools");
+        lab.serve.outside.stop();
+        for mut agent in agents {
+            let _ = agent.kill();
+            agent.wait().unwrap();
+        }
+    }
+
+    #[test]
+    fn nothing_starts_while_gate_does_unless_it_takes_long() {
+        let mut lab = Lab::new(false, "");
+        std::fs::create_dir_all(lab.serve.places.component("gate")).unwrap();
+        lab.says("Is PX-17 dry?", json!({ "mentions": true, "person": true }));
+        lab.serve.step().unwrap();
+        assert_eq!(lab.serve.inbox.in_state(&[State::Now]).unwrap().len(), 1);
+        assert!(lab.serve.records.newest().unwrap().is_none());
+        lab.serve.report.since = Timestamp::now() - GATE_START;
+        assert!(!lab.serve.waits_for_gate(Timestamp::now()));
+    }
+
     impl Lab {
         /// Counts what waits, and has the person told where they are to be.
         fn count(&mut self) -> Option<usize> {
@@ -1710,6 +1812,9 @@ mod tests {
                 ways: HashMap::new(),
                 due: Vec::new(),
                 exited: HashSet::new(),
+                outside: Outside::default(),
+                accounts: None,
+                accounts_since: Timestamp::MIN,
                 tells: told.clone(),
                 telling: false,
                 cleaned: None,

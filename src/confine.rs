@@ -43,6 +43,13 @@ pub enum Door {
     Socket(PathBuf),
 }
 
+impl Door {
+    /// Where the agent finds the proxy on its own computer.
+    pub fn port(&self) -> u16 {
+        system::port(self)
+    }
+}
+
 /// What one run may touch. Everything else is closed.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Policy {
@@ -222,7 +229,7 @@ impl Policy {
             // zsh puts here-documents elsewhere otherwise.
             .env("TMPPREFIX", self.tmp.join("zsh"))
             .env("NODE_USE_ENV_PROXY", "1");
-        let proxy = format!("http://127.0.0.1:{}", system::port(self));
+        let proxy = format!("http://127.0.0.1:{}", self.door.port());
         for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
             confined.env(name, &proxy);
         }
@@ -299,13 +306,15 @@ pub fn end_strays(tmp: &Path) {
 
 /// Opens the proxy the way this system's confinement reaches it.
 pub async fn open(proxy: &Proxy, dir: &Path) -> Result<Door> {
-    if cfg!(target_os = "linux") {
+    let door = if cfg!(target_os = "linux") {
         let socket = dir.join("proxy.sock");
         proxy.listen_at(&socket)?;
-        Ok(Door::Socket(socket))
+        Door::Socket(socket)
     } else {
-        Ok(Door::Port(proxy.listen().await?))
-    }
+        Door::Port(proxy.listen().await?)
+    };
+    proxy.is_known_as(door.port());
+    Ok(door)
 }
 
 /// A temporary folder for one run. Its path is short, since acp-adapter puts

@@ -99,9 +99,9 @@ pub fn strays(tmp: &Path) -> Vec<Process> {
     CString::new(mark(tmp)).map_or_else(|_| Vec::new(), |mark| process::confined_to(&mark))
 }
 
-pub fn port(policy: &Policy) -> u16 {
-    match policy.door {
-        Door::Port(port) => port,
+pub fn port(door: &Door) -> u16 {
+    match door {
+        Door::Port(port) => *port,
         Door::Socket(_) => 0,
     }
 }

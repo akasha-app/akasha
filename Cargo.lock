@@ -150,19 +150,22 @@ dependencies = [
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "toml_edit",
+ "tower",
  "ureq",
 ]
 
 [[package]]
 name = "akasha-gate"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6#9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-connector-github",
  "akasha-gate-connector-slack",
  "akasha-gate-core",
  "akasha-gate-vault",
+ "akasha-gate-web",
+ "axum",
  "libc",
  "rpassword",
  "serde_json",
@@ -172,7 +175,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6#9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
 dependencies = [
  "jiff 1.1.1",
  "reqwest",
@@ -187,7 +190,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-github"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6#9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
 dependencies = [
  "akasha-gate-connector",
  "jiff 1.1.1",
@@ -199,7 +202,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-slack"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6#9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
 dependencies = [
  "akasha-gate-connector",
  "futures-util",
@@ -215,7 +218,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-core"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6#9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-vault",
@@ -234,7 +237,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-vault"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6#9a5a6fbcc630d7f3838f96ba4340d25eb9a13de6"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
 dependencies = [
  "age",
  "akasha-gate-connector",
@@ -243,6 +246,23 @@ dependencies = [
  "serde",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "akasha-gate-web"
+version = "0.0.0"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=b777a212cb116ba5d197e9583a22cf80c122bcaa#b777a212cb116ba5d197e9583a22cf80c122bcaa"
+dependencies = [
+ "akasha-gate-connector",
+ "akasha-gate-core",
+ "axum",
+ "futures-util",
+ "jiff 1.1.1",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -351,6 +371,17 @@ name = "async-task"
 version = "4.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736"
+
+[[package]]
+name = "async-trait"
+version = "0.1.95"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "atomic-waker"
@@ -924,7 +955,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2227,6 +2258,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "pastey"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
+
+[[package]]
 name = "pbkdf2"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2599,6 +2636,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "rmcp"
+version = "3.17.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1926ae6175835d2965f93664808b54539fee7e5a9a788369c3d23e7424627739"
+dependencies = [
+ "async-trait",
+ "base64",
+ "bytes",
+ "futures",
+ "http",
+ "http-body",
+ "http-body-util",
+ "indexmap 2.15.0",
+ "jiff 1.1.1",
+ "libc",
+ "pastey",
+ "percent-encoding",
+ "pin-project-lite",
+ "rand",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sse-stream",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tower-service",
+ "tracing",
+ "unicode-general-category",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
 name = "rpassword"
 version = "7.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2702,7 +2774,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2838,8 +2910,21 @@ checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
 dependencies = [
  "dyn-clone",
  "ref-cast",
+ "schemars_derive",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "schemars_derive"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1c3a92094fa7d61aa124645844facb6b554dfc797136d0f5fd1f890e2bffc69"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_derive_internals",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2942,6 +3027,17 @@ name = "serde_derive"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "serde_derive_internals"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3177,6 +3273,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sse-stream"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c25ac7aff0abd1dbc474536e40416e1102c7dd9bfba0b9861c6d357f835dcfb4"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body",
+ "http-body-util",
+ "pin-project-lite",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3288,7 +3397,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3412,6 +3521,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
  "rustls",
+ "tokio",
+]
+
+[[package]]
+name = "tokio-stream"
+version = "0.1.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3d06f0b082ba57c26b79407372e57cf2a1e28124f78e9479fe80322cf53420b"
+dependencies = [
+ "futures-core",
+ "pin-project-lite",
  "tokio",
 ]
 
@@ -3655,10 +3775,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
+name = "unicode-general-category"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b993bddc193ae5bd0d623b49ec06ac3e9312875fdae725a975c51db1cc1677f"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"
@@ -3900,7 +4035,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

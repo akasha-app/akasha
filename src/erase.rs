@@ -270,7 +270,7 @@ mod tests {
     use crate::consent::{Action, Answer, State};
     use crate::journal::Kind;
     use crate::tasks::Moment;
-    use akasha_gate::{Gate, KeySource, MasterKey, Settings};
+    use akasha_gate::{Gate, KeySource, MasterKey, Settings, Web};
     use std::os::unix::fs::PermissionsExt;
 
     const SECRET: &str = "9999 \"pine\"";
@@ -335,6 +335,9 @@ esac
             connectors: Vec::new(),
             hooks: Vec::new(),
             receivers: vec!["akasha".into()],
+            web: Web {
+                origin: "http://localhost:4173".into(),
+            },
         };
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {

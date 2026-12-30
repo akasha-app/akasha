@@ -8,7 +8,7 @@ use crate::confine::{Policy, open, prepare, temporary};
 use crate::error::{Error, Result};
 use crate::places::{Places, make_private};
 use crate::program;
-use crate::proxy::{Hosts, Proxy};
+use crate::proxy::{Desk, Hosts, Proxy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -69,7 +69,10 @@ pub fn check(places: &Places, config: &Config) -> Result<Value> {
         .worker_threads(1)
         .enable_all()
         .build()?;
-    let proxy = Proxy::new(Hosts::new(&[]).expect("no host is wrong"));
+    let proxy = Proxy::new(
+        Hosts::new(&[]).expect("no host is wrong"),
+        Desk::of(&config.web),
+    );
     let door = runtime.block_on(open(&proxy, tmp.path()))?;
     let policy = Policy::of_run(
         places,
