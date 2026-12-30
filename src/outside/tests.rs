@@ -191,3 +191,36 @@ fn a_key_in_the_environment_counts_only_where_others_cannot_read_it() {
     assert!(matches!(Key::read(given(), true), Key::Unfit));
     assert!(matches!(Key::read(Some("x".into()), false), Key::Unfit));
 }
+
+#[test]
+fn an_account_is_in_doubt_until_something_was_known_of_it() {
+    let account = |id: &str, listening, trouble: Option<&str>| Account {
+        id: id.into(),
+        name: "hub".into(),
+        service: "github".into(),
+        signed_in: akasha_gate::SignedInAs::default(),
+        listening,
+        trouble: trouble.map(|code| code.parse().unwrap()),
+        reading: None,
+        ended: None,
+    };
+    let mut known = BTreeSet::new();
+    let accounts = [
+        account("well", true, None),
+        account("silent", false, None),
+        account("out", false, Some("sign_in_ended")),
+        account("locked", false, Some("keys_missing")),
+    ];
+    let expected = SignedOut {
+        ended: ["out".to_owned()].into(),
+        in_doubt: ["silent".to_owned()].into(),
+    };
+    assert_eq!(SignedOut::of(&accounts, &mut known), expected);
+    // Signed in to again, it is not heard of at once.
+    let accounts = [account("out", false, None), account("silent", false, None)];
+    let expected = SignedOut {
+        ended: BTreeSet::new(),
+        ..expected
+    };
+    assert_eq!(SignedOut::of(&accounts, &mut known), expected);
+}

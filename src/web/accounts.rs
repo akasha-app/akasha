@@ -6,9 +6,10 @@ use super::doors::Doors;
 use super::html::{Html, html};
 use super::pages::{Kept, LISTED, list, time, words};
 use crate::error::{Error, Result};
-use crate::outside::is_signed_out;
+use crate::outside::{is_in_doubt, is_signed_out};
 use akasha_gate::{Account, CallView, Entry, LedgerFilter};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 impl Visit<'_> {
     pub(super) fn accounts(&self, doors: &Doors) -> Result<Html> {
@@ -58,10 +59,13 @@ impl Visit<'_> {
         )
     }
 
-    /// The accounts the person has to sign in to again, for the Desk.
-    pub(super) fn signed_out(&self, doors: &Doors) -> Result<Vec<Html>> {
+    /// The accounts the person has to sign in to again, for the Desk. `known`
+    /// are those Akasha remembers.
+    pub(super) fn signed_out(&self, doors: &Doors, known: &BTreeSet<String>) -> Result<Vec<Html>> {
         let mut accounts = self.page.outside.accounts().unwrap_or_default();
-        accounts.retain(is_signed_out);
+        accounts.retain(|one| {
+            is_signed_out(one) || is_in_doubt(one) && known.contains(one.id.as_str())
+        });
         let mut shown = Vec::new();
         for account in &accounts {
             let way = match self.no_way_to_change(doors, "/", CHANGED)? {

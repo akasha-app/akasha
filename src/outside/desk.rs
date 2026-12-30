@@ -29,6 +29,12 @@ pub fn is_signed_out(account: &Account) -> bool {
     trouble.is_some_and(|code| code.as_str() == "sign_in_ended")
 }
 
+/// Nothing is heard of it and no trouble is known, so Gate cannot tell whether
+/// its sign-in still holds.
+pub fn is_in_doubt(account: &Account) -> bool {
+    !account.listening && account.trouble.is_none()
+}
+
 pub trait Beyond: Send + Sync {
     /// The paths Gate has on the site. Nothing while it does not run.
     fn paths(&self) -> Option<Router>;

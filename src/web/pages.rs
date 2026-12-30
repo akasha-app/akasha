@@ -385,7 +385,7 @@ impl Visit<'_> {
         let lost = lost(&flaws.lost, &mut consent)?;
         let news = consent.news()?;
         let several = actions.len() > 1;
-        let signed_out = self.signed_out(doors)?;
+        let signed_out = self.signed_out(doors, &consent.signed_out()?)?;
         let none_waits =
             signed_out.is_empty() && actions.is_empty() && asking.is_empty() && crews.is_empty();
         let forgotten = doors.forgotten()?;

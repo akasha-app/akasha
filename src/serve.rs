@@ -14,7 +14,7 @@ use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
 use crate::inbox::{Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
-use crate::outside::{self, Key, Outside, Posted, Posting, Settling, Tells};
+use crate::outside::{self, Key, Outside, Posted, Posting, Settling, SignedOut, Tells};
 use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
@@ -100,6 +100,8 @@ pub enum Event {
     Changed,
     /// Whether a part works, by the code of its error.
     Works(&'static str, Option<String>),
+    /// Which accounts the person has to sign in to again.
+    SignedOut(SignedOut),
     /// What the model judged, and when it was asked.
     Triaged(Vec<(i64, Verdict)>, Timestamp),
     /// What the local model made of the messages it was asked about.
@@ -278,6 +280,10 @@ impl Serve {
                     self.report.problems.remove(part);
                 }
             },
+            Event::SignedOut(now) => {
+                let noted = self.consent.note_signed_out(now);
+                self.note("consent", noted);
+            }
             Event::Triaged(verdicts, asked) => {
                 self.triaging.clear();
                 for (n, verdict) in verdicts {
@@ -1496,7 +1502,11 @@ impl Serve {
         let Some(actions) = self.note("consent", actions) else {
             return;
         };
-        let count = asking + actions + crew;
+        let signed_out = self.consent.signed_out();
+        let Some(signed_out) = self.note("consent", signed_out) else {
+            return;
+        };
+        let count = asking + actions + crew + signed_out.len();
         self.report.questions = Some(count);
         if self.telling {
             return;
@@ -2347,6 +2357,30 @@ mod tests {
         let n = lab.says("And PX-18?", json!({}));
         assert_eq!(lab.triage(n), None);
         assert_eq!(lab.item(n).state, State::Skipped);
+    }
+
+    #[test]
+    fn a_sign_in_that_ended_is_told_of_once_also_across_a_restart() {
+        let mut lab = Lab::new(false, "");
+        let stands = |lab: &mut Lab, ended: &[&str], in_doubt: &[&str]| {
+            let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
+            let signed_out = SignedOut {
+                ended: ids(ended),
+                in_doubt: ids(in_doubt),
+            };
+            lab.serve.take(Event::SignedOut(signed_out)).unwrap();
+            lab.count()
+        };
+        assert_eq!(stands(&mut lab, &["hub"], &["studio"]), Some(1));
+        // Started again, Gate does not know it until it reached the service.
+        lab.serve.consent = Consent::open(&lab.serve.places, Limits::default()).unwrap();
+        assert_eq!(lab.count(), Some(1));
+        assert_eq!(stands(&mut lab, &[], &["hub", "studio"]), Some(1));
+        assert_eq!(stands(&mut lab, &["hub"], &[]), Some(1));
+        assert_eq!(lab.told.all(), ["waits -"]);
+        // Another one that cannot be reached holds nothing up.
+        assert_eq!(stands(&mut lab, &[], &["studio"]), Some(0));
+        assert_eq!(lab.told.all(), ["waits -", "takes back D1/1"]);
     }
 
     #[test]

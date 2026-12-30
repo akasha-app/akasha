@@ -2,7 +2,7 @@
 //! is asked for.
 
 use super::*;
-use crate::outside::Connecting;
+use crate::outside::{Connecting, SignedOut};
 use akasha_gate::{By, SignedInAs};
 
 #[derive(Clone, Default)]
@@ -12,6 +12,8 @@ pub(super) struct Linking {
     refuses: Arc<Mutex<Option<&'static str>>>,
     /// Whether the sign-in to an account at GitHub ended.
     ended: Arc<AtomicBool>,
+    /// Whether Gate cannot tell so.
+    in_doubt: Arc<AtomicBool>,
 }
 
 impl Linking {
@@ -63,7 +65,8 @@ impl Beyond for Linking {
             name: "hub".into(),
             service: "github".into(),
             listening: false,
-            trouble: Some("sign_in_ended".parse().unwrap()),
+            trouble: (!self.in_doubt.load(Ordering::Relaxed))
+                .then(|| "sign_in_ended".parse().unwrap()),
             ..studio.clone()
         };
         let hub = self.ended.load(Ordering::Relaxed).then_some(hub);
@@ -455,6 +458,21 @@ fn an_account_whose_sign_in_ended_waits_on_the_desk_until_the_person_signs_in_ag
     let desk = |origin| site.ask(origin, &token, "/", None).body;
     assert!(desk(PUBLISHED).contains("Nothing waits for you"));
     gate.ended.store(true, Ordering::Relaxed);
+    // Gate, started again, cannot tell before it reached the service.
+    gate.in_doubt.store(true, Ordering::Relaxed);
+    assert!(desk(PUBLISHED).contains("Nothing waits for you"));
+    let known = SignedOut {
+        ended: ["a1".to_owned(), "a2".to_owned()].into(),
+        ..SignedOut::default()
+    };
+    site.consent().note_signed_out(known).unwrap();
+    let page = desk(PUBLISHED);
+    assert!(page.contains("hub") && !page.contains("studio"), "{page}");
+    site.consent()
+        .note_signed_out(SignedOut::default())
+        .unwrap();
+    gate.in_doubt.store(false, Ordering::Relaxed);
+
     let page = desk(PUBLISHED);
     assert!(!page.contains("Nothing waits for you"), "{page}");
     assert_eq!(page.matches("action=\"/accounts/sign-in\"").count(), 1);
