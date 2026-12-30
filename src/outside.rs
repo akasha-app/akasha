@@ -3,11 +3,13 @@
 //! then.
 
 mod arrival;
+mod board;
 mod desk;
 mod notice;
 mod pump;
 mod way;
 
+pub use board::*;
 pub use desk::*;
 pub use notice::*;
 pub use pump::take_arrivals;
@@ -124,6 +126,7 @@ impl Up {
 #[derive(Default)]
 struct Stand {
     up: Option<Up>,
+    read: board::Read,
     /// Akasha is about to end.
     over: bool,
 }

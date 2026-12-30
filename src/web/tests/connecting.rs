@@ -44,6 +44,14 @@ impl Beyond for Linking {
 
     fn look_again(&self) {}
 
+    fn place(&self) -> Option<Place> {
+        None
+    }
+
+    fn titles(&self) -> HashMap<i64, String> {
+        HashMap::new()
+    }
+
     fn services(&self) -> Result<Vec<Connector>> {
         let made_up = akasha_gate::testing::Board::new().connector();
         Ok([akasha_gate::connectors(), vec![made_up]].concat())

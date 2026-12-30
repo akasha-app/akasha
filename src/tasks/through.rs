@@ -103,11 +103,7 @@ fn came(told: &Value) -> Result<Value> {
     let gate = &result["structuredContent"]["gate"];
     let trouble = match gate["state"].as_str() {
         Some("done") if gate["withheld"] == true => Trouble::Refused,
-        Some("done") if result["structuredContent"]["result"]["is_error"] != true => {
-            let answer = &result["structuredContent"]["result"];
-            // The connector wraps what GitHub answered.
-            return Ok(answer.get("answer").unwrap_or(answer).clone());
-        }
+        Some("done") => return answered(&result["structuredContent"]["result"]),
         Some("waiting") => Trouble::Waiting,
         Some("stopped") => Trouble::Refused,
         Some("unknown") => Trouble::Unknown,
@@ -119,4 +115,12 @@ fn came(told: &Value) -> Result<Value> {
         Some(call) => error.of_call(call),
         None => error,
     })
+}
+
+/// What GitHub answered, which its connector wraps.
+pub(crate) fn answered(result: &Value) -> Result<Value> {
+    match result["is_error"] == true {
+        true => Err(TaskError::tracker(Trouble::Failed)),
+        false => Ok(result.get("answer").unwrap_or(result).clone()),
+    }
 }

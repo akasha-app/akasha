@@ -2,8 +2,8 @@
 
 use super::doors::{self, Doors};
 use super::html::{Html, html};
-use super::{Reply, Visit, ais, version};
-use crate::changed::Changed;
+use super::{Reply, Visit, ais, version, with_title};
+use crate::changed::{Changed, host};
 use crate::config::Role;
 use crate::consent::{self, Consent, Decision, News};
 use crate::crew::{Asked, Crew, Errand};
@@ -357,7 +357,11 @@ impl Visit<'_> {
             });
         let asking = self.task("list", json!({ "state": "asking" }))?;
         let asking = asking["tasks"].as_array().cloned().unwrap_or_default();
-        let reported = Tasks::open(&self.page.places.tasks())?.unread(Timestamp::now())?;
+        let mut reported = Tasks::open(&self.page.places.tasks())?.unread(Timestamp::now())?;
+        let titles = self.page.outside.titles();
+        for task in &mut reported {
+            with_title(task, &titles);
+        }
         let reports: Vec<Html> = reported
             .iter()
             .flat_map(|task| {
@@ -857,6 +861,14 @@ impl Visit<'_> {
             ("Answer", word(&task["answer"]).to_owned()),
             ("Report", report.map(word).unwrap_or_default().to_owned()),
         ];
+        let there = match task["item"]["url"].as_str().and_then(host) {
+            Some((link, host)) => html!(
+                r#"<p><a href="{}" target="_blank" rel="noopener noreferrer">Open at {}</a>, where the item of this task lives.</p>"#,
+                link,
+                host
+            ),
+            None => Html::none(),
+        };
         let facts = facts
             .iter()
             .filter(|(_, what)| !what.is_empty())
@@ -902,8 +914,9 @@ impl Visit<'_> {
             )
         });
         let main = html!(
-            r#"<h2>{}</h2><ul class="list sheet">{}</ul>{}{}{}<h2>History</h2>{}"#,
+            r#"<h2>{}</h2>{}<ul class="list sheet">{}</ul>{}{}{}<h2>History</h2>{}"#,
             word(&task["title"]),
+            there,
             facts.collect::<Html>(),
             question,
             run,

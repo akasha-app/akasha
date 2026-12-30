@@ -269,6 +269,11 @@ fn a_task_on_a_board_is_asked_for_as_the_run() {
         answer["error"]["code"].as_str().unwrap().to_owned()
     };
     assert_eq!(add(), "tracker_failed");
+    // Akasha itself reads it as well, and says that it cannot.
+    until("the board is told of", || {
+        let status = akasha::status::status(&lab.places).unwrap();
+        (status.problems.get("board")? == "tracker_failed").then_some(())
+    });
     run.stand_by();
     assert_eq!(add(), "tracker_unreachable");
 }

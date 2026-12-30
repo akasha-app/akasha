@@ -238,6 +238,10 @@ pub fn serve(places: &Places, key: Key, services: Vec<Connector>) -> Result<()> 
         std::thread::spawn(move || outside::take_arrivals(&outside, &places, &events));
     }
     {
+        let (outside, places, events) = (outside.clone(), places.clone(), events.clone());
+        std::thread::spawn(move || outside::follow_board(&outside, &places, &events));
+    }
+    {
         let (outside, places) = (outside.clone(), places.clone());
         std::thread::spawn(move || outside.keep(&places, &events, &key, &services));
     }
@@ -410,7 +414,8 @@ impl Serve {
         if let Some(config) = self.note("config", config) {
             self.config = config;
         }
-        self.tasks.show_items_at(self.config.tasks.place());
+        self.outside.set_board(self.config.tasks.board());
+        self.tasks.show_items_at(self.outside.place());
         let variables = variables::read(&self.places);
         self.note(".env", variables);
         let limits = self.config.runs.clone();
@@ -762,8 +767,13 @@ impl Serve {
     fn open_tasks(&mut self) -> Result<Vec<(i64, String)>> {
         let answer = self.ask_tasks("list", json!({}))?;
         let tasks = answer["tasks"].as_array().into_iter().flatten();
-        let titled = |task: &Value| Some((task["id"].as_i64()?, task["title"].as_str()?.into()));
-        Ok(tasks.filter_map(titled).collect())
+        let mut there = self.outside.titles();
+        let mut titled = |task: &Value| {
+            let id = task["id"].as_i64()?;
+            let title = task["title"].as_str().map(str::to_owned);
+            Some((id, title.or_else(|| there.remove(&id))?))
+        };
+        Ok(tasks.filter_map(&mut titled).collect())
     }
 
     fn ask_tasks(&mut self, op: &str, request: Value) -> Result<Value> {
@@ -1820,6 +1830,7 @@ fn says_nothing(entry: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tasks;
 
     #[test]
     fn a_clerk_s_day_begins_when_the_last_dream_ended_or_else_at_midnight() {
@@ -1832,6 +1843,39 @@ mod tests {
         // A dream that no longer comes leaves the day to the clock.
         let long_ago: Timestamp = "2026-12-20T03:20:00Z".parse().unwrap();
         assert_eq!(day_began(Some(long_ago), midnight), midnight);
+    }
+
+    #[test]
+    fn what_came_from_the_board_can_be_anybody_s_words() {
+        let mut lab = Lab::new(false, "");
+        let tracker = "models.secretary.kind = \"claude\"\ntasks.tracker = { kind = \"github-project\", account = \"github\", board = \"Studio\" }";
+        lab.serve.config = Config::parse(tracker).unwrap();
+        let board = lab.serve.config.tasks.board().unwrap().clone();
+        lab.serve.outside.set_board(Some(&board));
+        lab.serve.tasks.show_items_at(Some(board.place()));
+        let item = tasks::Item {
+            id: "7".into(),
+            url: None,
+            title: "Dry the proofs".into(),
+            body: None,
+            stage: tasks::Stage::NotStarted,
+            takes_words: true,
+            comments: Vec::new(),
+            comments_more: false,
+        };
+        let now = Timestamp::now();
+        lab.serve.tasks.follow(&[item], now, now).unwrap();
+        assert!(lab.serve.others_wrote(1).unwrap());
+        // Triage is told of it by name once that is known.
+        assert_eq!(lab.serve.open_tasks().unwrap(), []);
+        let titles = HashMap::from([(1, "Dry the proofs".to_owned())]);
+        lab.serve.outside.note_read(&board, titles);
+        let named = [(1, "Dry the proofs".to_owned())];
+        assert_eq!(lab.serve.open_tasks().unwrap(), named);
+
+        let add = json!({ "title": "Order paper", "brief": true });
+        lab.serve.add_task(add).unwrap();
+        assert!(!lab.serve.others_wrote(2).unwrap());
     }
 
     /// No run asks for it, so nothing would lead to the board.

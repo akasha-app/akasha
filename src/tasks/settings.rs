@@ -20,7 +20,7 @@ pub enum Kind {
 }
 
 /// A board of GitHub Projects.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Board {
     /// The account of Gate it is reached with.
