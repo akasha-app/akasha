@@ -97,6 +97,12 @@ flowchart LR
   address, where the person approves actions and connects accounts. A run
   reaches none of that, not even where the person let it reach a program at
   `localhost`.
+- **`akasha task` takes the same way.** The confinement tells every program of a
+  run the address of its own proxy in `AKASHA_GATE_AT`. Where the
+  [item of a task lives on a board](starting-and-finishing.md#an-item-on-a-board),
+  the command calls Gate's tools there. For Gate and for whoever judges, that is
+  a call of the run like any other. The address is no secret and opens nothing to
+  who is not in the run.
 - **A run without a way is told so.** Gate can be missing, or an account gone.
   The run then writes into a task what it would have said.
 - **The agent learns the tools as its session begins.** A clerk leaves when an

@@ -36,6 +36,12 @@ A run for a task is started with a hold on it. It ends its hold by finishing
 the task, asking the person or releasing it with the next step and a time to
 look again. If the run dies, the hold ends by itself and the task is due.
 
+Where the [item of a task](tasks.md#where-its-item-lives) lives on a board, `akasha
+task` reads and changes it through Gate as the run that calls it. Rules, consent
+and the number of actions per hour hold for these calls as for all others of the
+run. What waits for consent comes back like any other outcome, after which the
+run repeats its request.
+
 ## From a task to the crew and back
 
 What needs a project of the person's, their tools or their logins, the
