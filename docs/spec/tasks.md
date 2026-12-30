@@ -388,7 +388,7 @@ request. With `--text` it goes to stderr instead.
 | `waiting` | A step at the tracker waits for a decision |
 | `refused` | A step at the tracker was refused |
 | `tracker_failed` | The tracker did not do a step |
-| `missing_permission` | The account may not use the tracker, and nothing was tried |
+| `missing_permission` | The account may not do a step at the tracker, which was not tried |
 | `outcome_unknown` | Nobody can tell whether a step at the tracker was done |
 | `item_gone` | The item is not there any more |
 | `invalid_configuration` | `AKASHA_DIR`, the home directory or `[tasks]` in `config.toml` cannot be used |
