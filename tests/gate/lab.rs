@@ -1,6 +1,7 @@
 //! One Akasha of its own for each test, in this process.
 
 use crate::desk::Browser;
+use crate::hub::{self, Hub};
 use crate::run::{ASKED, Run};
 use crate::sweep;
 use crate::wire;
@@ -8,7 +9,7 @@ use akasha::outside::Key;
 use akasha::places::Places;
 use akasha::serve;
 use akasha_gate::testing::Board;
-use akasha_gate::{Gate, KeySource, MasterKey, Settings, Web};
+use akasha_gate::{Connector, Gate, KeySource, MasterKey, Settings, Web};
 use serde_json::json;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -65,6 +66,11 @@ impl Lab {
 
     /// The same with these settings besides.
     pub fn with(settings: &str) -> Self {
+        Self::with_hub(settings, None)
+    }
+
+    /// The same with the account `hub` at what stands in for GitHub.
+    pub fn with_hub(settings: &str, hub: Option<&Hub>) -> Self {
         let dir = tempfile::tempdir_in(&*ALL).unwrap().keep();
         let places = Places::at(dir.join("data")).unwrap();
         std::fs::create_dir_all(places.component("gate")).unwrap();
@@ -78,9 +84,9 @@ impl Lab {
 
         let (board, key) = (Board::new(), MasterKey::generate());
         let key = || MasterKey::parse(&key).unwrap();
-        connect(&places, &board, key());
+        connect(&places, &board, hub, key());
         {
-            let (places, services) = (places.clone(), vec![board.connector()]);
+            let (places, services) = (places.clone(), connectors(&board, hub));
             let key = Key::Given(key());
             std::thread::spawn(move || serve::serve(&places, key, services).unwrap());
         }
@@ -118,12 +124,17 @@ impl Lab {
     }
 }
 
+fn connectors(board: &Board, hub: Option<&Hub>) -> Vec<Connector> {
+    let hub = hub.map(|hub| hub.service().connector());
+    [board.connector()].into_iter().chain(hub).collect()
+}
+
 /// Gate runs before Akasha does, so that there is an account from the start.
-fn connect(places: &Places, board: &Board, key: MasterKey) {
+fn connect(places: &Places, board: &Board, hub: Option<&Hub>, key: MasterKey) {
     let settings = Settings {
         dir: places.component("gate"),
         key: KeySource::Given(key),
-        connectors: vec![board.connector()],
+        connectors: connectors(board, hub),
         hooks: Vec::new(),
         receivers: Vec::new(),
         web: Web {
@@ -135,6 +146,10 @@ fn connect(places: &Places, board: &Board, key: MasterKey) {
     runtime.block_on(async {
         let gate = Gate::start(settings).await.unwrap();
         board.connect(&gate, "studio").await.unwrap();
+        if let Some(hub) = hub {
+            let hub = hub.service();
+            hub.connect(&gate, "hub", hub::TOKEN).await.unwrap();
+        }
         gate.stop().await;
     });
 }

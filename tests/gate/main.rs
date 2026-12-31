@@ -6,6 +6,7 @@ mod accounts;
 mod ais;
 mod calls;
 mod desk;
+mod hub;
 mod lab;
 mod notices;
 mod run;

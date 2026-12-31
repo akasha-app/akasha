@@ -1,5 +1,6 @@
 //! What a run calls, and what becomes of it.
 
+use crate::hub::Hub;
 use crate::lab::{Lab, until};
 use crate::run::Run;
 use akasha::inbox::Inbox;
@@ -26,7 +27,10 @@ pub fn asked() -> (Lab, Run) {
 
 /// The same with these settings besides.
 fn asked_with(settings: &str) -> (Lab, Run) {
-    let lab = Lab::with(settings);
+    asked_in(Lab::with(settings))
+}
+
+fn asked_in(lab: Lab) -> (Lab, Run) {
     let words = "Tell them that the proofs are dry.";
     lab.board.say(Speaker::Person, "person", None, words);
     let run = lab.run();
@@ -99,6 +103,46 @@ fn a_run_calls_through_its_proxy_and_what_reaches_others_waits_for_the_person() 
     assert!(!ledger.contains(TEXT), "{ledger}");
     let sent = desk.open("/sent").body;
     assert!(sent.contains("#proofs"), "{sent}");
+}
+
+/// The rule names the place by its id, which Gate has to find at GitHub.
+#[test]
+fn what_the_person_lets_pass_from_now_on_passes_on_a_board_and_in_a_repository() {
+    let hub = Hub::open();
+    let (lab, run) = asked_in(Lab::with_hub("", Some(&hub)));
+    let desk = lab.desk();
+    let add = |number: u64| {
+        json!({ "method": "add_project_item", "owner": "acme", "owner_type": "org",
+                "project_number": 1, "item_type": "issue", "item_owner": "acme",
+                "item_repo": "press", "issue_number": number })
+    };
+    let open = |number: u64| {
+        json!({ "method": "create", "owner": "acme", "repo": "press",
+                "title": format!("Paper {number}") })
+    };
+    let ways = [
+        ("projects_write", "Printing", [add(12), add(13)]),
+        ("issue_write", "acme/press", [open(12), open(13)]),
+    ];
+    for (tool, place, given) in ways {
+        let name = format!("hub__{tool}");
+        let waits = run.call(&name, given[0].clone());
+        assert_eq!(state(&waits), "waiting", "{waits}");
+        let page = desk.open("/").body;
+        let sent = desk.send(
+            &page,
+            &["/actions", place],
+            &[("do", "send"), ("again", "1")],
+        );
+        assert_eq!(sent.status, 303, "{}", sent.body);
+        comes_to(&run, &waits, "done");
+
+        let passes = run.call(&name, given[1].clone());
+        assert_eq!(state(&passes), "done", "{passes}");
+        assert_eq!(hub.called(tool), given);
+        let rules = desk.open("/settings").body;
+        assert!(rules.contains(place), "{rules}");
+    }
 }
 
 #[test]
