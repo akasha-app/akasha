@@ -52,6 +52,10 @@ pub struct Room {
     pub is_away: bool,
     /// It answers as it does a client of an older version of MCP.
     pub speaks_older: bool,
+    /// The owner is an organization.
+    pub is_organization: bool,
+    /// There is another open board of the same name.
+    pub has_twin: bool,
 }
 
 #[derive(Clone, Default)]
@@ -117,20 +121,23 @@ impl Room {
     fn answer(&mut self, tool: &str, given: &Map<String, Value>) -> Option<Value> {
         let text = |name: &str| given.get(name).and_then(Value::as_str);
         let number = |name: &str| given.get(name).and_then(Value::as_u64);
-        let on_board = || {
+        let kind = if self.is_organization { "org" } else { "user" };
+        if given.contains_key("project_number") {
             assert_eq!(text("owner"), Some(OWNER));
-            assert_eq!(text("owner_type"), Some("user"));
             assert_eq!(number("project_number"), Some(4));
-        };
+            // It asks for the fields of a board by the kind of its owner.
+            if text("owner_type") != Some(kind) {
+                return None;
+            }
+        }
         let in_repository = || {
             let named = (text("owner").unwrap(), text("repo").unwrap());
             assert_eq!(format!("{}/{}", named.0, named.1), REPOSITORY);
         };
         match (tool, text("method")) {
             ("get_me", None) => Some(json!({ "login": OWNER, "id": 7 })),
-            ("projects_list", Some("list_projects")) => Some(boards(given)),
+            ("projects_list", Some("list_projects")) => self.boards(given),
             ("projects_list", Some("list_project_items")) => {
-                on_board();
                 let from: usize = text("after").map_or(0, |after| after.parse().unwrap());
                 let to = (from + PAGE).min(self.entries.len());
                 let shown: Vec<Value> = self.entries[from..to]
@@ -141,7 +148,6 @@ impl Room {
                     "hasNextPage": to < self.entries.len(), "nextCursor": to.to_string() } }))
             }
             ("projects_get", Some("get_project_item")) => {
-                on_board();
                 let found = self
                     .entries
                     .iter()
@@ -149,7 +155,6 @@ impl Room {
                 found.map(|one| shown(one, given))
             }
             ("projects_write", Some("update_project_item")) => {
-                on_board();
                 assert_eq!(given["updated_field"]["name"], "Status");
                 let status = given["updated_field"]["value"].as_str().unwrap();
                 let known = ["Todo", "In Progress", "Review", "Done"];
@@ -159,7 +164,6 @@ impl Room {
                 Some(shown(entry, given))
             }
             ("projects_write", Some("add_project_item")) => {
-                on_board();
                 assert_eq!(
                     format!("{}/{}", text("item_owner")?, text("item_repo")?),
                     REPOSITORY
@@ -197,7 +201,8 @@ impl Room {
                 if let Some(title) = text("title") {
                     entry.title = title.into();
                 }
-                if let Some(body) = text("body") {
+                // It takes an empty one for none.
+                if let Some(body) = text("body").filter(|body| !body.is_empty()) {
                     entry.body = body.into();
                 }
                 Some(json!({ "id": entry.id.to_string(), "url": address(issue?) }))
@@ -213,10 +218,10 @@ impl Room {
                 in_repository();
                 let issue = number("issue_number");
                 let entry = self.entries.iter().find(|one| one.issue == issue)?;
-                let mut shown = json!({ "number": issue, "title": entry.title, "state": "open",
+                let mut shown = json!({ "number": issue, "title": plain(&entry.title), "state": "open",
                                         "html_url": address(issue?) });
                 if !entry.body.is_empty() {
-                    shown["body"] = entry.body.as_str().into();
+                    shown["body"] = visible(&entry.body).into();
                 }
                 if !entry.comments.is_empty() {
                     shown["comments"] = entry.comments.len().into();
@@ -231,7 +236,7 @@ impl Room {
                 let from = (number("page").unwrap() as usize - 1) * per_page;
                 let shown = entry.comments.iter().skip(from).take(per_page);
                 let shown = shown.map(|(by, text)| {
-                    json!({ "id": 1, "body": text, "user": { "login": by },
+                    json!({ "id": 1, "body": visible(text), "user": { "login": by },
                             "html_url": address(issue.unwrap()),
                             "created_at": "2026-12-20T09:00:00Z" })
                 });
@@ -259,34 +264,85 @@ fn named(given: &Map<String, Value>, answer: Value) -> Value {
     json!({ "method": method, name: answer })
 }
 
-/// The boards of an owner. Without the kind of the owner the server looks for
-/// both kinds, and says so.
-fn boards(given: &Map<String, Value>) -> Value {
-    // A date that is not set is one all the same.
-    const NEVER: &str = "0001-01-01T00:00:00Z";
-    let kind = given.get("owner_type").and_then(Value::as_str);
-    let is_theirs = given["owner"] == OWNER && kind.is_none_or(|kind| kind == "user");
-    let board = |number: u64, title: &str, closed: &str| {
-        json!({ "id": number, "node_id": format!("PVT_{number}"), "number": number,
-                "title": title, "description": "", "public": false, "owner_type": "user",
-                "owner": { "login": OWNER, "id": 7 }, "creator": { "login": OWNER, "id": 7 },
-                "created_at": "2026-10-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z",
-                "closed_at": closed, "deleted_at": NEVER })
-    };
-    let all = [
-        board(3, "Studio", "2026-11-01T00:00:00Z"),
-        board(4, "Studio", NEVER),
-        board(5, "Garden", NEVER),
-    ];
-    let pages = json!({ "hasNextPage": false, "hasPreviousPage": false });
-    match (is_theirs, kind) {
-        (true, Some(_)) => json!({ "projects": all, "pageInfo": pages }),
-        (false, Some(_)) => json!({ "projects": [], "pageInfo": pages }),
-        (is_theirs, None) => json!({
-            "projects": is_theirs.then_some(all), "pageInfo": pages,
-            "note": "Results include both user and org projects.",
-        }),
+impl Room {
+    /// The boards of an owner. An organization is found as a person as well,
+    /// and its boards are then named after the kind that was asked for. Without
+    /// a kind the server looks for both, and says so.
+    fn boards(&self, given: &Map<String, Value>) -> Option<Value> {
+        // A date that is not set is one all the same.
+        const NEVER: &str = "0001-01-01T00:00:00Z";
+        let board = |kind: &str, number: u64, title: &str, closed: &str| {
+            let owner = json!({ "login": OWNER, "id": 7 });
+            json!({ "id": number, "node_id": format!("PVT_{number}"), "number": number,
+                    "title": title, "description": "", "public": false, "owner_type": kind,
+                    "owner": owner, "creator": owner,
+                    "created_at": "2026-10-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z",
+                    "closed_at": closed, "deleted_at": NEVER })
+        };
+        let of = |kind: &str| {
+            let mut all = vec![
+                board(kind, 3, "Studio", "2026-11-01T00:00:00Z"),
+                board(kind, 4, "Studio", NEVER),
+                board(kind, 5, "Garden", NEVER),
+            ];
+            if self.has_twin {
+                all.push(board(kind, 6, "Studio", NEVER));
+            }
+            all
+        };
+        let is_theirs = given["owner"] == OWNER;
+        let pages = json!({ "hasNextPage": false, "hasPreviousPage": false });
+        let note = "Results include both user and org projects.";
+        Some(match given.get("owner_type").and_then(Value::as_str) {
+            // Nobody but an organization is found as one.
+            Some("org") if !self.is_organization => return None,
+            Some(kind) if is_theirs => json!({ "projects": of(kind), "pageInfo": pages }),
+            Some(_) => json!({ "projects": [], "pageInfo": pages }),
+            None if is_theirs => {
+                let mut all = of("user");
+                if self.is_organization {
+                    all.extend(of("org"));
+                }
+                json!({ "projects": all, "pageInfo": pages, "note": note })
+            }
+            None => json!({ "projects": null, "pageInfo": pages, "note": note }),
+        })
     }
+}
+
+/// A text without some of the characters nobody sees, which the server leaves
+/// out.
+fn visible(text: &str) -> String {
+    text.replace(['\u{200b}', '\u{ad}', '\u{feff}'], "")
+}
+
+/// A title as the server gives it: without tags, and with what could be read as
+/// one or as an entity escaped.
+fn plain(title: &str) -> String {
+    let title = visible(title);
+    let mut text = String::new();
+    let mut rest = title.as_str();
+    while let Some(at) = rest.find('<') {
+        let is_tag = rest[at + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/');
+        text.push_str(&rest[..at]);
+        rest = match (is_tag, rest[at..].find('>')) {
+            (true, Some(end)) => &rest[at + end + 1..],
+            (true, None) => "",
+            (false, _) => {
+                text.push('<');
+                &rest[at + 1..]
+            }
+        };
+    }
+    text.push_str(rest);
+    let mut text = text
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    for name in ["amp;", "lt;", "gt;"] {
+        text = text.replace(&format!("&{name}"), &format!("&amp;{name}"));
+    }
+    text.replace('<', "&lt;").replace('>', "&gt;")
 }
 
 fn address(issue: u64) -> String {
@@ -294,7 +350,7 @@ fn address(issue: u64) -> String {
 }
 
 fn shown(entry: &Entry, given: &Map<String, Value>) -> Value {
-    let mut content = json!({ "title": entry.title });
+    let mut content = json!({ "title": plain(&entry.title) });
     if let Some(issue) = entry.issue {
         content["number"] = issue.into();
         content["state"] = "open".into();

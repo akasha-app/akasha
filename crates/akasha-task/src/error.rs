@@ -36,6 +36,10 @@ pub enum TaskError {
     },
     #[error("invalid configuration: {0}")]
     Configuration(&'static str),
+    #[error("no open board of the owner has the title in the settings")]
+    UnknownBoard,
+    #[error("several open boards of the owner have the title in the settings")]
+    SeveralBoards,
     #[error("a newer version of Akasha wrote the tasks")]
     UnsupportedData,
     #[error("the database failed ({0})")]
@@ -60,6 +64,8 @@ impl TaskError {
             Self::Unsupported(_) => "unsupported_by_item",
             Self::Tracker { trouble, .. } => trouble.code(),
             Self::Configuration(_) => "invalid_configuration",
+            Self::UnknownBoard => "unknown_board",
+            Self::SeveralBoards => "several_boards",
             Self::UnsupportedData => "unsupported_data",
             Self::Storage(_) => "storage_error",
             Self::Io(_) => "io_error",

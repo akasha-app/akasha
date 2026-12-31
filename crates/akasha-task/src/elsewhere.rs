@@ -289,9 +289,10 @@ impl Tasks {
             self.rehearse(op, request, clock, &went)?;
         }
         let edit = plan(op, request, &item)?;
+        let there = self.tracker(task)?.once_there(edit.clone());
         let (title, body) = (
-            edit.title.as_ref().unwrap_or(&item.title),
-            edit.body.as_ref().or(item.body.as_ref()),
+            there.title.as_ref().unwrap_or(&item.title),
+            there.body.as_ref().or(item.body.as_ref()),
         );
         went.digest = body.map(|body| digest(title, body));
         if let Some(digest) = went.digest.clone().filter(|_| edit.has_words()) {
@@ -316,9 +317,9 @@ impl Tasks {
             tracker.change(&link.id, &edit, key)?;
         }
         went.moved = !edit.is_empty();
-        item.title = edit.title.unwrap_or(item.title);
-        item.body = edit.body.or(item.body);
-        item.stage = edit.stage.unwrap_or(item.stage);
+        item.title = there.title.unwrap_or(item.title);
+        item.body = there.body.or(item.body);
+        item.stage = there.stage.unwrap_or(item.stage);
         let mut answer = self.here(op, request, clock, Some(&went))?;
         fill(&mut answer["task"], &item);
         Ok(answer)

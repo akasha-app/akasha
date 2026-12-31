@@ -391,6 +391,8 @@ request. With `--text` it goes to stderr instead.
 | `missing_permission` | The account may not do a step at the tracker, which was not tried |
 | `outcome_unknown` | Nobody can tell whether a step at the tracker was done |
 | `item_gone` | The item is not there any more |
+| `unknown_board` | No open board of the owner has the title in the settings |
+| `several_boards` | Several open boards of the owner have the title in the settings |
 | `invalid_configuration` | `AKASHA_DIR`, the home directory or `[tasks]` in `config.toml` cannot be used |
 | `unsupported_data` | A newer version wrote the data |
 | `storage_error`, `io_error` | The database or the file system failed |

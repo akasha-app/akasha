@@ -83,7 +83,7 @@ impl Columns {
 /// The board as GitHub names it.
 struct Board {
     owner: String,
-    owner_type: String,
+    owner_type: &'static str,
     number: u64,
 }
 
@@ -132,43 +132,35 @@ impl GithubProject {
     }
 
     fn find_board(&self) -> Result<Board> {
-        let mut found = Vec::new();
-        let owner = match &self.project.owner {
+        let (owner, owner_type) = match &self.project.owner {
             Some(owner) => {
                 // Whether that is a person or an organization is known only
-                // from their boards.
-                let mut kinds = Vec::new();
-                for one in list(&self.boards(owner, None, None)?, "projects")? {
-                    let kind = text(one, "owner_type").unwrap_or("user").to_owned();
-                    if !kinds.contains(&kind) {
-                        kinds.push(kind);
-                    }
+                // from their boards. GitHub finds an organization as a person
+                // too, with the same boards, but works on none of them then.
+                let shown = self.boards(owner, None, None)?;
+                let shown = list(&shown, "projects")?;
+                let is_organization = |one| text(one, "owner_type") == Some("org");
+                match shown.iter().any(is_organization) {
+                    true => (owner.clone(), "org"),
+                    false => (owner.clone(), "user"),
                 }
-                for kind in kinds {
-                    found.extend(self.boards_named(owner, &kind)?);
-                }
-                owner.clone()
             }
             None => {
                 let me = self.call("get_me", json!({}), None)?;
-                let me = text(&me, "login").ok_or_else(unreadable)?.to_owned();
-                found = self.boards_named(&me, "user")?;
-                me
+                (
+                    text(&me, "login").ok_or_else(unreadable)?.to_owned(),
+                    "user",
+                )
             }
         };
-        let mut found = found.into_iter();
-        match (found.next(), found.next()) {
-            (Some((owner_type, number)), None) => Ok(Board {
+        match self.boards_named(&owner, owner_type)?[..] {
+            [number] => Ok(Board {
                 owner,
                 owner_type,
                 number,
             }),
-            (None, _) => Err(TaskError::Configuration(
-                "the tracker's board is not among the open ones of its owner",
-            )),
-            (Some(_), Some(_)) => Err(TaskError::Configuration(
-                "the owner of the tracker's board has several of this name",
-            )),
+            [] => Err(TaskError::UnknownBoard),
+            _ => Err(TaskError::SeveralBoards),
         }
     }
 
@@ -182,14 +174,13 @@ impl GithubProject {
         self.call("projects_list", asked, None)
     }
 
-    /// The open boards with the name in the settings, each with its number.
-    fn boards_named(&self, owner: &str, kind: &str) -> Result<Vec<(String, u64)>> {
+    /// The numbers of the open boards with the name in the settings.
+    fn boards_named(&self, owner: &str, kind: &str) -> Result<Vec<u64>> {
         let read = |after: Option<&str>| self.boards(owner, Some(kind), after);
         let mut found = Vec::new();
         for one in pages("projects", read)? {
             if is_open(&one) && text(&one, "title") == Some(&self.project.board) {
-                let number = one["number"].as_u64().ok_or_else(unreadable)?;
-                found.push((kind.to_owned(), number));
+                found.push(one["number"].as_u64().ok_or_else(unreadable)?);
             }
         }
         Ok(found)
@@ -232,7 +223,7 @@ impl GithubProject {
         Ok(Some(Item {
             id,
             url: text(content, "html_url").map(str::to_owned),
-            title: text(content, "title").unwrap_or_default().to_owned(),
+            title: title(content).unwrap_or_default(),
             body: None,
             stage: self.project.columns.stage(status),
             takes_words,
@@ -323,7 +314,7 @@ impl Tracker for GithubProject {
         };
         let shown = issue.arguments(json!({ "method": "get" }));
         let shown = self.call("issue_read", shown, None)?;
-        item.title = text(&shown, "title").ok_or_else(unreadable)?.to_owned();
+        item.title = title(&shown).ok_or_else(unreadable)?;
         item.body = Some(text(&shown, "body").unwrap_or_default().to_owned());
         let total = shown["comments"].as_u64().unwrap_or_default();
         if comments && total > 0 {
@@ -366,9 +357,17 @@ impl Tracker for GithubProject {
         if !has_one && !column.is_empty() {
             self.put(id, Stage::NotStarted, key)?;
         }
-        item.title = title.to_owned();
-        item.body = Some(body.to_owned());
+        item.title = title_once_there(title);
+        item.body = Some(visible(body));
         Ok(item)
+    }
+
+    fn once_there(&self, edit: Edit) -> Edit {
+        Edit {
+            title: edit.title.map(|title| title_once_there(&title)),
+            body: edit.body.map(|body| visible(&body)),
+            ..edit
+        }
     }
 
     fn change(&self, id: &str, edit: &Edit, key: &str) -> Result<()> {
@@ -466,6 +465,57 @@ fn list<'a>(shown: &'a Value, field: &str) -> Result<&'a [Value]> {
 
 fn text<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
     value[field].as_str()
+}
+
+/// The title of an item, which the service escapes.
+fn title(shown: &Value) -> Option<String> {
+    text(shown, "title").map(unescaped)
+}
+
+fn unescaped(text: &str) -> String {
+    let marks = [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&#39;", "'"),
+    ];
+    let text = marks.iter().fold(text.to_owned(), |text, (name, mark)| {
+        text.replace(name, mark)
+    });
+    // Last, or what was escaped twice would be read as escaped once.
+    text.replace("&amp;", "&")
+}
+
+/// What [`title`] reads once this was written: the service hands titles out
+/// without tags.
+fn title_once_there(title: &str) -> String {
+    let title = visible(title);
+    let mut found = String::new();
+    let mut rest = title.as_str();
+    while let Some((before, after)) = rest.split_once('<') {
+        found.push_str(before);
+        let begins_tag = |c: char| c.is_ascii_alphabetic() || "/!?".contains(c);
+        rest = match after.starts_with(begins_tag) {
+            true => after.split_once('>').map_or("", |(_, rest)| rest),
+            false => {
+                found.push('<');
+                after
+            }
+        };
+    }
+    unescaped(&(found + rest))
+}
+
+/// A text as the service hands it out: without most of the characters nobody
+/// sees. One that joins others to a single sign stays.
+fn visible(text: &str) -> String {
+    let is_hidden = |c: char| {
+        matches!(c,
+            '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200c}' | '\u{200e}'
+            | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
+    };
+    text.chars().filter(|c| !is_hidden(*c)).collect()
 }
 
 /// A name of the service's without what only its spelling adds.
