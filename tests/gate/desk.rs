@@ -126,10 +126,19 @@ impl Browser {
         assert_eq!(answer.status, 303, "{}", answer.body);
     }
 
-    /// What the passkey answers to that purpose.
+    /// How often the passkey answered.
+    pub fn answered(&self) -> u32 {
+        self.counter.get()
+    }
+
+    /// What the passkey answers to that purpose. Nothing where the page says
+    /// that an earlier answer holds.
     fn signed(&self, act: &str, purpose: &str) -> Vec<(String, String)> {
         let asked = self.post("/passkey/challenge", &[("purpose", purpose)]);
         let asked: Value = serde_json::from_str(&asked.body).unwrap();
+        if asked["holds"] == true {
+            return Vec::new();
+        }
         let challenge = asked["challenge"].as_str().unwrap();
         let client = json!({
             "type": act, "challenge": base_of_url(&unhex(challenge)),

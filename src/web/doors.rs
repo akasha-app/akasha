@@ -14,6 +14,7 @@ PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS codes(digest TEXT PRIMARY KEY,expires INTEGER NOT NULL,wrong INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS invites(digest TEXT PRIMARY KEY,expires INTEGER NOT NULL,wrong INTEGER NOT NULL DEFAULT 0,session TEXT);
 CREATE TABLE IF NOT EXISTS sessions(digest TEXT PRIMARY KEY,used INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS held(session TEXT PRIMARY KEY,at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS forgotten(n INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS passkeys(id TEXT PRIMARY KEY,host TEXT NOT NULL,key TEXT NOT NULL,counter INTEGER NOT NULL,created INTEGER NOT NULL);
 ";
@@ -24,6 +25,8 @@ pub const CODE: i64 = 10 * 60;
 const TRIES: i64 = 10;
 /// How long a session lasts that nobody uses.
 pub const SESSION: i64 = 30 * 24 * 3600;
+/// How long the answer of a passkey holds in the login it was given in.
+pub const HOLDS: i64 = 10 * 60;
 /// How exactly the last use of a session is noted.
 const NOTED: i64 = 3600;
 
@@ -87,11 +90,39 @@ impl Doors {
         Ok(self.passkeys()?.iter().any(|key| key.id == passkey))
     }
 
+    /// Has the answer this passkey just gave hold for a while in this login.
+    /// False where the passkey, or the login, ended meanwhile.
+    pub fn hold(&self, by: &str, token: &str, now: Timestamp) -> Result<bool> {
+        let tx = self.step()?;
+        if !self.knows(by)? || !self.lasts(token, now)? {
+            return Ok(false);
+        }
+        let over = now.as_second() - HOLDS;
+        tx.execute("DELETE FROM held WHERE at<=?", [over])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO held(session,at) VALUES(?,?)",
+            params![digest(token), now.as_second()],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Whether one still holds. Relying on it makes it last no longer.
+    pub fn holds(&self, token: &str, now: Timestamp) -> Result<bool> {
+        let sql = "SELECT at FROM held WHERE session=?";
+        let at: Option<i64> = self
+            .0
+            .query_row(sql, [digest(token)], |row| row.get(0))
+            .optional()?;
+        let age = at.map(|at| now.as_second() - at);
+        Ok(age.is_some_and(|age| (0..HOLDS).contains(&age)))
+    }
+
     /// Removes every passkey and ends every login. Returns the code for the
     /// first passkey anew.
     pub fn forget_passkeys(&self, now: Timestamp) -> Result<String> {
         let tx = self.step()?;
-        for table in ["passkeys", "sessions", "invites"] {
+        for table in ["passkeys", "sessions", "invites", "held"] {
             tx.execute(&format!("DELETE FROM {table}"), [])?;
         }
         tx.execute("INSERT INTO forgotten(at) VALUES(?)", [now.as_second()])?;
@@ -215,15 +246,19 @@ impl Doors {
     }
 
     pub fn leave(&self, token: &str) -> Result<()> {
+        let digest = digest(token);
         self.0
-            .execute("DELETE FROM sessions WHERE digest=?", [digest(token)])?;
+            .execute("DELETE FROM sessions WHERE digest=?", [&digest])?;
+        self.0
+            .execute("DELETE FROM held WHERE session=?", [&digest])?;
         Ok(())
     }
 
     /// Ends every session, such as that of a lost phone.
     pub fn leave_all(&self) -> Result<()> {
-        self.0.execute("DELETE FROM sessions", [])?;
-        self.0.execute("DELETE FROM invites", [])?;
+        for table in ["sessions", "invites", "held"] {
+            self.0.execute(&format!("DELETE FROM {table}"), [])?;
+        }
         Ok(())
     }
 
@@ -277,10 +312,11 @@ impl Doors {
         Ok(self.0.execute(sql, params![counter, id])? > 0)
     }
 
-    /// What it may just have let in ends with it.
+    /// What it may just have let in, and what it answered, ends with it.
     pub fn remove_passkey(&self, id: &str) -> Result<()> {
         self.0.execute("DELETE FROM passkeys WHERE id=?", [id])?;
         self.0.execute("DELETE FROM invites", [])?;
+        self.0.execute("DELETE FROM held", [])?;
         Ok(())
     }
 }
@@ -427,6 +463,42 @@ mod tests {
         doors.remove_passkey("a").unwrap();
         assert!(!doors.note_counter("a", 6).unwrap());
         assert!(doors.passkeys().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_answer_holds_for_a_while_in_the_login_it_was_given_in() {
+        let (_dir, doors) = doors();
+        let (one, other) = (doors.begin(at(0)).unwrap(), doors.begin(at(0)).unwrap());
+        doors.register(&key("a"), By::First, &one, at(0)).unwrap();
+        let holds = |token: &str, now: i64| doors.holds(token, at(now)).unwrap();
+        assert!(!holds(&one, 0));
+        assert!(!doors.hold("b", &one, at(0)).unwrap(), "no such passkey");
+        assert!(!doors.hold("a", "none", at(0)).unwrap(), "no such login");
+        assert!(doors.hold("a", &one, at(0)).unwrap());
+        assert!(holds(&one, 0) && !holds(&other, 0));
+        assert!(holds(&one, HOLDS - 1), "however often it was relied on");
+        assert!(!holds(&one, HOLDS));
+        assert!(!holds(&one, -1), "the clock was set back");
+
+        assert!(doors.hold("a", &one, at(HOLDS)).unwrap());
+        assert!(holds(&one, 2 * HOLDS - 1), "it was given anew");
+    }
+
+    #[test]
+    fn an_answer_ends_with_its_login_and_with_any_passkey_that_is_removed() {
+        for end in [
+            |doors: &Doors, token: &str| doors.leave(token).unwrap(),
+            |doors: &Doors, _: &str| doors.leave_all().unwrap(),
+            |doors: &Doors, _: &str| doors.remove_passkey("a").unwrap(),
+            |doors: &Doors, _: &str| drop(doors.forget_passkeys(at(1)).unwrap()),
+        ] {
+            let (_dir, doors) = doors();
+            let token = doors.begin(at(0)).unwrap();
+            doors.register(&key("a"), By::First, &token, at(0)).unwrap();
+            assert!(doors.hold("a", &token, at(0)).unwrap());
+            end(&doors, &token);
+            assert!(!doors.holds(&token, at(1)).unwrap());
+        }
     }
 
     #[test]

@@ -543,8 +543,20 @@ fn signed(site: &Site, device: &Device, act: Act, origin: &str) -> String {
 }
 
 fn signed_to(site: &Site, device: &Device, act: Act, origin: &str, purpose: &str) -> String {
+    signed_in(site, device, act, origin, purpose, "")
+}
+
+/// The same, asked for in that login.
+fn signed_in(
+    site: &Site,
+    device: &Device,
+    act: Act,
+    origin: &str,
+    purpose: &str,
+    token: &str,
+) -> String {
     let form = format!("purpose={}", coded(purpose));
-    let asked = site.ask(origin, "", "/passkey/challenge", Some(&form));
+    let asked = site.ask(origin, token, "/passkey/challenge", Some(&form));
     let challenge: Value = serde_json::from_str(&asked.body).unwrap();
     let challenge = challenge["challenge"].as_str().unwrap().to_owned();
     let (answer, signature) = device.answer(
@@ -1057,6 +1069,132 @@ fn the_like_passes_from_now_on_only_by_a_passkey_answered_for_that_action() {
     assert_eq!(site.ask_again(&saying("b", "Another.")), Told::Pass);
     site.reset();
     assert_eq!(again(&answer), StatusCode::FORBIDDEN, "used");
+}
+
+/// A site with two actions that wait, a device and its login.
+fn two_that_wait() -> (Site, Device, String) {
+    let site = Site::beside(Near::default());
+    let device = Device::new();
+    for (id, tool) in [("a", "message.post"), ("b", "messages.list")] {
+        site.waits(&Action {
+            tool: tool.into(),
+            ..post(id)
+        });
+    }
+    let token = site.register(&device);
+    (site, device, token)
+}
+
+fn always(id: &str, answer: &str) -> String {
+    format!("ref={id}%401&do=send&again=1&{answer}")
+}
+
+/// Whether the page would ask this browser for the passkey.
+fn is_asked_for(site: &Site, token: &str, purpose: &str) -> bool {
+    let form = format!("purpose={}", coded(purpose));
+    let asked = site.ask(PUBLISHED, token, "/passkey/challenge", Some(&form));
+    let asked: Value = serde_json::from_str(&asked.body).unwrap();
+    assert_ne!(asked["challenge"].is_string(), asked["holds"] == true);
+    asked["challenge"].is_string()
+}
+
+#[test]
+fn after_one_answer_the_same_login_makes_further_rules_without_the_passkey() {
+    let (site, device, token) = two_that_wait();
+    let other = site.enter();
+    let post = |token: &str, form: String| site.post(token, "/actions", &form).status;
+    assert!(is_asked_for(&site, &token, "/actions a@1"));
+    let purpose = "/actions a@1";
+    let answer = signed_in(&site, &device, Act::Get, PUBLISHED, purpose, &token);
+    assert_eq!(post(&token, always("a", &answer)), StatusCode::SEE_OTHER);
+
+    assert_eq!(post(&other, always("b", "")), StatusCode::FORBIDDEN);
+    assert!(is_asked_for(&site, &other, "/actions b@1"));
+    assert!(is_asked_for(&site, "", "/actions b@1"));
+    site.reset();
+    let wrong = signed_to(&site, &device, Act::Get, PUBLISHED, "/actions a@1");
+    assert!(!is_asked_for(&site, &token, "/actions b@1"));
+    let refused = post(&token, always("b", &wrong));
+    assert_eq!(
+        refused,
+        StatusCode::FORBIDDEN,
+        "an answer to something else"
+    );
+
+    let doors = Doors::open(&site.page.places).unwrap();
+    let ago = |seconds| Timestamp::now() - jiff::SignedDuration::from_secs(seconds);
+    assert!(doors.hold("ab", &token, ago(doors::HOLDS)).unwrap());
+    assert_eq!(post(&token, always("b", "")), StatusCode::FORBIDDEN, "over");
+    assert!(is_asked_for(&site, &token, "/actions b@1"));
+
+    assert!(doors.hold("ab", &token, ago(doors::HOLDS / 2)).unwrap());
+    assert!(!is_asked_for(&site, &token, "/actions b@1"));
+    assert_eq!(post(&token, always("b", "")), StatusCode::SEE_OTHER);
+    assert_eq!(site.rules().matches("[[rule]]").count(), 2);
+}
+
+#[test]
+fn an_answer_holds_for_nothing_but_the_rules_made_from_questions() {
+    let (site, device, token) = two_that_wait();
+    let purpose = "/actions a@1";
+    let answer = signed_in(&site, &device, Act::Get, PUBLISHED, purpose, &token);
+    let made = site.post(&token, "/actions", &always("a", &answer));
+    assert_eq!(made.status, StatusCode::SEE_OTHER);
+    let rules = site.rules();
+    for (path, form) in [
+        ("/rules", "at=0&rule=x"),
+        ("/passkey/invite", "id=ab"),
+        ("/passkey/remove", "key=ab"),
+        ("/accounts/set-up", ""),
+        (
+            "/accounts/connect",
+            "service=slack&way=keys&name=studio&person=",
+        ),
+        ("/accounts/rekey", "account=x"),
+        ("/accounts/sign-in", "account=x"),
+        ("/accounts/disconnect", "account=x"),
+        ("/ais/let-in", "id=x"),
+        ("/ais/change", "id=x"),
+    ] {
+        let refused = site.post(&token, path, form);
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+        assert!(is_asked_for(&site, &token, &format!("{path} x")), "{path}");
+    }
+    assert!(is_asked_for(&site, &token, "/passkey/register"));
+    assert!(is_asked_for(&site, &token, ""), "a login");
+    assert_eq!(site.rules(), rules);
+}
+
+#[test]
+fn an_answer_asked_for_in_another_login_holds_in_neither() {
+    let (site, device, earlier) = two_that_wait();
+    let purpose = "/actions a@1";
+    let answer = signed_in(&site, &device, Act::Get, PUBLISHED, purpose, &earlier);
+    let token = site.enter();
+    let made = site.post(&token, "/actions", &always("a", &answer));
+    assert_eq!(made.status, StatusCode::SEE_OTHER, "it was for this action");
+    for token in [token, earlier] {
+        assert!(is_asked_for(&site, &token, "/actions b@1"));
+        let refused = site.post(&token, "/actions", &always("b", ""));
+        assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    }
+}
+
+#[test]
+fn an_answer_to_something_else_holds_for_no_rule() {
+    let (site, device, token) = two_that_wait();
+    let answer = signed_to(&site, &device, Act::Get, PUBLISHED, "/passkey/invite ");
+    let invited = site.post(&token, "/passkey/invite", &answer);
+    assert_eq!(invited.status, StatusCode::OK);
+    site.reset();
+    let answer = signed(&site, &device, Act::Get, PUBLISHED);
+    let entered = site.ask(PUBLISHED, "", "/passkey/login", Some(&answer));
+    for token in [token, self::token(&entered)] {
+        assert!(is_asked_for(&site, &token, "/actions a@1"));
+        let refused = site.post(&token, "/actions", &always("a", ""));
+        assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(site.rules(), "");
 }
 
 #[test]

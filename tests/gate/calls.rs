@@ -124,6 +124,7 @@ fn what_the_person_lets_pass_from_now_on_passes_on_a_board_and_in_a_repository()
         ("projects_write", "Printing", [add(12), add(13)]),
         ("issue_write", "acme/press", [open(12), open(13)]),
     ];
+    let before = desk.answered();
     for (tool, place, given) in ways {
         let name = format!("hub__{tool}");
         let waits = run.call(&name, given[0].clone());
@@ -143,6 +144,7 @@ fn what_the_person_lets_pass_from_now_on_passes_on_a_board_and_in_a_repository()
         let rules = desk.open("/settings").body;
         assert!(rules.contains(place), "{rules}");
     }
+    assert_eq!(desk.answered(), before + 1, "once for the rules in a row");
 }
 
 #[test]
