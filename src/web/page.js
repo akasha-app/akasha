@@ -58,9 +58,10 @@ const say = (words) => {
 };
 
 // What the answer is good for stands in the question, so that no answer can be
-// used for anything else.
+// used for anything else. Nothing is asked while an earlier answer holds for it.
 const signed = async (purpose) => {
-  const { challenge } = await send("/passkey/challenge", { purpose });
+  const { challenge, holds } = await send("/passkey/challenge", { purpose });
+  if (holds) return {};
   const passkey = await navigator.credentials.get({
     publicKey: { challenge: bytes(challenge), userVerification: "required" },
   });

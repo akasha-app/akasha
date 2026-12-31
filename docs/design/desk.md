@@ -152,6 +152,23 @@ it lasts.
 Settings that widen what the secretary may do show the difference and ask for
 the passkey again. They come last; until then they are written in the files.
 
+**Not to be asked about the like again takes the passkey once in ten minutes.**
+A rule is for one tool and one place, so a small piece of work can need several,
+and a person who has to answer for each stops looking at what they answer.
+
+- The passkey answers for the action the person ticked, and for no other. That
+  answer then holds for the ticks that follow in the same login. The page tells
+  with each what may pass from now on, and a login alone still makes no rule.
+- Only such an answer begins the ten minutes, and only another one begins them
+  anew. The login itself and the answers for other steps do not.
+- They belong to the login in which the passkey was asked, never to another
+  browser, and end with that login and with any passkey that is removed.
+- **Whoever comes to the browser within them can make rules**, which is the price.
+  Each can be read and taken back under Settings.
+- Every other step that takes the passkey asks each time: taking a rule back, since the rule can be
+  one that forbids, a passkey more or less, the steps with an account, and what
+  another AI is shown. Those are rare, or open more than one place.
+
 ## Accounts
 
 Accounts are connected, given new keys and disconnected under Settings. Making

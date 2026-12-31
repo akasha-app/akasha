@@ -48,6 +48,10 @@ const CHECKED: Duration = Duration::from_secs(5 * 60);
 /// How many questions for a passkey are open at once.
 const ASKED: usize = 64;
 
+/// Where the actions that wait are settled. Only for a rule that is made
+/// there does an earlier answer of a passkey hold.
+const ACTIONS: &str = "/actions";
+
 const COOKIE: &str = "akasha";
 
 /// Gives a task the title of its item, which only the board and what was read
@@ -270,6 +274,8 @@ struct Challenge {
     /// What the answer is good for. An answer that was given to open the page
     /// must not let anything out.
     purpose: String,
+    /// The login it was asked in, if any.
+    login: Option<String>,
     at: Instant,
 }
 
@@ -377,8 +383,14 @@ impl Page {
             }
             (true, "/passkey/challenge") => {
                 let purpose = form.get("purpose").unwrap_or("");
+                let path = purpose.split(' ').next();
+                if let Some(token) = token.as_ref().filter(|_| path == Some(ACTIONS))
+                    && doors.holds(token, now)?
+                {
+                    return Ok(Reply::json(&json!({ "holds": true })));
+                }
                 return Ok(Reply::json(
-                    &json!({ "challenge": self.challenge(purpose) }),
+                    &json!({ "challenge": self.challenge(purpose, token.as_deref()) }),
                 ));
             }
             (true, "/passkey/login") => {
@@ -427,7 +439,7 @@ impl Page {
         }
     }
 
-    fn challenge(&self, purpose: &str) -> String {
+    fn challenge(&self, purpose: &str, token: Option<&str>) -> String {
         let challenge = hex(&random::<32>());
         let mut open = self.challenges.lock().unwrap();
         open.retain(|one| one.at.elapsed() < PATIENCE);
@@ -437,9 +449,18 @@ impl Page {
         open.push(Challenge {
             challenge: challenge.clone(),
             purpose: digest(purpose),
+            login: token.map(digest),
             at: Instant::now(),
         });
         challenge
+    }
+
+    /// Whether that was asked in this login, and still waits for its answer.
+    fn asked_in(&self, token: &str, challenge: &str) -> bool {
+        let login = Some(digest(token));
+        let open = self.challenges.lock().unwrap();
+        let asked = open.iter().find(|one| one.challenge == challenge);
+        asked.is_some_and(|one| one.login == login)
     }
 
     /// The answer of a passkey with its counter, if this page asked for it to
@@ -529,6 +550,22 @@ impl Visit<'_> {
             .recognizes(doors, &self.address, &self.form, &purpose)
     }
 
+    /// Whether the like of this action may pass from now on. The passkey answers
+    /// for the action, and that then holds for the next ones for a while, since
+    /// one piece of work can need a rule for each tool and place.
+    fn may_let_pass(&self, doors: &Doors, reference: &str, now: Timestamp) -> Result<bool> {
+        let Some(challenge) = self.form.get("challenge") else {
+            return doors.holds(&self.token, now);
+        };
+        let is_own = self.page.asked_in(&self.token, challenge);
+        if !self.is_signed(doors, ACTIONS, reference)? {
+            return Ok(false);
+        }
+        // One that was asked for in another login is good for the action alone.
+        let by = self.form.get("id").unwrap_or("");
+        Ok(!is_own || doors.hold(by, &self.token, now)?)
+    }
+
     /// What the person has to change in their rules.
     fn flaws(&self, consent: &mut Consent) -> Result<Flaws> {
         let known = consent.flaws(None)?;
@@ -584,7 +621,7 @@ impl Visit<'_> {
         let field = |name: &str| self.form.get(name).ok_or_else(wrong);
         let number = || field("item")?.parse::<i64>().map_err(|_| wrong());
         match path {
-            "/actions" => {
+            ACTIONS => {
                 let send = match field("do")? {
                     "send" => true,
                     "drop" => false,
@@ -756,7 +793,7 @@ impl Visit<'_> {
             let [reference] = named[..] else {
                 return Err(Error::Malformed("one action is let pass at a time".into()));
             };
-            if !self.is_signed(doors, "/actions", reference)? {
+            if !self.may_let_pass(doors, reference, now)? {
                 return Ok(not_accepted());
             }
         }
