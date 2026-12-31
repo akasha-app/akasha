@@ -342,3 +342,44 @@ fn a_title_that_changed_since_the_item_came_up_is_not_written_over() {
     assert_eq!(code(&f.call("edit", edit)), "stale_version");
     assert_eq!(f.hub.entry(id).title, "Dry the prints");
 }
+
+#[test]
+fn what_the_service_leaves_out_of_words_is_no_change_of_somebody_s() {
+    let f = Fixture::new();
+    for (title, shown) in [
+        ("Frames < 3 & > 1", "Frames < 3 & > 1"),
+        ("R&amp;D of &lt;Glue&gt;", "R&D of <Glue>"),
+        ("Read <Glue> twice", "Read  twice"),
+        ("Glue\u{200b} &amp;lt; oak", "Glue &lt; oak"),
+    ] {
+        let add = json!({ "title": title, "why": "Oak\u{200b}\u{ad}", "next": "Ask" });
+        let task = f.change("add", add);
+        let there = f.show(&task);
+        assert_eq!(there["title"], shown);
+        assert_eq!(there["ref"], task["ref"], "{title}");
+        let edit = json!({ "task": task["ref"], "next": "Ask\u{feff} again" });
+        let edited = f.change("edit", edit);
+        assert_eq!(f.show(&task)["ref"], edited["ref"], "{title}");
+    }
+}
+
+#[test]
+fn a_change_of_what_only_looks_like_a_tag_or_joins_a_sign_is_noticed() {
+    for (before, after) in [
+        (("Use &lt;old&gt;", "Oak"), ("Use &lt;new&gt;", "Oak")),
+        (
+            ("Frames", "\u{1f469}\u{200d}\u{1f4bb}"),
+            ("Frames", "\u{1f469}\u{1f4bb}"),
+        ),
+    ] {
+        let f = Fixture::new();
+        let id = f.hub.put(before.0, before.1, None);
+        f.follow();
+        let task = f.show(&json!({ "id": 1 }));
+        f.hub.alter(id, |one| {
+            (one.title, one.body) = (after.0.into(), after.1.into());
+        });
+        let edit = json!({ "task": task["ref"], "title": "Glue" });
+        assert_eq!(f.code("edit", edit), "stale_version");
+    }
+}

@@ -218,6 +218,10 @@ mod tests {
             unreachable!()
         }
 
+        fn once_there(&self, _: Edit) -> Edit {
+            unreachable!()
+        }
+
         fn change(&self, _: &str, _: &Edit, _: &str) -> Result<(), TaskError> {
             unreachable!()
         }

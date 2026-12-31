@@ -177,6 +177,12 @@ pub(crate) fn trouble(what: &str, code: &str) -> String {
             "missing_permission" => {
                 "its account was connected without the permission for boards, so sign in to it again under Accounts in the settings"
             }
+            "unknown_board" => {
+                "no open board of its owner has the title in the settings, so look at `board` and `owner` of `tracker` there"
+            }
+            "several_boards" => {
+                "its owner has several open boards with the title in the settings, so give the right one a title of its own"
+            }
             _ => "look at `tracker` in the settings and at the account",
         };
         return format!("The board of the tasks cannot be read ({code}): {why}.");
@@ -533,6 +539,14 @@ mod tests {
     fn the_person_is_told_how_to_let_akasha_use_the_board() {
         let told = trouble(outside::BOARD, "missing_permission");
         assert!(told.contains("sign in to it again"), "{told}");
+    }
+
+    #[test]
+    fn the_person_is_told_whether_there_is_no_such_board_or_several() {
+        let told = trouble(outside::BOARD, "unknown_board");
+        assert!(told.contains("no open board"), "{told}");
+        let told = trouble(outside::BOARD, "several_boards");
+        assert!(told.contains("several open boards"), "{told}");
     }
 
     #[test]

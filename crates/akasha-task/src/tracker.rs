@@ -16,6 +16,11 @@ pub trait Tracker {
 
     fn create(&self, title: &str, body: &str, key: &str) -> Result<Item>;
 
+    /// What reads back once the edit was made. A service can leave something out
+    /// of the words, which is then no change of somebody else's. What is not
+    /// foreseen looks like one, and whoever goes on has to read the item again.
+    fn once_there(&self, edit: Edit) -> Edit;
+
     fn change(&self, id: &str, edit: &Edit, key: &str) -> Result<()>;
 
     fn comment(&self, id: &str, text: &str, key: &str) -> Result<()>;

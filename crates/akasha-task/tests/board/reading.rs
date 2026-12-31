@@ -64,11 +64,11 @@ fn a_board_that_does_not_answer_leaves_the_rest_readable() {
 }
 
 #[test]
-fn a_board_that_is_not_there_is_a_wrong_setting() {
+fn a_board_that_is_not_there_is_told_as_such() {
     let mut f = Fixture::new();
     f.project.board = "Attic".into();
     let add = json!({ "title": "Buy glue", "brief": true });
-    assert_eq!(f.code("add", add), "invalid_configuration");
+    assert_eq!(f.code("add", add), "unknown_board");
 }
 
 #[test]
@@ -80,11 +80,31 @@ fn the_board_of_a_named_owner_is_found() {
 }
 
 #[test]
-fn an_owner_without_boards_is_a_wrong_setting() {
+fn the_board_of_an_organization_is_one_and_can_be_worked_on() {
+    let mut f = Fixture::new();
+    f.project.owner = Some("rin".into());
+    f.hub.room().is_organization = true;
+    let task = f.add();
+    f.change("done", json!({ "task": task["ref"] }));
+    assert_eq!(f.hub.entries()[0].status.as_deref(), Some("Done"));
+}
+
+#[test]
+fn two_open_boards_of_one_name_are_told_as_such() {
+    let mut f = Fixture::new();
+    f.hub.room().has_twin = true;
+    let add = json!({ "title": "Buy glue", "brief": true });
+    assert_eq!(f.code("add", add.clone()), "several_boards");
+    f.project.owner = Some("rin".into());
+    assert_eq!(f.code("add", add), "several_boards");
+}
+
+#[test]
+fn an_owner_without_boards_has_no_such_board() {
     let mut f = Fixture::new();
     f.project.owner = Some("mika".into());
     let add = json!({ "title": "Buy glue", "brief": true });
-    assert_eq!(f.code("add", add), "invalid_configuration");
+    assert_eq!(f.code("add", add), "unknown_board");
 }
 
 #[test]
