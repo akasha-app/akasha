@@ -117,7 +117,10 @@ impl GithubProject {
         let Value::Object(arguments) = arguments else {
             return Err(unreadable());
         };
-        self.calls.call(tool, arguments, key.as_deref())
+        let method = arguments.get("method").and_then(Value::as_str);
+        let method = method.map(str::to_owned);
+        let answer = self.calls.call(tool, arguments, key.as_deref())?;
+        Ok(inner(method.as_deref(), answer))
     }
 
     fn board(&self) -> Result<&Board> {
@@ -184,8 +187,7 @@ impl GithubProject {
         let read = |after: Option<&str>| self.boards(owner, Some(kind), after);
         let mut found = Vec::new();
         for one in pages("projects", read)? {
-            let is_open = one["closed_at"].is_null();
-            if is_open && text(&one, "title") == Some(&self.project.board) {
+            if is_open(&one) && text(&one, "title") == Some(&self.project.board) {
                 let number = one["number"].as_u64().ok_or_else(unreadable)?;
                 found.push((kind.to_owned(), number));
             }
@@ -344,9 +346,7 @@ impl Tracker for GithubProject {
             asked["body"] = body.into();
         }
         let made = self.call("issue_write", asked, Some(step(key, "issue")))?;
-        // Some versions of the server say more around it.
-        let url = text(&made, "url").or_else(|| text(&made["issue"], "url"));
-        let number = url
+        let number = text(&made, "url")
             .and_then(|url| url.rsplit('/').next())
             .and_then(|number| number.parse::<u64>().ok())
             .ok_or_else(unreadable)?;
@@ -429,8 +429,39 @@ fn pages(field: &str, read: impl Fn(Option<&str>) -> Result<Value>) -> Result<Ve
     Err(unreadable())
 }
 
-fn list<'a>(shown: &'a Value, field: &str) -> Result<&'a Vec<Value>> {
-    shown[field].as_array().ok_or_else(unreadable)
+/// What the service answered to a method. To a client of the MCP version
+/// 2026-07-28 or later it names the method, and puts the answer it gives older
+/// ones below the name of what it is.
+fn inner(method: Option<&str>, mut answer: Value) -> Value {
+    let name = match method {
+        Some("list_projects") => "projects",
+        Some("list_project_items") => "items",
+        Some("get_project_item") => "item",
+        Some("add_project_item") => "added",
+        Some("create" | "get") => "issue",
+        Some("get_comments") => "comments",
+        _ => return answer,
+    };
+    match answer["method"].is_string() {
+        true => answer[name].take(),
+        false => answer,
+    }
+}
+
+/// Whether a board is open. The service gives one that never was closed the
+/// first day there is.
+fn is_open(board: &Value) -> bool {
+    text(board, "closed_at").is_none_or(|closed| closed.starts_with("0001-"))
+}
+
+fn list<'a>(shown: &'a Value, field: &str) -> Result<&'a [Value]> {
+    match shown.get(field) {
+        Some(Value::Array(all)) => Ok(all),
+        // The service says so where it looked for both kinds of owners and
+        // found nothing.
+        Some(Value::Null) => Ok(&[]),
+        _ => Err(unreadable()),
+    }
 }
 
 fn text<'a>(value: &'a Value, field: &str) -> Option<&'a str> {

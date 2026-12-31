@@ -1,5 +1,6 @@
 //! A stand-in for GitHub's tools as Gate hands them on, with one board. What it
-//! answers has the shape of GitHub's own MCP server.
+//! answers has the shape that github/github-mcp-server gives a client of the MCP
+//! version 2026-07-28, or, where a test wants that, the one it gives older ones.
 
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -49,6 +50,8 @@ pub struct Room {
     /// What came of a call, by its key.
     kept: HashMap<String, Came>,
     pub is_away: bool,
+    /// It answers as it does a client of an older version of MCP.
+    pub speaks_older: bool,
 }
 
 #[derive(Clone, Default)]
@@ -97,7 +100,11 @@ impl Hub {
         let at = room.next.iter().position(|(name, _)| *name == tool);
         let came = match at {
             Some(at) => room.next.remove(at).1,
-            None => room.answer(tool, given).map_or(Came::Failed, Came::Done),
+            None => match room.answer(tool, given) {
+                Some(answer) if room.speaks_older => Came::Done(answer),
+                Some(answer) => Came::Done(named(given, answer)),
+                None => Came::Failed,
+            },
         };
         if let Some(key) = key {
             room.kept.insert(key.into(), came.clone());
@@ -121,15 +128,7 @@ impl Room {
         };
         match (tool, text("method")) {
             ("get_me", None) => Some(json!({ "login": OWNER, "id": 7 })),
-            ("projects_list", Some("list_projects")) => Some(json!({
-                "projects": [
-                    { "id": 1, "number": 3, "title": "Studio", "owner_type": "user",
-                      "closed_at": "2026-11-01T00:00:00Z" },
-                    { "id": 2, "number": 4, "title": "Studio", "owner_type": "user" },
-                    { "id": 3, "number": 5, "title": "Garden", "owner_type": "user" },
-                ],
-                "pageInfo": { "hasNextPage": false, "hasPreviousPage": false },
-            })),
+            ("projects_list", Some("list_projects")) => Some(boards(given)),
             ("projects_list", Some("list_project_items")) => {
                 on_board();
                 let from: usize = text("after").map_or(0, |after| after.parse().unwrap());
@@ -157,7 +156,7 @@ impl Room {
                 let id = number("item_id");
                 let entry = self.entries.iter_mut().find(|one| Some(one.id) == id)?;
                 entry.status = Some(known.contains(&status).then(|| status.to_owned())?);
-                Some(json!({ "id": entry.id }))
+                Some(shown(entry, given))
             }
             ("projects_write", Some("add_project_item")) => {
                 on_board();
@@ -240,6 +239,53 @@ impl Room {
             }
             other => panic!("nobody calls {other:?}"),
         }
+    }
+}
+
+/// The answer below the name of what it is, beside the method asked for.
+fn named(given: &Map<String, Value>, answer: Value) -> Value {
+    let Some(method) = given.get("method").and_then(Value::as_str) else {
+        return answer;
+    };
+    let name = match method {
+        "list_projects" => "projects",
+        "list_project_items" => "items",
+        "get_project_item" | "update_project_item" => "item",
+        "add_project_item" => "added",
+        "create" | "update" | "get" => "issue",
+        "get_comments" => "comments",
+        other => panic!("nobody knows what {other} answers"),
+    };
+    json!({ "method": method, name: answer })
+}
+
+/// The boards of an owner. Without the kind of the owner the server looks for
+/// both kinds, and says so.
+fn boards(given: &Map<String, Value>) -> Value {
+    // A date that is not set is one all the same.
+    const NEVER: &str = "0001-01-01T00:00:00Z";
+    let kind = given.get("owner_type").and_then(Value::as_str);
+    let is_theirs = given["owner"] == OWNER && kind.is_none_or(|kind| kind == "user");
+    let board = |number: u64, title: &str, closed: &str| {
+        json!({ "id": number, "node_id": format!("PVT_{number}"), "number": number,
+                "title": title, "description": "", "public": false, "owner_type": "user",
+                "owner": { "login": OWNER, "id": 7 }, "creator": { "login": OWNER, "id": 7 },
+                "created_at": "2026-10-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z",
+                "closed_at": closed, "deleted_at": NEVER })
+    };
+    let all = [
+        board(3, "Studio", "2026-11-01T00:00:00Z"),
+        board(4, "Studio", NEVER),
+        board(5, "Garden", NEVER),
+    ];
+    let pages = json!({ "hasNextPage": false, "hasPreviousPage": false });
+    match (is_theirs, kind) {
+        (true, Some(_)) => json!({ "projects": all, "pageInfo": pages }),
+        (false, Some(_)) => json!({ "projects": [], "pageInfo": pages }),
+        (is_theirs, None) => json!({
+            "projects": is_theirs.then_some(all), "pageInfo": pages,
+            "note": "Results include both user and org projects.",
+        }),
     }
 }
 
