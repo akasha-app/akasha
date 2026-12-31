@@ -72,6 +72,37 @@ fn a_board_that_is_not_there_is_a_wrong_setting() {
 }
 
 #[test]
+fn the_board_of_a_named_owner_is_found() {
+    let mut f = Fixture::new();
+    f.project.owner = Some("rin".into());
+    f.hub.put("Frames", "Oak", None);
+    assert_eq!(f.follow().titles.len(), 1);
+}
+
+#[test]
+fn an_owner_without_boards_is_a_wrong_setting() {
+    let mut f = Fixture::new();
+    f.project.owner = Some("mika".into());
+    let add = json!({ "title": "Buy glue", "brief": true });
+    assert_eq!(f.code("add", add), "invalid_configuration");
+}
+
+#[test]
+fn a_server_that_answers_an_older_client_is_understood_as_well() {
+    let f = Fixture::new();
+    f.hub.room().speaks_older = true;
+    let task = f.add();
+    let there = f.hub.entries()[0].id;
+    f.hub.alter(there, |one| {
+        one.comments.push(("mika".into(), "Ten?".into()));
+    });
+    let shown = f.ok("show", json!({ "task": task["id"].to_string() }));
+    assert_eq!(shown["task"]["title"], "Confirm the gallery pickup");
+    assert_eq!(shown["comments"][0]["text"], "Ten?");
+    assert_eq!(f.follow().titles.len(), 1);
+}
+
+#[test]
 fn a_person_reads_where_a_task_lies() {
     let f = Fixture::new();
     f.add();
