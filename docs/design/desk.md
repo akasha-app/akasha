@@ -201,7 +201,11 @@ has the words for it. A way it has no words for is offered all the same.
 - **Any other service is connected by an address.** The person types where its MCP
   server is, on the web or on this computer. Most take Gate in by themselves. One
   that does not says so, and the page then tells with which address to
-  register a client there. Linear needs no address.
+  register a client there. The services that come with Gate need no address, such as
+  Linear and ClickUp. For Gmail and Google Calendar the person makes a client at
+  Google, since it lets no program register by itself, and one does for both.
+- **What arrives is said before connecting.** From some services nothing ever does,
+  and the page does not call that a fault.
 - **What a service is not known for, the person says.** Under Accounts they
   choose whether to believe what it says only reads, and which argument of a tool
   names the place it acts on. [Gate](gate.md#tools-gate-knows-little-of) says what
@@ -232,7 +236,7 @@ has the words for it. A way it has no words for is offered all the same.
   of the page's own, since anybody can write a link to it.
 - **An account whose sign-in ended waits on the Desk** until the person has signed
   in again. That is for the same account: its history and the rules for it stay,
-  and what happened meanwhile arrives.
+  and Gate then looks for what happened meanwhile.
 - **One that works can be signed in to again on the Accounts page**, unless that
   makes another account, as at Slack. Gate can come to ask for more than it did
   when the account was connected, and only the person can give it that.

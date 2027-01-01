@@ -200,6 +200,7 @@ fn an_account_is_in_doubt_until_something_was_known_of_it() {
         service: "github".into(),
         signed_in: akasha_gate::SignedInAs::default(),
         listening,
+        tells_news: id != "mute",
         trouble: trouble.map(|code| code.parse().unwrap()),
         reading: None,
         description: None,
@@ -211,6 +212,8 @@ fn an_account_is_in_doubt_until_something_was_known_of_it() {
         account("silent", false, None),
         account("out", false, Some("sign_in_ended")),
         account("locked", false, Some("keys_missing")),
+        // Nothing ever arrives from it, so its silence says nothing.
+        account("mute", false, None),
     ];
     let expected = SignedOut {
         ended: ["out".to_owned()].into(),

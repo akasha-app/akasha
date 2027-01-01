@@ -74,7 +74,8 @@ program can use your person's account. It belongs to no conversation, so do not
 answer it. It shows the thing as it stood then: write into the task what it is
 and its `link`, and that whoever takes the task looks at it as it is now, through
 Gate, before acting. Where `about` names a task, the thing was made for
-that task: edit it while it is open.
+that task: edit it while it is open. Where `cut` is true, `text` is only the
+beginning of what was written: read the rest through Gate before you rely on it.
 
 An item that arrived after a later one of the same conversation was already
 answered: read it with what was said since, and do not answer it again.

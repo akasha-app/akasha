@@ -266,6 +266,7 @@ fn brief(item: &Item) -> Value {
         "person": item.person,
         "what": changed.map(Changed::what),
         "thing": changed.map(Changed::thing),
+        "cut": changed.is_some_and(Changed::is_cut),
         "link": changed.as_ref().and_then(|changed| changed.link()).map(leads),
         "run": item.run,
         "task": item.task,
@@ -331,6 +332,8 @@ mod tests {
             "host": "github.example",
         });
         assert_eq!(shown["link"], link);
+        assert_eq!(shown["cut"], false);
+        assert_eq!(told(json!({ "cut": true }))["cut"], true);
 
         let thing = json!({ "id": "task:9", "kind": "task", "title": "Order paper",
                             "link": "https://tasks.example/9" });

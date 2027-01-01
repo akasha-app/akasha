@@ -1,6 +1,6 @@
 //! What Gate is connected to, as the page shows it.
 
-use super::connect::{ASK, BACK, BELIEVE, CHANGED, can_sign_in_again, steps_again};
+use super::connect::{ASK, BACK, BELIEVE, CHANGED, can_sign_in_again, steps_again, takes_keys};
 use super::doors::Doors;
 use super::html::{Html, html};
 use super::pages::{Kept, list};
@@ -8,7 +8,7 @@ use super::{ALLOW, Reply, TOOL, Visit, not_accepted};
 use crate::consent::{Decision, OfTool, Rule};
 use crate::error::{Error, Result};
 use crate::outside::{is_in_doubt, is_signed_out};
-use akasha_gate::{Account, Tool};
+use akasha_gate::{Account, Connector, Tool};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -29,12 +29,13 @@ impl Visit<'_> {
     fn accounts(&self, doors: &Doors) -> Result<Html> {
         let instead = self.no_way_to_change(doors, BACK, CHANGED)?;
         let mut consent = self.consent()?;
+        let services = self.page.outside.services().unwrap_or_default();
         let mut changes = |account: &Account| -> Result<Html> {
             Ok(match instead {
                 Some(_) => Html::none(),
                 None => {
                     let trusts = consent.trusts(account.id.as_str())?;
-                    self.changes(account, trusts)
+                    self.changes(account, trusts, &services)
                 }
             })
         };
@@ -108,17 +109,17 @@ impl Visit<'_> {
     /// Which argument says where a tool does what it does, for the tools that the
     /// service does not say only read. Nothing where Gate knows that by itself.
     fn targets(&self, account: &Account) -> Html {
-        let Some(description) = &account.description else {
+        if account.description.is_none() {
             return Html::none();
-        };
+        }
         let tools = self.page.outside.tools(&account.id).unwrap_or_default();
         let tools = tools.iter().filter(|tool| !is_claimed(tool));
         let lines = tools.filter_map(|tool| {
-            let said = description["tools"][&tool.name]["target"].as_str();
+            let said = tool.target.as_deref();
             let names = names_taken(&tool.schema);
             let options = names.iter().map(|name| {
                 let value = format!("{} {name}", tool.name);
-                match said == Some(name) {
+                match said == Some(*name) {
                     true => html!(r#"<option value="{}" selected>{}</option>"#, value, *name),
                     false => html!(r#"<option value="{}">{}</option>"#, value, *name),
                 }
@@ -149,11 +150,11 @@ impl Visit<'_> {
         )
     }
 
-    fn changes(&self, account: &Account, trusts: bool) -> Html {
-        let again = match account.service.as_str() {
-            // There it makes another account.
-            "slack" => Html::none(),
-            service => {
+    fn changes(&self, account: &Account, trusts: bool, services: &[Connector]) -> Html {
+        let again = match can_sign_in_again(services, account) {
+            false => Html::none(),
+            true => {
+                let service = account.service.as_str();
                 let steps = steps_again(service, &self.config.web.origin());
                 let steps = steps.into_iter().map(|step| html!("<li>{}</li>", step));
                 let when = match service {
@@ -175,7 +176,10 @@ impl Visit<'_> {
             self.belief(account, trusts),
             self.targets(account),
             again,
-            self.step(account, "/accounts/rekey", "Give it new keys"),
+            match takes_keys(services, account) {
+                true => self.step(account, "/accounts/rekey", "Give it new keys"),
+                false => Html::none(),
+            },
             self.step(account, "/accounts/disconnect", "Disconnect")
         )
     }
@@ -206,26 +210,45 @@ impl Visit<'_> {
     /// Where the person signs in again to what the Desk names.
     pub(super) fn again_page(&self, doors: &Doors) -> Result<Reply> {
         let known = self.consent()?.signed_out()?;
+        let services = self.page.outside.services().unwrap_or_default();
         let mut shown = Vec::new();
         for account in &self.signed_out(&known) {
+            let (rekey, where_keys) = match takes_keys(&services, account) {
+                true => (
+                    self.step(account, "/accounts/rekey", "Give it a new token"),
+                    html!(
+                        r#"<p class="faint">Where you connected it with a token of your own, give it a new one instead.</p>"#
+                    ),
+                ),
+                false => (Html::none(), Html::none()),
+            };
             let way = match self.no_way_to_change(doors, AGAIN, CHANGED)? {
                 Some(instead) => instead,
                 None => {
                     let steps = steps_again(&account.service, &self.config.web.origin());
                     let steps = steps.into_iter().map(|step| html!("<li>{}</li>", step));
                     html!(
-                        r#"<ol>{}</ol><div class="row">{}{}</div>
-                        <p class="faint">Where you connected it with a token of your own, give it a new one instead.</p>"#,
+                        r#"<ol>{}</ol><div class="row">{}{}</div>{}"#,
                         steps.collect::<Html>(),
                         self.step(account, "/accounts/sign-in", "Sign in again"),
-                        self.step(account, "/accounts/rekey", "Give it a new token")
+                        rekey,
+                        where_keys
                     )
+                }
+            };
+            let stays = match account.tells_news {
+                true => {
+                    "so nothing goes there and nothing arrives. It stays the same account, with its history and your rules, and Gate then looks for what happened meanwhile."
+                }
+                false => {
+                    "so nothing goes there. It stays the same account, with its history and your rules."
                 }
             };
             shown.push(html!(
                 r#"<section class="sheet"><h3>Sign in to {} again</h3>
-                <p>The sign-in to this account has ended, so nothing goes there and nothing arrives. It stays the same account, with its history and your rules, and what happened meanwhile arrives afterwards.</p>{}</section>"#,
+                <p>The sign-in to this account has ended, {}</p>{}</section>"#,
                 account.name.as_str(),
+                stays,
                 way
             ));
         }
@@ -272,10 +295,12 @@ impl Visit<'_> {
                     "workspace": signed.workspace, "app": signed.app, "person": person,
                 },
                 "listening": account.listening,
+                "tells_news": account.tells_news,
                 "trouble": account.trouble,
                 "in_doubt": is_in_doubt(account),
                 "address": description.map(|one| &one["address"]),
                 "can_sign_in_again": can_sign_in_again(&services, account),
+                "takes_keys": takes_keys(&services, account),
                 "trusts_claims": consent.trusts(account.id.as_str())?,
                 "tools": tools,
             }));
@@ -312,7 +337,7 @@ impl Visit<'_> {
         let tools = self.page.outside.tools(&account.id)?;
         let tool = tools.iter().find(|one| one.name == name);
         let tool = tool.ok_or(Error::Unknown("tool any more"))?;
-        if how == ALLOW && knows_target(account, tool) {
+        if how == ALLOW && knows_target(tool) {
             return Err(Error::Malformed(
                 "a rule that allows this tool has to name the place".into(),
             ));
@@ -336,11 +361,9 @@ impl Visit<'_> {
 }
 
 /// Whether Gate says where the tool acts, so that a rule can name the place.
-fn knows_target(account: &Account, tool: &Tool) -> bool {
-    match &account.description {
-        Some(description) => description["tools"][&tool.name]["target"].is_string(),
-        None => tool.reads_only.is_some(),
-    }
+/// It knows a tool it has code for, and by a description only the argument.
+fn knows_target(tool: &Tool) -> bool {
+    tool.target.is_some() || tool.reads_only.is_some()
 }
 
 /// `rules` are missing where the file is not understood.
@@ -354,8 +377,8 @@ fn tool_json(account: &Account, tool: &Tool, rules: Option<&[Rule]>) -> Value {
         "description": tool.description,
         "reads_only": tool.reads_only,
         "claims_reads": tool.claimed.reads_only,
-        "knows_target": knows_target(account, tool),
-        "target": description.map(|one| &one["tools"][&tool.name]["target"]),
+        "knows_target": knows_target(tool),
+        "target": tool.target,
         "arguments": description.map(|_| names_taken(&tool.schema)),
         "rule": own.map(|rule| rule.decision.name()),
         "per_day": own.and_then(|rule| rule.per_day),
@@ -402,7 +425,7 @@ fn account(account: &Account, changes: Html) -> Html {
         Some("keys_missing") => "Its keys are missing, so nothing goes there and nothing arrives.",
         Some("service_unsupported") => "This version of Akasha does not know the service.",
         Some(_) => "It is out of order.",
-        None if !account.listening => "What happens there does not arrive at the moment.",
+        None if is_in_doubt(account) => "What happens there does not arrive at the moment.",
         None => "",
     };
     html!(
@@ -433,6 +456,7 @@ mod tests {
                 }),
             },
             listening: true,
+            tells_news: true,
             trouble: None,
             reading: None,
             description: None,
@@ -454,6 +478,12 @@ mod tests {
                 .into_string()
                 .contains("does not arrive")
         );
+        let mute = Account {
+            tells_news: false,
+            ..away.clone()
+        };
+        let shown = account(&mute, Html::none()).into_string();
+        assert!(!shown.contains("arrive"), "{shown}");
         let locked = Account {
             trouble: Some("keys_missing".parse().unwrap()),
             signed_in: SignedInAs::default(),

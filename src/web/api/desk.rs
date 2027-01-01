@@ -52,7 +52,7 @@ impl Visit<'_> {
         let signed_out = self.signed_out(&consent.signed_out()?);
         let signed_out = signed_out
             .iter()
-            .map(|one| json!({ "id": one.id, "name": one.name, "service": one.service }));
+            .map(|one| json!({ "id": one.id, "name": one.name, "service": one.service, "tells_news": one.tells_news }));
         let mut told = json!({
             "passkey": self.has_passkey(doors)?,
             "holds": doors.holds(&self.token, now)?,

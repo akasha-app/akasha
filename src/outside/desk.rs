@@ -33,9 +33,10 @@ pub fn is_signed_out(account: &Account) -> bool {
 }
 
 /// Nothing is heard of it and no trouble is known, so Gate cannot tell whether
-/// its sign-in still holds.
+/// its sign-in still holds. Where nothing ever arrives, silence says
+/// nothing, and the sign-in counts as good until Gate reached the service.
 pub fn is_in_doubt(account: &Account) -> bool {
-    !account.listening && account.trouble.is_none()
+    account.tells_news && !account.listening && account.trouble.is_none()
 }
 
 pub trait Beyond: Send + Sync {

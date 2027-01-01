@@ -76,6 +76,8 @@ export interface SignedOut {
   id: string;
   name: string;
   service: string;
+  /** Whether anything ever arrives from there. */
+  tells_news: boolean;
 }
 
 export interface News {
