@@ -2,7 +2,9 @@ import { createSignal, For, Match, Show, Switch } from "solid-js";
 import {
   type Account,
   type Accounts,
+  areMany,
   describable,
+  findTools,
   groupTools,
   type How,
   howNames,
@@ -109,6 +111,25 @@ const Steps = (props: { of: Step[] }) => (
 
 // ---- The tools of an account
 
+const FindTool = (props: { words: string; set: (words: string) => void }) => (
+  <input
+    type="text"
+    class="find-in"
+    aria-label={t("Find a tool", "道具を探す")}
+    placeholder={t("Find a tool by its name", "道具を名前で探す")}
+    autocomplete="off"
+    spellcheck={false}
+    value={props.words}
+    onInput={(event) => props.set(event.currentTarget.value)}
+  />
+);
+
+const NoTool = () => (
+  <p class="hint">
+    {t("No tool has that name.", "その名前の道具はありません。")}
+  </p>
+);
+
 /** What the person asked for that takes the passkey. */
 interface Wish {
   tool: Tool;
@@ -119,7 +140,12 @@ function Tools(props: { account: Account; tools: Tool[]; told: Accounts }) {
   const [wish, setWish] = createSignal<Wish>();
   const [perDay, setPerDay] = createSignal(PER_DAY);
   const [trusting, setTrusting] = createSignal(false);
-  const groups = () => groupTools(props.tools);
+  const [words, setWords] = createSignal("");
+  const [folds, setFolds] = createSignal<Record<string, boolean>>({});
+  const claimed = () => groupTools(props.tools).claimed.length;
+  const isSearched = () => words().trim() !== "";
+  const found = () => findTools(props.tools, words());
+  const groups = () => groupTools(found());
   const isFixed = () => !props.told.rules_read;
 
   /** Only the server knows whether an answer of the passkey is needed: that
@@ -204,6 +230,43 @@ function Tools(props: { account: Account; tools: Tool[]; told: Accounts }) {
       </For>
     </ul>
   );
+  /** A list that folds when it is long. While one searches it is open. */
+  const List = (list: { id: string; name: string; of: Tool[] }) => {
+    const isShown = () => folds()[list.id] ?? !areMany(list.of);
+    const fold = () => setFolds({ ...folds(), [list.id]: !isShown() });
+    const count = () => <span class="hint">{list.of.length}</span>;
+    return (
+      <Show when={list.of.length}>
+        <section class="part">
+          <h3>
+            <Show
+              when={!isSearched()}
+              fallback={
+                <>
+                  {list.name}
+                  {count()}
+                </>
+              }
+            >
+              <button
+                type="button"
+                class="folds"
+                aria-expanded={isShown() ? "true" : "false"}
+                onClick={fold}
+              >
+                <Icon name="right" />
+                <span>{list.name}</span>
+                {count()}
+              </button>
+            </Show>
+          </h3>
+          <Show when={isSearched() || isShown()}>
+            <Lines of={list.of} />
+          </Show>
+        </section>
+      </Show>
+    );
+  };
   const isOpen = (how: "allow" | "other") =>
     !!wish() && (wish()?.how === "allow") === (how === "allow");
   return (
@@ -217,16 +280,11 @@ function Tools(props: { account: Account; tools: Tool[]; told: Accounts }) {
           <a href="/rules">{t("See the rules", "決めごとを見る")}</a>
         </Warn>
       </Show>
-      <Show when={groups().others.length}>
-        <Part name={t("What can do something", "何かをする道具")}>
-          <Lines of={groups().others} />
-        </Part>
-      </Show>
-      <Show when={groups().claimed.length || props.account.trusts_claims}>
+      <Show when={claimed() || props.account.trusts_claims}>
         <Part
           name={t(
-            "What only reads, as the service says",
-            "読むだけの道具（サービスの申告）",
+            "Tools the service says only read",
+            "「読むだけ」とサービスが申告した道具",
           )}
         >
           <Check
@@ -239,18 +297,36 @@ function Tools(props: { account: Account; tools: Tool[]; told: Accounts }) {
             )}
             <span class="hint">
               {t(
-                "Nobody checked what the service says.",
-                "申告が本当かは、Akasha には確かめられません。",
+                `It says so of ${claimed()} of its ${props.tools.length} tools. Nobody checked it.`,
+                `${props.tools.length}個の道具のうち、${claimed()}個がそうです。申告が本当かは、Akasha には確かめられません。`,
               )}
             </span>
           </Check>
-          <Lines of={groups().claimed} />
         </Part>
       </Show>
-      <Show when={groups().reads.length}>
-        <Part name={t("What only reads", "読むだけの道具")}>
-          <Lines of={groups().reads} />
-        </Part>
+      <Show when={areMany(props.tools)}>
+        <FindTool words={words()} set={setWords} />
+      </Show>
+      <List
+        id="others"
+        name={t("What can do something", "何かをする道具")}
+        of={groups().others}
+      />
+      <List
+        id="claimed"
+        name={t(
+          "What only reads, as the service says",
+          "読むだけの道具（サービスの申告）",
+        )}
+        of={groups().claimed}
+      />
+      <List
+        id="reads"
+        name={t("What only reads", "読むだけの道具")}
+        of={groups().reads}
+      />
+      <Show when={isSearched() && !found().length}>
+        <NoTool />
       </Show>
       <p class="hint">
         {t(
@@ -345,7 +421,9 @@ function Tools(props: { account: Account; tools: Tool[]; told: Accounts }) {
 function Targets(props: { account: Account; tools: Tool[]; told: Accounts }) {
   const [own, setOwn] = createSignal<Record<string, string>>({});
   const [isOpen, setOpen] = createSignal(false);
+  const [words, setWords] = createSignal("");
   const tools = () => describable(props.tools);
+  const found = () => findTools(tools(), words());
   const said = (tool: Tool) => own()[tool.name] ?? tool.target ?? "";
   const isChanged = () =>
     tools().some((tool) => said(tool) !== (tool.target ?? ""));
@@ -373,8 +451,14 @@ function Targets(props: { account: Account; tools: Tool[]; told: Accounts }) {
             "チームやフォルダーなど、場所を表す引数を選びます。すると、場所ごとの決めごとを作れます。Gate は、呼び出しに書かれた名前をそのまま使い、サービスには確かめません。",
           )}
         </p>
+        <Show when={areMany(tools())}>
+          <FindTool words={words()} set={setWords} />
+        </Show>
+        <Show when={!found().length}>
+          <NoTool />
+        </Show>
         <ul class="lines">
-          <For each={tools()} keyed={(tool) => tool.name}>
+          <For each={found()} keyed={(tool) => tool.name}>
             {(tool) => (
               <li>
                 <code>{tool().name}</code>

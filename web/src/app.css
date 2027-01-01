@@ -854,6 +854,38 @@ pre {
 .fold[open] > summary .icon {
   rotate: 90deg;
 }
+.folds {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  justify-content: flex-start;
+}
+.folds:hover:not(:disabled) {
+  background: none;
+}
+.folds:hover .icon {
+  color: var(--run);
+}
+.folds .hint {
+  margin-left: auto;
+}
+.folds .icon {
+  width: 13px;
+  height: 13px;
+}
+.folds[aria-expanded="true"] .icon {
+  rotate: 90deg;
+}
+.find-in {
+  width: 100%;
+}
 .fold > :not(summary) {
   margin-top: 6px;
 }
