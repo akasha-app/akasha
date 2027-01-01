@@ -170,17 +170,57 @@ fn tool_json(account: &Account, tool: &Tool, rules: Option<&[Rule]>) -> Value {
     })
 }
 
-/// The arguments of a tool that can hold a name.
+/// The arguments of a tool that can hold a name. Gate takes none with a colon in
+/// its own.
 fn names_taken(schema: &Value) -> Vec<&str> {
+    let arguments = schema["properties"].as_object().into_iter().flatten();
+    let taken = arguments.filter(|(name, one)| !name.contains(':') && can_be_name(one));
+    taken.map(|(name, _)| name.as_str()).collect()
+}
+
+/// Whether a value of this schema can be a name, also where that is one choice of
+/// several, such as a name or nothing.
+fn can_be_name(schema: &Value) -> bool {
     let is_name = |kind: &Value| {
         ["string", "integer", "number"]
             .iter()
             .any(|one| kind == one)
     };
-    let arguments = schema["properties"].as_object().into_iter().flatten();
-    let taken = arguments.filter(|(_, one)| match &one["type"] {
+    let by_type = match &schema["type"] {
         Value::Array(kinds) => kinds.iter().any(is_name),
         kind => is_name(kind),
-    });
-    taken.map(|(name, _)| name.as_str()).collect()
+    };
+    let choices = ["anyOf", "oneOf"].into_iter();
+    let mut choices = choices.filter_map(|key| schema[key].as_array()).flatten();
+    by_type || choices.any(can_be_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_argument_can_name_the_place_where_it_can_hold_a_name_and_gate_takes_it() {
+        let text = json!({ "type": "string" });
+        let list = json!({ "type": "array", "items": { "type": "string" } });
+        let nothing = json!({ "type": "null" });
+        for (argument, schema, is_offered) in [
+            ("team", text.clone(), true),
+            ("team", json!({ "type": ["null", "integer"] }), true),
+            ("team", json!({ "anyOf": [text, nothing] }), true),
+            (
+                "team",
+                json!({ "oneOf": [nothing, { "type": "number" }] }),
+                true,
+            ),
+            ("team", json!({ "anyOf": [list, nothing] }), false),
+            ("team", list.clone(), false),
+            ("team", json!({}), false),
+            ("team:id", text.clone(), false),
+        ] {
+            let schema = json!({ "properties": { argument: schema } });
+            let offered = names_taken(&schema);
+            assert_eq!(offered == [argument], is_offered, "{schema}");
+        }
+    }
 }
