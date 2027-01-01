@@ -30,10 +30,19 @@ const parts = () => {
   return location.pathname.split("/").filter(Boolean);
 };
 const [route, setRoute] = createSignal(parts());
+const [search, setSearch] = createSignal(location.search);
+
+function arrive() {
+  setRoute(parts());
+  setSearch(location.search);
+}
 
 export const page = () => route()[0] ?? "";
 /** Which of the things on the page is open. */
 export const one = () => route()[1];
+/** What the address says by that name of what the page is to show. */
+export const asked = (name: string) =>
+  new URLSearchParams(search()).get(name) ?? undefined;
 
 export function isOurs(path: string) {
   const [plain = ""] = path.split(/[?#]/);
@@ -43,12 +52,15 @@ export function isOurs(path: string) {
 export function go(to: string) {
   if (!isOurs(to)) return location.assign(to);
   history.pushState(null, "", to);
-  setRoute(parts());
+  arrive();
 }
+
+/** Has the page show something else, while what is open stays open. */
+export const show = (asks: string) => go(location.pathname + asks);
 
 /** Turns the links between our pages into steps without a new page. */
 export function follow() {
-  addEventListener("popstate", () => setRoute(parts()));
+  addEventListener("popstate", arrive);
   document.addEventListener("click", (event) => {
     const link = (event.target as Element).closest?.("a");
     const to = link?.getAttribute("href");
