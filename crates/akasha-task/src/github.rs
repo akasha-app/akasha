@@ -1,10 +1,10 @@
 //! A board of GitHub Projects, through the tools of GitHub's own MCP server.
 
-use super::content::hash;
-use super::error::{Result, TaskError, Trouble};
+use super::calls::{COMMENTS, Calls, PAGES, gone, step, text, unreadable};
+use super::error::{Result, TaskError};
 use super::tracker::{Comment, Edit, Item, Stage, Tracker};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 
@@ -15,15 +15,6 @@ const STATUS: &str = "Status";
 /// The most GitHub gives at once.
 const PAGE: u64 = 50;
 const COMMENT_PAGE: u64 = 100;
-const COMMENTS: usize = 20;
-/// So many pages end any reading: one without an end must not go on for ever.
-const PAGES: usize = 200;
-
-/// Calls a tool of the account the board is reached with, and returns what the
-/// service answered. A key goes with every call that changes something.
-pub trait Calls {
-    fn call(&self, tool: &str, arguments: Map<String, Value>, key: Option<&str>) -> Result<Value>;
-}
 
 /// The board as the person set it.
 #[derive(Debug, Clone)]
@@ -463,10 +454,6 @@ fn list<'a>(shown: &'a Value, field: &str) -> Result<&'a [Value]> {
     }
 }
 
-fn text<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
-    value[field].as_str()
-}
-
 /// The title of an item, which the service escapes.
 fn title(shown: &Value) -> Option<String> {
     text(shown, "title").map(unescaped)
@@ -521,18 +508,4 @@ fn visible(text: &str) -> String {
 /// A name of the service's without what only its spelling adds.
 fn plain(name: &str) -> String {
     name.replace('_', "").to_lowercase()
-}
-
-/// The key of one step. That of the whole may be longer than Gate takes.
-fn step(key: &str, name: &str) -> String {
-    format!("task:{}:{name}", hash(key))
-}
-
-/// The service answered something else than it is known to.
-fn unreadable() -> TaskError {
-    TaskError::tracker(Trouble::Failed)
-}
-
-fn gone() -> TaskError {
-    TaskError::tracker(Trouble::Gone)
 }

@@ -436,6 +436,12 @@ stays here. See the
   GitHub's tools clean the text they hand out, so a change of either writes back
   the whole text as it was handed out.
 - **New items are issues.** GitHub's tools can neither make nor edit a draft.
+- **A name that fits nothing ends nothing.** Linear lists no issues for a team it
+  does not know, as it does for an empty one, and every task would end. So the
+  team and the project are looked up before each reading.
+- **Linear spells a text anew.** It hands Markdown out with marks of its own for
+  lists and emphasis. The digest leaves those out, so that only other words count
+  as a change.
 
 ### Reports
 

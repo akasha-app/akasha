@@ -23,11 +23,9 @@ fn open() -> Result<Tasks> {
     let root = directory()?;
     let mut tasks = Tasks::open(&crate::places::tasks(&root))?;
     if let Some(board) = Settings::read(&crate::places::config(&root))?.board() {
-        let tracker = std::env::var(GATE).ok().map(|at| {
-            let calls = Through::new(at, board.account.clone());
-            Box::new(GithubProject::new(board.project(), Box::new(calls)))
-                as Box<dyn Tracker + Send>
-        });
+        let tracker = std::env::var(GATE)
+            .ok()
+            .map(|at| board.tracker(Through::new(at, board.account().to_owned())));
         tasks = tasks.with_items_at(board.place(), tracker);
     }
     Ok(tasks)

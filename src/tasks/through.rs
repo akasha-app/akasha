@@ -120,7 +120,7 @@ fn came(told: &Value) -> Result<Value> {
     })
 }
 
-/// What GitHub answered, which its connector wraps.
+/// What the service answered, which its connector wraps.
 pub(crate) fn answered(result: &Value) -> Result<Value> {
     match result["is_error"] == true {
         true => Err(TaskError::tracker(Trouble::Failed)),

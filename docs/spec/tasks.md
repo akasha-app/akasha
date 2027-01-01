@@ -38,15 +38,35 @@ in `config.toml`:
 tracker = { kind = "github-project", account = "github", board = "Studio", repository = "rin/desk" }
 ```
 
+or
+
+```toml
+[tasks]
+tracker = { kind = "linear", account = "linear", team = "Studio", project = "Spring show" }
+```
+
 | Setting | Is |
 | --- | --- |
-| `kind` | `github-project`, a board of GitHub Projects |
+| `kind` | `github-project`, a board of GitHub Projects, or `linear`, the issues of a team in Linear |
 | `account` | The name of the account in Gate it is reached with |
+| `every` | How often Akasha reads it, `"3m"` without it |
+
+What follows calls either of them the board. One of GitHub Projects also takes:
+
+| Setting | Is |
+| --- | --- |
 | `board` | The title of the board |
 | `owner` | The person or organization the board belongs to. Without it, whose account it is |
 | `repository` | Where new items are made as issues, as `owner/name`. Without it none can be added |
 | `columns` | What the board calls the stages: `{ not_started = "Todo", in_progress = "In Progress", done = "Done" }` without it, and each can be left out |
-| `every` | How often Akasha reads the board, `"3m"` without it |
+
+One in Linear also takes:
+
+| Setting | Is |
+| --- | --- |
+| `team` | The name of the team, its key such as `STU`, or its id. Teams below it count as part of it |
+| `project` | Only the issues of this project are meant, and new ones are put into it |
+| `states` | The states issues are moved to: `{ not_started = "Todo", in_progress = "In Progress", done = "Done" }`. Each can be left out. A new issue then begins where the team has its new ones begin, and one that moves goes to the state Linear takes for that kind |
 
 Then:
 
@@ -57,7 +77,9 @@ Then:
   questions, answers and reports stay here and are not told to the tracker. A
   **comment** goes to the item.
 - An item is not started, in progress or done. A column the settings do not
-  name counts as in progress.
+  name counts as in progress. In Linear the kind of a state says it: triage,
+  backlog and unstarted are not started, started is in progress, and completed,
+  canceled and duplicate are done.
 - Finishing the task moves its item to done, and reopening it takes it back.
   Dropping the task leaves the item as it is, and the task does not come up
   again for it.
@@ -71,7 +93,7 @@ Then:
 - When somebody changes what the item says, the task gets a new version as soon
   as it is read, so that nobody goes by what it said before.
 
-The account needs the permission `project` of GitHub. One connected before Gate
+An account at GitHub needs the permission `project`. One connected before Gate
 asked for it goes on with all else, and the board is told of as
 `missing_permission` until the person signs in to the account again.
 
@@ -81,7 +103,13 @@ person, the state of such a task can be read and changed, and its item cannot:
 the title reads as null and `item` has the link. While the setting is gone or
 names another board, tasks linked to a board are kept but not listed.
 
-A draft on a board can be moved but takes no words and no comments. It has to
+Gate knows the tools of Linear only from what Linear says of them. `akasha
+serve` reads the team all the same. A run that looks at an item has to ask the
+person, until they [believe the account](../design/gate.md#tools-gate-knows-little-of)
+about what only reads. What changes an issue is asked about until a rule
+for the tool allows it.
+
+A draft on a board of GitHub can be moved but takes no words and no comments. It has to
 be made an issue first.
 
 ## When it comes up
