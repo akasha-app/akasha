@@ -11,6 +11,8 @@ const OURS = [
   "journal",
   "sent",
   "ledger",
+  "rules",
+  "settings",
 ];
 
 /** An entry of the ledger is shown with the call it is about. */
@@ -33,9 +35,7 @@ export const one = () => route()[1];
 
 export function isOurs(path: string) {
   const [plain = ""] = path.split(/[?#]/);
-  return (
-    plain === "/settings/devices" || OURS.includes(plain.split("/")[1] ?? "")
-  );
+  return OURS.includes(plain.split("/")[1] ?? "");
 }
 
 export function go(to: string) {
@@ -52,7 +52,8 @@ export function follow() {
     const to = link?.getAttribute("href");
     const apart =
       event.button || event.metaKey || event.ctrlKey || event.shiftKey;
-    if (!to || apart || event.altKey || event.defaultPrevented) return;
+    if (!to || link?.target || apart || event.altKey || event.defaultPrevented)
+      return;
     if (!/^\/(?!\/)/.test(to) || !isOurs(to)) return;
     event.preventDefault();
     go(to);

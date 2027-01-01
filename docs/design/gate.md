@@ -202,8 +202,8 @@ decision = "never"
   number per day. `*` is accepted only for `ask` and `never`. The
   [exception](#tools-gate-knows-little-of) is a tool whose target nobody knows.
 - `never` also covers reading, and it binds everybody, Akasha included.
-- A rule that allows holds for the secretary. With `who`, the id the Settings
-  page shows for one of the [other AIs](desk.md#other-ais), it holds for that one
+- A rule that allows holds for the secretary. With `who`, the id the page
+  shows for one of the [other AIs](desk.md#other-ais), it holds for that one
   instead.
 - A tool whose doings Gate does not know is never taken for a reading. The
   person is asked about it, and never the model, unless
@@ -256,7 +256,7 @@ says why the person can settle this, and how far.
 
 **What the service says of reading.** The server can say of a tool that it only
 reads. Gate hands that on as a claim, apart from the facts. Akasha goes by it only
-for an account of which the person said so under Settings, with their passkey. Such a
+for an account of which the person said so under Accounts, with their passkey. Such a
 call then passes, and counts as a reading in the limit of an hour. Without
 that, the person is asked, and the question says what the service claims.
 

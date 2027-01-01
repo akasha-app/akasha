@@ -1,7 +1,7 @@
 //! The pages that are drawn in the browser. They are made from `web/`, which
 //! `build.rs` looks for.
 
-use super::{DEVICES, Reply, digest};
+use super::{Reply, digest};
 use crate::config::Config;
 use axum::http::StatusCode;
 use std::sync::LazyLock;
@@ -16,16 +16,14 @@ const PAGE: &str = r#"<meta name="akasha-page" content="" />"#;
 const PROOF: &str = r#"<meta name="akasha-proof" content="" />"#;
 
 /// The first part of each address that is drawn in the browser.
-const OURS: [&str; 9] = [
-    "", "wait", "now", "more", "tasks", "inbox", "journal", "sent", "ledger",
+const OURS: [&str; 11] = [
+    "", "wait", "now", "more", "tasks", "inbox", "journal", "sent", "ledger", "rules", "settings",
 ];
 
 pub fn draws(path: &str) -> bool {
-    let is_ours = path
-        .split('/')
+    path.split('/')
         .nth(1)
-        .is_some_and(|page| OURS.contains(&page));
-    is_ours || path == DEVICES
+        .is_some_and(|page| OURS.contains(&page))
 }
 
 /// Names what this program serves, so that a page that an older one served

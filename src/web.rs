@@ -716,7 +716,7 @@ impl Visit<'_> {
             "/rules/granted" => {
                 let granted = field("granted")?.parse().map_err(|_| wrong())?;
                 match self.consent()?.take_back(granted)? {
-                    true => Ok(Reply::go("/settings#rules")),
+                    true => Ok(Reply::go("/rules")),
                     false => Err(Error::Unknown("consent any more")),
                 }
             }
@@ -791,8 +791,7 @@ impl Visit<'_> {
                 let answer = erase::erase(&self.page.places, &request);
                 // An action that waited may have ended with its texts.
                 self.page.outside.look_again();
-                let answer = answer?;
-                Ok(Reply::page(pages::erase(self, Some(&answer))))
+                Ok(Reply::json(&answer?))
             }
             "/passkey/register" => {
                 let heard = self.page.heard(&self.address, &self.form, Act::Create, "");
@@ -943,7 +942,7 @@ impl Visit<'_> {
         let mut rules = consent.rules_written()?.into_iter().enumerate();
         let rule = rules.find(|(place, rule)| place.to_string() == at && rule.describe() == seen);
         match rule {
-            Some((at, rule)) if consent.drop_rule(at, &rule)? => Ok(Reply::go("/settings#rules")),
+            Some((at, rule)) if consent.drop_rule(at, &rule)? => Ok(Reply::go("/rules")),
             _ => Err(Error::Unknown("rule, or the rules changed meanwhile")),
         }
     }

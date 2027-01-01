@@ -23,9 +23,7 @@ fn begin(desk: &Browser, name: &str, how: &str) -> Answer {
 }
 
 fn accounts(desk: &Browser) -> String {
-    let page = desk.open("/settings").body;
-    let from = page.find("id=\"accounts\"").expect(&page);
-    page[from..].split("<h2").next().unwrap().into()
+    desk.open("/accounts").body
 }
 
 #[test]
@@ -64,7 +62,7 @@ fn an_account_is_connected_with_keys_gets_new_ones_and_is_disconnected() {
     assert!(there.contains("for haru"), "{there}");
     let holds = ["/accounts/disconnect", id.as_str()];
     let gone = desk.send(&there, &holds, &[]);
-    assert_eq!(gone.to(), "/settings#accounts");
+    assert_eq!(gone.to(), "/accounts");
     let there = accounts(&desk);
     assert!(
         !there.contains("print") && there.contains("studio"),
@@ -94,7 +92,7 @@ fn an_account_is_connected_by_signing_in_at_the_service() {
     assert_eq!(led.status, 303, "{}", led.body);
     let to = led.to();
     assert!(to.starts_with("https://made-up.example/allow?"), "{to}");
-    assert!(lets_go_to(&asked, to) && !lets_go_to(&desk.open("/settings"), to));
+    assert!(lets_go_to(&asked, to) && !lets_go_to(&desk.open("/accounts"), to));
     let state = between(to, "state=", "&").to_owned();
     let back = to.split("back=").nth(1).unwrap();
     let back = back.replace("%3A", ":").replace("%2F", "/");

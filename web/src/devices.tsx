@@ -8,9 +8,9 @@ import {
   createReading,
   lookAgain,
   Refusal,
-  refused,
   send,
   submit,
+  why,
 } from "./server.ts";
 import { Detail, Fold, Icon, Part, Told } from "./ui.tsx";
 
@@ -44,15 +44,7 @@ const since = ({ created }: Passkey) =>
 
 export function DevicesPage() {
   const reading = createReading<Devices>({ path: () => "/api/devices" });
-  return (
-    <section class="detail">
-      <a class="back" href="/settings">
-        <Icon name="back" />
-        {t("Settings", "設定")}
-      </a>
-      <Told from={reading}>{(told) => <DevicesView told={told()} />}</Told>
-    </section>
-  );
+  return <Told from={reading}>{(told) => <DevicesView told={told()} />}</Told>;
 }
 
 function DevicesView(props: { told: Devices }) {
@@ -230,9 +222,7 @@ function Add(props: { told: Devices }) {
               "That code is wrong or over. Get a new one.",
               "コードが違うか、期限が切れています。もう一度出してください。",
             )
-          : error instanceof Refusal
-            ? refused(error)
-            : t("Akasha does not answer.", "Akasha から返事がありません。"),
+          : why(error),
       );
     }
     setBusy(false);

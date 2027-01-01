@@ -1,10 +1,10 @@
 import { render } from "@solidjs/web";
 import { createEffect, For, Match, Show, Switch } from "solid-js";
 import "./app.css";
-import { DevicesPage } from "./devices.tsx";
 import { InboxPage } from "./inbox.tsx";
 import { t, time } from "./language.ts";
 import { LoginPage } from "./login.tsx";
+import { look, wear } from "./look.ts";
 import {
   type Now,
   outcomeWords,
@@ -14,9 +14,11 @@ import {
 } from "./now.ts";
 import { NowPage } from "./now.tsx";
 import { follow, page } from "./route.ts";
+import { RulesPage } from "./rules.tsx";
 import { RunsPage } from "./runs.tsx";
 import { LedgerPage, SentPage } from "./sent.tsx";
 import { clock, createReading, notice } from "./server.ts";
+import { SettingsPage } from "./settings.tsx";
 import { TasksPage } from "./tasks.tsx";
 import { Icon, Told } from "./ui.tsx";
 import { WaitPage } from "./wait.tsx";
@@ -35,6 +37,9 @@ const work: Place[] = [
   { to: "/sent", icon: "sent", name: t("Sent", "送ったもの") },
 ];
 const control: Place[] = [
+  { to: "/accounts", icon: "services", name: t("Accounts", "サービス") },
+  { to: "/rules", icon: "rules", name: t("Rules", "決めごと") },
+  { to: "/ais", icon: "ais", name: t("Other AIs", "ほかの AI") },
   { to: "/settings", icon: "settings", name: t("Settings", "設定") },
 ];
 /** What the bar at the foot of a phone has room for. */
@@ -157,7 +162,10 @@ function App() {
             <LedgerPage />
           </Match>
           <Match when={page() === "settings"}>
-            <DevicesPage />
+            <SettingsPage />
+          </Match>
+          <Match when={page() === "rules"}>
+            <RulesPage />
           </Match>
           <Match when={page() === "more"}>
             <div class="detail-scroll">
@@ -182,6 +190,7 @@ function App() {
 
 // The server left it out, since the person named no language.
 document.documentElement.lang ||= navigator.language;
+wear(look());
 follow();
 const place = document.getElementById("app");
 // The login is read anew once it is over, and so never changes into the rest.

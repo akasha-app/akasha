@@ -16,8 +16,17 @@ use std::collections::BTreeSet;
 /// Where the Desk leads for the accounts whose sign-in has ended.
 pub(super) const AGAIN: &str = "/accounts/again";
 
+/// Where the accounts are listed.
+pub(super) const ACCOUNTS: &str = "/accounts";
+
 impl Visit<'_> {
-    pub(super) fn accounts(&self, doors: &Doors) -> Result<Html> {
+    pub(super) fn accounts_page(&self, doors: &Doors) -> Result<Reply> {
+        let main = self.accounts(doors)?;
+        let page = self.frame("Accounts", ACCOUNTS, Kept::Still, main);
+        Ok(Reply::page(page))
+    }
+
+    fn accounts(&self, doors: &Doors) -> Result<Html> {
         let instead = self.no_way_to_change(doors, BACK, CHANGED)?;
         let mut consent = self.consent()?;
         let mut changes = |account: &Account| -> Result<Html> {
@@ -314,7 +323,7 @@ impl Visit<'_> {
         let mut consent = self.consent()?;
         Ok(
             match consent.settle_tool(about, to, is_signed, directory, now)? {
-                true => Reply::go("/settings#accounts"),
+                true => Reply::go(ACCOUNTS),
                 false => not_accepted(),
             },
         )

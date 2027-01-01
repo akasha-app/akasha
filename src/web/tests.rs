@@ -281,21 +281,24 @@ fn token(reply: &Reply) -> String {
     token.split(';').next().unwrap().to_owned()
 }
 
-const PAGES: [&str; 8] = [
+const PAGES: [&str; 11] = [
     "/",
     "/now",
     "/inbox",
     "/tasks",
     "/journal",
     "/settings",
-    "/erase",
+    "/settings/erase",
+    "/rules",
+    "/accounts",
+    "/ais",
     "/style.css",
 ];
 
 #[test]
 fn nobody_sees_a_page_without_a_login() {
     let site = Site::new();
-    for path in &PAGES[..7] {
+    for path in PAGES.iter().filter(|path| !path.ends_with(".css")) {
         let reply = site.get("", path);
         assert_eq!(reply.to.as_deref(), Some("/login"), "{path}");
     }
@@ -1455,12 +1458,13 @@ fn the_like_passes_until_the_task_ends_only_by_a_passkey_and_is_taken_back_witho
     assert_ne!(send("z", ""), StatusCode::SEE_OTHER, "it is for no task");
     assert_eq!(site.ask_again(&post("z")), Told::Waiting);
 
-    let settings = || site.ask(PUBLISHED, &token, "/settings", None).body;
-    assert!(settings().contains(&granted[0].describe()));
+    let shown = || site.told(&token, "rules")["granted"].take();
+    let to = json!([{ "id": "C1", "name": "#proofs" }]);
+    assert_eq!((&shown()[0]["task"], &shown()[0]["to"]), (&json!(4), &to));
     let form = format!("granted={}", granted[0].id);
     let take_back = || site.post(&token, "/rules/granted", &form).status;
     assert_eq!(take_back(), StatusCode::SEE_OTHER);
-    assert!(!settings().contains(&granted[0].describe()));
+    assert_eq!(shown(), json!([]));
     assert_eq!(take_back(), StatusCode::NOT_FOUND);
 }
 
@@ -1594,20 +1598,21 @@ fn a_rule_is_shown_and_taken_back_only_with_a_passkey() {
             "[[rule]]\naccount = \"studio\"\naction = \"*\"\nto = [\"{to}\"]\ndecision = \"never\"\n"
         )
     };
-    let payroll = rule("C9").replace("\"C9\"]", "\"C9\"] # pay & roll");
+    let payroll = rule("C9").replace("\"C9\"]", "\"C9\"] # pay & roll\u{200b}");
     let both = format!("{}\n{payroll}", rule("#proofs"));
     std::fs::write(site.page.places.rules(), &both).unwrap();
     std::fs::write(site.page.places.policy(), "Never <promise> a date.").unwrap();
-    let settings = |token: &str| site.ask(PUBLISHED, token, "/settings", None).body;
-    let before = settings(&site.enter());
+    let before = site.told(&site.enter(), "rules");
     let seen = "never * to C9 on studio";
-    assert!(before.contains("never * to C9 (pay &amp; roll) on studio"));
-    assert!(before.contains("Never &lt;promise&gt; a date."));
-    assert!(!before.contains("Take back"), "it could not be done here");
+    assert_eq!(before["rules"][1]["line"], seen);
+    assert_eq!(before["rules"][1]["called"], "pay & roll\u{200b}");
+    assert_eq!(before["rules"][1]["unseen"], json!(["U+200B"]));
+    assert_eq!(before["rules"][0]["unseen"], json!([]));
+    assert_eq!(before["policy"]["text"], "Never <promise> a date.");
+    assert_eq!(before["passkey"], false, "it could not be done here");
 
     let device = Device::new();
     let token = site.register(&device);
-    assert!(settings(&token).contains("Take back"));
     let drop = |at: usize, answer: &str| {
         let form = format!("at={at}&rule={}&{answer}", coded(seen));
         site.post(&token, "/rules", &form).status
@@ -1632,11 +1637,52 @@ fn a_rule_is_shown_and_taken_back_only_with_a_passkey() {
 }
 
 #[test]
+fn a_rule_keeps_its_address_when_another_is_taken_back() {
+    let site = Site::new();
+    let token = site.enter();
+    let rule = crate::consent::tests::rule;
+    let ids = |rules: &[String]| {
+        std::fs::write(site.page.places.rules(), rules.concat()).unwrap();
+        let rules = site.told(&token, "rules")["rules"].take();
+        let rules = rules.as_array().unwrap().clone();
+        let ids = rules
+            .iter()
+            .map(|one| one["id"].as_str().unwrap().to_owned());
+        ids.collect::<Vec<_>>()
+    };
+    let (first, last) = (rule("never", "*", "#a"), rule("ask", "*", "#b"));
+    let all = ids(&[first, last.clone(), last.clone()]);
+    assert_eq!(
+        all.iter().collect::<std::collections::HashSet<_>>().len(),
+        3
+    );
+    assert_eq!(ids(&[last.clone(), last]), all[1..]);
+}
+
+#[test]
+fn what_is_set_on_the_computer_is_told_with_the_files_it_stands_in() {
+    let site = Site::new();
+    let told = site.told(&site.enter(), "settings");
+    let models = told["models"].as_array().unwrap();
+    let roles: Vec<_> = models
+        .iter()
+        .map(|one| one["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["secretary", "triage", "gate", "crew"]);
+    assert!(models[0]["kind"].is_string() && models[3]["kind"].is_null());
+    let files = told["files"].as_array().unwrap();
+    let text = |name: &str| &files.iter().find(|one| one["name"] == name).unwrap()["text"];
+    assert!(text("config.toml").as_str().unwrap().contains("secretary"));
+    assert_eq!(text("rules.toml"), &Value::Null);
+}
+
+#[test]
 fn rules_that_are_wrong_are_told_of_and_the_page_still_opens() {
     let site = Site::new();
     std::fs::write(site.page.places.rules(), "[[rule]]\nsecret = 1\n").unwrap();
-    let settings = site.get(&site.enter(), "/settings").body;
-    assert!(settings.contains("Nothing goes out until the rules are mended"));
+    let told = site.told(&site.enter(), "rules");
+    assert!(told["stops"].as_str().unwrap().contains("line"), "{told}");
+    assert_eq!(told["rules"], json!([]));
 }
 
 #[test]
@@ -1714,6 +1760,9 @@ fn a_rule_whose_action_is_gone_is_told_of() {
         std::fs::write(site.page.places.rules(), rules).unwrap();
         let desk = site.desk(&token);
         assert!(desk["stops"].is_null(), "{desk}");
+        let rules = site.told(&token, "rules")["rules"].take();
+        assert_eq!(rules[0]["lost"], rules[0]["action"] == "message.burn");
+        assert_eq!(rules[0]["over"], rules[0]["until"].is_string());
         desk["lost"].clone()
     };
     let rule = crate::consent::tests::rule;
@@ -1732,11 +1781,11 @@ fn a_rule_whose_action_is_gone_is_told_of() {
 fn the_page_says_that_gate_does_not_run() {
     let site = Site::new();
     let token = site.enter();
-    let settings = || site.get(&token, "/settings").body;
-    assert!(settings().contains("No account is connected"));
+    let accounts = || site.get(&token, "/accounts").body;
+    assert!(accounts().contains("No account is connected"));
     assert_eq!(site.told(&token, "sent")["gate"], false);
     std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
-    assert!(settings().contains("not_running"));
+    assert!(accounts().contains("not_running"));
     for path in ["/api/sent", "/api/ledger"] {
         let reply = site.get(&token, path);
         assert!(reply.body.contains("not_running"), "{path}");

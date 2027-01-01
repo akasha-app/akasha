@@ -85,7 +85,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Rule>, String> {
 /// rule does that names them by their ids.
 pub struct Named {
     pub rule: Rule,
-    called: Option<String>,
+    pub called: Option<String>,
 }
 
 impl Named {
@@ -189,7 +189,7 @@ impl Rule {
 
     /// Whether it allows a tool where nobody knows what that is done to. Once
     /// the target is known, the person can say which, so it holds no more.
-    pub(super) fn is_for_unknown(&self) -> bool {
+    pub fn is_for_unknown(&self) -> bool {
         self.decision == Decision::Allow && self.to.is_empty()
     }
 

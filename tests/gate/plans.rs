@@ -111,8 +111,8 @@ async fn answer(State(plans): State<Plans>, method: Method, uri: Uri, body: Byte
     (head, format!("event: message\ndata: {message}\n\n")).into_response()
 }
 
-fn settings(desk: &Browser) -> String {
-    desk.open("/settings").body
+fn accounts(desk: &Browser) -> String {
+    desk.open("/accounts").body
 }
 
 /// Connects the service under the name `plans`, as the person does on the Desk.
@@ -147,7 +147,7 @@ fn let_pass(desk: &Browser, run: &Run, waits: &Value, title: &str) {
 }
 
 fn believe(desk: &Browser) {
-    let believed = desk.send(&settings(desk), &["/accounts/believe"], &[]);
+    let believed = desk.send(&accounts(desk), &["/accounts/believe"], &[]);
     assert_eq!(believed.status, 303, "{}", believed.body);
 }
 
@@ -170,7 +170,7 @@ fn a_service_gate_knows_nothing_of_is_used_as_far_as_the_person_says() {
 
     // Once the place is known, only a rule for that place holds.
     let typed = [("target", "save_issue team")];
-    let said = desk.send(&settings(&desk), &["/accounts/describe"], &typed);
+    let said = desk.send(&accounts(&desk), &["/accounts/describe"], &typed);
     assert_eq!(said.status, 303, "{}", said.body);
     let waits = save(&run, "Cut the mats", "ENG");
     assert_eq!(state(&waits), "waiting", "{waits}");

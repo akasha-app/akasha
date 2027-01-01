@@ -134,9 +134,7 @@ impl Browser {
     pub fn settle(&self, says: &str, typed: &[(&str, &str)]) -> Answer {
         let action = self.action(says);
         let reference = action["ref"].as_str().unwrap();
-        let page = self.open("/").body;
-        let proof = between(&page, r#"<meta name="akasha-proof" content=""#, "\"");
-        let mut fields = vec![("proof".to_owned(), proof.to_owned())];
+        let mut fields = vec![("proof".to_owned(), self.proof())];
         fields.push(("ref".into(), reference.into()));
         fields.extend(typed.iter().map(|(name, value)| {
             let name = match *name {
@@ -152,14 +150,17 @@ impl Browser {
         self.post("/actions", &fields)
     }
 
+    /// By which a form is known to come from the page.
+    pub fn proof(&self) -> String {
+        let page = self.open("/").body;
+        between(&page, r#"<meta name="akasha-proof" content=""#, "\"").to_owned()
+    }
+
     fn register(&self) {
-        let page = self.open("/settings/devices").body;
-        let proof = page.split(r#"name="akasha-proof""#).nth(1).expect(&page);
-        let proof = attribute(proof.split('>').next().unwrap(), "content").unwrap();
         let mut fields = self.signed("webauthn.create", "");
         let key = self.device.verifying_key().to_public_key_der().unwrap();
         fields.push(("key".into(), hex(key.as_bytes())));
-        fields.push(("proof".into(), proof));
+        fields.push(("proof".into(), self.proof()));
         let fields: Vec<_> = fields.iter().map(|(one, two)| (&**one, &**two)).collect();
         let answer = self.post("/passkey/register", &fields);
         assert_eq!(answer.status, 303, "{}", answer.body);

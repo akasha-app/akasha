@@ -134,7 +134,7 @@ fn what_the_person_lets_pass_from_now_on_passes_on_a_board_and_in_a_repository()
         let passes = run.call(&name, given[1].clone());
         assert_eq!(state(&passes), "done", "{passes}");
         assert_eq!(hub.called(tool), given);
-        let rules = desk.open("/settings").body;
+        let rules = desk.open("/api/rules").body;
         assert!(rules.contains(place), "{rules}");
     }
     assert_eq!(desk.answered(), before + 1, "once for the rules in a row");
@@ -189,14 +189,11 @@ fn a_text_that_is_still_needed_is_named_where_it_is_erased() {
     let waits = waits_for_all(&run);
     let call = format!("gate:call:{}", waits["gate"]["call"].as_str().unwrap());
     let desk = lab.desk();
-    let erase = desk.open("/erase").body;
-    let erased = desk.send(&erase, &["/erase"], &[("do", "remove"), ("id", &call)]);
-    let page = erased.body;
-    assert!(
-        page.contains("Still needed") && page.contains(&call),
-        "{page}"
-    );
-    assert!(!page.contains("Not found"), "{page}");
+    let form = [("proof", &*desk.proof()), ("do", "remove"), ("id", &call)];
+    let erased = desk.post("/erase", &form).body;
+    let erased: Value = serde_json::from_str(&erased).unwrap();
+    assert_eq!(erased["under_way"], json!([call]));
+    assert_eq!(erased["unknown"], json!([]));
 }
 
 /// Without an answer of the model nobody has decided anything yet.
@@ -299,8 +296,8 @@ fn what_passes_until_a_task_ends_is_asked_about_as_soon_as_it_ended() {
     change("reopen", json!({ "task": shown["task"]["ref"] }));
     assert_eq!(post("The spines are dry."), "waiting");
     until("nothing passes any more", || {
-        let page = desk.open("/settings").body;
-        (!page.contains(&format!("until task {task} ends"))).then_some(())
+        let rules = desk.open("/api/rules").body;
+        rules.contains(r#""granted":[]"#).then_some(())
     });
 }
 
