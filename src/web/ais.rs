@@ -57,7 +57,7 @@ impl Visit<'_> {
 
     fn ask_form(&self, id: &str) -> Result<Html> {
         Ok(html!(
-            r#"<form method="post" action="/ais/let-in" class="sheet" data-signs="{}" data-with="tool" data-always>{}
+            r#"<form method="post" action="/ais/let-in" class="sheet" data-signs="{}" data-with="tool">{}
             <input type="hidden" name="asks" value="{}">{}
             <button class="main">Let it in</button> <span class="says alarm" role="alert"></span></form>
             <form method="post" action="/ais/refuse">{}<input type="hidden" name="asks" value="{}">
@@ -208,7 +208,7 @@ impl Visit<'_> {
         };
         Ok(html!(
             r#"<details id="{}"><summary>{}</summary>
-            <form method="post" action="/ais/change" data-signs="{}" data-with="tool" data-always>{}
+            <form method="post" action="/ais/change" data-signs="{}" data-with="tool">{}
             <input type="hidden" name="ai" value="{}">{}
             <button class="main">Show it these</button> <span class="says alarm" role="alert"></span></form></details>"#,
             format!("ai-{}", ai.id.as_str()),

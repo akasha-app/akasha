@@ -18,13 +18,18 @@ and a link to it. Its item is changed there and not on the Desk.
 The Desk keeps nothing. It shows what Gate, Tasks and the errands hold and hands the
 answer back to them, so none of them can ever disagree with it.
 
-- Several can be settled at once.
+- Several can be settled at once. Each goes out with its own text, and one that
+  fails keeps back no other. What comes while the person reads is never among
+  those they chose.
 - An action shows the account, the target, who can see it, the whole text as
   it will be sent, the words of the person it rests on, and why the Gate
   model did not let it pass. The secretary's own reason stands apart from
   that, marked as its words.
 - “Do not ask about this again” adds a [rule](gate.md#rules) for the tool and the
   target, with a number of times a day as every rule that allows has.
+- “Do not ask until this work is over” lets the like pass
+  [for the rest of its task](gate.md#rules) instead, and is what the page offers
+  first, since it ends by itself.
 - A changed text is the person's own and is sent without another question.
   The difference goes to the secretary, because it is the best lesson there
   is.
@@ -157,9 +162,10 @@ the passkey again. They come last; until then they are written in the files.
 A rule is for one tool and one place, so a small piece of work can need several,
 and a person who has to answer for each stops looking at what they answer.
 
-- The passkey answers for the action the person ticked, and for no other. That
-  answer then holds for the ticks that follow in the same login. The page tells
-  with each what may pass from now on, and a login alone still makes no rule.
+- The passkey answers for the actions the person chose, and for no other. That
+  answer then holds for those that follow in the same login. The page lists all
+  that may pass from now on before it asks, each the like of several once, and a
+  login alone still makes no rule.
 - Only such an answer begins the ten minutes, and only another one begins them
   anew. The login itself and the answers for other steps do not.
 - They belong to the login in which the passkey was asked, never to another
@@ -287,6 +293,10 @@ had selected or had begun to write.
 - **An answer never goes to a question the person did not read.** Its text stays
   while the page changes around it. Where the question became another one
   meanwhile, it is not sent until the person has changed it.
+- **What is open on the Desk stays open** while other things come and go. Settled
+  elsewhere, it says so and gives way only when the person goes on. What opens
+  next takes no answer for a moment, so that a second press meant for the one
+  before cannot settle it unread.
 - **A run is read as a whole each time,** since any entry of it can still grow or
   be erased. The page stays at the end while the person
   is there, and stays where they read otherwise.

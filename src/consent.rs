@@ -746,10 +746,17 @@ impl Consent {
             until,
         };
         let before = self.rules_text()?;
+        // Several that are let pass at once can need the same one.
+        let is_there = rules::parse(&before).is_ok_and(|rules| rules.contains(&rule));
         let names: Vec<&str> = action.targets.iter().map(|one| one.name.as_str()).collect();
-        let text = with_rule(&before, &rule, &names.join(", "));
+        let text = match is_there {
+            true => before.clone(),
+            false => with_rule(&before, &rule, &names.join(", ")),
+        };
         self.check_allowed(&text, act(&action), &action.targets, directory, now)?;
-        self.rewrite_rules(&before, &text)?;
+        if !is_there {
+            self.rewrite_rules(&before, &text)?;
+        }
         Ok(rule)
     }
 

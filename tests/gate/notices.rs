@@ -67,8 +67,7 @@ fn an_action_asked_for_in_private_is_told_there_and_nowhere_else() {
     assert_eq!(notice.thread.as_deref(), Some(ts), "in its thread");
     assert!(!notice.text.contains(TEXT), "{}", notice.text);
     let desk = lab.desk();
-    let page = desk.open("/").body;
-    desk.send(&page, &["/actions", TEXT], &[("do", "send")]);
+    desk.settle(TEXT, &[("do", "send")]);
     comes_to(&run, &waits, "done");
     // Whatever else there was to tell came with the same look at what waits.
     run.end();
@@ -97,8 +96,7 @@ fn settles(then: impl Fn(&Lab), says: &str) {
 
 fn answers(lab: &Lab, typed: &[(&str, &str)]) {
     let desk = lab.desk();
-    let page = desk.open("/").body;
-    desk.send(&page, &["/actions", TEXT], typed);
+    desk.settle(TEXT, typed);
 }
 
 #[test]

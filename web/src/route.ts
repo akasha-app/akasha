@@ -1,7 +1,17 @@
 import { createSignal } from "solid-js";
 
 /** The pages drawn here. The server draws the others, and leads to them. */
-const OURS = ["now", "more", "tasks", "inbox", "journal", "sent", "ledger"];
+const OURS = [
+  "",
+  "wait",
+  "now",
+  "more",
+  "tasks",
+  "inbox",
+  "journal",
+  "sent",
+  "ledger",
+];
 
 /** An entry of the ledger is shown with the call it is about. */
 function canonical() {
@@ -39,7 +49,7 @@ export function follow() {
     const apart =
       event.button || event.metaKey || event.ctrlKey || event.shiftKey;
     if (!to || apart || event.altKey || event.defaultPrevented) return;
-    if (!to.startsWith("/") || !isOurs(to)) return;
+    if (!/^\/(?!\/)/.test(to) || !isOurs(to)) return;
     event.preventDefault();
     go(to);
   });

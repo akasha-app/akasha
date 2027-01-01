@@ -99,6 +99,13 @@ export const Facts = (props: { of: [name: string, what: JSX.Element][] }) => (
   </dl>
 );
 
+export const Warn = (props: { bad?: boolean; children: JSX.Element }) => (
+  <div class={["warn", { bad: !!props.bad }]}>
+    <Icon name="alert" />
+    <p>{props.children}</p>
+  </div>
+);
+
 export const Problems = (props: { of: [what: string, more: string][] }) => (
   <Show when={props.of.length}>
     <div class="problems" role="alert">

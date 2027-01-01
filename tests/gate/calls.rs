@@ -82,19 +82,16 @@ fn a_run_calls_through_its_proxy_and_what_reaches_others_waits_for_the_person() 
 
     let waits = waits_for_all(&run);
     let desk = lab.desk();
-    let page = desk.open("/").body;
-    assert!(
-        page.contains("Tell them that the proofs are dry."),
-        "{page}"
-    );
+    let words = desk.action(TEXT)["words"].take();
+    assert_eq!(words[0]["text"], "Tell them that the proofs are dry.");
     assert!(posted(&lab, "#proofs").is_empty());
-    let sent = desk.send(&page, &["/actions", TEXT], &[("do", "send")]);
+    let sent = desk.settle(TEXT, &[("do", "send")]);
     assert_eq!(sent.status, 303, "{}", sent.body);
     comes_to(&run, &waits, "done");
     let there = posted(&lab, "#proofs");
     assert_eq!(there.len(), 1);
     assert_eq!(there[0].text, TEXT);
-    assert!(!desk.open("/").body.contains(TEXT));
+    assert!(!desk.is_asked(TEXT));
 
     let call = waits["gate"]["call"].as_str().unwrap();
     let ledger = desk.open(&format!("/api/ledger?call={call}")).body;
@@ -130,12 +127,7 @@ fn what_the_person_lets_pass_from_now_on_passes_on_a_board_and_in_a_repository()
         let name = format!("hub__{tool}");
         let waits = run.call(&name, given[0].clone());
         assert_eq!(state(&waits), "waiting", "{waits}");
-        let page = desk.open("/").body;
-        let sent = desk.send(
-            &page,
-            &["/actions", place],
-            &[("do", "send"), ("again", "1")],
-        );
+        let sent = desk.settle(place, &[("do", "send"), ("again", "1")]);
         assert_eq!(sent.status, 303, "{}", sent.body);
         comes_to(&run, &waits, "done");
 
@@ -153,8 +145,7 @@ fn what_the_person_drops_goes_nowhere() {
     let (lab, run) = asked();
     let waits = waits_for_all(&run);
     let desk = lab.desk();
-    let page = desk.open("/").body;
-    desk.send(&page, &["/actions", TEXT], &[("do", "drop")]);
+    desk.settle(TEXT, &[("do", "drop")]);
     comes_to(&run, &waits, "stopped");
     assert!(posted(&lab, "#proofs").is_empty());
 }
@@ -173,21 +164,20 @@ fn what_may_have_been_done_before_is_done_again_only_by_the_person() {
     let waits = waits_for_all(&run);
     let desk = lab.desk();
     let sends = || {
-        let page = desk.open("/").body;
-        desk.send(&page, &["/actions", TEXT], &[("do", "send")]);
-        page
+        let why = desk.action(TEXT)["why"].take();
+        desk.settle(TEXT, &[("do", "send")]);
+        why
     };
     until("the person is told that it waits", || {
         (!posted(&lab, "person").is_empty()).then_some(())
     });
     lab.board.next(Next::Lost);
-    assert!(!sends().contains("tried before"));
+    assert_ne!(sends(), "may_have_happened");
     comes_to(&run, &waits, "unknown");
     let again = waits_for_all(&run);
     assert_ne!(again["gate"]["call"], waits["gate"]["call"]);
     assert!(posted(&lab, "#proofs").is_empty());
-    let page = sends();
-    assert!(page.contains("The same was tried before"), "{page}");
+    assert_eq!(sends(), "may_have_happened");
     comes_to(&run, &again, "done");
     assert_eq!(posted(&lab, "#proofs").len(), 1);
 }
@@ -225,7 +215,7 @@ fn what_is_judged_is_taken_back_when_its_run_is_cut_off() {
     until("it is taken back", || {
         ledger().contains("withdrawn").then_some(())
     });
-    assert!(!desk.open("/").body.contains(TEXT));
+    assert!(!desk.is_asked(TEXT));
     assert!(posted(&lab, "#proofs").is_empty());
 }
 
@@ -239,8 +229,7 @@ fn what_comes_of_a_call_after_its_run_ended_reaches_the_conversation() {
     run.end();
 
     let desk = lab.desk();
-    let page = desk.open("/").body;
-    desk.send(&page, &["/actions", TEXT], &[("do", "send")]);
+    desk.settle(TEXT, &[("do", "send")]);
     let next = lab.run();
     assert_eq!(posted(&lab, "#proofs").len(), 1);
     let (before, items) = (run.conversation(), next.conversation());
@@ -270,12 +259,9 @@ fn an_action_of_a_task_rests_on_the_words_of_the_conversation_it_came_from() {
     assert!(matches!(worker.job, Job::Task { .. }), "{:?}", worker.job);
     let waits = waits_for_all(&worker);
     let desk = lab.desk();
-    let page = desk.open("/").body;
-    let mut forms = page.split("<form ");
-    let form = forms.find(|form| form.contains(TEXT)).expect(&page);
-    let quoted = "<blockquote>Tell them that the proofs are dry.</blockquote>";
-    assert!(form.contains(quoted), "{page}");
-    desk.send(&page, &["/actions", TEXT], &[("do", "send")]);
+    let words = desk.action(TEXT)["words"].take();
+    assert_eq!(words[0]["text"], "Tell them that the proofs are dry.");
+    desk.settle(TEXT, &[("do", "send")]);
     comes_to(&worker, &waits, "done");
 }
 
@@ -297,9 +283,7 @@ fn what_passes_until_a_task_ends_is_asked_about_as_soon_as_it_ended() {
     assert!(matches!(worker.job, Job::Task { .. }), "{:?}", worker.job);
     let waits = waits_for_all(&worker);
     let desk = lab.desk();
-    let page = desk.open("/").body;
-    let typed = [("do", "send"), ("again", "task")];
-    let sent = desk.send(&page, &["/actions", TEXT], &typed);
+    let sent = desk.settle(TEXT, &[("do", "send"), ("again", "task")]);
     assert_eq!(sent.status, 303, "{}", sent.body);
     comes_to(&worker, &waits, "done");
     let post = |text: &str| {

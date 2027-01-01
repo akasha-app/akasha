@@ -247,6 +247,13 @@ impl Site {
     }
 
     /// What a page that is drawn in the browser reads.
+    /// What waits for the person, as the page under its public address reads it.
+    fn desk(&self, token: &str) -> Value {
+        let reply = self.ask(PUBLISHED, token, "/api/desk", None);
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        serde_json::from_str(&reply.body).unwrap()
+    }
+
     fn told(&self, token: &str, page: &str) -> Value {
         let told = self.get(token, &format!("/api/{page}"));
         assert_eq!(told.status, StatusCode::OK, "{}", told.body);
@@ -528,7 +535,7 @@ fn what_was_said_in_a_run_is_told_as_it_was_typed_and_drawn() {
 }
 
 #[test]
-fn an_answer_reaches_the_task_and_its_words_stay_text() {
+fn an_answer_reaches_the_task_that_asked() {
     let site = Site::new();
     let token = site.enter();
     let add = json!({ "title": "<script>x</script>", "why": "y", "next": "z" });
@@ -537,12 +544,10 @@ fn an_answer_reaches_the_task_and_its_words_stay_text() {
         "ask",
         json!({ "task": "1@1", "question": "Blue or <b>red</b>?" }),
     );
-    let desk = site.get(&token, "/").body;
-    assert!(
-        desk.contains("&lt;script&gt;x") && desk.contains("&lt;b&gt;red"),
-        "{desk}"
-    );
-    assert!(!desk.contains("<script>x") && !desk.contains("<b>red"));
+    let asking = site.desk(&token)["asking"].take();
+    assert_eq!(asking[0]["title"], "<script>x</script>");
+    assert_eq!(asking[0]["question"], "Blue or <b>red</b>?");
+    assert_eq!(asking[0]["ref"], "1@2");
 
     let form = format!(
         "proof={}&task=1%402&do=answer&answer=Blue&back=%2F",
@@ -552,7 +557,14 @@ fn an_answer_reaches_the_task_and_its_words_stay_text() {
     assert_eq!(reply.to.as_deref(), Some("/"));
     let task = site.tasks("show", json!({ "task": "1" }));
     assert_eq!(task["task"]["answer"], "Blue");
-    assert!(site.get(&token, "/").body.contains("Nothing waits"));
+    assert!(none_waits(&site.desk(&token)));
+}
+
+/// Whether the Desk has nothing for the person to answer or to read.
+fn none_waits(desk: &Value) -> bool {
+    let lists = ["signed_out", "actions", "asking", "crew", "reports"];
+    lists.iter().all(|list| desk[list] == json!([]))
+        && desk["news"] == json!({ "rules": null, "policy": null, "forgotten": null })
 }
 
 #[test]
@@ -566,15 +578,15 @@ fn a_report_stays_on_the_desk_until_the_person_read_it() {
     let report = "Two boxes are left.\n<b>Order</b> on Friday.";
     site.tasks("done", json!({ "task": "1@1", "report": report }));
     site.tasks("done", json!({ "task": "2@1", "note": "As always" }));
-    let page = |path: &str| site.get(&token, path).body;
-    let shown = "Two boxes are left.\n&lt;b&gt;Order&lt;/b&gt; on Friday.";
     for _ in 0..2 {
-        let desk = page("/");
-        assert!(
-            desk.contains(shown) && desk.contains("&lt;b&gt;paper"),
-            "{desk}"
-        );
-        assert!(!desk.contains("Nothing waits") && !desk.contains("Dust the shelves"));
+        let reports = site.desk(&token)["reports"].take();
+        assert_eq!(reports.as_array().unwrap().len(), 1, "{reports}");
+        let told = &reports[0];
+        assert_eq!(told["text"], report);
+        assert_eq!(told["title"], "Count the <b>paper</b>");
+        assert_eq!(told["task"], 1);
+        let html = told["html"].as_str().unwrap();
+        assert!(html.contains("&lt;b&gt;Order"), "{html}");
     }
 
     let task = site.tasks("show", json!({ "task": "1" }))["task"].clone();
@@ -585,8 +597,7 @@ fn a_report_stays_on_the_desk_until_the_person_read_it() {
         let reply = site.ask(HERE, &token, "/tasks", Some(&form));
         assert_eq!(reply.to.as_deref(), Some("/"));
     }
-    let desk = page("/");
-    assert!(desk.contains("Nothing waits") && !desk.contains("Two boxes"));
+    assert!(none_waits(&site.desk(&token)));
     let told = site.told(&token, "tasks/1")["report"].clone();
     assert_eq!(told["text"], report, "it can be read again");
     let html = told["html"].as_str().unwrap();
@@ -622,10 +633,18 @@ fn no_report_is_left_out_however_many_there_are() {
         let done = json!({ "task": format!("{n}@1"), "report": format!("Shelf {n}.") });
         site.tasks("done", done);
     }
-    let desk = site.get(&token, "/").body;
-    for n in 1..=101 {
-        assert!(desk.contains(&format!("Shelf {n}.")), "{n}");
-    }
+    let reports = site.desk(&token)["reports"].take();
+    let mut told: Vec<&str> = reports
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| one["text"].as_str().unwrap())
+        .collect();
+    told.sort_by_key(|text| text.len());
+    assert_eq!(
+        (told.len(), told[0], told[100]),
+        (101, "Shelf 1.", "Shelf 101.")
+    );
 }
 
 #[test]
@@ -647,9 +666,8 @@ fn the_person_decides_on_the_desk_what_the_crew_may_do() {
         let form = format!("proof={}&{rest}", proof(&token));
         site.ask(HERE, &token, "/crew", Some(&form)).status
     };
-    let desk = || site.get(&token, "/").body;
     // What the secretary handed out is the secretary's to decide.
-    assert!(desk().contains("Nothing waits") && !desk().contains("Burn all"));
+    assert!(none_waits(&site.desk(&token)));
     assert_eq!(post("do=drop&errand=2"), StatusCode::SEE_OTHER);
     assert_eq!(post("do=drop&errand=2"), StatusCode::NOT_FOUND);
     let state = |id| crew.errand(id).unwrap().unwrap().state;
@@ -669,7 +687,25 @@ fn the_person_decides_on_the_desk_what_the_crew_may_do() {
         }],
     };
     let id = crew.ask(1, &question, now).unwrap();
-    assert!(desk().contains("git push") && desk().contains(">Allow<"));
+    let desk = site.desk(&token);
+    let asked = &desk["crew"][0];
+    assert_eq!(asked["id"], id);
+    assert_eq!(
+        (
+            &asked["what"],
+            &asked["detail"],
+            &asked["run"],
+            &asked["task"]
+        ),
+        (
+            &json!("git push"),
+            &json!("to the studio"),
+            &json!(run),
+            &json!(1)
+        )
+    );
+    assert_eq!(asked["options"][0]["name"], "Allow");
+    assert_eq!(desk["errands"]["1"]["about"], "Alles <i>drucken</i>");
     assert_eq!(
         post(&format!("do=answer&question={id}&choice=other")),
         StatusCode::NOT_FOUND
@@ -733,26 +769,23 @@ fn the_desk_tells_which_errands_wait_and_until_when() {
         let report = serde_json::to_vec(&report).unwrap();
         std::fs::write(site.page.places.report(), report).unwrap();
     };
-    let desk = || site.get(&token, "/").body;
+    let held = || site.desk(&token)["held"].take();
     report(vec![
         waits(1, Why::UsageShare, Some(until)),
         waits(2, Why::UsageShare, Some(until)),
         waits(3, Why::ParallelLimit, None),
     ]);
-    let shown = desk();
-    let time = super::pages::time(until);
-    assert!(
-        shown.contains(&format!("Errands 1, 2 wait until {time}")),
-        "{shown}"
-    );
-    assert!(shown.contains("runs.share"));
-    assert!(shown.contains("Alles &lt;i&gt;drucken") && shown.contains("Burn all"));
-    assert!(!shown.contains("Sweep"), "the crew comes to it by itself");
+    // The crew comes to the third by itself.
+    let share =
+        |errands: &[i64]| json!([{ "why": "usage_share", "until": until, "errands": errands }]);
+    assert_eq!(held(), share(&[1, 2]));
+    let about = site.desk(&token)["errands"].take();
+    assert_eq!(about["1"]["about"], "Alles <i>drucken</i>");
+    assert_eq!(about["2"]["about"], "Burn all");
     crew.stop(1, now).unwrap();
-    assert!(desk().contains(&format!("Errand 2 waits until {time}")));
+    assert_eq!(held(), share(&[2]));
     crew.stop(2, now).unwrap();
-    let shown = desk();
-    assert!(!shown.contains("The crew has to wait"), "{shown}");
+    assert_eq!(held(), json!([]));
 }
 
 fn signed(site: &Site, device: &Device, act: Act, origin: &str) -> String {
@@ -995,9 +1028,8 @@ fn who_lost_every_passkey_begins_anew_and_the_desk_tells_of_it() {
     let site = Site::new();
     let device = Device::new();
     let old = site.register(&device);
-    let desk = |token: &str| site.ask(PUBLISHED, token, "/", None).body;
-    let told = "All passkeys were removed";
-    assert!(!desk(&old).contains(told));
+    let told = |token: &str| site.desk(token)["news"]["forgotten"].take();
+    assert!(told(&old).is_null());
 
     let doors = Doors::open(&site.page.places).unwrap();
     let invited = doors.invite("ab", &old, Timestamp::now()).unwrap().unwrap();
@@ -1013,20 +1045,19 @@ fn who_lost_every_passkey_begins_anew_and_the_desk_tells_of_it() {
     let form = signed(&site, &Device::another(), Act::Create, PUBLISHED);
     let first = site.post(&token, "/passkey/register", &form);
     assert_eq!(first.to.as_deref(), Some("/settings"), "by the login alone");
-    let shown = desk(&token);
-    assert!(shown.contains(told) && !shown.contains("Nothing waits for you"));
-    let (_, mark) = shown.split_once("name=\"forgotten\" value=\"").unwrap();
-    let mark = mark.split('"').next().unwrap();
+    let first = told(&token);
+    let mark = first["mark"].as_str().unwrap();
 
     // It happens again before the person read of the first.
     doors.forget_passkeys(Timestamp::now()).unwrap();
     let token = site.enter();
-    assert_eq!(desk(&token).matches("<time>").count(), 2, "each of them");
+    let times = || told(&token)["at"].as_array().unwrap().len();
+    assert_eq!(times(), 2, "each of them");
     let read = |mark: &str| site.post(&token, "/news", &format!("forgotten={mark}"));
     assert_eq!(read(mark).to.as_deref(), Some("/"));
-    assert_eq!(desk(&token).matches("<time>").count(), 1);
+    assert_eq!(times(), 1);
     read("2");
-    assert!(!desk(&token).contains(told));
+    assert!(told(&token).is_null());
 }
 
 #[test]
@@ -1130,30 +1161,47 @@ fn the_person_sees_all_there_is_to_decide_on() {
     let now = Timestamp::now();
     let asked = consent.ask(&by_other, &Studio::default(), now).unwrap();
     assert_eq!(asked, Told::Waiting);
-    let desk = site.get(&token, "/").body;
-    for part in [
-        "message.post to #proofs",
-        "The proofs are dry.",
-        "It calls itself <q>Draft &lt;helper&gt;</q>",
-        "It goes out in your name",
-        "It also reaches Mika, everyone with the &lt;public&gt; link",
-        "Nobody could find out who can see it",
-        "no rule of yours allows that",
+    let action = site.desk(&token)["actions"][0].take();
+    for (name, told) in [
+        ("ref", json!("9@1")),
+        ("account", json!("studio")),
+        ("action", json!("message.post")),
+        (
+            "target",
+            json!({ "id": "C1", "name": "#proofs", "within": [], "unsure": false }),
+        ),
+        ("shows", json!("The proofs are dry.")),
+        (
+            "caller",
+            json!({ "is": "ai", "id": "ai1", "name": "Draft <helper>" }),
+        ),
+        ("as", json!("person")),
+        (
+            "notifies",
+            json!(["Mika", "everyone with the <public> link"]),
+        ),
+        ("unknown", json!(["reach"])),
+        ("why", json!("another_ai")),
+        ("until_done", Value::Null),
+        ("unseen", json!([])),
     ] {
-        assert!(desk.contains(part), "{part}: {desk}");
+        assert_eq!(action[name], told, "{name}: {action}");
     }
+    let handed: Value = serde_json::from_str(action["handed"].as_str().unwrap()).unwrap();
+    assert_eq!(handed["text"], "The proofs are dry.");
     consent.refuse("9", 1, now).unwrap();
 
     site.waits(&saying("10", "One."));
-    site.waits(&saying("11", "Two."));
-    let desk = site.get(&token, "/").body;
-    assert_eq!(
-        desk.matches("Nobody asked for &lt;it&gt;").count(),
-        2,
-        "{desk}"
-    );
-    assert!(!desk.contains("in your name") && !desk.contains("It also reaches"));
-    assert!(!desk.contains("Nobody could find out"));
+    site.waits(&saying("11", "Two\u{202e}."));
+    let actions = site.desk(&token)["actions"].take();
+    let doubts: Vec<&Value> = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| &one["doubt"])
+        .collect();
+    assert_eq!(doubts, ["Nobody asked for <it>"; 2]);
+    assert_eq!(actions[1]["unseen"], json!(["U+202E"]));
 }
 
 #[test]
@@ -1165,12 +1213,12 @@ fn what_the_person_decides_is_what_happens_also_while_gate_is_away() {
     actions.iter().for_each(|action| site.waits(action));
 
     // A browser sends the ends of lines as two characters.
-    let form = format!("ref=a%401&do=send&text={}", coded("One.\r\nTwo."));
+    let form = format!("ref=a%401&do=send&text:a%401={}", coded("One.\r\nTwo."));
     assert_eq!(
         site.post(&token, "/actions", &form).to.as_deref(),
         Some("/")
     );
-    let form = format!("ref=b%401&do=send&text={}", coded("Four."));
+    let form = format!("ref=b%401&do=send&text:b%401={}", coded("Four."));
     assert_eq!(
         site.post(&token, "/actions", &form).to.as_deref(),
         Some("/")
@@ -1182,21 +1230,17 @@ fn what_the_person_decides_is_what_happens_also_while_gate_is_away() {
     let arguments = json!({ "channel": "C1", "text": "Four." });
     assert_eq!(site.ask_again(&actions[1]), Told::Rewrite { arguments });
     assert!(matches!(site.ask_again(&actions[2]), Told::Stop { .. }));
-    assert!(site.get(&token, "/").body.contains("Nothing waits"));
+    assert!(none_waits(&site.desk(&token)));
 }
 
 #[test]
 fn the_text_is_changed_apart_from_what_is_shown_with_it() {
     let site = Site::new();
     site.waits(&issue("a"));
-    let desk = site.get(&site.enter(), "/").body;
-    assert!(
-        desk.contains("<pre>title: Paper\nbody: Order 90 g.</pre>"),
-        "{desk}"
-    );
-    let (_, there) = desk.split_once("<textarea").unwrap();
-    let there = there.split("</textarea>").next().unwrap();
-    assert!(there.ends_with(">\nOrder 90 g."), "{there}");
+    let token = site.enter();
+    let told = || site.desk(&token)["actions"][0].take();
+    assert_eq!(told()["shows"], "title: Paper\nbody: Order 90 g.");
+    assert_eq!(told()["text"], "Order 90 g.");
 
     let mut consent = site.consent();
     let now = Timestamp::now();
@@ -1204,18 +1248,14 @@ fn the_text_is_changed_apart_from_what_is_shown_with_it() {
     let mut wider = issue("a");
     wider.reach.as_mut().unwrap().public = true;
     assert_eq!(site.ask_again(&wider), Told::Waiting);
-    let desk = site.get(&site.enter(), "/").body;
-    assert!(
-        desk.contains("Your own text goes out in the place of the one above"),
-        "{desk}"
-    );
-    assert!(desk.contains(">\nOrder 80 g.</textarea>"), "{desk}");
+    assert_eq!(told()["changed"], true);
+    assert_eq!(told()["text"], "Order 80 g.");
 
     // The browser sends the text along whether it was changed or not.
     let send = |text: &str| {
         let site = Site::new();
         site.waits(&issue("a"));
-        let form = format!("ref=a%401&do=send&text={}", coded(text));
+        let form = format!("ref=a%401&do=send&text:a%401={}", coded(text));
         site.post(&site.enter(), "/actions", &form);
         site.ask_again(&issue("a"))
     };
@@ -1259,6 +1299,50 @@ fn several_that_were_marked_are_settled_and_a_stale_one_is_told_of() {
 }
 
 #[test]
+fn each_of_several_goes_out_with_its_own_text_whatever_comes_of_the_others() {
+    let site = Site::new();
+    let token = site.enter();
+    let actions = [saying("a", "One."), saying("b", "Two.")];
+    actions.iter().for_each(|action| site.waits(action));
+    let text = coded("Three.");
+    let form = format!("ref=gone%401&ref=a%401&ref=b%401&text:b%401={text}&do=send");
+    let reply = site.post(&token, "/actions", &form);
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert_eq!(site.ask_again(&actions[0]), Told::Pass);
+    let arguments = json!({ "channel": "C1", "text": "Three." });
+    assert_eq!(site.ask_again(&actions[1]), Told::Rewrite { arguments });
+}
+
+#[test]
+fn the_like_of_several_passes_by_one_answer_for_all_of_them() {
+    let (site, device, token) = two_that_wait();
+    site.waits(&saying("c", "The covers are dry."));
+    let form = "ref=a%401&ref=b%401&ref=c%401&do=send&again=1";
+    let post = |answer: &str| {
+        let form = format!("{form}&{answer}");
+        site.post(&token, "/actions", &form).status
+    };
+    let signed = |purpose: &str| {
+        let answer = signed_to(&site, &device, Act::Get, PUBLISHED, purpose);
+        site.reset();
+        answer
+    };
+    for purpose in ["/actions a@1", "/actions a@1 b@1", "/actions b@1 a@1 c@1"] {
+        assert_eq!(post(&signed(purpose)), StatusCode::FORBIDDEN, "{purpose}");
+    }
+    assert_eq!(site.rules(), "");
+    assert_eq!(post(&signed("/actions a@1 b@1 c@1")), StatusCode::SEE_OTHER);
+    // Two of them are alike.
+    assert_eq!(
+        site.rules().matches("[[rule]]").count(),
+        2,
+        "{}",
+        site.rules()
+    );
+    assert_eq!(site.ask_again(&saying("d", "Another.")), Told::Pass);
+}
+
+#[test]
 fn the_like_passes_from_now_on_only_by_a_passkey_answered_for_that_action() {
     let site = Site::beside(Near::default());
     let device = Device::new();
@@ -1289,7 +1373,7 @@ fn the_like_passes_from_now_on_only_by_a_passkey_answered_for_that_action() {
 }
 
 #[test]
-fn a_tool_whose_target_nobody_knows_is_let_pass_as_a_whole_and_the_page_says_so() {
+fn a_tool_whose_target_nobody_knows_is_let_pass_as_a_whole() {
     let site = Site::beside(Near::default());
     let device = Device::new();
     let search = |id: &str, text: &str| Action {
@@ -1301,22 +1385,12 @@ fn a_tool_whose_target_nobody_knows_is_let_pass_as_a_whole_and_the_page_says_so(
     site.waits(&search("a", "paper"));
     site.waits(&post("b"));
     let token = site.register(&device);
-    let page = site.ask(PUBLISHED, &token, "/", None).body;
-    let form = |id: &str| {
-        let forms = page.split("<form").filter(|form| form.contains(id));
-        forms.collect::<String>()
-    };
-    let (unknown, known) = (form(r#"value="a@1""#), form(r#"value="b@1""#));
-    let cannot = "cannot be narrowed to one place";
-    let claims = "The service says that it only reads";
-    assert!(
-        unknown.contains(cannot) && unknown.contains(claims),
-        "{unknown}"
+    let actions = site.desk(&token)["actions"].take();
+    assert_eq!(
+        (&actions[0]["target"], &actions[0]["claims_to_read"]),
+        (&Value::Null, &json!(true))
     );
-    assert!(
-        !known.contains(cannot) && !known.contains(claims),
-        "{known}"
-    );
+    assert_eq!(actions[1]["claims_to_read"], false);
 
     let answer = signed_to(&site, &device, Act::Get, PUBLISHED, "/actions a@1");
     let reply = site.post(&token, "/actions", &always("a", &answer));
@@ -1355,8 +1429,10 @@ fn the_like_passes_until_the_task_ends_only_by_a_passkey_and_is_taken_back_witho
     site.waits(&of_task("a"));
     site.waits(&post("z"));
     let token = site.register(&device);
-    let page = site.ask(PUBLISHED, &token, "/", None).body;
-    assert_eq!(page.matches("until task 4 ends").count(), 1, "{page}");
+    let actions = site.desk(&token)["actions"].take();
+    let of = |at: usize| (&actions[at]["task"], &actions[at]["until_done"]);
+    assert_eq!(of(0), (&json!(4), &json!(4)));
+    assert_eq!(of(1), (&Value::Null, &Value::Null));
     let send = |id: &str, answer: &str| {
         let form = format!("ref={id}%401&do=send&again=task&{answer}");
         site.post(&token, "/actions", &form).status
@@ -1559,27 +1635,25 @@ fn rules_that_are_wrong_are_told_of_and_the_page_still_opens() {
 fn a_change_of_the_rules_or_the_policy_stays_on_the_desk_until_it_is_read() {
     let site = Site::new();
     let token = site.enter();
-    let desk = || site.ask(PUBLISHED, &token, "/", None).body;
-    assert!(desk().contains("Nothing waits for you") && !desk().contains("/news"));
+    assert!(none_waits(&site.desk(&token)));
     let rules = crate::consent::tests::rule("never", "*", "<b>");
     std::fs::write(site.page.places.rules(), rules).unwrap();
     std::fs::write(site.page.places.policy(), "Never a price.").unwrap();
-    let mut told = desk();
+    let news = || site.desk(&token)["news"].take();
     for _ in 0..2 {
-        told = desk();
-        assert!(told.contains("never * to &lt;b&gt; on studio"));
-        assert!(told.contains("policy</a> changed") && !told.contains("Nothing waits"));
+        assert_eq!(
+            news()["rules"]["rules"],
+            json!(["never * to <b> on studio"])
+        );
+        assert!(news()["policy"]["mark"].is_string());
     }
-    let mark = |name: &str| {
-        let field = format!("name=\"{name}\" value=\"");
-        let (_, rest) = told.split_once(&field).unwrap();
-        rest.split('"').next().unwrap().to_owned()
-    };
+    let told = news();
+    let mark = |name: &str| told[name]["mark"].as_str().unwrap();
+    let (rules, policy) = (mark("rules"), mark("policy"));
     std::fs::write(site.page.places.policy(), "Never a date.").unwrap();
-    let form = format!("rules={}&policy={}", mark("rules"), mark("policy"));
+    let form = format!("rules={rules}&policy={policy}");
     assert_eq!(site.post(&token, "/news", &form).to.as_deref(), Some("/"));
-    let left = desk();
-    assert!(!left.contains("never *") && left.contains("policy</a> changed"));
+    assert!(news()["rules"].is_null() && news()["policy"].is_object());
 }
 
 #[test]
@@ -1587,15 +1661,17 @@ fn the_desk_says_why_nothing_goes_out_and_asks_the_service_once_for_the_same() {
     let near = Near::default();
     let site = Site::beside(near.clone());
     let token = site.enter();
-    let desk = || site.ask(PUBLISHED, &token, "/", None).body;
+    let stops = || site.desk(&token)["stops"].take();
     let gone = crate::consent::tests::rule("never", "*", "#gone");
     std::fs::write(site.page.places.rules(), &gone).unwrap();
     for _ in 0..3 {
-        assert!(desk().contains("the service knows no target of this name"));
+        let why = stops();
+        let why = why.as_str().unwrap();
+        assert!(why.contains("the service knows no target of this name"));
     }
     assert_eq!(near.1.load(Ordering::Relaxed), 1);
     std::fs::write(site.page.places.rules(), "").unwrap();
-    assert!(!desk().contains("Nothing goes out"));
+    assert!(stops().is_null());
 }
 
 #[test]
@@ -1615,33 +1691,33 @@ fn of_an_action_nobody_knows_the_person_sees_all_that_was_asked_for() {
         wording: None,
         ..action
     });
-    let desk = site.get(&site.enter(), "/").body;
-    assert!(desk.contains("<h3>stock.burn</h3>"), "{desk}");
-    assert!(desk.contains("&quot;sheets&quot;: 90"), "{desk}");
-    assert!(desk.contains("Nobody could find out whether it changes anything"));
+    let told = site.desk(&site.enter())["actions"][0].take();
+    assert_eq!(told["action"], "stock.burn");
+    assert!(told["shows"].as_str().unwrap().contains("\"sheets\": 90"));
+    let unknown = told["unknown"].as_array().unwrap();
+    assert!(unknown.contains(&json!("only_reads")) && unknown.contains(&json!("target")));
 }
 
 #[test]
-fn a_rule_whose_action_is_gone_is_told_of_with_what_holds_until_it_is_changed() {
+fn a_rule_whose_action_is_gone_is_told_of() {
     let site = Site::beside(Near::default());
     let token = site.enter();
-    let desk = |rules: &str| {
+    let lost = |rules: &str| {
         std::fs::write(site.page.places.rules(), rules).unwrap();
-        site.ask(PUBLISHED, &token, "/", None).body
+        let desk = site.desk(&token);
+        assert!(desk["stops"].is_null(), "{desk}");
+        desk["lost"].clone()
     };
     let rule = crate::consent::tests::rule;
-    let there = desk(&rule("never", "message.post", "#proofs"));
-    assert!(!there.contains("has no action"), "{there}");
+    assert_eq!(lost(&rule("never", "message.post", "#proofs")), json!([]));
     let burn = rule("never", "message.burn", "#proofs");
-    let told = desk(&burn);
-    let why = "in your rule “never message.burn to #proofs on studio”";
-    assert!(
-        told.contains(why) && told.contains("forbids everything there"),
-        "{told}"
-    );
-    assert!(!told.contains("Nothing goes out"));
-    let over = desk(&format!("{burn}until = 2026-01-01\n"));
-    assert!(!over.contains("has no action"), "{over}");
+    let told = json!([{
+        "rule": "never message.burn to #proofs on studio",
+        "decision": "never",
+        "everywhere": false,
+    }]);
+    assert_eq!(lost(&burn), told);
+    assert_eq!(lost(&format!("{burn}until = 2026-01-01\n")), json!([]));
 }
 
 #[test]

@@ -141,9 +141,7 @@ fn save(run: &Run, title: &str, team: &str) -> Value {
 
 /// Lets pass what waits with this title, and everything like it from now on.
 fn let_pass(desk: &Browser, run: &Run, waits: &Value, title: &str) {
-    let page = desk.open("/").body;
-    let pressed = [("do", "send"), ("again", "1")];
-    let sent = desk.send(&page, &["/actions", title], &pressed);
+    let sent = desk.settle(title, &[("do", "send"), ("again", "1")]);
     assert_eq!(sent.status, 303, "{}", sent.body);
     crate::calls::comes_to(run, waits, "done");
 }
@@ -164,7 +162,7 @@ fn a_service_gate_knows_nothing_of_is_used_as_far_as_the_person_says() {
 
     let waits = save(&run, "Dry the proofs", "ENG");
     assert_eq!(state(&waits), "waiting", "{waits}");
-    assert!(desk.open("/").body.contains("cannot be narrowed"));
+    assert!(desk.action("Dry the proofs")["target"].is_null());
     let_pass(&desk, &run, &waits, "Dry the proofs");
     let passes = save(&run, "Order paper", "OPS");
     assert_eq!(state(&passes), "done", "{passes}");
@@ -199,8 +197,7 @@ fn a_task_becomes_an_issue_once_the_person_let_it_pass() {
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
     assert_eq!(add()["error"]["code"], "waiting");
-    let page = desk.open("/").body;
-    desk.send(&page, &["/actions", "Dry the proofs"], &[("do", "send")]);
+    desk.settle("Dry the proofs", &[("do", "send")]);
     until("the issue is there", || {
         (plans.titles().len() == 1).then_some(())
     });
