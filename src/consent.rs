@@ -1724,6 +1724,12 @@ fn passes_by_claim(
     if !action.is_claimed_to_read() || !is_trusted(tx, &action.connection)? {
         return Ok(false);
     }
+    // Believing the service takes back no refusal, and its word does not make it
+    // harmless to do a second time what may have been done.
+    let is_refused = refusal(tx, &action.subject, &action.digest())?.is_some();
+    if action.may_have_happened || is_refused {
+        return Ok(false);
+    }
     let rule = judge(tx, rules, action, now)?;
     Ok(rule.is_none_or(|rule| rule.decision == Decision::Allow))
 }

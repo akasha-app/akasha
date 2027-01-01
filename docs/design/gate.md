@@ -262,6 +262,9 @@ that, the person is asked, and the question says what the service claims.
 
 - What Gate knows counts before the claim, and so does a rule: one that forbids
   stops the call, and one that asks has it wait.
+- Believing a service takes back no refusal. What the person refused stays refused
+  until they lift it, and they are asked where nobody knows whether the call was
+  carried out already.
 - The choice lies in Akasha's records by the identity of the account. Another one
   under the same name starts without it.
 - Taking it back needs no passkey, as it only has more asked. What already waits

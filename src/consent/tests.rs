@@ -1272,6 +1272,25 @@ fn what_a_service_says_only_reads_passes_where_the_person_trusts_it() {
 }
 
 #[test]
+fn what_was_refused_or_may_have_happened_does_not_pass_on_the_word_of_a_service() {
+    let mut bench = Bench::new("");
+    bench.ask(&claimed("a", "1"));
+    let now = bench.now;
+    bench.consent.refuse("a", 1, now).unwrap();
+    bench.consent.trust("c1", true).unwrap();
+    assert_eq!(bench.ask(&claimed("b", "1")), stop("refused_before"));
+    assert_eq!(bench.ask(&claimed("c", "2")), Answer::Pass);
+    assert!(bench.consent.lift("b", now).unwrap());
+    assert_eq!(bench.ask(&claimed("d", "1")), Answer::Pass);
+
+    let unsure = Action {
+        may_have_happened: true,
+        ..claimed("e", "3")
+    };
+    assert_eq!(bench.ask(&unsure), Answer::Waiting);
+}
+
+#[test]
 fn trust_is_for_the_account_it_was_given_to() {
     let mut bench = Bench::new("");
     bench.consent.trust("c0", true).unwrap();
