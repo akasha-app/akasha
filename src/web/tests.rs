@@ -292,7 +292,7 @@ const PAGES: [&str; 11] = [
     "/rules",
     "/accounts",
     "/ais",
-    "/style.css",
+    "/app.css",
 ];
 
 #[test]
@@ -345,6 +345,23 @@ fn a_page_drawn_in_the_browser_knows_the_language_and_what_served_it() {
     std::fs::write(&config, format!("language = \"ja\"\n{rest}")).unwrap();
     let index = site.get(&token, "/now").body;
     assert!(index.contains(r#"<html lang="ja">"#), "{index}");
+}
+
+#[test]
+fn settings_that_cannot_be_read_still_leave_a_page_that_says_so() {
+    let site = Site::new();
+    let token = site.enter();
+    std::fs::write(site.page.places.config(), "web = nonsense").unwrap();
+    let index = site.get(&token, "/now");
+    assert_eq!(index.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        index.body.contains("config.toml is wrong"),
+        "{}",
+        index.body
+    );
+    for file in ["/app.js", "/app.css"] {
+        assert_eq!(site.get("", file).status, StatusCode::OK, "{file}");
+    }
 }
 
 #[test]
@@ -1781,11 +1798,12 @@ fn a_rule_whose_action_is_gone_is_told_of() {
 fn the_page_says_that_gate_does_not_run() {
     let site = Site::new();
     let token = site.enter();
-    let accounts = || site.get(&token, "/accounts").body;
-    assert!(accounts().contains("No account is connected"));
+    let gate = || site.told(&token, "accounts")["has_gate"].clone();
+    assert_eq!(gate(), false);
     assert_eq!(site.told(&token, "sent")["gate"], false);
     std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
-    assert!(accounts().contains("not_running"));
+    assert_eq!(gate(), true);
+    assert_eq!(site.told(&token, "accounts")["offers"], Value::Null);
     for path in ["/api/sent", "/api/ledger"] {
         let reply = site.get(&token, path);
         assert!(reply.body.contains("not_running"), "{path}");

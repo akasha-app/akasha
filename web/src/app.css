@@ -317,6 +317,7 @@ article.now {
   margin: 2px 2px 6px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--fail) 10%, transparent);
+  text-align: start;
 }
 .problems > div {
   display: flex;
@@ -451,7 +452,8 @@ textarea {
   line-height: 1.7;
   resize: vertical;
 }
-input[type="text"] {
+input:is([type="text"], [type="password"], [type="number"]),
+select {
   font: inherit;
   color: inherit;
   min-height: 30px;
@@ -520,6 +522,58 @@ input.mono {
 .tools .hint {
   display: block;
   font-family: var(--sans);
+}
+.settled li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.settled li:first-child {
+  border-top: 0;
+}
+.settled li > div {
+  flex: 1 1 200px;
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settled strong {
+  font: 500 12.5px / 1.6 var(--mono);
+}
+.part > .check .hint,
+.whole .check .hint {
+  display: block;
+  font-weight: 400;
+}
+.detail .filter {
+  justify-self: start;
+}
+.whole .field input {
+  max-width: 420px;
+}
+.hint a {
+  color: var(--run);
+}
+.steps {
+  display: grid;
+  gap: 10px;
+  padding-left: 1.5em;
+  list-style: decimal;
+}
+.steps li::marker {
+  color: var(--text-3);
+}
+.steps .out {
+  margin-top: 4px;
+}
+/* A form around a whole page takes no room of its own. */
+.whole {
+  display: contents;
 }
 .address-box {
   display: grid;
@@ -1275,10 +1329,12 @@ blockquote {
     min-height: 36px;
   }
   textarea,
-  input[type="text"] {
+  input:is([type="text"], [type="password"], [type="number"]),
+  select {
     font-size: 16px;
   }
-  input[type="text"] {
+  input:is([type="text"], [type="password"], [type="number"]),
+  select {
     min-height: 40px;
   }
   .ref {

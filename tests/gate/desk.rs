@@ -62,43 +62,32 @@ impl Browser {
         wire::ask(self.port, &head, &fields.collect::<Vec<_>>().join("&"))
     }
 
-    /// Sends the form of the page that holds all of `holds`, as `page.js` does:
-    /// with the answer of the passkey where the form asks for it. `typed` is
-    /// what the person puts in, marks or presses.
-    pub fn send(&self, page: &str, holds: &[&str], typed: &[(&str, &str)]) -> Answer {
-        let forms = page.split("<form ").skip(1);
-        let mut forms = forms.map(|form| form.split("</form>").next().unwrap());
-        let form = forms.find(|form| holds.iter().all(|one| form.contains(one)));
-        let form = form.unwrap_or_else(|| panic!("no form holds {holds:?}: {page}"));
-        let (head, inside) = form.split_once('>').unwrap();
-        let mut fields: Vec<(String, String)> = Vec::new();
-        for input in inside.split("<input ").skip(1) {
-            let input = input.split('>').next().unwrap();
-            let is_marked = input.contains(" checked");
-            if input.contains(r#"type="hidden""#) || is_marked {
-                let named = |name| attribute(input, name).unwrap_or_default();
-                fields.push((named("name"), named("value")));
-            }
-        }
-        let typed = typed
-            .iter()
-            .map(|(name, value)| ((*name).into(), (*value).into()));
-        fields.extend(typed);
-        let path = attribute(head, "action").unwrap();
-        if let Some(signs) = attribute(head, "data-signs") {
-            let mut purpose = vec![path.clone(), signs];
-            for name in attribute(head, "data-with")
-                .unwrap_or_default()
-                .split_whitespace()
-            {
-                let all = fields.iter().filter(|(one, _)| one == name);
-                let all: Vec<&str> = all.map(|(_, value)| value.as_str()).collect();
-                purpose.push(all.join(" "));
-            }
-            fields.extend(self.signed("webauthn.get", &purpose.join(" ")));
-        }
-        let fields: Vec<_> = fields.iter().map(|(one, two)| (&**one, &**two)).collect();
-        self.post(&path, &fields)
+    /// Sends a step with the answer of the passkey to `signs`, as the page does.
+    pub fn step(&self, path: &str, fields: &[(&str, &str)], signs: &str) -> Answer {
+        let mut all = vec![("proof".to_owned(), self.proof())];
+        let fields = fields.iter();
+        all.extend(fields.map(|(name, value)| ((*name).to_owned(), (*value).to_owned())));
+        all.extend(self.signed("webauthn.get", &format!("{path} {signs}")));
+        let all: Vec<_> = all.iter().map(|(one, two)| (&**one, &**two)).collect();
+        self.post(path, &all)
+    }
+
+    /// Hands the keys over on the page that asks for them.
+    pub fn hand_over(&self, page: &Answer, keys: &[(&str, &str)]) -> Answer {
+        let asked = &only_here(page)["keys"];
+        let to = asked["post_to"].as_str();
+        self.post(to.unwrap_or_else(|| panic!("{}", page.body)), keys)
+    }
+
+    /// The accounts, as the page reads them.
+    pub fn accounts(&self) -> Vec<Value> {
+        let all: Value = serde_json::from_str(&self.open("/api/accounts").body).unwrap();
+        all["accounts"].as_array().unwrap().clone()
+    }
+
+    pub fn account(&self, name: &str) -> Option<Value> {
+        let mut all = self.accounts().into_iter();
+        all.find(|one| one["name"] == name)
     }
 
     /// What waits for the person, as the page reads it.
@@ -143,13 +132,9 @@ impl Browser {
 
     /// Shows the other AI that asks or was let in these tools, as the page does.
     pub fn show_ai(&self, path: &str, field: &str, id: &str, tools: &[&str]) -> Answer {
-        let purpose = format!("{path} {id} {}", tools.join(" "));
-        let mut fields = vec![("proof".to_owned(), self.proof())];
-        fields.push((field.into(), id.into()));
-        fields.extend(tools.iter().map(|tool| ("tool".into(), (*tool).into())));
-        fields.extend(self.signed("webauthn.get", &purpose));
-        let fields: Vec<_> = fields.iter().map(|(one, two)| (&**one, &**two)).collect();
-        self.post(path, &fields)
+        let mut fields = vec![(field, id)];
+        fields.extend(tools.iter().map(|tool| ("tool", *tool)));
+        self.step(path, &fields, &format!("{id} {}", tools.join(" ")))
     }
 
     /// By which a form is known to come from the page.
@@ -213,20 +198,11 @@ pub fn between<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
     rest.split(after).next().unwrap()
 }
 
-/// The value of an attribute, as the browser reads it.
-fn attribute(tag: &str, name: &str) -> Option<String> {
-    let (_, rest) = tag.split_once(&format!(r#"{name}=""#))?;
-    let value = rest.split('"').next()?;
-    let signs = [
-        ("&lt;", "<"),
-        ("&gt;", ">"),
-        ("&quot;", "\""),
-        ("&#39;", "'"),
-    ];
-    let value = signs.iter().fold(value.to_owned(), |value, (coded, sign)| {
-        value.replace(coded, sign)
-    });
-    Some(value.replace("&amp;", "&"))
+/// What the server told with this very page.
+fn only_here(page: &Answer) -> Value {
+    let told = between(&page.body, r#"name="akasha-told" content=""#, "\"");
+    let told = told.replace("&quot;", "\"").replace("&lt;", "<");
+    serde_json::from_str(&told.replace("&gt;", ">").replace("&amp;", "&")).unwrap_or_default()
 }
 
 fn hex(bytes: &[u8]) -> String {

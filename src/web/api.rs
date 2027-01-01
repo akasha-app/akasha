@@ -70,8 +70,7 @@ impl Visit<'_> {
             ("settings", None) => self.settings(),
             ("ais", None) => self.ais(doors),
             ("ask", None) => self.asked(doors),
-            ("accounts", None) => self.accounts_json(),
-            ("offers", None) => self.offers_json(),
+            ("accounts", None) => self.accounts_json(doors),
             _ => Err(Error::Unknown("page")),
         };
         told.map(|told| Reply::json(&told))

@@ -1,7 +1,9 @@
 import { render } from "@solidjs/web";
 import { createEffect, For, Match, Show, Switch } from "solid-js";
 import "./app.css";
+import { AccountsPage } from "./accounts.tsx";
 import { AisPage, AskPage } from "./ais.tsx";
+import { FailedPage, KeysPage, onlyHere } from "./alone.tsx";
 import { InboxPage } from "./inbox.tsx";
 import { t, time } from "./language.ts";
 import { LoginPage } from "./login.tsx";
@@ -48,8 +50,11 @@ const first = work.slice(0, 4);
 const others = [...work.slice(4), ...control];
 
 const reading = createReading<Now>({
-  // Nobody is let in yet, and there is nothing to tell.
-  path: () => (page() === "login" ? undefined : "/api/now"),
+  // Nobody is let in yet, or something else stands in place of the pages.
+  path: () =>
+    page() === "login" || onlyHere.failed || onlyHere.keys
+      ? undefined
+      : "/api/now",
 });
 const { told: now, lost } = reading;
 
@@ -168,6 +173,9 @@ function App() {
           <Match when={page() === "rules"}>
             <RulesPage />
           </Match>
+          <Match when={page() === "accounts"}>
+            <AccountsPage />
+          </Match>
           <Match when={page() === "ais"}>
             <AisPage />
           </Match>
@@ -201,6 +209,12 @@ if (place)
   render(
     () => (
       <Switch fallback={<App />}>
+        <Match when={onlyHere.failed}>
+          {(failed) => <FailedPage failed={failed()} />}
+        </Match>
+        <Match when={onlyHere.keys}>
+          {(keys) => <KeysPage keys={keys()} />}
+        </Match>
         <Match when={page() === "login"}>
           <LoginPage />
         </Match>

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::outside::{Connecting, SignedOut};
-use akasha_gate::{By, Claimed, SignedInAs};
+use akasha_gate::{Claimed, SignedInAs};
 
 #[derive(Clone, Default)]
 pub(super) struct Linking {
@@ -280,6 +280,17 @@ pub(super) fn by(site: &Site, device: &Device, purpose: &str) -> String {
     signed_to(site, device, Act::Get, PUBLISHED, purpose)
 }
 
+/// What the server told with this very page.
+fn only_here(page: &Reply) -> Value {
+    let (_, told) = page
+        .body
+        .split_once(r#"name="akasha-told" content=""#)
+        .unwrap();
+    let told = told.split('"').next().unwrap();
+    let told = told.replace("&quot;", "\"").replace("&lt;", "<");
+    serde_json::from_str(&told.replace("&gt;", ">").replace("&amp;", "&")).unwrap()
+}
+
 const STUDIO: &str = "service=slack&how=sign-in&name=studio";
 
 #[test]
@@ -319,19 +330,28 @@ fn an_account_is_connected_only_with_a_passkey_for_what_was_typed() {
 }
 
 #[test]
-fn the_keys_are_typed_into_a_form_that_goes_to_gate_alone() {
+fn the_page_for_the_keys_is_told_where_gate_takes_them() {
     let (site, _, token, device) = linked();
     let answer = by(&site, &device, "/accounts/connect slack sign-in studio ");
     let page = site.post(&token, "/accounts/connect", &format!("{STUDIO}&{answer}"));
-    let form = page.body.split("<form").nth(1).unwrap();
-    let form = form.split("</form>").next().unwrap();
-    assert!(form.contains(r#"action="/gate/keys/ticket""#), "{form}");
-    assert!(form.contains(r#"type="password" id="key-0" name="bot""#));
-    assert!(form.contains(r#"name="new&lt;field&gt;""#));
-    // Gate refuses a form with anything else in it, and whoever could open the
-    // Desk has no business there.
-    assert_eq!(form.matches("name=").count(), 2, "{form}");
-    assert!(!form.contains(&proof(&token)));
+    let keys = json!({
+        "post_to": "/gate/keys/ticket", "fields": ["bot", "new<field>"],
+        "service": "slack", "name": "studio",
+    });
+    assert_eq!(only_here(&page), json!({ "keys": keys }));
+    assert!(!page.body.contains("<field>"), "{}", page.body);
+
+    let answer = by(&site, &device, "/accounts/rekey a1");
+    let page = site.post(&token, "/accounts/rekey", &format!("account=a1&{answer}"));
+    assert_eq!(only_here(&page)["keys"], keys);
+}
+
+#[test]
+fn a_step_that_was_not_signed_is_told_of_on_a_page() {
+    let (site, _, token, _) = linked();
+    let page = site.post(&token, "/accounts/connect", STUDIO);
+    assert_eq!(page.status, StatusCode::FORBIDDEN);
+    assert_eq!(only_here(&page)["failed"]["status"], 403);
 }
 
 #[test]
@@ -355,33 +375,20 @@ fn only_the_form_of_a_sign_in_may_lead_to_another_site() {
 }
 
 #[test]
-fn what_came_of_it_is_told_in_words_and_nothing_else_is_repeated() {
+fn the_code_of_a_service_leaves_the_address_at_once() {
     let (site, gate, token, _) = linked();
     let get = |path: &str| site.ask(PUBLISHED, &token, path, None);
-    let done = get("/accounts/connect?connected=a1").body;
-    assert!(done.contains("studio is connected"), "{done}");
-    let failed = get("/accounts/connect?failed=service_refused&why=invalid_auth").body;
-    assert!(failed.contains("invalid_auth"), "{failed}");
-    let made_up = get("/accounts/connect?failed=Send+money&why=to+me+now").body;
-    assert!(!made_up.contains("money") && !made_up.contains("to me now"));
-    assert!(made_up.contains("did not work"), "{made_up}");
-
     let back = get("/accounts/connect?state=s1&code=SECRET");
     assert_eq!(back.to.as_deref(), Some("/accounts/connect?connected=a1"));
     assert_eq!(gate.asked(), ["s1 Code(…)"]);
     let back = get("/accounts/connect?state=s1&error=access_denied");
     assert_eq!(back.to.as_deref(), Some("/accounts/connect?refused"));
     assert_eq!(gate.asked(), ["s1 Refused"]);
-    assert!(
-        get("/accounts/connect?refused")
-            .body
-            .contains("not allowed")
-    );
     *gate.refuses.lock().unwrap() = Some("unknown_setup");
     let back = get("/accounts/connect?state=s1&code=SECRET");
     let to = back.to.unwrap();
     assert_eq!(to, "/accounts/connect?failed=unknown_setup");
-    assert!(get(&to).body.contains("over"));
+    assert_eq!(get(&to).status, StatusCode::OK);
 
     gate.asked();
     let nobody = site.ask(PUBLISHED, "", "/accounts/connect?state=s1&code=x", None);
@@ -395,18 +402,14 @@ fn what_gate_does_not_begin_is_told_on_the_page() {
     *gate.refuses.lock().unwrap() = Some("account_exists");
     let answer = by(&site, &device, "/accounts/connect slack sign-in studio ");
     let reply = site.post(&token, "/accounts/connect", &format!("{STUDIO}&{answer}"));
-    let to = reply.to.unwrap();
-    assert_eq!(to, "/accounts/connect?failed=account_exists");
-    let page = site.ask(PUBLISHED, &token, &to, None).body;
-    assert!(page.contains("already has this name"), "{page}");
+    let to = reply.to.as_deref();
+    assert_eq!(to, Some("/accounts/connect?failed=account_exists"));
 }
 
 #[test]
 fn an_account_gets_new_keys_or_goes_only_with_a_passkey_for_that_account() {
     let (site, gate, token, device) = linked();
-    let accounts = site.ask(PUBLISHED, &token, "/accounts", None).body;
     for path in ["/accounts/rekey", "/accounts/disconnect"] {
-        assert!(accounts.contains(path), "{accounts}");
         for purpose in ["", &format!("{path} a2"), "/accounts/connect a1"] {
             let form = format!("account=a1&{}", by(&site, &device, purpose));
             let reply = site.post(&token, path, &form);
@@ -443,10 +446,6 @@ fn an_account_gets_new_keys_or_goes_only_with_a_passkey_for_that_account() {
 #[test]
 fn a_service_is_believed_only_with_a_passkey_and_until_the_person_says_otherwise() {
     let (site, _, token, device) = linked();
-    let accounts = || site.ask(PUBLISHED, &token, "/accounts", None).body;
-    let page = accounts();
-    assert!(page.contains("search&lt;all&gt;"), "{page}");
-    assert!(!page.contains("send_away"), "it claims nothing: {page}");
     let set = |account: &str, how: &str, answer: &str| {
         let form = format!("account={account}&how={how}&{answer}");
         site.post(&token, "/accounts/believe", &form).status
@@ -464,7 +463,8 @@ fn a_service_is_believed_only_with_a_passkey_and_until_the_person_says_otherwise
     let answer = by(&site, &device, "/accounts/believe a1 believe");
     assert_eq!(set("a1", "believe", &answer), StatusCode::SEE_OTHER);
     assert!(trusts());
-    assert!(accounts().contains("Ask me again"));
+    let all = told(&site, &token, "/api/accounts");
+    assert_eq!(all["accounts"][0]["trusts_claims"], true);
     assert_eq!(set("a1", "ask", ""), StatusCode::SEE_OTHER);
     assert!(!trusts());
     let answer = by(&site, &device, "/accounts/believe a9 believe");
@@ -495,7 +495,7 @@ fn a_server_is_connected_by_the_address_the_passkey_was_asked_for() {
     let page = connect(PLANS, &format!("{typed} http://localhost:4000/mcp "));
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     // Gate asks for nothing, so there is only the step there.
-    assert!(page.body.contains("Go there") && !page.body.contains("type=\"password\""));
+    assert_eq!(only_here(&page)["keys"]["fields"], json!([]));
     let asked = gate.asked().remove(0);
     assert!(
         asked.contains("localhost:4000/mcp") && !asked.contains("client"),
@@ -527,47 +527,11 @@ fn a_server_is_connected_by_the_address_the_passkey_was_asked_for() {
 }
 
 #[test]
-fn whoever_has_to_register_a_client_is_told_with_which_address() {
-    let (site, _, token, _) = linked();
-    let path = "/accounts/connect?failed=service_refused&why=registration_needed";
-    let page = site.ask(PUBLISHED, &token, path, None).body;
-    let told = page.split("role=\"alert\">").nth(1).unwrap();
-    let told = told.split("</p>").next().unwrap();
-    assert!(
-        told.contains(&format!("{PUBLISHED}/accounts/connect")),
-        "{told}"
-    );
-}
-
-#[test]
 fn the_person_says_where_the_tools_of_a_described_service_act() {
     let (site, gate, token, device) = linked();
-    let accounts = || site.ask(PUBLISHED, &token, "/accounts", None).body;
-    let form = "action=\"/accounts/describe\"";
-    assert!(!accounts().contains(form));
     let described = json!({ "address": "https://mcp.example/mcp",
                             "tools": { "gone": { "target": "wall" }, "send_away": { "target": "to" } } });
     *gate.described.lock().unwrap() = Some(described);
-    let page = accounts();
-    assert_eq!(page.matches(form).count(), 1, "{page}");
-    let shown = page
-        .split_once(form)
-        .unwrap()
-        .1
-        .split("</form>")
-        .next()
-        .unwrap();
-    assert!(
-        shown.contains(r#"<option value="send_away to" selected>"#),
-        "{shown}"
-    );
-    assert!(
-        shown.contains(r#"<option value="send_away folder">"#),
-        "{shown}"
-    );
-    for left_out in ["tags", "search", "message.post"] {
-        assert!(!shown.contains(left_out), "{left_out}: {shown}");
-    }
 
     let send = |target: &str, purpose: &str| {
         let answer = by(&site, &device, purpose);
@@ -591,28 +555,16 @@ fn the_person_says_where_the_tools_of_a_described_service_act() {
 }
 
 #[test]
-fn an_account_can_be_signed_in_to_again_unless_that_makes_another() {
-    let (site, gate, token, _) = linked();
-    *gate.described.lock().unwrap() = Some(json!({ "address": "https://mcp.example/mcp" }));
-    let page = site.ask(PUBLISHED, &token, "/accounts", None).body;
-    let form = "action=\"/accounts/sign-in\"";
-    assert_eq!(page.matches(form).count(), 1, "{page}");
-    assert!(
-        page.split_once("id=\"account-a3\"")
-            .unwrap()
-            .1
-            .contains(form)
-    );
-}
-
-#[test]
 fn gate_is_set_up_when_the_person_wants_an_account_and_not_before() {
     let site = Site::new();
     let device = Device::new();
     let token = site.register(&device);
     let folder = site.page.places.component("gate");
-    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
-    assert!(page.contains(r#"action="/accounts/set-up""#), "{page}");
+    let gate = || {
+        let all = told(&site, &token, "/api/accounts");
+        (all["has_gate"].clone(), all["offers"].clone())
+    };
+    assert_eq!(gate(), (json!(false), Value::Null));
     let reply = site.post(&token, "/accounts/set-up", "");
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert!(!folder.exists());
@@ -624,97 +576,19 @@ fn gate_is_set_up_when_the_person_wants_an_account_and_not_before() {
     let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
     // It starts by and by, and the page goes on by itself then.
-    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
-    assert!(
-        page.contains("data-live") && page.contains("Gate starts"),
-        "{page}"
-    );
+    assert_eq!(gate(), (json!(true), Value::Null));
 }
 
 #[test]
-fn accounts_are_changed_only_where_gate_and_a_passkey_can_be_had() {
+fn the_page_knows_whether_accounts_can_be_changed_from_where_it_is() {
     let (site, _, token, _) = linked();
+    let all = told(&site, &token, "/api/accounts");
+    let ways = |all: &Value| (all["elsewhere"].clone(), all["passkey"].clone());
+    assert_eq!(ways(&all), (Value::Null, json!(true)));
     // Gate takes a form from one address alone.
-    for (origin, path) in [(HERE, "/accounts/connect"), (HERE, "/accounts")] {
-        let page = site.ask(origin, &token, path, None).body;
-        assert!(!page.contains("data-signs=\"slack"), "{page}");
-        assert!(!page.contains("/accounts/disconnect"), "{page}");
-        assert!(page.contains(PUBLISHED), "{page}");
-    }
-    let site = Site::beside(Linking::default());
-    std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
-    let token = site.enter();
-    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
-    assert!(!page.contains("data-signs"), "{page}");
-    assert!(page.contains("/settings/devices"), "{page}");
-}
-
-#[test]
-fn the_person_is_told_of_each_way_gate_can_connect_a_service() {
-    let (site, gate, token, _) = linked();
-    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
-    let mut ways = 0;
-    for service in gate.services().unwrap() {
-        for way in service.ways() {
-            ways += 1;
-            let how = match way.by {
-                By::SignIn => "sign-in",
-                By::Keys => "keys",
-            };
-            let signs = format!(r#"data-signs="{} {how}""#, service.service());
-            let form = page.split("<details class=\"sheet\">");
-            let form = form.clone().find(|one| one.contains(&signs));
-            let form = form.unwrap_or_else(|| panic!("{signs}: {page}"));
-            assert!(form.contains("<li>"), "{form}");
-            let asks = form.contains(r#"name="person""#);
-            assert_eq!(asks, way.needs_person, "{form}");
-        }
-    }
-    assert_eq!(page.matches("data-signs=").count(), ways);
-}
-
-#[test]
-fn an_app_at_github_is_registered_with_the_address_of_this_page() {
-    let (site, _, token, device) = linked();
-    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
-    let way = page.split("<details class=\"sheet\">");
-    let way = way
-        .clone()
-        .find(|one| one.contains("data-signs=\"github sign-in\""));
-    let way = way.expect(&page);
-    assert!(
-        way.contains(&format!("{PUBLISHED}/accounts/connect")),
-        "{way}"
-    );
-    assert!(way.contains("merge, push and delete"), "{way}");
-    assert!(!way.contains("switched off"), "{way}");
-    assert!(way.contains("keeps both in its vault"), "{way}");
-
-    let answer = by(&site, &device, "/accounts/connect github sign-in hub ");
-    let form = format!("service=github&how=sign-in&name=hub&{answer}");
-    let page = site.post(&token, "/accounts/connect", &form);
-    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-}
-
-#[test]
-fn whoever_has_no_app_at_slack_is_led_to_one_that_is_filled_in() {
-    let (site, gate, token, _) = linked();
-    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
-    let link = "https://api.slack.com/apps?new_app=1&amp;manifest_json=";
-    let (_, rest) = page.split_once(link).expect(&page);
-    let coded = rest.split('"').next().unwrap();
-    let mut bytes = Vec::new();
-    let mut parts = coded.split('%');
-    bytes.extend(parts.next().unwrap().bytes());
-    for part in parts {
-        bytes.push(u8::from_str_radix(&part[..2], 16).unwrap());
-        bytes.extend(part[2..].bytes());
-    }
-    let services = gate.services().unwrap();
-    let slack = services.iter().find(|one| one.service() == "slack");
-    let definition = slack.unwrap().app_definition().unwrap();
-    let whole = |text: &[u8]| serde_json::from_slice::<Value>(text).unwrap();
-    assert_eq!(whole(&bytes), whole(definition.as_bytes()));
+    let here = site.told(&token, "accounts");
+    assert_eq!(ways(&here), (json!(PUBLISHED), json!(false)));
+    assert_eq!(here["site"], PUBLISHED);
 }
 
 /// Gate may ask the service for more than it did when the account was
@@ -724,54 +598,14 @@ fn an_account_at_github_that_works_can_be_signed_in_to_again() {
     let (site, gate, token, device) = linked();
     gate.ended.store(true, Ordering::Relaxed);
     gate.in_doubt.store(true, Ordering::Relaxed);
-    let page = site.ask(PUBLISHED, &token, "/accounts", None).body;
-    let form = "action=\"/accounts/sign-in\"";
-    let hub = page.split_once("id=\"account-a2\"").expect(&page).1;
-    assert!(hub.contains(form), "{page}");
-    assert!(
-        hub.contains(&format!("{PUBLISHED}/accounts/connect")),
-        "{hub}"
-    );
+    let all = told(&site, &token, "/api/accounts");
+    assert_eq!(all["accounts"][1]["can_sign_in_again"], true);
     // Slack would make another account of it.
-    assert_eq!(page.matches(form).count(), 1, "{page}");
+    assert_eq!(all["accounts"][0]["can_sign_in_again"], false);
 
     let answer = by(&site, &device, "/accounts/sign-in a2");
     let page = site.post(&token, "/accounts/sign-in", &format!("account=a2&{answer}"));
     assert!(page.body.contains("/gate/keys/ticket"), "{}", page.body);
-}
-
-#[test]
-fn the_steps_for_a_token_name_all_that_gate_needs_at_github() {
-    let (site, _, token, _) = linked();
-    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
-    assert!(page.contains("scopes repo and project"), "{page}");
-}
-
-#[test]
-fn a_service_that_comes_with_gate_is_told_of_with_what_arrives_from_it() {
-    let (site, _, token, _) = linked();
-    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
-    let part = |title: &str| {
-        let part = page.split_once(&format!("<summary>{title}"));
-        let (_, part) = part.unwrap_or_else(|| panic!("{title}: {page}"));
-        part.split("</form>").next().unwrap()
-    };
-    for (service, arrives) in [
-        ("Gmail, by", "beginning of its latest message arrives"),
-        ("Google Calendar, by", "next seven days arrives"),
-    ] {
-        let told = part(service);
-        assert!(told.contains("https://console.cloud.google.com/"), "{told}");
-        let back = format!("{PUBLISHED}/accounts/connect");
-        assert!(told.contains(&back), "{told}");
-        assert!(told.contains(arrives), "{told}");
-        assert!(told.contains("asked about each call"), "{told}");
-    }
-    for service in ["Linear, by", "ClickUp, by", "Slite, by"] {
-        let told = part(service);
-        assert!(told.contains("Nothing that happens there arrives"));
-        assert!(told.contains("asked about each call"), "{told}");
-    }
 }
 
 #[test]
@@ -781,19 +615,15 @@ fn new_keys_are_asked_for_only_where_the_service_hands_some_out() {
     let all = told(&site, &token, "/api/accounts");
     let takes = |n: usize| all["accounts"][n]["takes_keys"].clone();
     assert_eq!([takes(0), takes(1)], [json!(true), json!(false)]);
-    let desk = site.ask(PUBLISHED, &token, "/accounts/again", None).body;
-    assert!(desk.contains("Sign in to post again"), "{desk}");
-    assert!(!desk.contains("/accounts/rekey"), "{desk}");
-    assert!(!desk.contains("token of your own"), "{desk}");
-    let accounts = site.ask(PUBLISHED, &token, "/accounts", None).body;
-    let form = "action=\"/accounts/rekey\"";
-    assert_eq!(accounts.matches(form).count(), 1, "{accounts}");
 }
 
 #[test]
 fn an_account_whose_sign_in_ended_waits_on_the_desk_until_the_person_signs_in_again() {
     let (site, gate, token, device) = linked();
-    let again = |origin| site.ask(origin, &token, "/accounts/again", None).body;
+    let again = || {
+        let all = told(&site, &token, "/api/accounts");
+        all["accounts"][1]["signed_out"].clone()
+    };
     let waits = || site.desk(&token)["signed_out"].take();
     let hub = json!([{ "id": "a2", "name": "hub", "service": "github", "tells_news": true }]);
     assert_eq!(waits(), json!([]));
@@ -801,7 +631,7 @@ fn an_account_whose_sign_in_ended_waits_on_the_desk_until_the_person_signs_in_ag
     // Gate, started again, cannot tell before it reached the service.
     gate.in_doubt.store(true, Ordering::Relaxed);
     assert_eq!(waits(), json!([]));
-    assert!(again(PUBLISHED).contains("Every account is signed in"));
+    assert_eq!(again(), false);
     let known = SignedOut {
         ended: ["a1".to_owned(), "a2".to_owned()].into(),
         ..SignedOut::default()
@@ -814,14 +644,9 @@ fn an_account_whose_sign_in_ended_waits_on_the_desk_until_the_person_signs_in_ag
     gate.in_doubt.store(false, Ordering::Relaxed);
 
     assert_eq!(waits(), hub);
-    let page = again(PUBLISHED);
-    assert_eq!(page.matches("action=\"/accounts/sign-in\"").count(), 1);
-    assert!(page.contains("hub") && !page.contains("studio"), "{page}");
-    let elsewhere = again(HERE);
-    assert!(elsewhere.contains("hub") && !elsewhere.contains("/accounts/sign-in"));
-    assert!(elsewhere.contains(PUBLISHED), "{elsewhere}");
-    let accounts = site.ask(PUBLISHED, &token, "/accounts", None).body;
-    assert!(accounts.contains("Its sign-in has ended"), "{accounts}");
+    assert_eq!(again(), true);
+    let all = told(&site, &token, "/api/accounts");
+    assert_eq!(all["accounts"][0]["signed_out"], false);
 
     let send = |purpose: &str| {
         let form = format!("account=a2&{}", by(&site, &device, purpose));
@@ -876,6 +701,7 @@ fn the_accounts_are_told_of_with_what_is_known_and_what_is_only_claimed() {
     assert_eq!(studio["address"], Value::Null);
     assert_eq!(hub["trouble"], "sign_in_ended");
     assert_eq!(hub["can_sign_in_again"], true);
+    assert_eq!(plans["can_sign_in_again"], true);
     let silent = |one: &Value| (one["tells_news"].clone(), one["in_doubt"].clone());
     assert_eq!(silent(hub), (json!(true), json!(false)));
     assert_eq!(silent(plans), (json!(false), json!(false)));
@@ -928,7 +754,7 @@ fn the_accounts_are_told_of_with_what_is_known_and_what_is_only_claimed() {
 #[test]
 fn what_can_be_connected_is_told_of_with_what_each_way_asks_for() {
     let (site, _, token, _) = linked();
-    let offers = told(&site, &token, "/api/offers");
+    let offers = told(&site, &token, "/api/accounts")["offers"].take();
     let way = |service: &str, how: &str| {
         let offers = offers.as_array().unwrap().iter();
         let mut offers = offers.filter(|one| one["service"] == service);
@@ -940,6 +766,9 @@ fn what_can_be_connected_is_told_of_with_what_each_way_asks_for() {
     assert_eq!(way("linear", "sign-in")["fields"], json!([]));
     assert_eq!(way("linear", "sign-in")["needs_address"], false);
     assert_eq!(way("mcp", "keys")["needs_address"], true);
+    let app = offers[0]["app_definition"].as_str().unwrap();
+    assert_eq!(offers[0]["service"], "slack");
+    assert!(serde_json::from_str::<Value>(app).is_ok(), "{app}");
 }
 
 #[test]

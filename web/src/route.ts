@@ -1,8 +1,9 @@
 import { createSignal } from "solid-js";
 
-/** The pages drawn here. The server draws the others, and leads to them. */
+/** The pages there are. Every other address is for the server to answer. */
 const OURS = [
   "",
+  "accounts",
   "wait",
   "now",
   "more",

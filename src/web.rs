@@ -8,7 +8,6 @@ mod connect;
 mod doors;
 mod entrance;
 mod front;
-mod html;
 mod pages;
 mod passkey;
 mod request;
@@ -186,14 +185,6 @@ impl Reply {
         Self::new(status, "text/plain; charset=utf-8", words)
     }
 
-    fn page(page: html::Html) -> Self {
-        Self::new(
-            StatusCode::OK,
-            "text/html; charset=utf-8",
-            page.into_string(),
-        )
-    }
-
     fn json(value: &Value) -> Self {
         Self::new(StatusCode::OK, JSON, value.to_string())
     }
@@ -350,6 +341,11 @@ impl Page {
         let wants_json = accept.is_some_and(|kind| kind == JSON);
         match self.route(parts, body) {
             Ok(reply) if wants_json => reply.into_json(),
+            // The browser shows it in place of the page that sent the form.
+            Ok(reply) if reply.status == StatusCode::FORBIDDEN => {
+                let told = json!({ "error": reply.body });
+                failed(reply.status, told)
+            }
             Ok(reply) => reply,
             Err(error) => {
                 let status = match error {
@@ -357,27 +353,32 @@ impl Page {
                     Error::Malformed(_) => StatusCode::BAD_REQUEST,
                     _ => StatusCode::INTERNAL_SERVER_ERROR,
                 };
+                let told = json!({ "error": error.to_string(), "code": error.code() });
                 if wants_json || parts.uri.path().starts_with(api::UNDER) {
-                    let told = json!({ "error": error.to_string(), "code": error.code() });
                     return Reply {
                         status,
                         ..Reply::json(&told)
                     };
                 }
-                let page = pages::failed(&error.to_string()).into_string();
-                Reply::new(status, "text/html; charset=utf-8", page)
+                failed(status, told)
             }
         }
     }
 
     fn route(&self, parts: &http::request::Parts, body: &[u8]) -> Result<Reply> {
+        let path = parts.uri.path();
+        let post = parts.method == http::Method::POST;
+        // The page that tells what is wrong with the settings needs them too.
+        if parts.method == http::Method::GET
+            && let Some(file) = front::file(path)
+        {
+            return Ok(file);
+        }
         let config = Config::read(&self.places.config())?;
         let Some(address) = Address::of(&parts.headers, &config) else {
             let words = "This page does not know the address it was opened under. Set it as `link` below `web` in config.toml, such as https://desk.example.ts.net, and restart `akasha serve`.";
             return Ok(Reply::words(StatusCode::MISDIRECTED_REQUEST, words));
         };
-        let path = parts.uri.path();
-        let post = parts.method == http::Method::POST;
         if !post && parts.method != http::Method::GET {
             return Ok(Reply::words(StatusCode::METHOD_NOT_ALLOWED, "Not here"));
         }
@@ -386,9 +387,6 @@ impl Page {
         let from = parts.headers.get(header::ORIGIN);
         if post && from.is_none_or(|from| from.as_bytes() != address.origin.as_bytes()) {
             return Ok(Reply::words(StatusCode::FORBIDDEN, "Not from this page"));
-        }
-        if !post && let Some(file) = front::file(path) {
-            return Ok(file);
         }
         let form = Form::read(body);
         let query = Form::read(parts.uri.query().unwrap_or("").as_bytes());
@@ -400,22 +398,10 @@ impl Page {
             _ => None,
         };
         match (post, path) {
-            (false, "/style.css") => {
-                let style = include_str!("web/style.css");
-                return Ok(Reply::new(StatusCode::OK, "text/css; charset=utf-8", style));
-            }
-            (false, "/page.js") => {
-                let script = include_str!("web/page.js");
-                return Ok(Reply::new(
-                    StatusCode::OK,
-                    "text/javascript; charset=utf-8",
-                    script,
-                ));
-            }
             (false, LOGIN) => {
                 return Ok(match token {
                     Some(_) => Reply::go(&self.after_login(query.get("asks"))),
-                    None => front::index(&config, ""),
+                    None => front::index(config.language(), "", &Value::Null),
                 });
             }
             (false, "/api/login") => {
@@ -585,6 +571,16 @@ impl Page {
             return Ok(false);
         }
         doors.note_counter(&key.id, counter)
+    }
+}
+
+/// The page that tells why there is no other. It is there also where the
+/// settings cannot be read, so it goes by the browser.
+fn failed(status: StatusCode, mut told: Value) -> Reply {
+    told["status"] = status.as_u16().into();
+    Reply {
+        status,
+        ..front::index(None, "", &json!({ "failed": told }))
     }
 }
 
@@ -946,12 +942,6 @@ impl Visit<'_> {
             _ => Err(Error::Unknown("rule, or the rules changed meanwhile")),
         }
     }
-}
-
-/// Names a version of what is shown, so that a page that polls redraws
-/// nothing while nothing changed.
-fn version(body: &str) -> String {
-    digest(body)
 }
 
 #[cfg(test)]

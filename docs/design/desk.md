@@ -228,6 +228,10 @@ has the words for it. A way it has no words for is offered all the same.
   GitHub end after some hours, and Gate renews them with the id and the secret of
   the app. Both then stay in its vault, and the page says so before they are
   typed.
+- **The page for the keys stands alone.** Only the answer that brings it may lead
+  on to the service, and a browser fixes that as a page is loaded. So it is loaded
+  anew, says nothing but where the keys go, and every way out of it loads the next
+  page.
 - **It works at one address**, that of `web.link` or `http://localhost` without
   it, since Gate takes a form from there alone. Opened elsewhere, the page names
   that address. It is the browser of the person that follows a service back, so
@@ -326,9 +330,6 @@ that read them, so drawing it must neither do anything nor hide anything:
   instruction that only an AI sees would be worth hiding from the person.
 - Messages of a chat and texts that leave through Gate are never drawn: what the
   person agrees to is exactly what is sent.
-
-Pages that `web/` does not draw yet are drawn on the server by `src/web/pages.rs`
-at the same addresses, and a link between the two kinds loads the page.
 
 ## Why not only a command
 

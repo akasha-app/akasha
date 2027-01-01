@@ -635,7 +635,7 @@ const SignInView = (props: { account: SignedOut }) => (
       `${props.account.name} にもう一度ログインする`,
     )}
     bar={
-      <a class="button go" href="/accounts/again">
+      <a class="button go" href={`/accounts/${props.account.id}`}>
         {t("Sign in again", "ログインに進む")}
       </a>
     }
