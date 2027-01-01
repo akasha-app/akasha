@@ -297,6 +297,12 @@ and the person is still asked about the rest, since what the tool does stays unk
   whatever place that names. Whether another word means the same place nobody can tell,
   and a rule that another word gets around would forbid nothing.
 - So it holds also where another place is allowed.
+- Linear takes a team by its `id` or by its `key`. What is allowed for the one is
+  still asked about with the other.
+- So the limit to one team is to allow that team and no more. To forbid another one
+  besides stops both.
+- Under Accounts the person can say which argument names the place. Offered are those
+  Gate can read a name from: a text, a number, or an object with an `id` or a `key`.
 
 **What comes from there.** Gate asks some of these services again and again what is
 new, and that arrives as what changed in any other. From the rest nothing arrives.

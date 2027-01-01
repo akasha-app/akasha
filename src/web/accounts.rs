@@ -174,8 +174,19 @@ fn tool_json(account: &Account, tool: &Tool, rules: Option<&[Rule]>) -> Value {
 /// its own.
 fn names_taken(schema: &Value) -> Vec<&str> {
     let arguments = schema["properties"].as_object().into_iter().flatten();
-    let taken = arguments.filter(|(name, one)| !name.contains(':') && can_be_name(one));
+    let taken = arguments.filter(|(name, one)| !name.contains(':') && can_tell_name(one));
     taken.map(|(name, _)| name.as_str()).collect()
+}
+
+/// Whether Gate can read a name from a value of this schema: the value itself, or
+/// the `id` or the `key` of an object.
+fn can_tell_name(schema: &Value) -> bool {
+    let parts = &schema["properties"];
+    let choices = ["anyOf", "oneOf"].into_iter();
+    let mut choices = choices.filter_map(|key| schema[key].as_array()).flatten();
+    can_be_name(schema)
+        || ["id", "key"].iter().any(|part| can_be_name(&parts[part]))
+        || choices.any(can_tell_name)
 }
 
 /// Whether a value of this schema can be a name, also where that is one choice of
@@ -204,6 +215,7 @@ mod tests {
         let text = json!({ "type": "string" });
         let list = json!({ "type": "array", "items": { "type": "string" } });
         let nothing = json!({ "type": "null" });
+        let object = |part: &str, schema: &Value| json!({ "type": "object", "properties": { part: schema } });
         for (argument, schema, is_offered) in [
             ("team", text.clone(), true),
             ("team", json!({ "type": ["null", "integer"] }), true),
@@ -217,6 +229,19 @@ mod tests {
             ("team", list.clone(), false),
             ("team", json!({}), false),
             ("team:id", text.clone(), false),
+            ("team", object("id", &text), true),
+            (
+                "team",
+                json!({ "anyOf": [object("id", &text), object("key", &text)] }),
+                true,
+            ),
+            (
+                "team",
+                json!({ "oneOf": [object("type", &text), object("id", &text)] }),
+                true,
+            ),
+            ("team", object("name", &text), false),
+            ("team", object("id", &object("id", &text)), false),
         ] {
             let schema = json!({ "properties": { argument: schema } });
             let offered = names_taken(&schema);

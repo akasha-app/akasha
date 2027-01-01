@@ -54,6 +54,10 @@ impl Plans {
         let mut issues = self.issues.lock().unwrap();
         match tool {
             "get_team" => json!({ "id": "t1", "name": "Studio" }),
+            "CreateIssue" => {
+                issues.push(json!({ "title": given["title"] }));
+                json!({ "issue": { "id": "1" } })
+            }
             "list_issues" => json!({ "issues": *issues, "hasNextPage": false }),
             "search_threads" => json!({ "threads": *self.mails.lock().unwrap() }),
             "save_issue" => {
@@ -84,6 +88,12 @@ fn tools() -> Value {
         tool("list_issues", true, &["team"]),
         tool("search_threads", true, &["query", "pageSize", "view"]),
         tool("save_issue", false, &["title", "team", "description"]),
+        json!({ "name": "CreateIssue", "annotations": { "readOnlyHint": false },
+                "inputSchema": { "type": "object", "properties": {
+                    "title": { "type": "string" },
+                    "team": { "anyOf": [
+                        { "type": "object", "properties": { "id": { "type": "string" } } },
+                        { "type": "object", "properties": { "key": { "type": "string" } } } ] } } } }),
     ])
 }
 
@@ -225,6 +235,58 @@ fn a_place_the_person_forbids_is_not_reached_by_another_name_for_it() {
     assert_eq!(state(&save(&run, "Cut the mats", "OPS")), "done");
     assert_eq!(state(&save(&run, "Cut the mats", "Operations")), "waiting");
     assert_eq!(plans.titles(), ["Cut the mats"]);
+}
+
+/// Linear takes a team by its id or by its key, and says nowhere that both are one.
+#[test]
+fn a_team_of_linear_is_allowed_only_as_it_was_named() {
+    const POTTERY: &str = "00000000-0000-4000-8000-00000000000a";
+    const PRINTS: &str = "00000000-0000-4000-8000-00000000000b";
+    let plans = Plans::open();
+    let service = Beside::Described {
+        service: "linear",
+        port: plans.port,
+    };
+    let (lab, run) = asked_in(Lab::beside("", &[service]));
+    let desk = lab.desk();
+    let create = |title: &str, team: Value| {
+        let mut given = json!({ "title": title });
+        if !team.is_null() {
+            given["team"] = team;
+        }
+        run.call("linear__CreateIssue", given)
+    };
+
+    let waits = create("Fire the bowls", json!({ "id": POTTERY }));
+    assert_eq!(state(&waits), "waiting", "{waits}");
+    let_pass(&desk, &run, &waits, "Fire the bowls");
+    let rules = std::fs::read_to_string(lab.places.rules()).unwrap();
+    assert!(rules.contains(&format!("team:{POTTERY}")), "{rules}");
+    let passes = create("Mix the glaze", json!({ "id": POTTERY }));
+    assert_eq!(state(&passes), "done", "{passes}");
+    for elsewhere in [
+        json!({ "id": PRINTS }),
+        json!({ "key": "POT" }),
+        json!({ "id": POTTERY, "key": "PRI" }),
+        Value::Null,
+    ] {
+        let waits = create("Order paper", elsewhere.clone());
+        assert_eq!(state(&waits), "waiting", "{elsewhere}: {waits}");
+    }
+    let made = ["Fire the bowls", "Mix the glaze"];
+    assert_eq!(plans.titles(), made);
+
+    // What forbids the one team could be got around by another word for it, so
+    // it stops what goes to the allowed one too.
+    let never = format!(
+        "{rules}\n[[rule]]\naccount = \"linear\"\naction = \"CreateIssue\"\nto = [\"team:{PRINTS}\"]\ndecision = \"never\"\n"
+    );
+    std::fs::write(lab.places.rules(), never).unwrap();
+    for team in [json!({ "id": PRINTS }), json!({ "id": POTTERY })] {
+        let stopped = create("Hang the prints", team);
+        assert_eq!(stopped["gate"]["code"], "rule", "{stopped}");
+    }
+    assert_eq!(plans.titles(), made);
 }
 
 #[test]
