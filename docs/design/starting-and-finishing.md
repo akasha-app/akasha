@@ -135,8 +135,8 @@ sentence of why, and the secretary's start message names the marked items
 without quoting either. The secretary still decides what to do, as it does with
 anything from somebody else. Each mark is also written to the log of `akasha
 serve`, with the item's number and source and nothing of its text. Without the
-model, or without an answer, items go on unmarked, and a model that failed shows
-as the problem `screening` in the status. The question counts as a call of the
+model, or without an answer, items go on unmarked, and the status tells of a model
+that [cannot work](#an-agent-that-cannot-work). The question counts as a call of the
 Triage model.
 
 Rules come next, and what they decide costs nothing:
@@ -399,6 +399,38 @@ content and uses no model:
   work leaves the workers free, and a number per day only where the person
   sets one.
 
+### An agent that cannot work
+
+A plan that ended, a missing login, a spent usage limit or a program that is
+gone ends each run within seconds, and who wrote would hear nothing. So the
+records keep for each agent when it last worked and what it failed with since.
+`akasha status` and a warning above every page tell who cannot work, since
+when, why, what the person can do and how many of their messages wait. It goes
+with the next run or answer that succeeds.
+
+- **What waiting does not change is told at the first failure**: a login, a
+  plan or payment, a usage limit, a missing program. Anything else may pass, and
+  is told once an attempt that began after the failure failed as well.
+- **It costs no attempt.** Such a run counts neither as a try of its items nor
+  against the runs of the day, so nothing that arrived is given up. A run that
+  had used a tool before it met its limit does count, since trying again can
+  repeat what it did, and so does each hold of a task. The next run starts an
+  hour later, when `akasha serve` is started again, or, except for
+  a login, when the person writes something new, as they may after paying. A
+  new login is noticed by itself.
+- **The small models count too**, each time they are asked. Where two agents of
+  Akasha's certainly use the same login, one of them working shows that the login
+  and the plan of the other are in order.
+- **Another agent in the settings starts anew.** What came of the program, the
+  model or the variables that were set before says nothing of those that are set
+  now, and no longer holds them back. Only a digest of them is kept.
+- **The kind is read from the words of the agent.** The adapter tells only a
+  missing login by a code. Every other failure is one code with the message of
+  Claude Code or Codex, which is matched against the wordings they have and
+  then dropped. A wording that is not known counts as any other failure.
+- **Those who wrote are [told](talking.md#when-the-secretary-cannot-work)**
+  where they wrote.
+
 ## Tasks
 
 Open work: what it is and why, the next step, what it waits for, when to look
@@ -464,7 +496,8 @@ somebody else wrote. A turn that finished marks them told, also when the clerk
 did not, so that one report never costs more than one turn. A turn that ended
 otherwise, and a flow that has no conversation any more, put them on the Desk
 instead: telling again could repeat what was said, and the Desk loses nothing.
-Only a turn that found the agent signed out leaves them untold.
+Only a turn whose agent was [kept from working](#an-agent-that-cannot-work)
+leaves them untold.
 
 Only the waiting for an answer to a question is not told in the flow yet: it
 goes to the Desk alone.

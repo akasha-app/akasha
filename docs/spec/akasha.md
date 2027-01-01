@@ -27,6 +27,11 @@ message holds text of a person.
 | `akasha install skills` | The skills of a secretary |
 | `akasha install llama-server`, `akasha install model` | What `triage.prefilter` was measured with: a build of llama-server and d1-2B, the latter once its license is accepted with `--accept-license` |
 
+`akasha status` gives what does not work under `problems`, by its name with a
+code. An agent that cannot work stands there as `secretary`, `triage`,
+`gate_model` or `crew`, and by its role in `unable` with `since` and the `last` failure. `unanswered` counts
+the person's messages to the secretary that wait for an answer.
+
 `status`, `task` and `inbox` take `--text` for a person. `log` always prints
 text.
 
@@ -322,7 +327,7 @@ What arrives is taken by clerks, and a task is carried out by a worker. In
   conversation the flow was last spoken in, or tells it in its next turn there,
   and marks it [told](tasks.md#reporting). It does not stand on the Desk.
   One whose flow has no conversation any more, and one of a turn that ended
-  otherwise than finished, other than signed out, goes to the Desk instead, and
+  otherwise than finished, unless its agent could not work, goes to the Desk instead, and
   stays there until the person read it.
 - A clerk is started when a flow waits that no clerk holds and none is free.
 - A clerk begins a new session after the [dream](#dreaming) of each day, or
@@ -437,6 +442,9 @@ the person's own, and are for the person to remove.
 | `invalid_configuration` | A file of settings cannot be used |
 | `already_running` | Another `akasha serve` runs with the same directory |
 | `signed_out` | The agent needs a login |
+| `unpaid` | The plan of the agent has ended, or a payment is due |
+| `usage_limit` | The usage limit of the agent is reached |
+| `no_program` | The program of the agent is not there |
 | `agent_failed` | The agent ended with an error |
 | `not_confined` | The confinement could not be applied, so nothing was started |
 | `confinement_leaks` | `akasha check` found a way out |

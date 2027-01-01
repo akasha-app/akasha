@@ -1064,6 +1064,57 @@ fn a_clerk_stays_for_the_next_message_of_its_flow() {
 
 #[test]
 #[ignore = "needs a machine outside any sandbox"]
+fn a_secretary_whose_plan_ended_says_so_and_answers_once_it_can() {
+    let lab = Lab::with_crew(STAND_IN);
+    let unpaid = lab.path("data/data/task/unpaid");
+    std::fs::create_dir_all(unpaid.parent().unwrap()).unwrap();
+    std::fs::write(&unpaid, "").unwrap();
+    let lab = lab.start();
+    lab.until(|status| status["serving"] != Value::Null);
+    lab.say(1);
+    let status = lab.until(|status| status["problems"]["secretary"] == "unpaid");
+    assert_eq!(status["unable"][0]["who"], "secretary");
+    lab.until(|status| status["unanswered"] == 1);
+    // It neither tries on nor gives the message up.
+    std::thread::sleep(Duration::from_secs(3));
+    let status = lab.answer(&["status"]);
+    assert_eq!(status["latest"].as_array().unwrap().len(), 1);
+    assert_eq!(status["latest"][0]["error"], "unpaid");
+    assert_eq!(*runs(&status), 0, "it counts against no limit");
+    let log = std::fs::read_to_string(lab.path("serve.log")).unwrap();
+    assert!(!log.contains("subscription") && !status.to_string().contains("subscription"));
+
+    // The person paid and writes again. Both are answered.
+    std::fs::remove_file(unpaid).unwrap();
+    lab.say(2);
+    lab.until_answered(2);
+    lab.until(|status| status["problems"]["secretary"].is_null());
+}
+
+#[test]
+fn a_triage_model_that_keeps_failing_is_told_of() {
+    let lab = Lab::with(
+        &std::env::temp_dir(),
+        r#"
+        secretary = { kind = "pi", program = "/usr/bin/false" }
+        triage = { kind = "pi", program = "/nowhere/pi" }
+        "#,
+    )
+    .start();
+    lab.until(|status| status["serving"] != Value::Null);
+    lab.receive_in_channel(1, json!({ "text": "SECRET" }));
+    let status = lab.until(|status| status["problems"]["triage"] == "no_program");
+    assert_eq!(status["unable"][0]["who"], "triage");
+
+    // What the first message meets after a change is told of as well.
+    lab.change_config("/nowhere/pi", "/nowhere/else");
+    lab.until(|status| status["unable"].as_array().unwrap().is_empty());
+    lab.receive_in_channel(2, json!({ "text": "SECRET" }));
+    lab.until(|status| status["problems"]["triage"] == "no_program");
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
 fn a_clerk_leaves_in_time_and_its_death_loses_nothing() {
     let mut lab = Lab::with_crew(STAND_IN);
     lab.akasha = lab.path("akasha");

@@ -16,7 +16,12 @@ pub fn find(program: &Path) -> Result<Program> {
 
 /// This program itself.
 pub fn own() -> Result<Program> {
-    find(&std::env::current_exe()?)
+    let own = std::env::current_exe()?;
+    // Not the program of an agent, which is what this error tells of.
+    find(&own).map_err(|error| match error {
+        Error::NoProgram(_) => Error::Io(std::io::ErrorKind::NotFound),
+        error => error,
+    })
 }
 
 /// Has this process, and what it starts, keep the versions of the programs it
@@ -60,9 +65,7 @@ fn find_in(program: &Path, search: &std::ffi::OsStr) -> Result<Program> {
             .find(|path| runs(path))
     };
     // A program's name is the person's setting, not their text.
-    let path = path.ok_or_else(|| {
-        Error::configuration(format!("there is no program {}", program.display()))
-    })?;
+    let path = path.ok_or_else(|| Error::NoProgram(program.display().to_string()))?;
     let path = settled(&path)?;
     let mut reads = links(&path);
     let real = path.canonicalize()?;

@@ -21,6 +21,12 @@ pub enum Error {
     Agent(String),
     #[error("the agent is signed out")]
     SignedOut,
+    #[error("the plan of the agent has ended, or a payment is due")]
+    Unpaid,
+    #[error("the usage limit of the agent is reached")]
+    UsageLimit,
+    #[error("there is no program {0}")]
+    NoProgram(String),
     #[error("the local model {0}")]
     Prefilter(&'static str),
     #[error("cannot install: {0}")]
@@ -58,6 +64,9 @@ impl Error {
             Self::Leaks => "confinement_leaks",
             Self::Agent(_) => "agent_failed",
             Self::SignedOut => "signed_out",
+            Self::Unpaid => "unpaid",
+            Self::UsageLimit => "usage_limit",
+            Self::NoProgram(_) => "no_program",
             Self::Prefilter(_) => "prefilter_failed",
             Self::Install(_) => "install_failed",
             Self::LicenseNotAccepted(_) => "license_not_accepted",

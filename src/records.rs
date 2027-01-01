@@ -2,9 +2,10 @@
 //! The resident program and each run write here, so a restart of either forgets nothing.
 
 use crate::config::{AgentKind, Role};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::places::Places;
 use crate::process::Process;
+use crate::standing::{self, CREW};
 use jiff::Timestamp;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, Row, params};
 use serde::{Deserialize, Serialize};
@@ -117,6 +118,9 @@ pub struct Ended {
     /// The hosts the agent was not let through to.
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// Whether it did something before it ended, which trying again repeats.
+    #[serde(default)]
+    pub used_tools: bool,
 }
 
 impl Outcome {
@@ -133,14 +137,41 @@ impl Outcome {
 }
 
 impl Ended {
+    /// Whether the agent could not begin, for a reason that trying again soon
+    /// does not change.
+    pub fn kept_out(&self) -> bool {
+        let lasts = self.error.as_deref().is_some_and(standing::lasts);
+        !self.used_tools && (self.outcome == Outcome::SignedOut || lasts)
+    }
+
     pub fn with(outcome: Outcome) -> Self {
         Self {
             outcome,
             error: None,
             refused: 0,
             hosts: Vec::new(),
+            used_tools: false,
         }
     }
+}
+
+/// How an agent stands, by what came of starting it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Standing {
+    pub who: String,
+    /// By which settings it was started, if that was noted.
+    pub settings: Option<String>,
+    pub worked: Option<Timestamp>,
+    /// What keeps it from working since then.
+    pub failure: Option<Failure>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failure {
+    pub code: String,
+    pub since: Timestamp,
+    pub last: Timestamp,
+    pub times: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -247,6 +278,16 @@ CREATE TABLE IF NOT EXISTS ways (
   gate TEXT NOT NULL,
   closed INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS standings (
+  who TEXT PRIMARY KEY,
+  worked INTEGER,
+  code TEXT,
+  since INTEGER,
+  last INTEGER,
+  times INTEGER NOT NULL DEFAULT 0,
+  settings TEXT,
+  changed INTEGER
+);
 CREATE TABLE IF NOT EXISTS marks (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 ";
 
@@ -294,11 +335,129 @@ impl Records {
 
     /// Notes how a run ended. What was noted first stays.
     pub fn end(&self, id: i64, ended: &Ended, now: Timestamp) -> Result<()> {
-        self.0.execute(
+        let changed = self.0.execute(
             "UPDATE runs SET ended = ?2, ended_at = ?3 WHERE id = ?1 AND ended IS NULL",
             params![id, json(ended), now.as_millisecond()],
         )?;
+        match self.run(id)? {
+            Some(run) if changed > 0 => self.note_end(&run, ended, now),
+            _ => Ok(()),
+        }
+    }
+
+    /// What the end of a run tells of its agent.
+    fn note_end(&self, run: &Run, ended: &Ended, now: Timestamp) -> Result<()> {
+        let is_crews = matches!(run.job, Job::Errand { .. });
+        let who = if is_crews { CREW } else { standing::SECRETARY };
+        let code = match (ended.outcome, ended.error.as_deref()) {
+            // Whoever stops an errand can do so before its agent was started.
+            (Outcome::Stopped, _) if is_crews => return Ok(()),
+            (Outcome::Finished | Outcome::Stopped, _) => {
+                return self.note_works(who, run.created, now);
+            }
+            // It may have worked until then.
+            (Outcome::TimedOut, _) => return Ok(()),
+            (Outcome::SignedOut | Outcome::Died, _) | (_, None) => ended.outcome.name(),
+            (Outcome::Failed, Some(code)) => code,
+        };
+        // An errand can also fail for what it asks, such as a folder that is
+        // gone.
+        let of_agent = Error::Agent(String::new()).code();
+        if is_crews && !standing::lasts(code) && ![of_agent, Outcome::Died.name()].contains(&code) {
+            return Ok(());
+        }
+        self.note_failure(who, code, run.created, now)
+    }
+
+    /// Notes that an agent that was started at `began` did what it was started
+    /// for. Runs end beside each other, so a failure after `now` can be known
+    /// already, and stays.
+    pub fn note_works(&self, who: &str, began: Timestamp, now: Timestamp) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO standings (who, worked) VALUES (?1, ?2)
+             ON CONFLICT (who) DO UPDATE SET worked = max(coalesce(worked, ?2), ?2),
+               code = iif(last > ?2, code, NULL), since = iif(last > ?2, since, NULL),
+               last = iif(last > ?2, last, NULL), times = iif(last > ?2, times, 0)
+             WHERE changed IS NULL OR changed <= ?3",
+            params![who, now.as_millisecond(), began.as_millisecond()],
+        )?;
         Ok(())
+    }
+
+    /// Notes that an agent that was started at `began` failed. Those that were
+    /// under way at the first failure count as one with it.
+    pub fn note_failure(
+        &self,
+        who: &str,
+        code: &str,
+        began: Timestamp,
+        now: Timestamp,
+    ) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO standings (who, code, since, last, times) VALUES (?1, ?2, ?4, ?4, 1)
+             ON CONFLICT (who) DO UPDATE SET code = iif(last > ?4, code, ?2),
+               since = min(coalesce(since, ?4), ?4),
+               times = times + (since IS NULL OR since <= ?3),
+               last = max(coalesce(last, ?4), ?4)
+             WHERE (worked IS NULL OR worked <= ?4) AND (changed IS NULL OR changed <= ?3)",
+            params![who, code, began.as_millisecond(), now.as_millisecond()],
+        )?;
+        Ok(())
+    }
+
+    /// Notes by which settings an agent is started from now on. What came of
+    /// other settings says nothing of it, also where that still is to end.
+    pub fn note_settings(&self, who: &str, settings: &str, now: Timestamp) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO standings (who, settings) VALUES (?1, ?2)
+             ON CONFLICT (who) DO UPDATE SET settings = ?2,
+               changed = iif(settings IS NULL, changed, ?3),
+               worked = iif(settings IS NULL, worked, NULL),
+               code = iif(settings IS NULL, code, NULL),
+               since = iif(settings IS NULL, since, NULL),
+               last = iif(settings IS NULL, last, NULL),
+               times = iif(settings IS NULL, times, 0)
+             WHERE settings IS NOT ?2",
+            params![who, settings, now.as_millisecond()],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets how an agent fails, unless it failed again after `last`.
+    pub fn forget_failure(&self, who: &str, last: Timestamp) -> Result<()> {
+        self.0.execute(
+            "UPDATE standings SET code = NULL, since = NULL, last = NULL, times = 0
+             WHERE who = ?1 AND last = ?2",
+            params![who, last.as_millisecond()],
+        )?;
+        Ok(())
+    }
+
+    /// How each agent that was started stands.
+    pub fn standings(&self) -> Result<Vec<Standing>> {
+        let sql =
+            "SELECT who, worked, code, since, last, times, settings FROM standings ORDER BY who";
+        let mut statement = self.0.prepare(sql)?;
+        let rows = statement.query_map([], |row| {
+            let code: Option<String> = row.get(2)?;
+            let failure = match code {
+                Some(code) => Some(Failure {
+                    code,
+                    since: time(row, 3)?,
+                    last: time(row, 4)?,
+                    times: row.get(5)?,
+                }),
+                None => None,
+            };
+            let worked: Option<i64> = row.get(1)?;
+            Ok(Standing {
+                who: row.get(0)?,
+                settings: row.get(6)?,
+                worked: worked.and_then(|at| Timestamp::from_millisecond(at).ok()),
+                failure,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Marks that everything that follows from the run's end was done.
@@ -387,8 +546,8 @@ impl Records {
         Ok(self.runs(which, [task_subject(task)])?.pop())
     }
 
-    /// How many runs of the secretary started since then, without those that
-    /// found the agent signed out and did nothing.
+    /// How many runs of the secretary started since then, without those whose
+    /// agent was kept from working and did nothing.
     pub fn created_since(&self, time: Timestamp) -> Result<u32> {
         self.count_since(SECRETARY, time)
     }
@@ -399,21 +558,18 @@ impl Records {
     }
 
     fn count_since(&self, which: &str, time: Timestamp) -> Result<u32> {
-        let sql = format!(
-            "SELECT count(*) FROM runs WHERE created >= ?1 AND {which}
-             AND (ended IS NULL OR json_extract(ended, '$.outcome') <> 'signed_out')"
-        );
-        Ok(self
-            .0
-            .query_row(&sql, [time.as_millisecond()], |row| row.get(0))?)
-    }
-
-    /// The run of the secretary that ended last.
-    pub fn last_ended(&self) -> Result<Option<Run>> {
-        let which = format!(
-            "WHERE ended IS NOT NULL AND {SECRETARY} ORDER BY ended_at DESC, id DESC LIMIT 1"
-        );
-        Ok(self.runs(&which, [])?.pop())
+        let sql = format!("SELECT ended FROM runs WHERE created >= ?1 AND {which}");
+        let mut statement = self.0.prepare(&sql)?;
+        let ended = statement.query_map([time.as_millisecond()], |row| row.get(0))?;
+        let mut count = 0;
+        for ended in ended {
+            let ended: Option<String> = ended?;
+            let ended: Option<Ended> = ended
+                .map(|ended| serde_json::from_str(&ended))
+                .transpose()?;
+            count += u32::from(!ended.is_some_and(|ended| ended.kept_out()));
+        }
+        Ok(count)
     }
 
     /// The latest run of the secretary that was under way at some moment
@@ -805,6 +961,90 @@ mod tests {
         let signed_out = Ended::with(Outcome::SignedOut);
         records.end(3, &signed_out, from).unwrap();
         assert_eq!(records.created_since(from).unwrap(), 1);
+        let failed = |code: &str| Ended {
+            error: Some(code.into()),
+            ..Ended::with(Outcome::Failed)
+        };
+        let id = records.create(&task(1), from).unwrap();
+        records.end(id, &failed("unpaid"), from).unwrap();
+        assert_eq!(records.created_since(from).unwrap(), 1);
+        let id = records.create(&task(1), from).unwrap();
+        records.end(id, &failed("agent_failed"), from).unwrap();
+        assert_eq!(records.created_since(from).unwrap(), 2);
+        // The limit was reached halfway.
+        let halfway = Ended {
+            used_tools: true,
+            ..failed("usage_limit")
+        };
+        let id = records.create(&task(1), from).unwrap();
+        records.end(id, &halfway, from).unwrap();
+        assert_eq!(records.created_since(from).unwrap(), 3);
+    }
+
+    #[test]
+    fn the_last_failure_is_known_even_of_one_that_began_before_the_first() {
+        let (_dir, _, records) = records();
+        let at = |ms| Timestamp::from_millisecond(ms).unwrap();
+        let fail = |began, now| {
+            records
+                .note_failure("secretary", "agent_failed", at(began), at(now))
+                .unwrap();
+            let failure = records.standings().unwrap().remove(0).failure.unwrap();
+            (failure.since, failure.last, failure.times)
+        };
+        assert_eq!(fail(10, 50), (at(50), at(50), 1));
+        assert_eq!(fail(20, 60), (at(50), at(60), 1), "under way at once");
+        assert_eq!(fail(55, 70), (at(50), at(70), 2), "begun after a failure");
+    }
+
+    #[test]
+    fn what_ended_last_counts_in_whatever_order_it_is_noted() {
+        let at = |ms| Timestamp::from_millisecond(ms).unwrap();
+        for (worked, failed) in [(20, 10), (10, 20)] {
+            for works_first in [true, false] {
+                let (_dir, _, records) = records();
+                let works = || {
+                    records
+                        .note_works("secretary", at(worked), at(worked))
+                        .unwrap()
+                };
+                if works_first {
+                    works();
+                }
+                records
+                    .note_failure("secretary", "unpaid", at(1), at(failed))
+                    .unwrap();
+                if !works_first {
+                    works();
+                }
+                let standing = records.standings().unwrap().remove(0);
+                let last = standing.failure.map(|failure| failure.last);
+                assert_eq!(last, (failed > worked).then(|| at(failed)));
+                assert_eq!(standing.worked, Some(at(worked)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_failure_is_named_by_the_last_in_whatever_order_they_are_noted() {
+        let at = |ms| Timestamp::from_millisecond(ms).unwrap();
+        let both = [("agent_failed", 10), ("usage_limit", 20)];
+        for order in [[0, 1], [1, 0]] {
+            let (_dir, _, records) = records();
+            for (code, ended) in order.map(|n| both[n]) {
+                records
+                    .note_failure("secretary", code, at(1), at(ended))
+                    .unwrap();
+            }
+            let expected = Failure {
+                code: "usage_limit".into(),
+                since: at(10),
+                last: at(20),
+                times: 1,
+            };
+            let standing = records.standings().unwrap().remove(0);
+            assert_eq!(standing.failure, Some(expected));
+        }
     }
 
     #[test]
@@ -846,7 +1086,6 @@ mod tests {
         records
             .end(id, &Ended::with(Outcome::SignedOut), at(5))
             .unwrap();
-        assert!(records.last_ended().unwrap().is_none());
         let kind = AgentKind::Claude;
         records.keep_session("errand-3", kind, "ab-12").unwrap();
         records.keep_session("task-1", kind, "cd-34").unwrap();

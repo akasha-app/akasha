@@ -8,6 +8,7 @@ import {
   waitPlace,
   waits,
   waitTitle,
+  warnings,
   whyWords,
 } from "./now.ts";
 
@@ -16,6 +17,8 @@ const now = (with_: Partial<Now> = {}): Now => ({
   serving: "2027-01-05T08:00:00Z",
   at_login: null,
   problems: [],
+  unable: [],
+  unanswered: 0,
   today: {},
   running: [],
   waiting: [],
@@ -52,6 +55,36 @@ test("what waits leads to where more is told", () => {
   expect(waitTitle(now(), { items: 1, why: null })).toBe(
     "1 thing that arrived",
   );
+});
+
+test("agents that cannot work are told of by reason, with what waits", () => {
+  const since = (hour: number) => `2027-01-05T0${hour}:00:00Z`;
+  const unable = [
+    { who: "secretary", code: "unpaid", since: since(3) },
+    { who: "triage", code: "unpaid", since: since(2) },
+    { who: "gate", code: "agent_failed", since: since(4) },
+  ];
+  const all = warnings(now({ unable, unanswered: 2 }));
+  expect(all).toHaveLength(2);
+  expect(all[0]?.title).toMatch(/^The secretary, The sorting .* cannot work/);
+  expect(all[0]?.why).toContain("plan");
+  expect(all[0]?.why).toContain("2 messages wait");
+  expect(all[0]?.what).toContain("Renew or pay");
+  expect(all[1]?.why).toContain("agent_failed");
+  expect(all[1]?.why).not.toContain("wait for an answer");
+  expect(warnings(now())).toEqual([]);
+});
+
+test("each agent is signed in by a command of its own", () => {
+  const unable = ["secretary", "triage", "crew"].map((who) => ({
+    who,
+    code: "signed_out",
+    since: started,
+  }));
+  const what = warnings(now({ unable })).map((one) => one.what);
+  expect(what[0]).toContain("`akasha agent`");
+  expect(what[1]).toContain("`akasha agent triage`");
+  expect(what[2]).toContain("your own agent");
 });
 
 test("questions and reports wait for the person, also when nobody counted", () => {

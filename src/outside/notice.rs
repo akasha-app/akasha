@@ -78,6 +78,17 @@ pub trait Tells: Send + Sync {
     /// `key` stands for what was said, so that it is told once.
     fn stuck(&self, conversation: &str, language: Option<&str>, key: &str);
 
+    /// Tells a conversation that the secretary cannot work, and nobody there
+    /// why. `link` leads to the reason, for one that only the person reads.
+    /// `key` stands for the message, so that it is told once.
+    fn unable(
+        &self,
+        conversation: &str,
+        link: Option<&str>,
+        language: Option<&str>,
+        key: &str,
+    ) -> Posting;
+
     /// Shows in a conversation what is done for it at the moment, or takes
     /// that away.
     fn shows(&self, conversation: &str, line: Option<&str>);
@@ -161,6 +172,22 @@ impl Tells for Outside {
         {
             let _ = post(&up, account, arguments, Some(key.into()));
         }
+    }
+
+    fn unable(
+        &self,
+        conversation: &str,
+        link: Option<&str>,
+        language: Option<&str>,
+        key: &str,
+    ) -> Posting {
+        let Some((account, arguments)) = unable(conversation, link, language) else {
+            return Posting::Lost;
+        };
+        let Some(up) = self.up() else {
+            return Posting::Later;
+        };
+        posting(account, &post(&up, account, arguments, Some(key.into())))
     }
 
     fn shows(&self, conversation: &str, line: Option<&str>) {
@@ -391,9 +418,50 @@ fn stuck<'a>(conversation: &'a str, language: Option<&str>) -> Option<(&'a str, 
     Some((account, arguments))
 }
 
+fn unable<'a>(
+    conversation: &'a str,
+    link: Option<&str>,
+    language: Option<&str>,
+) -> Option<(&'a str, Value)> {
+    let (account, channel, thread) = place(conversation)?;
+    let (mut text, why) = match is_japanese(language) {
+        true => (
+            "いまは動けないので、返事ができません。動けるようになったら、ここで答えます。"
+                .to_owned(),
+            "理由と直し方：",
+        ),
+        false => (
+            "I cannot work at the moment. I will answer here once I can.".to_owned(),
+            "Why, and what to do: ",
+        ),
+    };
+    if let Some(link) = link {
+        text.push_str(&format!("\n{why}{link}"));
+    }
+    let arguments = json!({ "to": channel, "thread": thread, "text": text });
+    Some((account, arguments))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_wrote_is_told_that_the_secretary_cannot_work_and_only_the_person_where_it_says_why() {
+        let (account, arguments) = unable("studio/C1/1.5", None, Some("ja")).unwrap();
+        assert_eq!(account, "studio");
+        assert_eq!(
+            (&arguments["to"], &arguments["thread"]),
+            (&json!("C1"), &json!("1.5"))
+        );
+        let text = arguments["text"].as_str().unwrap();
+        assert!(text.contains("いまは動けない") && !text.contains("http"));
+        let link = "https://desk.example/now";
+        let (_, arguments) = unable("studio/D1/1.5", Some(link), None).unwrap();
+        let text = arguments["text"].as_str().unwrap();
+        assert!(text.starts_with("I cannot work") && text.ends_with(link));
+        assert!(unable("studio", None, None).is_none());
+    }
 
     #[test]
     fn the_person_is_told_where_it_waits_in_their_language() {

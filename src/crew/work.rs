@@ -6,7 +6,7 @@ use crate::journal::{Kind, Writer};
 use crate::places::Places;
 use crate::program;
 use crate::records::{Ended, Outcome, Records, Whose, errand_subject};
-use crate::run::{asked_for, note_processes, spoken_outcome, standing, take_turn, usage};
+use crate::run::{asked_for, how_it_ended, note_processes, standing, take_turn, usage};
 use acp_adapter::acp::schema::ProtocolVersion;
 use acp_adapter::acp::v1::ConnectionTo;
 use acp_adapter::acp::v1::schema::{
@@ -115,11 +115,10 @@ pub(crate) fn carry_out(
         launch.talk(shift).await
     })?;
     drop(runtime);
-    let outcome = spoken_outcome(spoken);
-    match outcome {
-        Outcome::Failed => Ok(failed("agent_failed")),
-        outcome => Ok(Ended::with(outcome)),
-    }
+    Ok(Ended {
+        used_tools: journal.lock().unwrap().has_used_tools(),
+        ..how_it_ended(spoken)
+    })
 }
 
 /// The folder as the person would write it.

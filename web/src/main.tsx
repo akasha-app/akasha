@@ -15,6 +15,7 @@ import {
   problemWords,
   runTitle,
   waits,
+  warnings,
 } from "./now.ts";
 import { NowPage } from "./now.tsx";
 import { follow, one, page } from "./route.ts";
@@ -24,7 +25,7 @@ import { LedgerPage, SentPage } from "./sent.tsx";
 import { clock, createReading, notice } from "./server.ts";
 import { SettingsPage } from "./settings.tsx";
 import { TasksPage } from "./tasks.tsx";
-import { Icon, Told } from "./ui.tsx";
+import { Icon, Told, Words } from "./ui.tsx";
 import { WaitPage } from "./wait.tsx";
 
 interface Place {
@@ -82,6 +83,11 @@ const reading = createReading<Now>({
 });
 const { told: now, lost } = reading;
 
+const warningsNow = () => {
+  const here = now();
+  return here?.serving && !lost() ? warnings(here) : [];
+};
+
 const isOn = (place: Place) =>
   place.to ===
   `/${({ ledger: "sent", wait: "" } as Record<string, string>)[page()] ?? page()}`;
@@ -113,6 +119,8 @@ function Status() {
     const here = now();
     if (here && !here.serving)
       return t("Akasha does not run", "Akasha が動いていない");
+    const warning = here && warnings(here)[0];
+    if (warning) return warning.title;
     const problem = here?.problems[0];
     return problem && problemWords(problem)[0];
   };
@@ -135,6 +143,23 @@ function Status() {
     </a>
   );
 }
+
+/** That the secretary or a helper of it cannot work, above every page. */
+const Unable = () => (
+  <div class="warnings" role="alert">
+    <For each={warningsNow()} keyed={(one) => one.title}>
+      {(one) => (
+        <div class="unable">
+          <Icon name="alert" />
+          <p>
+            <strong>{one().title}</strong>
+            <Words of={one().why + t(" ", "") + one().what} />
+          </p>
+        </div>
+      )}
+    </For>
+  </div>
+);
 
 const More = () => (
   <article>
@@ -169,6 +194,7 @@ function App() {
             )}
           </div>
         </Show>
+        <Unable />
         <Switch>
           <Match when={page() === "" || page() === "wait"}>
             <WaitPage />

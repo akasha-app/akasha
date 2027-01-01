@@ -248,6 +248,8 @@ pub struct Waiting {
     pub said_to_secretary: bool,
     pub state: State,
     pub tried: u32,
+    /// Whether no run had it yet.
+    pub is_new: bool,
     /// When it got the state it has.
     pub since: Timestamp,
 }
@@ -462,7 +464,7 @@ impl Inbox {
     pub fn waiting(&self) -> Result<Vec<Waiting>> {
         let states = names(&[State::Now, State::Later, State::Kept, State::Running]);
         self.rows(
-            &format!("SELECT n,source,conversation,{SAID_TO_SECRETARY},state,tried,updated,flow FROM items WHERE state IN ({states}) ORDER BY n"),
+            &format!("SELECT n,source,conversation,{SAID_TO_SECRETARY},state,tried,updated,flow,run IS NULL FROM items WHERE state IN ({states}) ORDER BY n"),
             [],
             |row| {
                 Ok(Waiting {
@@ -474,6 +476,7 @@ impl Inbox {
                     tried: row.get(5)?,
                     since: time(row, 6)?,
                     flow: row.get(7)?,
+                    is_new: row.get(8)?,
                 })
             },
         )

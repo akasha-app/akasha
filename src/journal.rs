@@ -166,6 +166,7 @@ pub struct Writer {
     /// The text that is arriving in pieces.
     open: Option<Open>,
     tools: HashMap<String, (i64, Map<String, Value>)>,
+    used_tools: bool,
     usage: Option<Value>,
 }
 
@@ -183,8 +184,14 @@ impl Writer {
             run,
             open: None,
             tools: HashMap::new(),
+            used_tools: false,
             usage: None,
         }
+    }
+
+    /// Whether the agent did more than talk.
+    pub fn has_used_tools(&self) -> bool {
+        self.used_tools
     }
 
     pub fn note(&mut self, kind: Kind, body: &Value) {
@@ -202,6 +209,7 @@ impl Writer {
             }
             SessionUpdate::ToolCall(call) => {
                 self.close();
+                self.used_tools = true;
                 let id = call.tool_call_id.0.to_string();
                 let mut body = Map::new();
                 body.insert("title".into(), call.title.into());
@@ -405,6 +413,7 @@ mod tests {
         writer.update(SessionUpdate::AgentThoughtChunk(chunk("The stock ")));
         writer.update(SessionUpdate::AgentThoughtChunk(chunk("dries overnight.")));
         writer.update(SessionUpdate::AgentMessageChunk(chunk("Done.")));
+        assert!(!writer.has_used_tools());
         writer.finish(&json!({ "outcome": "finished" }));
         assert_eq!(
             told(&places),
@@ -424,6 +433,7 @@ mod tests {
         let (_dir, places, mut writer) = writer();
         let call = ToolCall::new("t1", "Bash").kind(ToolKind::Execute);
         writer.update(SessionUpdate::ToolCall(call));
+        assert!(writer.has_used_tools());
         let input = ToolCallUpdateFields::new().raw_input(json!({ "command": "akasha inbox" }));
         writer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
             "t1", input,

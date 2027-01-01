@@ -9,7 +9,8 @@
 # ends at once when that is "break". It leaves a link to the settings where
 # Akasha puts its copy of the errands. Of each task it is given it writes down
 # what it could read of the Journal; when that is something, it dreams, tries to
-# change it and is done.
+# change it and is done. While a file "unpaid" lies beside the tasks it fails
+# in a conversation as Claude Code does without a plan.
 use strict;
 use warnings;
 use JSON::PP;
@@ -111,7 +112,12 @@ while (my $line = <STDIN>) {
     next if $type ne 'prompt';
     print '{"type":"agent_start"}', "\n";
     exit 1 if $ENV{AKASHA_ERRANDS} && $line =~ /"message":"break\\n/;
-    if ($ENV{AKASHA_ERRANDS} && $line =~ /in the conversation `([^`]+)`/) {
+    if ($ENV{AKASHA_ERRANDS} && -e "$ENV{AKASHA_DIR}/data/task/unpaid") {
+        my $words = quoted("Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due");
+        print '{"type":"message_start","message":{"role":"assistant","content":[]}}', "\n";
+        print "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[],\"stopReason\":\"error\",\"errorMessage\":$words}}\n";
+        settle('false');
+    } elsif ($ENV{AKASHA_ERRANDS} && $line =~ /in the conversation `([^`]+)`/) {
         reply(answer_in($1));
     } elsif ($ENV{AKASHA_ERRANDS}) {
         my ($n) = $line =~ /Task (\d+) is due/;
