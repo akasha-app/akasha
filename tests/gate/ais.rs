@@ -58,16 +58,18 @@ fn an_ai_reads_at_once_and_waits_for_the_person_with_everything_else() {
         .say(Speaker::Other, "#proofs", None, "They are wet.");
     let desk = lab.desk();
     let (client, to) = asks(&lab);
-    let page = desk.open(&to).body;
-    assert!(page.contains("Draft helper"), "{page}");
+    let told = |page: &str| -> Value { serde_json::from_str(&desk.open(page).body).unwrap() };
+    let asks = to.split_once("id=").unwrap().1;
+    let asked = told(&format!("/api/ask?id={asks}"));
+    assert_eq!(asked["asks"]["calls_itself"], "Draft helper");
     let tool = |name: &str| {
-        let boxes = page.split("name=\"tool\" value=\"").skip(1);
-        let mut ids = boxes.map(|one| one.split('"').next().unwrap());
-        ids.find(|id| id.ends_with(name)).expect(&page).to_owned()
+        let accounts = asked["accounts"].as_array().unwrap().iter();
+        let mut tools = accounts.flat_map(|one| one["tools"].as_array().unwrap());
+        let tool = tools.find(|one| one["name"] == name).expect(name);
+        tool["id"].as_str().unwrap().to_owned()
     };
     let (reads, posts) = (tool("messages.list"), tool("message.post"));
-    let marked = [("tool", reads.as_str()), ("tool", posts.as_str())];
-    let led = desk.send(&page, &["/ais/let-in"], &marked);
+    let led = desk.show_ai("/ais/let-in", "asks", asks, &[&reads, &posts]);
     let token = redeemed(&lab, &client, led.to());
     let call = |tool: &str, arguments| wire::call(lab.port, Some(&token), tool, arguments);
     let post = |text: &str| call(POST, json!({ "to": "#proofs", "text": text }));
@@ -91,8 +93,12 @@ fn an_ai_reads_at_once_and_waits_for_the_person_with_everything_else() {
     // What it asked for goes with the tool.
     let waits = post("Dry them.");
     assert!(desk.is_asked("Dry them."));
-    let page = desk.open("/ais").body;
-    let changed = desk.send(&page, &["/ais/change"], &[("without", &posts)]);
+    let ai = told("/api/ais")["ais"][0].take();
+    let shown = ai["tools"].as_array().unwrap();
+    assert_eq!(shown.len(), 2);
+    assert!(shown.contains(&json!(reads)) && shown.contains(&json!(posts)));
+    let id = ai["id"].as_str().unwrap();
+    let changed = desk.show_ai("/ais/change", "ai", id, &[&reads]);
     assert_eq!(changed.to(), "/ais");
     until("it is taken back", || {
         (stands(&waits) == "failed").then_some(())
@@ -106,13 +112,12 @@ fn an_ai_reads_at_once_and_waits_for_the_person_with_everything_else() {
     };
     is_gone("Dry them.");
 
-    let page = desk.open("/ais").body;
-    let changed = desk.send(&page, &["/ais/change"], &[("tool", &posts)]);
+    let changed = desk.show_ai("/ais/change", "ai", id, &[&reads, &posts]);
     assert_eq!(changed.to(), "/ais");
     post("Burn them.");
     assert!(desk.is_asked("Burn them."));
-    let page = desk.open("/ais").body;
-    assert_eq!(desk.send(&page, &["/ais/end"], &[]).to(), "/ais");
+    let end = [("proof", &*desk.proof()), ("ai", id)];
+    assert_eq!(desk.post("/ais/end", &end).to(), "/ais");
     is_gone("Burn them.");
     let refused = wire::rpc(lab.port, Some(&token), "tools/list", json!({}));
     assert_eq!(refused.status, 401);

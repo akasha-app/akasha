@@ -1,5 +1,6 @@
 //! What the pages that are drawn in the browser read.
 
+mod ais;
 mod desk;
 mod devices;
 mod records;
@@ -67,6 +68,8 @@ impl Visit<'_> {
             ("ledger", None) => self.entries(),
             ("rules", None) => self.rules(doors),
             ("settings", None) => self.settings(),
+            ("ais", None) => self.ais(doors),
+            ("ask", None) => self.asked(doors),
             ("accounts", None) => self.accounts_json(),
             ("offers", None) => self.offers_json(),
             _ => Err(Error::Unknown("page")),

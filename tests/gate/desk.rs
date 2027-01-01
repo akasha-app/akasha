@@ -64,8 +64,7 @@ impl Browser {
 
     /// Sends the form of the page that holds all of `holds`, as `page.js` does:
     /// with the answer of the passkey where the form asks for it. `typed` is
-    /// what the person puts in, marks or presses, and takes the mark off under
-    /// the name `without`.
+    /// what the person puts in, marks or presses.
     pub fn send(&self, page: &str, holds: &[&str], typed: &[(&str, &str)]) -> Answer {
         let forms = page.split("<form ").skip(1);
         let mut forms = forms.map(|form| form.split("</form>").next().unwrap());
@@ -85,14 +84,6 @@ impl Browser {
             .iter()
             .map(|(name, value)| ((*name).into(), (*value).into()));
         fields.extend(typed);
-        let without: Vec<String> = fields
-            .iter()
-            .filter(|one| one.0 == "without")
-            .map(|one| one.1.clone())
-            .collect();
-        fields.retain(|(name, value)| {
-            name != "without" && !(name == "tool" && without.contains(value))
-        });
         let path = attribute(head, "action").unwrap();
         if let Some(signs) = attribute(head, "data-signs") {
             let mut purpose = vec![path.clone(), signs];
@@ -148,6 +139,17 @@ impl Browser {
         }
         let fields: Vec<_> = fields.iter().map(|(one, two)| (&**one, &**two)).collect();
         self.post("/actions", &fields)
+    }
+
+    /// Shows the other AI that asks or was let in these tools, as the page does.
+    pub fn show_ai(&self, path: &str, field: &str, id: &str, tools: &[&str]) -> Answer {
+        let purpose = format!("{path} {id} {}", tools.join(" "));
+        let mut fields = vec![("proof".to_owned(), self.proof())];
+        fields.push((field.into(), id.into()));
+        fields.extend(tools.iter().map(|tool| ("tool".into(), (*tool).into())));
+        fields.extend(self.signed("webauthn.get", &purpose));
+        let fields: Vec<_> = fields.iter().map(|(one, two)| (&**one, &**two)).collect();
+        self.post(path, &fields)
     }
 
     /// By which a form is known to come from the page.

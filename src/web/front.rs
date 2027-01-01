@@ -16,8 +16,9 @@ const PAGE: &str = r#"<meta name="akasha-page" content="" />"#;
 const PROOF: &str = r#"<meta name="akasha-proof" content="" />"#;
 
 /// The first part of each address that is drawn in the browser.
-const OURS: [&str; 11] = [
-    "", "wait", "now", "more", "tasks", "inbox", "journal", "sent", "ledger", "rules", "settings",
+const OURS: [&str; 12] = [
+    "", "wait", "now", "more", "tasks", "inbox", "journal", "sent", "ledger", "rules", "ais",
+    "settings",
 ];
 
 pub fn draws(path: &str) -> bool {

@@ -499,6 +499,40 @@ input.mono {
   font-size: 13px;
   font-weight: 400;
 }
+.tools {
+  display: grid;
+  gap: 2px;
+}
+.tools > p {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.tools li {
+  padding: 4px 0;
+}
+.tools .check label {
+  font: 12.5px / 1.9 var(--mono);
+}
+.tools .hint {
+  display: block;
+  font-family: var(--sans);
+}
+.address-box {
+  display: grid;
+  gap: 6px;
+  padding: 4px 10px 8px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.address-box p + p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .grid {
   width: 100%;
   border-collapse: collapse;
@@ -548,6 +582,9 @@ input.mono {
 }
 .sheet h1 {
   font-size: 18px;
+}
+.sheet.broad {
+  width: min(600px, 100%);
 }
 button.wide {
   justify-self: stretch;
