@@ -181,6 +181,14 @@ make the app at Slack themselves gets there with all of it filled in.
 Gate tells which services there are and how each can be connected, and the page
 has the words for it. A way it has no words for is offered all the same.
 
+- **Any other service is connected by an address.** The person types where its MCP
+  server is, on the web or on this computer. Most take Gate in by themselves. One
+  that does not says so, and the page then tells with which address to
+  register a client there. Linear needs no address.
+- **What a service is not known for, the person says.** Under Settings they
+  choose whether to believe what it says only reads, and which argument of a tool
+  names the place it acts on. [Gate](gate.md#tools-gate-knows-little-of) says what
+  follows from either.
 - **Each step needs the answer of a passkey**, given for that account and that
   step. A login alone changes no account, and only takes back that the service is
   believed.
@@ -202,11 +210,12 @@ has the words for it. A way it has no words for is offered all the same.
 - **An account whose sign-in ended waits on the Desk** until the person has signed
   in again. That is for the same account: its history and the rules for it stay,
   and what happened meanwhile arrives.
-- **One that works can be signed in to again on the Settings page**, where the
-  service keeps it the same account. Gate can come to ask for more than it did
+- **One that works can be signed in to again on the Settings page**, unless that
+  makes another account, as at Slack. Gate can come to ask for more than it did
   when the account was connected, and only the person can give it that.
 - Only the page with the form of a sign-in lets the browser go on to another
-  site from a form. Browsers hold the answer to a form to the same limit as the
+  site from a form, and to a page without encryption only for a service on this
+  computer. Browsers hold the answer to a form to the same limit as the
   form, and which sites a service leads through is its own.
 - Disconnecting removes the account and its keys. The app stays at the service,
   since nothing Gate keeps could delete it, and the page says so. A rule that

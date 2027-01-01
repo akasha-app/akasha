@@ -162,7 +162,8 @@ used when their commands are installed. Gate is a part of Akasha.
    Settings page. It first sets Gate up, which keeps the key to your accounts in
    the keychain, and then says what each service needs. For Slack you paste one
    token and allow the app there. Begin with a workspace nobody else is in.
-   GitHub is connected on the same page, with an app or a token of your own.
+   Linear and any other service with an MCP server are connected on the same page,
+   and so is GitHub, with an app or a token of your own.
    The id and the secret of that app stay in Gate's vault where its tokens expire,
    since Gate renews them.
    What the secretary does there is done in your name, and it can merge, push and

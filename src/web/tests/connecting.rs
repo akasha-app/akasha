@@ -14,6 +14,8 @@ pub(super) struct Linking {
     ended: Arc<AtomicBool>,
     /// Whether Gate cannot tell so.
     in_doubt: Arc<AtomicBool>,
+    /// What is said of an account of a described service, if there is one.
+    described: Arc<Mutex<Option<Value>>>,
 }
 
 impl Linking {
@@ -78,8 +80,16 @@ impl Beyond for Linking {
                 .then(|| "sign_in_ended".parse().unwrap()),
             ..studio.clone()
         };
+        let plans = self.described.lock().unwrap().clone();
+        let plans = plans.map(|description| Account {
+            id: "a3".into(),
+            name: "plans".into(),
+            service: "mcp".into(),
+            description: Some(description),
+            ..studio.clone()
+        });
         let hub = self.ended.load(Ordering::Relaxed).then_some(hub);
-        Ok([studio].into_iter().chain(hub).collect())
+        Ok([studio].into_iter().chain(hub).chain(plans).collect())
     }
 
     fn calls(&self, _: usize) -> Result<Vec<CallView>> {
@@ -92,7 +102,10 @@ impl Beyond for Linking {
 
     fn connect(&self, what: Connecting, back: &str, _: Confirmed) -> Result<KeyForm> {
         let form = KeyForm {
-            fields: vec!["bot".into(), "new<field>".into()],
+            fields: match &what {
+                Connecting::SignIn(new) if new.description.is_some() => Vec::new(),
+                _ => vec!["bot".into(), "new<field>".into()],
+            },
             post_to: "/gate/keys/ticket".into(),
             until: Timestamp::now(),
         };
@@ -125,8 +138,17 @@ impl Beyond for Linking {
             tool("message.post", false),
             tool("messages.list", true),
             claimed("search<all>", Some(true)),
-            claimed("send_away", None),
+            Tool {
+                schema: json!({ "properties": {
+                    "folder": { "type": "string" }, "to": { "type": ["string", "null"] },
+                    "tags": { "type": "array" } } }),
+                ..claimed("send_away", None)
+            },
         ])
+    }
+
+    fn describe(&self, account: &AccountId, description: Value, _: Confirmed) -> Result<()> {
+        self.note(format!("describe {} {description}", account.as_str()), ())
     }
 
     fn grant_asked(&self, id: &str) -> Result<Grant> {
@@ -388,6 +410,140 @@ fn a_service_is_believed_only_with_a_passkey_and_until_the_person_says_otherwise
     assert!(!trusts());
     let answer = by(&site, &device, "/accounts/believe a9 believe");
     assert_eq!(set("a9", "believe", &answer), StatusCode::NOT_FOUND);
+}
+
+const PLANS: &str =
+    "service=mcp&how=sign-in&name=plans&address=http%3A%2F%2Flocalhost%3A4000%2Fmcp";
+
+#[test]
+fn a_server_is_connected_by_the_address_the_passkey_was_asked_for() {
+    let (site, gate, token, device) = linked();
+    let connect = |form: &str, purpose: &str| {
+        let answer = by(&site, &device, purpose);
+        site.post(&token, "/accounts/connect", &format!("{form}&{answer}"))
+    };
+    let typed = "/accounts/connect mcp sign-in plans ";
+    for other in [
+        "",
+        " https://mcp.example/mcp ",
+        " http://localhost:4000/mcp own",
+    ] {
+        let reply = connect(PLANS, &format!("{typed}{other}"));
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{other}");
+    }
+    assert_eq!(gate.asked(), Vec::<String>::new());
+
+    let page = connect(PLANS, &format!("{typed} http://localhost:4000/mcp "));
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    // Gate asks for nothing, so there is only the step there.
+    assert!(page.body.contains("Go there") && !page.body.contains("type=\"password\""));
+    let asked = gate.asked().remove(0);
+    assert!(
+        asked.contains("localhost:4000/mcp") && !asked.contains("client"),
+        "{asked}"
+    );
+    let response = page.into_response();
+    let policy = response.headers()[header::CONTENT_SECURITY_POLICY].to_str();
+    assert!(
+        policy
+            .unwrap()
+            .contains("form-action 'self' https: http://localhost:*")
+    );
+
+    let here = PLANS.replace("localhost", "%5B%3A%3A1%5D");
+    let page = connect(&here, &format!("{typed} http://[::1]:4000/mcp "));
+    let response = page.into_response();
+    let policy = response.headers()[header::CONTENT_SECURITY_POLICY].to_str();
+    assert!(policy.unwrap().contains("form-action 'self' https: http:;"));
+    gate.asked();
+
+    let own =
+        "service=mcp&how=sign-in&name=plans&address=https%3A%2F%2Fmcp.example%2Fmcp&client=own";
+    let page = connect(own, &format!("{typed} https://mcp.example/mcp own"));
+    let asked = gate.asked().remove(0);
+    assert!(asked.contains("\"client\": String(\"own\")"), "{asked}");
+    let response = page.into_response();
+    let policy = response.headers()[header::CONTENT_SECURITY_POLICY].to_str();
+    assert!(policy.unwrap().contains("form-action 'self' https:;"));
+}
+
+#[test]
+fn whoever_has_to_register_a_client_is_told_with_which_address() {
+    let (site, _, token, _) = linked();
+    let path = "/accounts/connect?failed=service_refused&why=registration_needed";
+    let page = site.ask(PUBLISHED, &token, path, None).body;
+    let told = page.split("role=\"alert\">").nth(1).unwrap();
+    let told = told.split("</p>").next().unwrap();
+    assert!(
+        told.contains(&format!("{PUBLISHED}/accounts/connect")),
+        "{told}"
+    );
+}
+
+#[test]
+fn the_person_says_where_the_tools_of_a_described_service_act() {
+    let (site, gate, token, device) = linked();
+    let settings = || site.ask(PUBLISHED, &token, "/settings", None).body;
+    let form = "action=\"/accounts/describe\"";
+    assert!(!settings().contains(form));
+    let described = json!({ "address": "https://mcp.example/mcp",
+                            "tools": { "gone": { "target": "wall" }, "send_away": { "target": "to" } } });
+    *gate.described.lock().unwrap() = Some(described);
+    let page = settings();
+    assert_eq!(page.matches(form).count(), 1, "{page}");
+    let shown = page
+        .split_once(form)
+        .unwrap()
+        .1
+        .split("</form>")
+        .next()
+        .unwrap();
+    assert!(
+        shown.contains(r#"<option value="send_away to" selected>"#),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(r#"<option value="send_away folder">"#),
+        "{shown}"
+    );
+    for left_out in ["tags", "search", "message.post"] {
+        assert!(!shown.contains(left_out), "{left_out}: {shown}");
+    }
+
+    let send = |target: &str, purpose: &str| {
+        let answer = by(&site, &device, purpose);
+        let form = format!("account=a3&target={target}&{answer}");
+        site.post(&token, "/accounts/describe", &form).status
+    };
+    let other = send("send_away+folder", "/accounts/describe a3 send_away to");
+    assert_eq!(other, StatusCode::FORBIDDEN);
+    assert_eq!(gate.asked(), Vec::<String>::new());
+    let done = send("send_away+folder", "/accounts/describe a3 send_away folder");
+    assert_eq!(done, StatusCode::SEE_OTHER);
+    // What is not on the page stays as it was.
+    let told = json!({ "address": "https://mcp.example/mcp",
+                       "tools": { "gone": { "target": "wall" }, "send_away": { "target": "folder" } } });
+    assert_eq!(gate.asked(), [format!("describe a3 {told}")]);
+    let done = send("send_away", "/accounts/describe a3 send_away");
+    assert_eq!(done, StatusCode::SEE_OTHER);
+    let told = json!({ "address": "https://mcp.example/mcp",
+                       "tools": { "gone": { "target": "wall" } } });
+    assert_eq!(gate.asked(), [format!("describe a3 {told}")]);
+}
+
+#[test]
+fn an_account_can_be_signed_in_to_again_unless_that_makes_another() {
+    let (site, gate, token, _) = linked();
+    *gate.described.lock().unwrap() = Some(json!({ "address": "https://mcp.example/mcp" }));
+    let page = site.ask(PUBLISHED, &token, "/settings", None).body;
+    let form = "action=\"/accounts/sign-in\"";
+    assert_eq!(page.matches(form).count(), 1, "{page}");
+    assert!(
+        page.split_once("id=\"account-a3\"")
+            .unwrap()
+            .1
+            .contains(form)
+    );
 }
 
 #[test]

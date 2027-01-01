@@ -126,7 +126,10 @@ impl Lab {
 
 fn connectors(board: &Board, hub: Option<&Hub>) -> Vec<Connector> {
     let hub = hub.map(|hub| hub.service().connector());
-    [board.connector()].into_iter().chain(hub).collect()
+    let described = akasha_gate::connectors().into_iter();
+    let described = described.filter(Connector::takes_description);
+    let made_up = [board.connector()].into_iter().chain(hub);
+    made_up.chain(described).collect()
 }
 
 /// Gate runs before Akasha does, so that there is an account from the start.

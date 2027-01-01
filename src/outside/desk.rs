@@ -10,6 +10,7 @@ use akasha_gate::{
     GrantAnswer, KeyForm, LedgerFilter, NewAccount, Redirect, SignInAnswer, Tool, ToolRef,
 };
 use axum::Router;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -78,6 +79,9 @@ pub trait Beyond: Send + Sync {
     fn disconnect(&self, account: &AccountId, by: Confirmed) -> Result<bool>;
 
     fn tools(&self, account: &AccountId) -> Result<Vec<Tool>>;
+
+    /// Gives an account another description that has one.
+    fn describe(&self, account: &AccountId, description: Value, by: Confirmed) -> Result<()>;
 
     /// What an AI that asks to be let in says of itself.
     fn grant_asked(&self, id: &str) -> Result<Grant>;
@@ -199,6 +203,11 @@ impl Beyond for Outside {
 
     fn tools(&self, account: &AccountId) -> Result<Vec<Tool>> {
         Ok(self.gate()?.tools(account)?)
+    }
+
+    fn describe(&self, account: &AccountId, description: Value, by: Confirmed) -> Result<()> {
+        let up = self.up().ok_or_else(not_running)?;
+        Ok(up.wait(up.gate.describe(account, description, by))?)
     }
 
     fn grant_asked(&self, id: &str) -> Result<Grant> {

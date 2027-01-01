@@ -768,6 +768,7 @@ impl Visit<'_> {
             "/accounts/sign-in" => self.sign_in_again(doors),
             "/accounts/disconnect" => self.disconnect_account(doors),
             "/accounts/believe" => self.believe_account(doors),
+            "/accounts/describe" => self.describe_account(doors),
             "/ais/let-in" => self.let_ai_in(doors),
             "/ais/refuse" => self.refuse_ai(),
             "/ais/change" => self.change_ai(doors),
