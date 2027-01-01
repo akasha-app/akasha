@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   type Account,
   describable,
+  findTools,
   groupTools,
   hows,
   standing,
@@ -112,4 +113,18 @@ test("a place is asked for only where a tool has one and may do something", () =
     tool("said", { arguments: ["to"], claims_reads: true }),
   ]);
   expect(found.map(({ name }) => name)).toEqual(["send"]);
+});
+
+test("a tool is found by the words of its name or title, in any order", () => {
+  const all = [
+    tool("list_issue_labels", { title: "See the labels" }),
+    tool("issue.save"),
+  ];
+  const names = (words: string) => findTools(all, words).map((one) => one.name);
+  expect(names(" ")).toEqual(["list_issue_labels", "issue.save"]);
+  expect(names("LABELS list")).toEqual(["list_issue_labels"]);
+  expect(names("issue_l")).toEqual(["list_issue_labels"]);
+  expect(names("issue save")).toEqual(["issue.save"]);
+  expect(names("see the")).toEqual(["list_issue_labels"]);
+  expect(names("none")).toEqual([]);
 });

@@ -2,6 +2,7 @@ import { type Accounts, standing } from "./accounts.ts";
 import { type Ais, aiName } from "./ais.ts";
 import { type Desk, waiting, waitLine, waitTitle } from "./desk.ts";
 import { t } from "./language.ts";
+import { matcher } from "./match.ts";
 import { runTitle } from "./now.ts";
 import { serviceName } from "./offers.ts";
 import {
@@ -109,17 +110,14 @@ export function things(told: Findable): Thing[] {
 /** How many are shown. Who sees more than that writes another word. */
 const SHOWN = 12;
 
-const plain = (words: string) => words.normalize("NFKC").toLowerCase();
-
 /** Those that hold every word. What is called by a number that was written
  * comes first, since a number names one thing. */
 export function search(words: string, all: Thing[]): Thing[] {
-  const wanted = plain(words).split(/\s+/).filter(Boolean);
-  const found = all.filter((thing) => {
-    const { kind, number, name, words } = thing;
-    const held = plain(joined(kind, number, name, words));
-    return wanted.every((word) => held.includes(word));
-  });
+  const wanted = words.normalize("NFKC").split(/\s+/).filter(Boolean);
+  const holds = matcher(words);
+  const found = all.filter(({ kind, number, name, words }) =>
+    holds(joined(kind, number, name, words)),
+  );
   const isNamed = ({ number }: Thing) =>
     number !== undefined && wanted.includes(number);
   return [

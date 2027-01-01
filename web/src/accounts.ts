@@ -1,4 +1,5 @@
 import { t } from "./language.ts";
+import { matcher } from "./match.ts";
 import type { Offer } from "./offers.ts";
 import type { Mark } from "./ui.tsx";
 
@@ -135,6 +136,20 @@ export function groupTools(tools: Tool[]) {
       (tool) => tool.reads_only !== true && !isOnlyClaimed(tool),
     ),
   };
+}
+
+/** More than these are a long list, which stands folded and can be searched. */
+const MANY = 12;
+
+export const areMany = (tools: Tool[]) => tools.length > MANY;
+
+/** The tools that hold every word in their name or title. The words of a name
+ * can also be written apart. */
+export function findTools(tools: Tool[], words: string): Tool[] {
+  const holds = matcher(words);
+  return tools.filter(({ name, title }) =>
+    holds(`${name} ${name.replaceAll(/[_.-]/g, " ")} ${title ?? ""}`),
+  );
 }
 
 /** What the person can choose for a tool. `usual` leaves it to whatever else
