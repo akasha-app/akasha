@@ -35,13 +35,46 @@ impl Linking {
     }
 }
 
+impl Directory for Linking {
+    fn accounts(&self) -> Vec<crate::consent::Account> {
+        let accounts = Beyond::accounts(self).unwrap().into_iter();
+        let account = |one: Account| crate::consent::Account {
+            name: one.name,
+            connection: one.id.as_str().into(),
+            ended: false,
+        };
+        accounts.map(account).collect()
+    }
+
+    fn has_tool(&self, connection: &str, tool: &str) -> Option<bool> {
+        let tools = self.tools(&connection.into()).unwrap();
+        Some(tools.iter().any(|one| one.name == tool))
+    }
+
+    fn find(&self, _: &str, name: &str) -> Result<Option<String>> {
+        Ok(Some(name.into()))
+    }
+
+    fn reading(&self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn ais(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn endings(&self, _: i64) -> Option<usize> {
+        None
+    }
+}
+
 impl Beyond for Linking {
     fn paths(&self) -> Option<Router> {
         None
     }
 
     fn directory(&self) -> Option<Arc<dyn Directory>> {
-        None
+        Some(Arc::new(self.clone()))
     }
 
     fn look_again(&self) {}
@@ -741,4 +774,196 @@ fn an_account_whose_sign_in_ended_waits_on_the_desk_until_the_person_signs_in_ag
             .unwrap()
             .contains("form-action 'self' https:;")
     );
+}
+
+fn told(site: &Site, token: &str, path: &str) -> Value {
+    let reply = site.ask(PUBLISHED, token, path, None);
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    serde_json::from_str(&reply.body).unwrap()
+}
+
+#[test]
+fn the_accounts_are_told_of_with_what_is_known_and_what_is_only_claimed() {
+    let (site, gate, token, _) = linked();
+    let described = json!({ "address": "https://mcp.example/mcp",
+                            "tools": { "send_away": { "target": "to" } } });
+    *gate.described.lock().unwrap() = Some(described);
+    gate.ended.store(true, Ordering::Relaxed);
+    site.consent().trust("a3", true).unwrap();
+    let rules = crate::consent::tests::rule("never", "send_away", "*");
+    std::fs::write(site.page.places.rules(), rules).unwrap();
+
+    let all = told(&site, &token, "/api/accounts");
+    assert_eq!(
+        (&all["has_gate"], &all["rules_read"]),
+        (&json!(true), &json!(true))
+    );
+    let [studio, hub, plans] = &all["accounts"].as_array().unwrap()[..] else {
+        panic!("{all}");
+    };
+    assert_eq!(studio["can_sign_in_again"], false, "it makes another one");
+    assert_eq!(studio["address"], Value::Null);
+    assert_eq!(hub["trouble"], "sign_in_ended");
+    assert_eq!(hub["can_sign_in_again"], true);
+    assert_eq!(plans["id"], "a3");
+    assert_eq!(plans["address"], "https://mcp.example/mcp");
+    assert_eq!(
+        (&studio["trusts_claims"], &plans["trusts_claims"]),
+        (&json!(false), &json!(true))
+    );
+
+    let tool = |account: &Value, name: &str| {
+        let tools = account["tools"].as_array().unwrap();
+        tools
+            .iter()
+            .find(|one| one["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let post = tool(studio, "message.post");
+    assert_eq!(
+        (&post["reads_only"], &post["knows_target"]),
+        (&json!(false), &json!(true))
+    );
+    let search = tool(studio, "search<all>");
+    assert_eq!(search["reads_only"], Value::Null);
+    assert_eq!(search["claims_reads"], true);
+    assert_eq!(search["knows_target"], false);
+    assert_eq!(search["arguments"], Value::Null);
+    assert_eq!(tool(studio, "send_away")["rule"], "never");
+    let away = tool(plans, "send_away");
+    assert_eq!(away["target"], "to");
+    assert_eq!(away["arguments"], json!(["folder", "to"]));
+    assert_eq!(
+        (&away["knows_target"], &away["rule"]),
+        (&json!(true), &Value::Null)
+    );
+    assert_eq!(tool(plans, "search<all>")["target"], Value::Null);
+
+    std::fs::write(site.page.places.rules(), "[[rule").unwrap();
+    let all = told(&site, &token, "/api/accounts");
+    assert_eq!(all["rules_read"], false);
+    assert_eq!(all["accounts"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn what_can_be_connected_is_told_of_with_what_each_way_asks_for() {
+    let (site, _, token, _) = linked();
+    let offers = told(&site, &token, "/api/offers");
+    let way = |service: &str, how: &str| {
+        let offers = offers.as_array().unwrap().iter();
+        let mut offers = offers.filter(|one| one["service"] == service);
+        let ways = offers.next().unwrap()["ways"].as_array().unwrap().clone();
+        ways.into_iter().find(|one| one["how"] == how).unwrap()
+    };
+    assert_eq!(way("slack", "keys")["needs_person"], true);
+    assert_eq!(way("slack", "keys")["fields"], json!(["bot", "app"]));
+    assert_eq!(way("linear", "sign-in")["fields"], json!([]));
+    assert_eq!(way("linear", "sign-in")["needs_address"], false);
+    assert_eq!(way("mcp", "keys")["needs_address"], true);
+}
+
+#[test]
+fn a_tool_is_let_pass_only_with_a_passkey_for_that_tool_and_number() {
+    let (site, _, token, device) = linked();
+    let set = |how: &str, tool: &str, answer: &str| {
+        let form = format!("account=a1&tool={}&how={how}&{answer}", coded(tool));
+        site.post(&token, "/accounts/tool", &form).status
+    };
+    for purpose in [
+        "",
+        "/accounts/tool a1 allow 50 search<all>",
+        "/accounts/tool a1 allow 5 send_away",
+        "/accounts/tool a2 allow 5 search<all>",
+        "/accounts/tool a1 never  search<all>",
+        "/accounts/describe a1 allow 5 search<all>",
+    ] {
+        let answer = by(&site, &device, purpose);
+        let refused = set("allow&per_day=5", "search<all>", &answer);
+        assert_eq!(refused, StatusCode::FORBIDDEN, "{purpose}");
+    }
+    assert_eq!(site.rules(), "");
+
+    let answer = by(&site, &device, "/accounts/tool a1 allow 5 search<all>");
+    assert_eq!(
+        set("allow&per_day=5", "search<all>", &answer),
+        StatusCode::SEE_OTHER
+    );
+    let all = told(&site, &token, "/api/accounts");
+    let tools = all["accounts"][0]["tools"].as_array().unwrap();
+    let search = tools
+        .iter()
+        .find(|one| one["name"] == "search<all>")
+        .unwrap();
+    assert_eq!(
+        (&search["rule"], &search["per_day"]),
+        (&json!("allow"), &json!(5))
+    );
+
+    assert_eq!(set("never", "search<all>", ""), StatusCode::SEE_OTHER);
+    assert_eq!(set("usual", "search<all>", ""), StatusCode::FORBIDDEN);
+    assert_eq!(set("ask", "send_away", ""), StatusCode::SEE_OTHER);
+    let before = site.rules();
+    assert_eq!(set("ask", "gone", ""), StatusCode::NOT_FOUND);
+    assert_eq!(set("sometimes", "send_away", ""), StatusCode::BAD_REQUEST);
+    let answer = by(&site, &device, "/accounts/tool a1 allow 5 message.post");
+    let named = set("allow&per_day=5", "message.post", &answer);
+    assert_eq!(named, StatusCode::BAD_REQUEST, "its place is known");
+    assert_eq!(site.rules(), before);
+}
+
+#[test]
+fn one_answer_holds_for_the_rules_of_the_next_tools() {
+    let (site, _, token, device) = linked();
+    let allow = |tool: &str, answer: &str| {
+        let form = format!(
+            "account=a1&tool={}&how=allow&per_day=5&{answer}",
+            coded(tool)
+        );
+        site.post(&token, "/accounts/tool", &form).status
+    };
+    let purpose = "/accounts/tool a1 allow 5 search<all>";
+    site.reset();
+    let answer = signed_in(&site, &device, Act::Get, PUBLISHED, purpose, &token);
+    assert_eq!(allow("search<all>", &answer), StatusCode::SEE_OTHER);
+    assert!(!is_asked_for(
+        &site,
+        &token,
+        "/accounts/tool a1 allow 5 send_away"
+    ));
+    assert_eq!(allow("send_away", ""), StatusCode::SEE_OTHER);
+    assert!(is_asked_for(
+        &site,
+        &token,
+        "/accounts/describe a1 send_away"
+    ));
+}
+
+#[test]
+fn only_an_answer_that_lets_a_tool_pass_holds_and_only_for_the_like() {
+    let (site, _, token, device) = linked();
+    let set = |how: &str, tool: &str, answer: &str| {
+        let form = format!("account=a1&tool={tool}&how={how}&{answer}");
+        site.post(&token, "/accounts/tool", &form).status
+    };
+    let answer = |purpose: &str| {
+        site.reset();
+        signed_in(&site, &device, Act::Get, PUBLISHED, purpose, &token)
+    };
+    let never = answer("/accounts/tool a1 never  send_away");
+    assert_eq!(set("never", "send_away", &never), StatusCode::SEE_OTHER);
+    let allow = "/accounts/tool a1 allow 5 send_away";
+    assert!(is_asked_for(&site, &token, allow));
+    let refused = set("allow&per_day=5", "send_away", "");
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+
+    let signed = answer(allow);
+    let made = set("allow&per_day=5", "send_away", &signed);
+    assert_eq!(made, StatusCode::SEE_OTHER);
+    assert_eq!(set("never", "send_away", ""), StatusCode::SEE_OTHER);
+    let usual = "/accounts/tool a1 usual  send_away";
+    assert!(is_asked_for(&site, &token, usual));
+    assert_eq!(set("usual", "send_away", ""), StatusCode::FORBIDDEN);
+    let signed = answer(usual);
+    assert_eq!(set("usual", "send_away", &signed), StatusCode::SEE_OTHER);
 }

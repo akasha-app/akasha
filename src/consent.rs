@@ -22,7 +22,7 @@ pub use granted::{Granted, Place as GrantedPlace};
 pub(crate) use hook::subject_of;
 pub use hook::{Akasha, Around};
 pub use notices::{Came, Notice, Stands};
-pub use rules::{Decision, Named, Rule};
+pub use rules::{Decision, Named, OfTool, Rule};
 pub use words::{Event, Happened, Origin, Said};
 
 use crate::error::{Error, Result};
@@ -43,6 +43,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -745,22 +746,95 @@ impl Consent {
             until,
         };
         let before = self.rules_text()?;
-        let mut text = before.clone();
-        if text.is_empty() {
-            text.push_str(HEADING);
-        } else if !text.ends_with('\n') {
-            text.push('\n');
-        }
         let names: Vec<&str> = action.targets.iter().map(|one| one.name.as_str()).collect();
-        text += &format!("\n{}", rule.written(&names.join(", ")));
-        let (pinned, ..) = self.pin(&text, directory).map_err(Trouble::told)?;
-        let unused = |_: &Pinned| Ok::<_, Error>(false);
-        let found = rules::judge(&pinned, act(&action), &action.targets, day_of(now), unused)?;
-        if found.is_none_or(|one| one.rule.decision != Decision::Allow) {
-            return Err(wrong("a stricter rule holds for this action"));
-        }
+        let text = with_rule(&before, &rule, &names.join(", "));
+        self.check_allowed(&text, act(&action), &action.targets, directory, now)?;
         self.rewrite_rules(&before, &text)?;
         Ok(rule)
+    }
+
+    /// Refuses a file in which something stricter holds than the consent that
+    /// was just written into it.
+    fn check_allowed(
+        &mut self,
+        text: &str,
+        act: Act,
+        targets: &[Target],
+        directory: &(impl Directory + ?Sized),
+        now: Timestamp,
+    ) -> Result<()> {
+        let (pinned, ..) = self.pin(text, directory).map_err(Trouble::told)?;
+        let unused = |_: &Pinned| Ok::<_, Error>(false);
+        let found = rules::judge(&pinned, act, targets, day_of(now), unused)?;
+        match found.is_some_and(|one| one.rule.decision == Decision::Allow) {
+            true => Ok(()),
+            false => Err(Error::Malformed(
+                "a stricter rule holds for this action".into(),
+            )),
+        }
+    }
+
+    /// Has one rule about this tool alone, wherever it acts, in place of those
+    /// there are, or none. What allows holds only while nobody knows where the
+    /// tool acts. False, and nothing changed, where less would be asked and the
+    /// person did not sign for it.
+    pub fn settle_tool(
+        &mut self,
+        (account, tool): (&str, &str),
+        to: Option<(Decision, Option<u32>)>,
+        is_signed: bool,
+        directory: Option<&dyn Directory>,
+        now: Timestamp,
+    ) -> Result<bool> {
+        // It would be a rule about every tool.
+        if tool == "*" {
+            return Err(Error::Malformed("no rule can be about this tool".into()));
+        }
+        let before = self.rules_text()?;
+        let mut left = rules::parse(&before).map_err(Error::Malformed)?;
+        let found = OfTool::find(&left, account, tool, now);
+        if found.is_widened_by(to.map(|(decision, _)| decision)) && !is_signed {
+            return Ok(false);
+        }
+        let by_hand = || Error::Malformed("the rules have to be changed by hand".into());
+        let mut text = before.clone();
+        for at in (0..left.len()).rev() {
+            if left[at].is_of_tool(account, tool) {
+                left.remove(at);
+                text = rules::without(&text, at).ok_or_else(by_hand)?;
+            }
+        }
+        if let Some((decision, per_day)) = to {
+            let rule = Rule {
+                who: None,
+                account: account.into(),
+                action: tool.into(),
+                to: Vec::new(),
+                decision,
+                per_day,
+                until: None,
+            };
+            text = with_rule(&text, &rule, "");
+            left.push(rule);
+        }
+        if rules::parse(&text).map_err(Error::Malformed)? != left {
+            return Err(by_hand());
+        }
+        if let Some((Decision::Allow, _)) = to {
+            let directory = directory.ok_or_else(crate::outside::not_running)?;
+            let accounts = directory.accounts().into_iter();
+            let mut accounts = accounts.filter(|one| one.name == account && !one.ended);
+            let connection = accounts.next().ok_or(Error::Unknown("account any more"))?;
+            let act = Act {
+                caller: &Caller::Secretary,
+                account,
+                connection: &connection.connection,
+                tool: Some(tool),
+            };
+            self.check_allowed(&text, act, &[], directory, now)?;
+        }
+        self.rewrite_rules(&before, &text)?;
+        Ok(true)
     }
 
     /// Lets the like of an action pass until the task it is for ends. It is
@@ -834,8 +908,16 @@ impl Consent {
         Ok(true)
     }
 
-    /// What the person changes here they know of, and nothing else.
+    /// What the person changes here they know of, and nothing else. Refused
+    /// where the file is not `before` any more: writing over it could lose a
+    /// rule that forbids.
     fn rewrite_rules(&mut self, before: &str, after: &str) -> Result<()> {
+        // Every change from the Desk comes through here.
+        static WRITING: Mutex<()> = Mutex::new(());
+        let _alone = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.rules_text()? != before {
+            return Err(Error::Malformed("the rules changed meanwhile".into()));
+        }
         let is_known = !self.is_new("rules", &digest(before), is_empty(before))?;
         replace(&self.rules, after)?;
         match is_known {
@@ -1595,6 +1677,16 @@ fn act(action: &Action) -> Act<'_> {
         connection: &action.connection,
         tool: Some(&action.tool),
     }
+}
+
+/// The file with one more rule at its end. `named` is told beside its targets.
+fn with_rule(text: &str, rule: &Rule, named: &str) -> String {
+    let start = match text {
+        "" => HEADING.to_owned(),
+        text if text.ends_with('\n') => text.to_owned(),
+        text => format!("{text}\n"),
+    };
+    format!("{start}\n{}", rule.written(named))
 }
 
 /// The strictest rule that matches the action now.

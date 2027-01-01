@@ -165,6 +165,11 @@ and a person who has to answer for each stops looking at what they answer.
   browser, and end with that login and with any passkey that is removed.
 - **Whoever comes to the browser within them can make rules**, which is the price.
   Each can be read and taken back under Settings.
+- The rule for one tool of an account takes the passkey in the same way where it
+  lets something pass, since a service just connected can have many tools to
+  settle. The answer is for that tool and that number. Taking the
+  rule back takes the passkey each time, as for any other, and so does asking
+  about what was forbidden.
 - What passes until a task ends takes the passkey in the same way, as it opens
   the same for a while. Taking it back needs none.
 - Every other step that takes the passkey asks each time: taking a rule back, since the rule can be
@@ -191,9 +196,15 @@ has the words for it. A way it has no words for is offered all the same.
   choose whether to believe what it says only reads, and which argument of a tool
   names the place it acts on. [Gate](gate.md#tools-gate-knows-little-of) says what
   follows from either.
+- **A tool can be settled before it is asked about.** The person has it pass so many
+  times a day, be asked about or be forbidden, or takes that back. That
+  [writes a rule](gate.md#tools-gate-knows-little-of) about this tool alone, in
+  place of the one there was, and leaves every other rule as it is.
 - **Each step needs the answer of a passkey**, given for that account and that
-  step. A login alone changes no account, and only takes back that the service is
-  believed.
+  step. A login alone changes no account. It only takes back that the service is
+  believed, and has more asked or forbidden of a tool.
+- **What a service claims is told apart from what Gate knows**, also in the data
+  the page reads, since nobody checked it.
 - **The keys never come to Akasha.** The browser posts them to a path of Gate's
   own at the same address, which works once and for a quarter of an hour. Akasha
   draws the form and hands the path through without reading what is sent. It

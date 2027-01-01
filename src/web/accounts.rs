@@ -1,13 +1,15 @@
 //! What Gate is connected to and what it did, as the page shows it.
 
-use super::Visit;
-use super::connect::{ASK, BACK, BELIEVE, CHANGED, steps_again};
+use super::connect::{ASK, BACK, BELIEVE, CHANGED, can_sign_in_again, steps_again};
 use super::doors::Doors;
 use super::html::{Html, html};
 use super::pages::{Kept, LISTED, list, time, words};
+use super::{ALLOW, Reply, TOOL, Visit, not_accepted};
+use crate::consent::{Decision, OfTool, Rule};
 use crate::error::{Error, Result};
 use crate::outside::{is_in_doubt, is_signed_out};
 use akasha_gate::{Account, CallView, Entry, LedgerFilter, Tool};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -216,6 +218,94 @@ impl Visit<'_> {
         Ok(shown)
     }
 
+    /// The accounts with their tools and what the rules say of each. What a
+    /// service says of itself is marked as such, since nobody checked it.
+    pub(super) fn accounts_json(&self) -> Result<Value> {
+        if !self.has_gate() {
+            return Ok(json!({ "has_gate": false, "rules_read": true, "accounts": [] }));
+        }
+        let accounts = self.page.outside.accounts()?;
+        let services = self.page.outside.services()?;
+        let mut consent = self.consent()?;
+        // The accounts are told of also where the file is not understood.
+        let rules = consent.rules_written().ok();
+        let mut told = Vec::new();
+        for account in &accounts {
+            let signed = &account.signed_in;
+            let person = signed.person.as_ref();
+            let person = person.map(|who| who.name.as_deref().unwrap_or(&who.id));
+            let tools = self.page.outside.tools(&account.id).ok();
+            let tools = tools.map(|tools| {
+                let tools = tools.iter();
+                let tools = tools.map(|tool| tool_json(account, tool, rules.as_deref()));
+                tools.collect::<Vec<Value>>()
+            });
+            let description = account.description.as_ref();
+            told.push(json!({
+                "id": account.id,
+                "name": account.name,
+                "service": account.service,
+                "signed_in": {
+                    "workspace": signed.workspace, "app": signed.app, "person": person,
+                },
+                "listening": account.listening,
+                "trouble": account.trouble,
+                "in_doubt": is_in_doubt(account),
+                "address": description.map(|one| &one["address"]),
+                "can_sign_in_again": can_sign_in_again(&services, account),
+                "trusts_claims": consent.trusts(account.id.as_str())?,
+                "tools": tools,
+            }));
+        }
+        Ok(json!({ "has_gate": true, "rules_read": rules.is_some(), "accounts": told }))
+    }
+
+    /// Has one tool of an account pass so many times a day, asked about, or
+    /// forbidden, wherever it acts, or go by what else holds.
+    pub(super) fn settle_tool(&self, doors: &Doors, now: Timestamp) -> Result<Reply> {
+        let wrong = || Error::Malformed("the form is not complete".into());
+        let field = |name| self.form.get(name).unwrap_or_default();
+        let (id, name, how) = (field("account"), field("tool"), field("how"));
+        let per_day = field("per_day");
+        let signed = format!("{id} {how} {per_day} {name}");
+        let is_signed = match how {
+            ALLOW => self.may_let_pass(doors, TOOL, &signed, now)?,
+            _ => self.is_signed(doors, TOOL, &signed)?,
+        };
+        let most = match per_day {
+            "" => None,
+            number => Some(number.parse().map_err(|_| wrong())?),
+        };
+        let to = match how {
+            ALLOW => Some((Decision::Allow, most)),
+            "ask" => Some((Decision::Ask, most)),
+            "never" => Some((Decision::Never, most)),
+            "usual" if most.is_none() => None,
+            _ => return Err(wrong()),
+        };
+        let accounts = self.page.outside.accounts()?;
+        let account = accounts.iter().find(|one| one.id.as_str() == id);
+        let account = account.ok_or(Error::Unknown("account any more"))?;
+        let tools = self.page.outside.tools(&account.id)?;
+        let tool = tools.iter().find(|one| one.name == name);
+        let tool = tool.ok_or(Error::Unknown("tool any more"))?;
+        if how == ALLOW && knows_target(account, tool) {
+            return Err(Error::Malformed(
+                "a rule that allows this tool has to name the place".into(),
+            ));
+        }
+        let directory = self.page.outside.directory();
+        let directory = directory.as_deref();
+        let about = (account.name.as_str(), name);
+        let mut consent = self.consent()?;
+        Ok(
+            match consent.settle_tool(about, to, is_signed, directory, now)? {
+                true => Reply::go("/settings#accounts"),
+                false => not_accepted(),
+            },
+        )
+    }
+
     /// Whether a Gate was ever set up.
     pub(super) fn has_gate(&self) -> bool {
         self.page.places.component("gate").is_dir()
@@ -268,6 +358,34 @@ impl Visit<'_> {
         );
         Ok(self.frame("What Gate did", "/sent", Kept::Still, main))
     }
+}
+
+/// Whether Gate says where the tool acts, so that a rule can name the place.
+fn knows_target(account: &Account, tool: &Tool) -> bool {
+    match &account.description {
+        Some(description) => description["tools"][&tool.name]["target"].is_string(),
+        None => tool.reads_only.is_some(),
+    }
+}
+
+/// `rules` are missing where the file is not understood.
+fn tool_json(account: &Account, tool: &Tool, rules: Option<&[Rule]>) -> Value {
+    let found = rules.map(|rules| OfTool::find(rules, &account.name, &tool.name, Timestamp::now()));
+    let own = found.as_ref().and_then(|found| found.own.as_ref());
+    let description = account.description.as_ref();
+    json!({
+        "name": tool.name,
+        "title": tool.claimed.title,
+        "description": tool.description,
+        "reads_only": tool.reads_only,
+        "claims_reads": tool.claimed.reads_only,
+        "knows_target": knows_target(account, tool),
+        "target": description.map(|one| &one["tools"][&tool.name]["target"]),
+        "arguments": description.map(|_| names_taken(&tool.schema)),
+        "rule": own.map(|rule| rule.decision.name()),
+        "per_day": own.and_then(|rule| rule.per_day),
+        "other_rules": found.and_then(|found| found.others).map(Decision::name),
+    })
 }
 
 /// The arguments of a tool that can hold a name.

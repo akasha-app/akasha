@@ -1063,6 +1063,173 @@ fn what_forbids_or_asks_holds_against_a_rule_for_unknown_targets() {
     assert_eq!(bench.ask(&unknown("a", "1")), Answer::Waiting);
 }
 
+fn settle(
+    bench: &mut Bench,
+    tool: &str,
+    to: Option<(Decision, Option<u32>)>,
+    is_signed: bool,
+) -> Result<bool> {
+    let now = bench.now;
+    let about = ("studio", tool);
+    (bench.consent).settle_tool(about, to, is_signed, Some(&bench.studio), now)
+}
+
+const TWENTY: Option<(Decision, Option<u32>)> = Some((Decision::Allow, Some(20)));
+const ASK_IT: Option<(Decision, Option<u32>)> = Some((Decision::Ask, None));
+const FORBID: Option<(Decision, Option<u32>)> = Some((Decision::Never, None));
+
+#[test]
+fn a_tool_is_settled_for_itself_and_the_last_word_counts() {
+    let mut bench = Bench::new("");
+    let post = "message.post";
+    assert!(settle(&mut bench, post, TWENTY, true).unwrap());
+    assert_eq!(bench.ask(&unknown("a", "1")), Answer::Pass);
+    assert!(settle(&mut bench, post, ASK_IT, false).unwrap());
+    assert_eq!(bench.ask(&unknown("b", "2")), Answer::Waiting);
+    assert!(settle(&mut bench, post, FORBID, false).unwrap());
+    assert_eq!(bench.ask(&unknown("c", "3")), stop("rule"));
+    assert_eq!(bench.ask(&saying("d", "4")), stop("rule"), "wherever");
+    assert_eq!(bench.consent.rules_written().unwrap().len(), 1);
+    assert!(settle(&mut bench, post, None, true).unwrap());
+    assert_eq!(bench.consent.rules_written().unwrap(), []);
+    assert_eq!(bench.ask(&unknown("e", "5")), Answer::Waiting);
+}
+
+#[test]
+fn to_settle_a_tool_takes_a_signature_where_less_is_asked_and_only_there() {
+    let states = [TWENTY, None, ASK_IT, FORBID];
+    for (at, from) in states.into_iter().enumerate() {
+        for (place, to) in states.into_iter().enumerate() {
+            let mut bench = Bench::new("");
+            assert!(settle(&mut bench, "message.post", from, true).unwrap());
+            let before = bench.consent.rules_written().unwrap();
+            let is_wider = to == TWENTY || place < at || from == TWENTY && to.is_none();
+            let done = settle(&mut bench, "message.post", to, false).unwrap();
+            assert_eq!(done, !is_wider, "{from:?} to {to:?}");
+            let after = bench.consent.rules_written().unwrap();
+            assert!(done || after == before, "{from:?} to {to:?}");
+        }
+    }
+}
+
+#[test]
+fn a_consent_that_holds_back_a_larger_one_is_not_taken_back_by_a_login_alone() {
+    let other = "[[rule]]\naccount = \"studio\"\naction = \"message.post\"\nunknown_target = true\ndecision = \"allow\"\nper_day = 100\nwho = \"secretary\"\n";
+    let mut bench = Bench::new(other);
+    let one = Some((Decision::Allow, Some(1)));
+    assert!(settle(&mut bench, "message.post", one, true).unwrap());
+    assert_eq!(bench.ask(&unknown("a", "1")), Answer::Pass);
+    assert_eq!(bench.ask(&unknown("b", "2")), Answer::Waiting);
+    assert!(!settle(&mut bench, "message.post", None, false).unwrap());
+    assert_eq!(bench.ask(&unknown("c", "3")), Answer::Waiting);
+    assert!(settle(&mut bench, "message.post", ASK_IT, false).unwrap());
+    assert_eq!(bench.ask(&unknown("d", "4")), Answer::Waiting);
+}
+
+#[test]
+fn a_rule_that_came_meanwhile_is_not_written_over() {
+    let mut bench = Bench::new("");
+    let before = bench.consent.rules_text().unwrap();
+    assert!(settle(&mut bench, "messages.list", FORBID, false).unwrap());
+    let there = bench.consent.rules_text().unwrap();
+    let after = rule("ask", "message.post", "*");
+    assert!(bench.consent.rewrite_rules(&before, &after).is_err());
+    assert_eq!(bench.consent.rules_text().unwrap(), there);
+    bench.consent.rewrite_rules(&there, &after).unwrap();
+    assert_eq!(bench.consent.rules_text().unwrap(), after);
+}
+
+#[test]
+fn settling_a_tool_leaves_every_other_rule_as_it_was() {
+    let others = [
+        rule("never", "message.post", "#payroll"),
+        rule("ask", "messages.list", "*"),
+        format!("{}until = 2999-01-01\n", rule("ask", "message.post", "*")),
+        format!("{}who = \"ai1\"\n", rule("never", "message.post", "*")),
+    ];
+    let own = rule("never", "message.post", "*");
+    let text = format!(
+        "# Mine\n\n{}\n{own}\n{}\n{}\n{}\n{own}",
+        others[0], others[1], others[2], others[3]
+    );
+    let mut bench = Bench::new(&text);
+    assert!(settle(&mut bench, "message.post", None, true).unwrap());
+    let left = bench.consent.rules_written().unwrap();
+    assert_eq!(left, rules::parse(&others.join("\n")).unwrap());
+    assert!(bench.consent.rules_text().unwrap().starts_with("# Mine\n"));
+}
+
+#[test]
+fn a_tool_is_not_allowed_in_vain_and_no_rule_grows_beyond_it() {
+    let broad = rule("never", "*", "*");
+    for other in [&broad, &rule("ask", "*", "#payroll")] {
+        let mut bench = Bench::new(other);
+        assert!(settle(&mut bench, "message.post", TWENTY, true).is_err());
+        assert_eq!(bench.consent.rules_text().unwrap(), *other);
+    }
+    let mut bench = Bench::new(&broad);
+    for to in [None, ASK_IT, FORBID] {
+        assert!(settle(&mut bench, "*", to, true).is_err(), "{to:?}");
+    }
+    assert_eq!(bench.consent.rules_text().unwrap(), broad);
+    let mut bench = Bench::new("");
+    for to in [
+        Some((Decision::Allow, None)),
+        Some((Decision::Allow, Some(0))),
+        Some((Decision::Never, Some(1))),
+    ] {
+        assert!(settle(&mut bench, "message.post", to, true).is_err());
+    }
+    let now = bench.now;
+    let about = ("studio", "message.post");
+    let away = bench.consent.settle_tool(about, TWENTY, true, None, now);
+    assert!(away.is_err());
+    assert_eq!(bench.consent.rules_text().unwrap(), "");
+}
+
+#[test]
+fn what_the_rules_say_of_a_tool_is_told_apart_from_what_the_broader_ones_do() {
+    let now = "2027-01-01T10:00:00Z".parse().unwrap();
+    let of = |text: &str| {
+        let rules = rules::parse(text).unwrap();
+        let found = OfTool::find(&rules, "studio", "message.post", now);
+        (found.own.map(|rule| rule.decision), found.others)
+    };
+    let (ask, never) = (Some(Decision::Ask), Some(Decision::Never));
+    let own = rule("ask", "message.post", "*");
+    let all = rule("never", "*", "*");
+    assert_eq!(of(""), (None, None));
+    assert_eq!(of(&format!("{all}{own}")), (ask, never));
+    assert_eq!(of(&all.replace("\"studio\"", "\"*\"")), (None, never));
+    for elsewhere in [
+        rule("never", "*", "#payroll"),
+        rule("never", "messages.list", "*"),
+        all.replace("studio", "other"),
+        format!("{all}who = \"ai1\"\n"),
+        format!("{all}until = 2000-01-01\n"),
+    ] {
+        assert_eq!(of(&elsewhere), (None, None), "{elsewhere}");
+    }
+}
+
+#[test]
+fn of_several_consents_for_a_tool_the_smallest_number_is_told() {
+    let now = "2027-01-01T10:00:00Z".parse().unwrap();
+    let allow = |most: u32| {
+        format!(
+            "[[rule]]\naccount = \"studio\"\naction = \"message.post\"\nunknown_target = true\ndecision = \"allow\"\nper_day = {most}\n"
+        )
+    };
+    for text in [allow(1) + &allow(100), allow(100) + &allow(1)] {
+        let rules = rules::parse(&text).unwrap();
+        let found = OfTool::find(&rules, "studio", "message.post", now);
+        assert_eq!(found.own.unwrap().per_day, Some(1));
+        let mut bench = Bench::new(&text);
+        assert_eq!(bench.ask(&unknown("a", "1")), Answer::Pass);
+        assert_eq!(bench.ask(&unknown("b", "2")), Answer::Waiting);
+    }
+}
+
 /// The service says of it that it only reads, and nobody checked that.
 fn claimed(id: &str, text: &str) -> Action {
     Action {
