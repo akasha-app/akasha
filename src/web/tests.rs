@@ -406,10 +406,19 @@ fn what_runs_and_waits_is_told_with_its_names() {
     );
     let errands = json!({ "1": { "task": 2, "about": "Look at the shelves" } });
     assert_eq!(told["errands"], errands);
+    assert_eq!(told["unable"], json!([]));
     assert_eq!(told["problems"][0]["what"], "gate");
     assert_eq!(told["problems"][0]["code"], "starting");
     let words = told["problems"][0]["words"].as_str().unwrap();
     assert!(words.starts_with("Gate is starting"), "{words}");
+
+    let records = Records::open(places).unwrap();
+    let failed = records.note_failure("secretary", "unpaid", now, now);
+    failed.unwrap();
+    let told = site.now(&token);
+    assert_eq!(told["unable"][0]["code"], "unpaid");
+    let problems = told["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1, "it is not told twice");
 }
 
 #[test]

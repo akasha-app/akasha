@@ -42,6 +42,7 @@ pub mod serve;
 pub mod service;
 pub mod shown;
 pub mod skills;
+pub mod standing;
 pub mod status;
 pub mod tasks;
 pub mod triage;

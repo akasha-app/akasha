@@ -1445,6 +1445,36 @@ blockquote {
 .read {
   color: var(--text-3);
 }
+.warnings {
+  flex: none;
+  max-height: 40%;
+  overflow: auto;
+}
+.unable {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 16px;
+  background: var(--fail);
+  color: var(--ground);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.unable + .unable {
+  border-top: 1px solid var(--ground);
+}
+.unable .icon {
+  flex: none;
+  margin-top: 2px;
+}
+.unable strong {
+  display: block;
+  font-size: 15px;
+}
+.unable code {
+  background: none;
+  color: inherit;
+}
 .lost {
   flex: none;
   display: flex;

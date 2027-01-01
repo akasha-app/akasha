@@ -280,13 +280,23 @@ export function Detail(props: {
       if (!grows || !scroller || !article) return;
       const box = scroller;
       let isAtEnd = true;
+      let last = box.scrollTop;
+      // Being away from the end is not enough: the box can have shrunk since
+      // it was taken there, and only the person moves it up.
       const moved = () => {
-        isAtEnd = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR;
+        const isNear =
+          box.scrollHeight - box.scrollTop - box.clientHeight < NEAR;
+        if (isNear) isAtEnd = true;
+        else if (box.scrollTop < last) isAtEnd = false;
+        last = box.scrollTop;
       };
       const follow = new ResizeObserver(() => {
-        if (isAtEnd) box.scrollTop = box.scrollHeight;
+        if (!isAtEnd) return;
+        box.scrollTop = box.scrollHeight;
+        last = box.scrollTop;
       });
       follow.observe(article);
+      follow.observe(box);
       box.addEventListener("scroll", moved, { passive: true });
       return () => {
         // The last words can come together with the end.

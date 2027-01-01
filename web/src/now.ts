@@ -33,6 +33,13 @@ export interface Problem {
   words: string;
 }
 
+/** An agent that cannot work. */
+export interface Unable {
+  who: string;
+  code: string;
+  since: string;
+}
+
 export interface Spent {
   at: string;
   share: number;
@@ -51,6 +58,9 @@ export interface Now extends Names {
   serving: string | null;
   at_login: { works: boolean } | null;
   problems: Problem[];
+  unable: Unable[];
+  /** How many messages of the person wait for an answer. */
+  unanswered: number;
   today: Record<string, { used: number; limit?: number }>;
   running: Run[];
   waiting: Waiting[];
@@ -123,6 +133,7 @@ const whys: Record<string, () => string> = {
       "The agent is signed out; sign it in with `akasha agent`",
       "AI がログアウトしている。`akasha agent` でログインする",
     ),
+  unable: () => t("The agent cannot work", "AI が動けない"),
   no_crew: () =>
     t("config.toml names no crew", "config.toml に作業係の設定がない"),
   quiet: () =>
@@ -215,6 +226,115 @@ export function problemWords(problem: Problem): [string, string] {
       ),
     ];
   return [t(`Problem with ${what}`, `${what} に問題があります`), code];
+}
+
+const unableRoles: Record<string, () => string> = {
+  secretary: () => t("The secretary", "秘書"),
+  crew: () => t("The crew", "作業係"),
+  triage: () => t("The sorting of what arrives", "届いたものの仕分け"),
+  gate: () => t("The check of what goes out", "送るものの確認"),
+};
+
+const command = (who: string) =>
+  who === "secretary" ? "`akasha agent`" : `\`akasha agent ${who}\``;
+
+/** Why an agent cannot work, and what the person can do. */
+const reasons: Record<string, (who: string) => [string, string]> = {
+  signed_out: (who) => [
+    t("The login of the AI has ended.", "AI のログインが切れています。"),
+    who === "crew"
+      ? t(
+          "Sign in to your own agent again.",
+          "ふだん使っている AI にログインし直してください。",
+        )
+      : t(
+          `Sign it in with ${command(who)}.`,
+          `${command(who)} でログインし直してください。`,
+        ),
+  ],
+  unpaid: () => [
+    t(
+      "The plan of the AI has ended, or a payment is due.",
+      "AI の契約が切れているか、支払いが済んでいません。",
+    ),
+    t(
+      "Renew or pay where you have the plan.",
+      "契約している AI のサイトで、契約と支払いを確かめてください。",
+    ),
+  ],
+  usage_limit: () => [
+    t("The usage limit of the AI is reached.", "AI の利用枠を使いきりました。"),
+    t(
+      "Wait until it starts anew, or raise it.",
+      "枠が戻るのを待つか、枠を増やしてください。",
+    ),
+  ],
+  no_program: () => [
+    t(
+      "The program of the AI is not there.",
+      "AI のプログラムが見つかりません。",
+    ),
+    t(
+      "Install it, or name it under `program` in config.toml.",
+      "入れ直すか、config.toml の `program` に場所を書いてください。",
+    ),
+  ],
+};
+
+export interface Warning {
+  title: string;
+  why: string;
+  /** What the person can do. */
+  what: string;
+}
+
+/** The agents that cannot work, those with the same reason in one. */
+export function warnings(now: Now): Warning[] {
+  const byReason = new Map<string, Unable[]>();
+  for (const one of now.unable) {
+    const needsOwn = one.code === "signed_out";
+    const key = needsOwn ? `${one.code} ${one.who}` : one.code;
+    byReason.set(key, [...(byReason.get(key) ?? []), one]);
+  }
+  return [...byReason.values()].map((all) => {
+    const [{ code, who }] = all as [Unable];
+    const since = all.map((one) => one.since).sort()[0] as string;
+    const names = all.map((one) => unableRoles[one.who]?.() ?? one.who);
+    const [why, what] = reasons[code]?.(who) ?? [
+      t(`It fails each time (${code}).`, `動かすたびに失敗します（${code}）。`),
+      t(
+        "It is tried again. The Journal tells of each run.",
+        "自動でまたためします。「実行」に1回ごとの記録があります。",
+      ),
+    ];
+    const isSecretary = all.some((one) => one.who === "secretary");
+    const count = isSecretary ? now.unanswered : 0;
+    const waiting =
+      count > 0
+        ? t(
+            count === 1
+              ? " 1 message waits for an answer."
+              : ` ${count} messages wait for an answer.`,
+            `返事を待っている発言が${count}件あります。`,
+          )
+        : "";
+    // A new login is noticed without that.
+    const again =
+      isSecretary && reasons[code] && code !== "signed_out"
+        ? t(
+            " Then write to the secretary, and it starts at once.",
+            "直ったあとに秘書へ話しかけると、すぐ動きだします。",
+          )
+        : "";
+    return {
+      title: t(
+        `${names.join(", ")} cannot work since ${time(since)}`,
+        `${names.join("と")}が動けません（${time(since)} から）`,
+      ),
+      why: `${why}${waiting}`,
+      what: `${what}${again}`,
+    };
+  });
 }
 
 /** The page in one sentence. */

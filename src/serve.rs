@@ -22,20 +22,24 @@ use crate::progress::{self, Doing, Line};
 use crate::records::{Clerk, Ended, Job, Outcome, Records, Run, Whose};
 use crate::senses::{self, Engine, Watch};
 use crate::shown::Shown;
+use crate::standing::{self, Unable};
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
 use crate::variables;
-use crate::wake::{self, Due, Seat, Situation, Untold, Waiting, plan_errands, spent_until};
+use crate::wake::{
+    self, Due, KeptOut, Seat, Situation, Untold, Waiting, Why, plan_errands, spent_until,
+};
 use crate::{ask, planted, run, said, triage, web};
 use akasha_gate::Connector;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
@@ -49,8 +53,8 @@ const BEGIN: SignedDuration = SignedDuration::from_secs(30);
 const MARGIN: Duration = Duration::from_secs(300);
 /// How long the folders of runs that went wrong are kept.
 const KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
-/// How long nothing starts after the agent was found signed out.
-const SIGNED_OUT: Duration = Duration::from_secs(3600);
+/// How long nothing starts by itself after the agent was kept from working.
+const KEPT_OUT: Duration = Duration::from_secs(3600);
 /// How long after the person could not be told that something waits it is
 /// tried again.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -94,6 +98,18 @@ pub struct Report {
     pub questions: Option<usize>,
 }
 
+/// How far a conversation was told of something.
+struct Telling {
+    /// Since when the secretary cannot work, by which one time is told from
+    /// the next.
+    since: Timestamp,
+    /// How often it certainly was not. Gate keeps what became of a message
+    /// under its key, so the next try takes another one.
+    tries: u32,
+    /// When it is tried again.
+    again: Option<Timestamp>,
+}
+
 /// What wakes the loop.
 pub enum Event {
     /// Something that is kept elsewhere changed.
@@ -116,6 +132,8 @@ pub enum Event {
     Told(Posting),
     /// It was taken back.
     TakenBack,
+    /// What became of telling a conversation that the secretary cannot work.
+    ToldUnable(String, Timestamp, Posting),
     /// What became of telling conversations about actions that wait or
     /// settled.
     Noticed(Vec<(Notice, Noticed)>),
@@ -166,6 +184,8 @@ struct Serve {
     noticing: bool,
     /// When each action is told of again that could not be.
     notice_later: HashMap<String, Timestamp>,
+    /// The conversations that were told that the secretary cannot work.
+    told_unable: HashMap<String, Telling>,
     shown: Shown,
     cleaned: Option<Timestamp>,
     report: Report,
@@ -213,6 +233,7 @@ pub fn serve(places: &Places, key: Key, services: Vec<Connector>) -> Result<()> 
         telling: false,
         noticing: false,
         notice_later: HashMap::new(),
+        told_unable: HashMap::new(),
         shown: Shown::new(Arc::new(outside.clone())),
         cleaned: None,
         report: Report {
@@ -342,6 +363,21 @@ impl Serve {
                 let noted = self.consent.note_waiting(Some(&mark));
                 self.note("consent", noted);
             }
+            Event::ToldUnable(name, since, told) => {
+                let now = Timestamp::now();
+                let telling = self.told_unable.get_mut(&name);
+                if let Some(telling) = telling.filter(|telling| telling.since == since) {
+                    telling.again = match told {
+                        Posting::At(_) | Posting::Lost => None,
+                        Posting::Later => Some(after(now, AGAIN)),
+                        Posting::Not => {
+                            telling.tries += 1;
+                            let pause = AGAIN * 2_u32.pow(telling.tries - 1);
+                            (telling.tries <= NOTICE_TRIES).then(|| after(now, pause))
+                        }
+                    };
+                }
+            }
             Event::TakenBack => {
                 self.telling = false;
                 let noted = self.consent.note_waiting(None);
@@ -414,6 +450,9 @@ impl Serve {
         if let Some(config) = self.note("config", config) {
             self.config = config;
         }
+        // Before anything starts by them, as what began earlier counts for
+        // the settings of before.
+        standing::forget_over(&self.places, &self.config, &self.records)?;
         self.outside.set_board(self.config.tasks.board());
         self.tasks.show_items_at(self.outside.place());
         let variables = variables::read(&self.places);
@@ -484,6 +523,7 @@ impl Serve {
         self.tell_waiting();
         alarm.ring_at(self.tell_conversations(now));
 
+        alarm.ring_at(self.tell_unable(&plan.waiting)?);
         alarm.ring_when_over(&plan.waiting);
         self.report.waiting = plan.waiting;
         if self.written.as_ref() != Some(&self.report) {
@@ -580,7 +620,10 @@ impl Serve {
             // Without an answer it goes on unmarked: the secretary still
             // decides what to do with it.
             let found = planted::found(&answer.unwrap_or_default(), &asked);
-            let _ = events.blocking_send(Event::Works("screening", failed));
+            let _ = events.blocking_send(Event::Works(
+                "screening",
+                failed.filter(|code| is_ours(code)),
+            ));
             let _ = events.blocking_send(Event::Screened(asked, found));
         });
         Ok(())
@@ -685,7 +728,8 @@ impl Serve {
             let failed = answer.as_ref().err().map(code);
             // Nobody said that it is meant, so it goes the ordinary way.
             let meant = said::asking_the_secretary(&answer.unwrap_or_default());
-            let _ = events.blocking_send(Event::Works("triage", failed));
+            let _ =
+                events.blocking_send(Event::Works("triage", failed.filter(|code| is_ours(code))));
             let _ = events.blocking_send(Event::Meant(asked, meant));
         });
         Ok(None)
@@ -1120,7 +1164,7 @@ impl Serve {
             tomorrow: tomorrow(),
             later: self.config.triage.later,
             zone: TimeZone::system(),
-            signed_out: self.signed_out()?,
+            kept_out: self.kept_out()?,
         };
         for run in running {
             if let Job::Task { task, .. } = run.job {
@@ -1202,25 +1246,86 @@ impl Serve {
         self.records.dream_in(task)
     }
 
-    /// Until when nothing starts because the last run found the agent signed
-    /// out. A login since then, or a new start of this program, ends that.
-    fn signed_out(&self) -> Result<Option<Timestamp>> {
-        let last = self.records.last_ended()?.and_then(|run| run.ended);
-        let Some((at, ended)) = last else {
+    /// Until when nothing starts because the agent is kept from working. A new
+    /// start of this program ends that, as what was wrong may be over.
+    fn kept_out(&self) -> Result<Option<KeptOut>> {
+        let Some(out) = self.unable_secretary()? else {
             return Ok(None);
         };
-        if ended.outcome != Outcome::SignedOut || at < self.report.since {
+        Ok((out.last >= self.report.since).then(|| KeptOut {
+            signed_out: out.code == Error::SignedOut.code(),
+            until: after(out.last, KEPT_OUT),
+        }))
+    }
+
+    /// What keeps the secretary from working, when trying again soon does not
+    /// change it.
+    fn unable_secretary(&self) -> Result<Option<Unable>> {
+        standing::forget_over(&self.places, &self.config, &self.records)?;
+        let all = standing::unable(&self.places, &self.config, &self.records)?;
+        let mut all = all.into_iter();
+        Ok(all.find(|one| one.who == standing::SECRETARY && standing::lasts(&one.code)))
+    }
+
+    /// Tells the conversations in which the person waits for an answer that
+    /// the secretary cannot work, once for each time it is kept from that.
+    /// Returns when to try again.
+    fn tell_unable(&mut self, waiting: &[Waiting]) -> Result<Option<Timestamp>> {
+        let Some(unable) = self.unable_secretary()? else {
+            self.told_unable.clear();
             return Ok(None);
+        };
+        let now = Timestamp::now();
+        let held = |name: &str| {
+            waiting.iter().any(|one| {
+                one.conversation.as_deref() == Some(name)
+                    && matches!(one.why, Some(Why::SignedOut | Why::Unable))
+            })
+        };
+        let mut waits = HashSet::new();
+        for one in self.inbox.waiting()? {
+            let Some(name) = one.conversation.filter(|name| held(name)) else {
+                continue;
+            };
+            if !one.said_to_secretary {
+                continue;
+            }
+            waits.insert(name.clone());
+            let since = unable.since;
+            let first = Telling {
+                since,
+                tries: 0,
+                again: None,
+            };
+            let telling = match self.told_unable.entry(name.clone()) {
+                Entry::Vacant(new) => new.insert(first),
+                Entry::Occupied(known) if known.get().since != since => {
+                    let telling = known.into_mut();
+                    *telling = first;
+                    telling
+                }
+                Entry::Occupied(known) => match known.get().again {
+                    Some(at) if at <= now => known.into_mut(),
+                    _ => continue,
+                },
+            };
+            telling.again = None;
+            let (at, tries) = (since.as_millisecond(), telling.tries);
+            let key = format!("unable-{at}-{tries}-{name}");
+            let arrival = self.inbox.item(one.n)?.and_then(|item| item.change.arrival);
+            let is_direct = arrival.is_some_and(|arrival| arrival["direct"] == true);
+            let link = is_direct.then(|| format!("{}/now", self.config.web.origin()));
+            let language = self.config.language().map(String::from);
+            let (events, tells) = (self.events.clone(), self.tells.clone());
+            std::thread::spawn(move || {
+                let told = tells.unable(&name, link.as_deref(), language.as_deref(), &key);
+                let _ = events.blocking_send(Event::ToldUnable(name, since, told));
+            });
         }
-        let state = self.places.agent(self.config.models.secretary.kind);
-        let signed_in = [".credentials.json", "auth.json"].iter().any(|name| {
-            let changed = std::fs::metadata(state.join(name)).and_then(|meta| meta.modified());
-            let since = changed
-                .ok()
-                .and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok());
-            since.is_some_and(|since| i128::from(since.as_secs()) > i128::from(at.as_second()))
-        });
-        Ok((!signed_in).then(|| after(at, SIGNED_OUT)))
+        // Nobody is left to tell where the message was erased meanwhile.
+        let tellings = self.told_unable.iter();
+        let waits = tellings.filter(|(name, _)| waits.contains(*name));
+        Ok(waits.filter_map(|(_, one)| one.again).min())
     }
 
     /// Follows up the runs that ended, and returns the others.
@@ -1241,20 +1346,6 @@ impl Serve {
             let stays = self.records.clerk(run.id)?.is_some();
             if went_well(&ended) && !stays {
                 let _ = std::fs::remove_dir_all(self.places.run(run.id));
-            }
-            let who = match run.job {
-                Job::Errand { .. } => "crew",
-                _ => "agent",
-            };
-            match ended.outcome {
-                Outcome::SignedOut => {
-                    let code = Error::SignedOut.code();
-                    self.report.problems.insert(who.into(), code.into());
-                }
-                Outcome::Finished => {
-                    self.report.problems.remove(who);
-                }
-                _ => {}
             }
         }
         Ok(running)
@@ -1304,7 +1395,7 @@ impl Serve {
         // has to try again; what a turn that went wrong may not have told
         // goes to the Desk, rather than being told a second time.
         if let Job::Conversation { reports, .. } = &run.job
-            && ended.outcome != Outcome::SignedOut
+            && !ended.kept_out()
         {
             for report in reports {
                 self.mark_told(report, ended.outcome == Outcome::Finished)?;
@@ -1321,7 +1412,7 @@ impl Serve {
         }
         let how = match ended.outcome {
             Outcome::Finished => Settled::Done,
-            Outcome::SignedOut => Settled::Untried,
+            _ if ended.kept_out() => Settled::Untried,
             _ => Settled::Again,
         };
         self.inbox.settle(run.id, how, now)
@@ -1695,6 +1786,12 @@ pub(crate) fn code(error: &Error) -> String {
     }
 }
 
+/// Whether a model was not even asked. How one stands that was, the records
+/// tell.
+fn is_ours(code: &str) -> bool {
+    ["not_set", "daily_limit"].contains(&code)
+}
+
 /// When the day begins that limits are counted by next.
 fn tomorrow() -> Timestamp {
     let day = ZonedDateTime::now().start_of_day();
@@ -1751,7 +1848,7 @@ fn ask_hosted(
             all.map(|item| (item.n, triage::later(&why))).collect()
         }
     };
-    let _ = events.blocking_send(Event::Works("triage", failed));
+    let _ = events.blocking_send(Event::Works("triage", failed.filter(|code| is_ours(code))));
     verdicts
 }
 
@@ -1991,6 +2088,23 @@ mod tests {
             all.push(format!("{key} {conversation}"));
         }
 
+        fn unable(
+            &self,
+            conversation: &str,
+            link: Option<&str>,
+            _: Option<&str>,
+            key: &str,
+        ) -> Posting {
+            let mut all = self.0.lock().unwrap();
+            // The first try certainly does not arrive.
+            let is_first = !all.iter().any(|one| one.starts_with("unable"));
+            all.push(format!("{key} {conversation} {}", link.unwrap_or("-")));
+            match is_first {
+                true => Posting::Not,
+                false => Posting::Lost,
+            }
+        }
+
         fn shows(&self, conversation: &str, line: Option<&str>) {
             let mut all = self.0.lock().unwrap();
             all.push(format!("shows {conversation} {}", line.unwrap_or("-")));
@@ -2125,6 +2239,7 @@ mod tests {
                 telling: false,
                 noticing: false,
                 notice_later: HashMap::new(),
+                told_unable: HashMap::new(),
                 shown: Shown::new(told.clone()),
                 cleaned: None,
                 report: Report {
@@ -2240,6 +2355,108 @@ mod tests {
             let run = self.serve.records.run(id).unwrap().unwrap();
             self.serve.follow(&run, &Ended::with(outcome)).unwrap();
         }
+    }
+
+    #[test]
+    fn a_turn_that_met_its_limit_halfway_was_a_try() {
+        let mut lab = Lab::new(false, "");
+        let n = lab.says("Is it dry?", json!({ "person": true, "mentions": true }));
+        lab.triage(n);
+        let job = Job::Conversation {
+            conversation: "studio/C1/1.5".into(),
+            items: vec![n],
+            person: true,
+            reports: Vec::new(),
+        };
+        let now = Timestamp::now();
+        let id = lab.serve.records.create(&job, now).unwrap();
+        lab.serve.inbox.take(&[n], id, now).unwrap();
+        let ended = Ended {
+            error: Some("usage_limit".into()),
+            used_tools: true,
+            ..Ended::with(Outcome::Failed)
+        };
+        lab.serve.records.end(id, &ended, now).unwrap();
+        lab.serve.settle().unwrap();
+        let item = lab.serve.inbox.waiting().unwrap().remove(0);
+        assert_eq!((item.state, item.tried), (State::Now, 1));
+    }
+
+    #[test]
+    fn who_waits_for_an_answer_is_told_once_that_the_secretary_cannot_work() {
+        let mut lab = Lab::new(false, "");
+        let n = lab.says("Is it dry?", json!({ "person": true, "mentions": true }));
+        lab.triage(n);
+        // A turn for it found the plan ended.
+        let job = Job::Conversation {
+            conversation: "studio/C1/1.5".into(),
+            items: vec![n],
+            person: true,
+            reports: Vec::new(),
+        };
+        let records = &lab.serve.records;
+        let id = records.create(&job, Timestamp::now()).unwrap();
+        lab.serve.inbox.take(&[n], id, Timestamp::now()).unwrap();
+        let ended = Ended {
+            error: Some("unpaid".into()),
+            ..Ended::with(Outcome::Failed)
+        };
+        records.end(id, &ended, Timestamp::now()).unwrap();
+        assert!(lab.serve.settle().unwrap().is_empty());
+        let item = lab.serve.inbox.waiting().unwrap().remove(0);
+        assert_eq!((item.state, item.tried), (State::Now, 0), "it is no try");
+
+        let told = |lab: &Lab| {
+            let all = lab.told.all().into_iter();
+            all.filter(|one| one.starts_with("unable"))
+                .collect::<Vec<_>>()
+        };
+        let plan = |lab: &mut Lab| {
+            let situation = lab.serve.situation(&[]).unwrap();
+            let plan = situation.plan(&lab.serve.config.runs, Timestamp::now());
+            lab.serve.tell_unable(&plan.waiting).unwrap();
+            plan
+        };
+        let waits = plan(&mut lab).waiting;
+        assert_eq!(waits[0].why, Some(Why::Unable));
+        let hears = |lab: &mut Lab| {
+            let event = lab.events.blocking_recv().unwrap();
+            lab.serve.take(event).unwrap();
+        };
+        hears(&mut lab);
+        plan(&mut lab);
+        assert_eq!(told(&lab).len(), 1, "not at once");
+        let telling = lab.serve.told_unable.values_mut().next().unwrap();
+        telling.again = Some(Timestamp::now());
+        assert_eq!(lab.serve.tell_unable(&[]).unwrap(), None, "nobody waits");
+        plan(&mut lab);
+        hears(&mut lab);
+        plan(&mut lab);
+        let all = told(&lab);
+        assert_eq!(all.len(), 2, "no more once it may have arrived: {all:?}");
+        assert!(
+            all[1].ends_with("-1-studio/C1/1.5 studio/C1/1.5 -"),
+            "{all:?}"
+        );
+
+        // It worked and failed anew before anybody looked.
+        let records = &lab.serve.records;
+        let now = Timestamp::now();
+        records.note_works("secretary", now, now).unwrap();
+        let later = after(now, Duration::from_secs(1));
+        records
+            .note_failure("secretary", "unpaid", now, later)
+            .unwrap();
+        plan(&mut lab);
+        hears(&mut lab);
+        assert_eq!(told(&lab).len(), 3, "told of the next time as well");
+
+        // It works again, so the message gets its turn.
+        lab.serve
+            .records
+            .note_works("secretary", later, later)
+            .unwrap();
+        assert_eq!(plan(&mut lab).conversations.len(), 1);
     }
 
     #[test]

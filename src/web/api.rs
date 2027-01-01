@@ -80,6 +80,8 @@ impl Visit<'_> {
     fn now(&self) -> Result<Value> {
         let status = status::status(&self.page.places)?;
         let problems = status.problems.iter();
+        // The page tells of an agent that cannot work apart, above each page.
+        let problems = problems.filter(|(what, _)| !status.is_unable(what));
         let problems: Vec<Value> = problems
             .map(|(what, code)| {
                 json!({ "what": what, "code": code, "words": status::trouble(what, code) })

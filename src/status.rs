@@ -9,6 +9,7 @@ use crate::records::{Job, Records, Run, Usage, Whose};
 use crate::run::midnight;
 use crate::serve::Report;
 use crate::service::{self, Registered};
+use crate::standing::{self, Unable};
 use crate::tasks::Tasks;
 use crate::wake::{Waiting, Why};
 use jiff::Timestamp;
@@ -25,7 +26,14 @@ pub struct Status {
     pub serving: Option<Timestamp>,
     /// How it is registered to start when the person logs in, or null.
     pub at_login: Option<Registered>,
+    /// What does not work, with the code of its error. An agent in `unable`
+    /// stands here as well.
     pub problems: BTreeMap<String, String>,
+    /// The agents that cannot work.
+    pub unable: Vec<Unable>,
+    /// How many messages of the person wait for an answer of the secretary,
+    /// with none under way.
+    pub unanswered: usize,
     pub today: BTreeMap<&'static str, Today>,
     pub running: Vec<Shown>,
     pub waiting: Vec<Waiting>,
@@ -111,7 +119,13 @@ pub fn status(places: &Places) -> Result<Status> {
         .open_ended()?
         .into_iter()
         .filter(|run| run.process.is_none_or(|p| p.runs()));
-    let counts = Inbox::open(&places.inbox())?.counts()?;
+    let inbox = Inbox::open(&places.inbox())?;
+    let counts = inbox.counts()?;
+    let waiting_items = inbox.waiting()?;
+    let unanswered = waiting_items
+        .iter()
+        .filter(|item| item.said_to_secretary && item.state != State::Running);
+    let unable = standing::unable(places, &config, &records)?;
     let share = config.runs.share;
     let mut usage = BTreeMap::new();
     let whose = [
@@ -133,14 +147,21 @@ pub fn status(places: &Places) -> Result<Status> {
         }
     }
     let questions = report.as_ref().and_then(|report| report.questions);
-    let (serving, problems, waiting) = match report {
+    let (serving, mut problems, waiting) = match report {
         Some(report) => (Some(report.since), report.problems, report.waiting),
         None => Default::default(),
     };
+    problems.extend(
+        unable
+            .iter()
+            .map(|one| (one.problem().into(), one.code.clone())),
+    );
     Ok(Status {
         serving,
         at_login: service::registered(places),
         problems,
+        unable,
+        unanswered: unanswered.count(),
         today,
         running: running.map(Shown::from).collect(),
         waiting,
@@ -165,6 +186,60 @@ pub(crate) fn report(places: &Places) -> Option<Report> {
     let report: Report = serde_json::from_slice(&report).ok()?;
     // What an ended one said last is not true any more.
     report.process.runs().then_some(report)
+}
+
+/// That an agent cannot work, since when, and what the person can do.
+pub(crate) fn unable(one: &Unable, messages: usize, time: impl Fn(Timestamp) -> String) -> String {
+    let (who, login) = match one.who.as_str() {
+        standing::SECRETARY => ("The secretary".into(), "`akasha agent`".into()),
+        standing::CREW => ("The crew".into(), "its own command".into()),
+        role => (
+            format!("The {role} model"),
+            format!("`akasha agent {role}`"),
+        ),
+    };
+    let (why, what) = match one.code.as_str() {
+        "signed_out" => ("its login has ended", format!("Sign it in with {login}.")),
+        "unpaid" => (
+            "its plan has ended or a payment is due",
+            "Renew or pay where you have the plan.".into(),
+        ),
+        "usage_limit" => (
+            "its usage limit is reached",
+            "Wait until the limit starts anew, or raise it.".into(),
+        ),
+        "no_program" => (
+            "its program is not there",
+            "Install it, or name it under `program` in config.toml.".into(),
+        ),
+        code => {
+            return format!(
+                "{who} cannot work since {}: it fails each time ({code}). It is tried again.{}",
+                time(one.since),
+                unanswered(one, messages)
+            );
+        }
+    };
+    let again = match one.who.as_str() {
+        standing::SECRETARY => {
+            " It is tried again within an hour, and at once when `akasha serve` is started again."
+        }
+        _ => "",
+    };
+    format!(
+        "{who} cannot work since {}: {why}. {what}{again}{}",
+        time(one.since),
+        unanswered(one, messages)
+    )
+}
+
+fn unanswered(one: &Unable, messages: usize) -> String {
+    match messages {
+        _ if one.who != standing::SECRETARY => String::new(),
+        0 => String::new(),
+        1 => " 1 message waits for its answer.".into(),
+        n => format!(" {n} messages wait for its answer."),
+    }
 }
 
 /// What does not work, in words where a code would not tell the person what
@@ -218,6 +293,11 @@ fn unread(places: &Places) -> Result<usize> {
 }
 
 impl Status {
+    /// Whether it is an agent that `unable` tells more about.
+    pub(crate) fn is_unable(&self, what: &str) -> bool {
+        self.unable.iter().any(|one| one.problem() == what)
+    }
+
     pub fn text(&self) -> String {
         self.text_in(&TimeZone::system())
     }
@@ -244,8 +324,13 @@ impl Status {
             ),
             None => "Akasha does not start by itself when you log in. `akasha install service` has it do so.".into(),
         });
+        for one in &self.unable {
+            line(unable(one, self.unanswered, time));
+        }
         for (what, code) in &self.problems {
-            line(trouble(what, code));
+            if !self.is_unable(what) {
+                line(trouble(what, code));
+            }
         }
         for (role, today) in &self.today {
             let calls = match *role {
@@ -432,6 +517,7 @@ fn explain(why: Why) -> &'static str {
         Why::DailyLimit => "the limit of runs for today is reached",
         Why::RetryLater => "the last run moved nothing",
         Why::SignedOut => "the agent is signed out; sign it in with `akasha agent`",
+        Why::Unable => "the agent cannot work",
         Why::NoCrew => "config.toml names no crew",
         Why::Quiet => "it waits until no conversation with your words waits",
         Why::UsageShare => {
@@ -442,6 +528,65 @@ fn explain(why: Why) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_agent_that_cannot_work_is_told_with_since_when_why_and_what_to_do() {
+        let (_dir, places) = places();
+        let records = Records::open(&places).unwrap();
+        let fails = |code| {
+            let at = Timestamp::UNIX_EPOCH;
+            records.note_failure("secretary", code, at, at).unwrap();
+            let status = status(&places).unwrap();
+            assert_eq!(status.problems["secretary"], code);
+            let text = status.text_in(&TimeZone::UTC);
+            let mut lines = text
+                .lines()
+                .filter(|line| line.contains("secretary cannot"));
+            let line = lines.next().unwrap().to_owned();
+            assert!(!text.contains("Problem with"), "{text}");
+            line
+        };
+        let line = fails("unpaid");
+        assert!(
+            line.starts_with("The secretary cannot work since Jan 01 00:00: its plan has ended")
+        );
+        assert!(line.contains("Renew or pay"));
+        assert!(fails("signed_out").contains("`akasha agent`"));
+        assert!(fails("usage_limit").contains("limit starts anew"));
+        assert!(fails("no_program").contains("Install it"));
+        assert!(fails("agent_failed").contains("fails each time (agent_failed)"));
+        // The model that judges for Gate is not Gate.
+        let mut told = idle(Process::current().unwrap());
+        told.problems
+            .insert("gate".into(), "already_running".into());
+        write(&places, &told);
+        let at = Timestamp::UNIX_EPOCH;
+        records.note_failure("gate", "unpaid", at, at).unwrap();
+        std::fs::write(
+            places.config(),
+            "models.secretary.kind = \"claude\"\nmodels.gate.kind = \"claude\"",
+        )
+        .unwrap();
+        let both = status(&places).unwrap();
+        assert_eq!(both.problems["gate"], "already_running");
+        assert_eq!(both.problems["gate_model"], "unpaid");
+        assert!(both.text().contains("Gate does not run"));
+        records.note_works("gate", at, at).unwrap();
+        std::fs::remove_file(places.report()).unwrap();
+
+        let one = Unable {
+            who: "secretary".into(),
+            code: "unpaid".into(),
+            since: Timestamp::UNIX_EPOCH,
+            last: Timestamp::UNIX_EPOCH,
+        };
+        let line = unable(&one, 3, |_| "then".into());
+        assert!(line.ends_with("3 messages wait for its answer."));
+        records
+            .note_works("secretary", Timestamp::UNIX_EPOCH, Timestamp::UNIX_EPOCH)
+            .unwrap();
+        assert!(status(&places).unwrap().problems.is_empty());
+    }
+
     use super::*;
     use crate::config::AgentKind;
     use crate::process::Process;

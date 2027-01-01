@@ -42,6 +42,16 @@ pub struct Clerk {
     pub holds: Vec<String>,
 }
 
+/// What keeps the agent from working.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeptOut {
+    /// Whether it needs a login. That a new one is there is noticed; whether
+    /// anything else is over shows only when the agent is started.
+    pub signed_out: bool,
+    /// When it is tried again by itself.
+    pub until: Timestamp,
+}
+
 /// Everything the rules look at.
 #[derive(Clone, Debug)]
 pub struct Situation {
@@ -65,8 +75,8 @@ pub struct Situation {
     /// When the items that could wait are read.
     pub later: Time,
     pub zone: TimeZone,
-    /// Nothing can start before that time, since the agent is signed out.
-    pub signed_out: Option<Timestamp>,
+    /// Nothing can start, since the agent is kept from working.
+    pub kept_out: Option<KeptOut>,
     /// The reports that wait to be told in the flow their task came from.
     pub untold: Vec<Untold>,
     /// The task that dreams, which waits for quiet.
@@ -102,6 +112,8 @@ pub enum Why {
     /// The last run moved nothing.
     RetryLater,
     SignedOut,
+    /// Something else than a missing login keeps the agent from working.
+    Unable,
     NoCrew,
     /// It waits until no flow with the person's words to the secretary waits.
     Quiet,
@@ -396,7 +408,7 @@ impl Situation {
             });
             let reason = if let Some(at) = again {
                 Some((Why::RetryLater, Some(at)))
-            } else if let Some(held) = self.signed_out(now).or_else(|| self.spent(now)) {
+            } else if let Some(held) = self.kept_out(now).or_else(|| self.spent(now)) {
                 Some(held)
             } else if self.dream == Some(due.task) && self.person_waits() {
                 Some((Why::Quiet, None))
@@ -468,7 +480,7 @@ impl Situation {
         let reason = if !urgent && at.is_some_and(|at| at > now) {
             Some((Why::Later, at))
         } else {
-            self.signed_out(now).or_else(|| self.spent(now))
+            self.kept_out(now).or_else(|| self.spent(now))
         };
         if let Some((why, until)) = reason {
             turns.plan.waiting.push(Waiting {
@@ -540,7 +552,7 @@ impl Situation {
             }
             let flows = vec![flow.to_owned()];
             let reason = self
-                .signed_out(now)
+                .kept_out(now)
                 .or_else(|| self.spent(now))
                 .or_else(|| (turns.left == 0).then_some(self.daily_limit()));
             let seat = match reason {
@@ -586,7 +598,13 @@ impl Situation {
     /// What keeps a conversation waiting. Something new in it is worth
     /// another try at once.
     fn held(&self, items: &[&Item], limits: &Runs, now: Timestamp) -> Option<Held> {
-        if let Some(held) = self.signed_out(now) {
+        // The person may write because they paid, and a start that fails at once
+        // costs nothing.
+        let may_be_over = self.kept_out.is_some_and(|out| !out.signed_out)
+            && items
+                .iter()
+                .any(|item| item.said_to_secretary && item.is_new);
+        if let Some(held) = self.kept_out(now).filter(|_| !may_be_over) {
             return Some(held);
         }
         let items = items.iter().filter(|item| item.state != State::Kept);
@@ -598,9 +616,13 @@ impl Situation {
         (at > now).then_some((Why::RetryLater, Some(at)))
     }
 
-    fn signed_out(&self, now: Timestamp) -> Option<Held> {
-        let until = self.signed_out.filter(|&until| until > now)?;
-        Some((Why::SignedOut, Some(until)))
+    fn kept_out(&self, now: Timestamp) -> Option<Held> {
+        let out = self.kept_out.filter(|out| out.until > now)?;
+        let why = match out.signed_out {
+            true => Why::SignedOut,
+            false => Why::Unable,
+        };
+        Some((why, Some(out.until)))
     }
 
     fn daily_limit(&self) -> Held {
@@ -742,7 +764,7 @@ mod tests {
             tomorrow: "2026-12-22T00:00:00Z".parse().unwrap(),
             later: Time::constant(8, 0, 0, 0),
             zone: TimeZone::UTC,
-            signed_out: None,
+            kept_out: None,
             untold: Vec::new(),
             dream: None,
             spent: None,
@@ -758,6 +780,7 @@ mod tests {
             said_to_secretary: false,
             state,
             tried: 0,
+            is_new: true,
             since: at(since),
         }
     }
@@ -1207,6 +1230,31 @@ mod tests {
     }
 
     #[test]
+    fn new_words_of_the_person_try_an_agent_again_that_cannot_work() {
+        let message = |n, name: &str, person, is_new| Item {
+            is_new,
+            ..message(n, State::Now, name, person)
+        };
+        let mut situation = situation(vec![
+            message(1, "a", true, false),
+            message(2, "b", true, true),
+            message(3, "c", false, true),
+        ]);
+        situation.due = vec![due(1, 0, "08:00:00")];
+        let until = at("09:30:00");
+        let out = |signed_out| Some(KeptOut { signed_out, until });
+        situation.kept_out = out(false);
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        let started: Vec<&str> = plan.conversations.iter().map(|one| &*one.name).collect();
+        assert_eq!(started, ["b"]);
+        assert_eq!(why(&plan), [(Why::Unable, Some(until)); 3]);
+        // A new login would be noticed.
+        situation.kept_out = out(true);
+        let plan = situation.plan(&limits(), at("09:00:00"));
+        assert!(plan.conversations.is_empty());
+    }
+
+    #[test]
     fn nothing_starts_while_the_agent_is_signed_out() {
         let items = vec![
             message(1, State::Now, "a", true),
@@ -1214,7 +1262,10 @@ mod tests {
         ];
         let mut situation = situation(items);
         situation.due = vec![due(1, 0, "08:00:00")];
-        situation.signed_out = Some(at("09:30:00"));
+        situation.kept_out = Some(KeptOut {
+            signed_out: true,
+            until: at("09:30:00"),
+        });
         let plan = situation.plan(&limits(), at("09:00:00"));
         assert_eq!(why(&plan), [(Why::SignedOut, Some(at("09:30:00"))); 3]);
         let plan = situation.plan(&limits(), at("09:30:00"));

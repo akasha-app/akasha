@@ -3,7 +3,7 @@
 
 use crate::agent::{Launch, Own, Talk};
 use crate::components::answer;
-use crate::config::{Config, Role};
+use crate::config::{Agent, Config, Role};
 use crate::confine::{self, Policy, prepare, temporary};
 use crate::error::{Error, Result};
 use crate::places::Places;
@@ -11,13 +11,14 @@ use crate::program;
 use crate::proxy::{Desk, Hosts, Proxy};
 use crate::records::Records;
 use crate::run::{OPENED, environment, midnight, note_processes, serve_home};
+use crate::standing;
 use acp_adapter::acp::schema::ProtocolVersion;
 use acp_adapter::acp::v1::schema::{
     ContentBlock, InitializeRequest, NewSessionRequest, PermissionOptionKind, PromptRequest,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionNotification, SessionUpdate,
 };
-use acp_adapter::acp::{self, Client, ConnectTo, ErrorCode};
+use acp_adapter::acp::{self, Client, ConnectTo};
 use jiff::Timestamp;
 use serde_json::json;
 use std::io::{Read, Write};
@@ -31,19 +32,39 @@ const LIMIT: Duration = Duration::from_secs(120);
 /// How much longer the process around it may take to end.
 const MARGIN: Duration = Duration::from_secs(20);
 
-/// The answer of the role's model to the question. It counts as a call of
-/// the role, whatever comes of it.
-pub fn ask(places: &Places, config: &Config, role: Role, question: &str) -> Result<String> {
-    let failed = |code: &str| Error::Component {
+fn failed(role: Role, code: &str) -> Error {
+    Error::Component {
         command: format!("the {} model", role.name()),
         code: code.into(),
-    };
-    let agent = config.models.of(role).ok_or_else(|| failed("not_set"))?;
+    }
+}
+
+/// The answer of the role's model to the question. It counts as a call of
+/// the role, whatever comes of it, and the records tell whether the model can
+/// be asked at all.
+pub fn ask(places: &Places, config: &Config, role: Role, question: &str) -> Result<String> {
+    let agent = config
+        .models
+        .of(role)
+        .ok_or_else(|| failed(role, "not_set"))?;
     let records = Records::open(places)?;
     let limit = agent.per_day.unwrap_or(u32::MAX);
-    if !records.call(role, limit, midnight(), Timestamp::now())? {
-        return Err(failed("daily_limit"));
+    let began = Timestamp::now();
+    if !records.call(role, limit, midnight(), began)? {
+        return Err(failed(role, "daily_limit"));
     }
+    let answer = put(places, agent, role, question);
+    let now = Timestamp::now();
+    match &answer {
+        Ok(_) => records.note_works(role.name(), began, now)?,
+        Err(error) => {
+            records.note_failure(role.name(), &crate::serve::code(error), began, now)?;
+        }
+    }
+    answer
+}
+
+fn put(places: &Places, agent: &Agent, role: Role, question: &str) -> Result<String> {
     let outer = temporary()?;
     std::fs::create_dir(outer.path().join(OPENED))?;
     let mut command = Command::new(std::env::current_exe()?);
@@ -60,12 +81,12 @@ pub fn ask(places: &Places, config: &Config, role: Role, question: &str) -> Resu
         .stderr(Stdio::null());
     let done = answer(command.spawn()?, question, LIMIT + MARGIN);
     crate::process::end(&confine::recorded(&outer.path().join(PROCESSES)));
-    let (well, out) = done.ok_or_else(|| failed("no_answer"))?;
-    let out = String::from_utf8(out).map_err(|_| failed("unreadable"))?;
+    let (well, out) = done.ok_or_else(|| failed(role, "no_answer"))?;
+    let out = String::from_utf8(out).map_err(|_| failed(role, "unreadable"))?;
     match well {
         true => Ok(out),
         // It is the code of an error and nothing the model wrote.
-        false => Err(failed(out.trim())),
+        false => Err(failed(role, out.trim())),
     }
 }
 
@@ -123,8 +144,7 @@ fn carry_out(role: &str, outer: &Path) -> Result<String> {
     match answered {
         Ok(Some(answer)) => Ok(answer),
         Ok(None) => Err(Error::Agent("no answer in time".into())),
-        Err(error) if error.code == ErrorCode::AUTH_REQUIRED => Err(Error::SignedOut),
-        Err(_) => Err(Error::Agent("it could not answer".into())),
+        Err(error) => Err(standing::error_of(&error)),
     }
 }
 

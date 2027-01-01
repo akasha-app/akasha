@@ -23,6 +23,7 @@ use crate::records::{Ended, Job, Limit, Outcome, Records, Usage, Whose};
 use crate::repository::{self, Moment};
 use crate::serve::Report;
 use crate::skills;
+use crate::standing;
 use crate::variables;
 use acp_adapter::acp::schema::ProtocolVersion;
 use acp_adapter::acp::v1::ConnectionTo;
@@ -443,22 +444,25 @@ fn work(
     // What still runs loses its way out before it is ended.
     drop(runtime);
 
-    let outcome = spoken_outcome(spoken);
     Ok(Ended {
-        error: (outcome == Outcome::Failed).then(|| "agent_failed".into()),
         refused: refused.load(Ordering::Relaxed),
         hosts: proxy.take_refused(),
-        ..Ended::with(outcome)
+        used_tools: journal.lock().unwrap().has_used_tools(),
+        ..how_it_ended(spoken)
     })
 }
 
-pub(crate) fn spoken_outcome(spoken: acp::Result<Outcome>) -> Outcome {
-    match spoken {
-        Ok(outcome) => outcome,
-        Err(error) if error.code == ErrorCode::AUTH_REQUIRED => Outcome::SignedOut,
+/// How a talk with an agent ended, without what the agent said of it.
+pub(crate) fn how_it_ended(spoken: acp::Result<Outcome>) -> Ended {
+    match spoken.map_err(|error| standing::error_of(&error)) {
+        Ok(outcome) => Ended::with(outcome),
+        Err(Error::SignedOut) => Ended::with(Outcome::SignedOut),
         Err(error) => {
             eprintln!("akasha: {error}");
-            Outcome::Failed
+            Ended {
+                error: Some(error.code().into()),
+                ..Ended::with(Outcome::Failed)
+            }
         }
     }
 }

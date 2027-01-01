@@ -121,6 +121,19 @@ direct conversation could not be posted, and an [account](desk.md#accounts) they
 have to sign in to again. An action the direct conversation names brings no
 second message there.
 
+## When the secretary cannot work
+
+An agent that is [kept from working](starting-and-finishing.md#an-agent-that-cannot-work)
+cannot say so. Akasha does, in the same way as it tells that something waits: in
+one message of fixed wording, in the conversation in which the person spoke to
+the secretary, and once for each time it is kept from working. The message says
+that the answer comes later. In the direct conversation a link leads to the
+reason. A channel learns no reason, since the person's plan is nobody else's
+business. Nothing is said where a rule forbids it.
+
+What was tried several times and failed otherwise is told in the same way when
+Akasha stops trying.
+
 ## Conversations with others
 
 The secretary takes part in the channels the person names, under its own
