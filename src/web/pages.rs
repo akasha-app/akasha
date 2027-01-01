@@ -1,59 +1,14 @@
 //! What each page shows.
 
-use super::accounts::{ACCOUNTS, AGAIN};
+use super::connect::BACK;
 use super::doors::Doors;
-use super::html::{Html, html};
-use super::{Reply, Visit, ais, api, front, version};
+use super::{Reply, Visit, api, front};
 use crate::consent;
 use crate::error::{Error, Result};
 use serde_json::Value;
 
 /// How often a day a target is not asked about after the person said so.
 pub const PER_DAY: u32 = 20;
-
-const PAGES: [(&str, &str); 10] = [
-    ("/", "Desk"),
-    ("/now", "Now"),
-    ("/inbox", "Inbox"),
-    ("/tasks", "Tasks"),
-    ("/journal", "Journal"),
-    ("/sent", "Sent"),
-    (ACCOUNTS, "Accounts"),
-    ("/rules", "Rules"),
-    (ais::AIS, "Other AIs"),
-    ("/settings", "Settings"),
-];
-
-fn document(title: &str, nav: Html, main: Html) -> Html {
-    html!(
-        r#"<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{} · Akasha</title><link rel="stylesheet" href="/style.css">
-<script src="/page.js" defer></script></head>
-<body><header><strong>Akasha</strong>{}</header>{}</body></html>"#,
-        title,
-        nav,
-        main
-    )
-}
-
-/// How a page goes on by itself.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Kept {
-    Still,
-    Live,
-}
-
-/// `asks` is the question of an AI the person came with, which they are led to
-/// next.
-pub fn failed(why: &str) -> Html {
-    let main = html!(
-        r#"<main><h1>That did not work</h1><p class="sheet">{}</p><p><a href="/">Back to the Desk</a></p></main>"#,
-        why
-    );
-    document("Failed", Html::none(), main)
-}
 
 fn word(value: &Value) -> &str {
     value.as_str().unwrap_or("")
@@ -92,53 +47,22 @@ pub fn words(value: &Value) -> String {
 impl Visit<'_> {
     pub(super) fn show(&self, path: &str, doors: &Doors) -> Result<Reply> {
         match path {
-            "/accounts/connect" => self.connect_page(doors),
-            AGAIN => self.again_page(doors),
-            ACCOUNTS => self.accounts_page(doors),
-            _ if front::draws(path) => Ok(front::index(&self.config, &self.proof())),
+            BACK => self.connect_page(),
+            _ if front::draws(path) => Ok(self.index()),
             _ if path.starts_with(api::UNDER) => self.tell(path, doors),
             _ => Err(Error::Unknown("page")),
         }
     }
 
-    pub(super) fn hidden(&self) -> Html {
-        html!(
-            r#"<input type="hidden" name="proof" value="{}">"#,
-            self.proof()
-        )
-    }
-
-    pub(super) fn frame(&self, title: &str, at: &str, kept: Kept, main: Html) -> Html {
-        let links = PAGES.iter().map(|&(path, name)| match path == at {
-            true => html!(r#"<a href="{}" aria-current="page">{}</a>"#, path, name),
-            false => html!(r#"<a href="{}">{}</a>"#, path, name),
-        });
-        let nav = html!("<nav>{}</nav>", links.collect::<Html>());
-        let main = html!("<h1>{}</h1>{}", title, main).into_string();
-        let version = version(&main);
-        let main = Html::made(main);
-        let main = match kept {
-            Kept::Still => html!("<main>{}</main>", main),
-            Kept::Live => html!(
-                r#"<main data-live data-version="{}">{}</main>"#,
-                version,
-                main
-            ),
-        };
-        document(title, nav, main)
+    /// The page that is drawn in the browser, whichever it is.
+    pub(super) fn index(&self) -> Reply {
+        front::index(self.config.language(), &self.proof(), &Value::Null)
     }
 
     /// Whether a passkey can be asked for under this address.
     pub(super) fn has_passkey(&self, doors: &Doors) -> Result<bool> {
         let keys = doors.passkeys()?;
         Ok(keys.iter().any(|key| key.host == self.address.host))
-    }
-}
-
-pub fn list(lines: impl Iterator<Item = Html>, none: &'static str) -> Html {
-    match lines.collect::<Html>().into_string() {
-        lines if lines.is_empty() => html!("<p>{}</p>", none),
-        lines => html!(r#"<ul class="list sheet">{}</ul>"#, Html::made(lines)),
     }
 }
 

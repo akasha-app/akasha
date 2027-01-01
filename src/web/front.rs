@@ -2,8 +2,8 @@
 //! `build.rs` looks for.
 
 use super::{Reply, digest};
-use crate::config::Config;
 use axum::http::StatusCode;
+use serde_json::Value;
 use std::sync::LazyLock;
 
 const INDEX: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/web/dist/index.html"));
@@ -14,11 +14,12 @@ const STYLE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/web/dist/
 const LANGUAGE: &str = r#"<html lang="en">"#;
 const PAGE: &str = r#"<meta name="akasha-page" content="" />"#;
 const PROOF: &str = r#"<meta name="akasha-proof" content="" />"#;
+const TOLD: &str = r#"<meta name="akasha-told" content="" />"#;
 
 /// The first part of each address that is drawn in the browser.
-const OURS: [&str; 12] = [
-    "", "wait", "now", "more", "tasks", "inbox", "journal", "sent", "ledger", "rules", "ais",
-    "settings",
+const OURS: [&str; 13] = [
+    "", "wait", "now", "more", "tasks", "inbox", "journal", "sent", "ledger", "accounts", "rules",
+    "ais", "settings",
 ];
 
 pub fn draws(path: &str) -> bool {
@@ -42,22 +43,28 @@ pub fn file(path: &str) -> Option<Reply> {
 }
 
 /// The one document behind every address that is drawn in the browser. It
-/// carries the proof by which what it sends is known to come from there.
-pub fn index(config: &Config, proof: &str) -> Reply {
+/// carries the proof by which what it sends is known to come from there, and
+/// what only this answer tells, if anything.
+pub fn index(language: Option<&str>, proof: &str, told: &Value) -> Reply {
     // The settings take nothing but the letters of a language tag. Without
     // one, the page goes by the browser.
-    let language = match config.language() {
+    let language = match language {
         Some(tag) => format!(r#"<html lang="{tag}">"#),
         None => "<html>".into(),
     };
-    let page = format!(
-        r#"<meta name="akasha-page" content="{}" />"#,
-        VERSION.as_str()
-    );
-    let proof = format!(r#"<meta name="akasha-proof" content="{proof}" />"#);
+    let meta = |name: &str, content: &str| {
+        let content = content.replace('&', "&amp;").replace('"', "&quot;");
+        let content = content.replace('<', "&lt;").replace('>', "&gt;");
+        format!(r#"<meta name="akasha-{name}" content="{content}" />"#)
+    };
+    let told = match told {
+        Value::Null => String::new(),
+        told => told.to_string(),
+    };
     let index = INDEX
         .replacen(LANGUAGE, &language, 1)
-        .replacen(PAGE, &page, 1)
-        .replacen(PROOF, &proof, 1);
+        .replacen(PAGE, &meta("page", &VERSION), 1)
+        .replacen(PROOF, &meta("proof", proof), 1)
+        .replacen(TOLD, &meta("told", &told), 1);
     Reply::new(StatusCode::OK, "text/html; charset=utf-8", index)
 }

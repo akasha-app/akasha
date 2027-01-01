@@ -115,8 +115,18 @@ async fn answer(State(plans): State<Plans>, method: Method, uri: Uri, body: Byte
     (head, format!("event: message\ndata: {message}\n\n")).into_response()
 }
 
-fn accounts(desk: &Browser) -> String {
-    desk.open("/accounts").body
+/// The id of the account that is made for these tests.
+fn id(desk: &Browser) -> String {
+    let account = desk.account("plans").expect("it is connected");
+    account["id"].as_str().unwrap().to_owned()
+}
+
+/// Says that the team is the place an issue is saved at.
+fn say_the_team(desk: &Browser) {
+    let (id, target) = (id(desk), "save_issue team");
+    let fields = [("account", id.as_str()), ("target", target)];
+    let said = desk.step("/accounts/describe", &fields, &format!("{id} {target}"));
+    assert_eq!(said.status, 303, "{}", said.body);
 }
 
 /// Connects the service under the name `plans`, as the person does on the Desk.
@@ -124,14 +134,18 @@ fn connected(settings: &str) -> (Lab, Run, Browser, Plans) {
     let plans = Plans::open();
     let (lab, run) = asked_in(Lab::with(settings));
     let desk = lab.desk();
-    let page = desk.open("/accounts/connect").body;
     let address = format!("http://127.0.0.1:{}/mcp", plans.port);
-    let typed = [("name", "plans"), ("address", &address)];
-    let asked = desk.send(&page, &["data-signs=\"mcp sign-in\""], &typed);
+    let fields = [
+        ("service", "mcp"),
+        ("how", "sign-in"),
+        ("name", "plans"),
+        ("address", &address),
+    ];
+    let signs = format!("mcp sign-in plans  {address} ");
+    let asked = desk.step("/accounts/connect", &fields, &signs);
     assert_eq!(asked.status, 200, "{}", asked.body);
-    let done = desk.send(&asked.body, &["/gate/"], &[]);
-    let told = desk.open(done.to()).body;
-    assert!(told.contains("plans is connected."), "{told}");
+    let done = desk.hand_over(&asked, &[]);
+    assert!(done.to().ends_with(&id(&desk)), "{}", done.to());
     (lab, run, desk, plans)
 }
 
@@ -151,7 +165,9 @@ fn let_pass(desk: &Browser, run: &Run, waits: &Value, title: &str) {
 }
 
 fn believe(desk: &Browser) {
-    let believed = desk.send(&accounts(desk), &["/accounts/believe"], &[]);
+    let id = id(desk);
+    let fields = [("account", id.as_str()), ("how", "believe")];
+    let believed = desk.step("/accounts/believe", &fields, &format!("{id} believe"));
     assert_eq!(believed.status, 303, "{}", believed.body);
 }
 
@@ -173,9 +189,7 @@ fn a_service_gate_knows_nothing_of_is_used_as_far_as_the_person_says() {
     assert_eq!(plans.titles(), ["Dry the proofs", "Order paper"]);
 
     // Once the place is known, only a rule for that place holds.
-    let typed = [("target", "save_issue team")];
-    let said = desk.send(&accounts(&desk), &["/accounts/describe"], &typed);
-    assert_eq!(said.status, 303, "{}", said.body);
+    say_the_team(&desk);
     let waits = save(&run, "Cut the mats", "ENG");
     assert_eq!(state(&waits), "waiting", "{waits}");
     let_pass(&desk, &run, &waits, "Cut the mats");
@@ -187,9 +201,7 @@ fn a_service_gate_knows_nothing_of_is_used_as_far_as_the_person_says() {
 #[test]
 fn a_place_the_person_forbids_is_not_reached_by_another_name_for_it() {
     let (lab, run, desk, plans) = connected("");
-    let typed = [("target", "save_issue team")];
-    let said = desk.send(&accounts(&desk), &["/accounts/describe"], &typed);
-    assert_eq!(said.status, 303, "{}", said.body);
+    say_the_team(&desk);
     let rule = |to: &str, decision: &str| {
         format!(
             "[[rule]]\naccount = \"plans\"\naction = \"save_issue\"\nto = [\"team:{to}\"]\ndecision = \"{decision}\"\n"

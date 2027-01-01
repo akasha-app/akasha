@@ -6,7 +6,8 @@ import { poll } from "./poll.ts";
 /** How long an answer may take before the person is told. */
 const PATIENCE = 15_000;
 
-const meta = (name: string) =>
+/** What the server wrote into the page. */
+export const onPage = (name: string) =>
   document.querySelector<HTMLMetaElement>(`meta[name=akasha-${name}]`)?.content;
 
 /** Akasha answered, but not with what was asked for. */
@@ -83,7 +84,7 @@ export function createReading<T extends object>(of: {
       read: () => ask(path),
       heard: (said) => {
         // Another Akasha answers than the one this page came from.
-        if (said.page && said.page !== meta("page")) return location.reload();
+        if (said.page && said.page !== onPage("page")) return location.reload();
         keep(said);
         setHeard(path);
         setClock(new Date());
@@ -156,8 +157,21 @@ export function submit<T>(
   patience?: number | null,
 ): Promise<T> {
   const form = new URLSearchParams(fields);
-  form.set("proof", meta("proof") ?? "");
+  form.set("proof", onPage("proof") ?? "");
   return ask(path, form, patience);
+}
+
+/** Sends a form in place of which the browser shows what comes next. */
+export function leave(path: string, fields: [name: string, value: string][]) {
+  const form = document.createElement("form");
+  Object.assign(form, { method: "post", action: path, hidden: true });
+  for (const [name, value] of [...fields, ["proof", onPage("proof") ?? ""]]) {
+    const field = document.createElement("input");
+    Object.assign(field, { type: "hidden", name, value });
+    form.append(field);
+  }
+  document.body.append(form);
+  form.submit();
 }
 
 /** The same, and tells `done` once it is.

@@ -122,7 +122,7 @@ When the user decides, record what they said with `akasha task answer 12@5
 | `waiting` | A change on the board waits for the user. Go on with something else, or `release` the task with a time to look again. After the decision, repeat exactly the same request with the `key` in the error |
 | `refused` | The user or a rule does not want it. Do not try it in other words |
 | `tracker_failed`, `outcome_unknown` | Under the same key it stays so. Look at the item, and for `add` also whether the issue was made. If nothing was done, try once more with a new key. If a part was, tell the user what is missing |
-| `missing_permission` | The account may not use the board. Tell the user to sign in to it again on the Settings page. This step was not done, and the same request goes on under the `key` in the error afterwards |
+| `missing_permission` | The account may not use the board. Tell the user to sign in to it again on the Accounts page. This step was not done, and the same request goes on under the `key` in the error afterwards |
 | `unknown_board`, `several_boards` | The settings name no open board, or the owner has several of that title. Nothing was done. Tell the user |
 | `tracker_unreachable` | The board cannot be reached from here. What is kept here can still be changed |
 | `item_gone`, `unsupported_by_item` | Look at the item on the board, and ask the user |

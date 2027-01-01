@@ -10,20 +10,25 @@ use serde_json::json;
 /// Goes on to the page the keys are typed on. With keys the service wants to be
 /// told who the person is.
 fn begin(desk: &Browser, name: &str, how: &str) -> Answer {
-    let page = desk.open("/accounts/connect").body;
-    let signs = format!("data-signs=\"made-up {how}\"");
-    let typed = [("name", name), ("person", "haru")];
-    let typed = match how {
-        "keys" => &typed[..],
-        _ => &typed[..1],
-    };
-    let asked = desk.send(&page, &[&signs], typed);
+    let mut fields = vec![("service", "made-up"), ("how", how), ("name", name)];
+    let person = if how == "keys" { "haru" } else { "" };
+    if how == "keys" {
+        fields.push(("person", person));
+    }
+    let signs = format!("made-up {how} {name} {person}");
+    let asked = desk.step("/accounts/connect", &fields, &signs);
     assert_eq!(asked.status, 200, "{}", asked.body);
     asked
 }
 
-fn accounts(desk: &Browser) -> String {
-    desk.open("/accounts").body
+fn of(desk: &Browser, path: &str, id: &str) -> Answer {
+    desk.step(path, &[("account", id)], id)
+}
+
+/// The id of an account there is.
+fn id_of(desk: &Browser, name: &str) -> String {
+    let account = desk.account(name).expect(name);
+    account["id"].as_str().unwrap().to_owned()
 }
 
 #[test]
@@ -32,42 +37,31 @@ fn an_account_is_connected_with_keys_gets_new_ones_and_is_disconnected() {
     let desk = lab.desk();
 
     let asked = begin(&desk, "print", "keys");
-    let wrong = desk.send(&asked.body, &["/gate/"], &[("pin", "wrong")]);
+    let wrong = desk.hand_over(&asked, &[("pin", "wrong")]);
     assert_eq!(wrong.status, 303, "{}", wrong.body);
-    let told = desk.open(wrong.to()).body;
-    assert!(
-        told.contains("The service refused. It said: wrong_key"),
-        "{told}"
-    );
-    assert!(!accounts(&desk).contains("print"));
+    let why = "/accounts/connect?failed=service_refused&why=wrong_key";
+    assert!(wrong.to().ends_with(why), "{}", wrong.to());
+    assert!(desk.account("print").is_none());
 
     let asked = begin(&desk, "print", "keys");
-    let done = desk.send(&asked.body, &["/gate/"], &[("pin", "1234")]);
-    let told = desk.open(done.to()).body;
-    assert!(told.contains("print is connected."), "{told}");
-    let there = accounts(&desk);
-    assert!(there.contains("for haru"), "{there}");
-    let id = between(there.split("print").nth(1).unwrap(), "id=\"account-", "\"").to_owned();
+    let done = desk.hand_over(&asked, &[("pin", "1234")]);
+    let account = desk.account("print").expect("it is connected");
+    assert_eq!(account["signed_in"]["person"], "haru");
+    let id = account["id"].as_str().unwrap();
+    let connected = format!("/accounts/connect?connected={id}");
+    assert!(done.to().ends_with(&connected), "{}", done.to());
 
-    let holds = ["/accounts/rekey", id.as_str()];
-    let asked = desk.send(&there, &holds, &[]);
-    let done = desk.send(&asked.body, &["/gate/"], &[("pin", "4321")]);
-    assert!(
-        done.to().ends_with(&format!("connected={id}")),
-        "{}",
-        done.to()
+    let asked = of(&desk, "/accounts/rekey", id);
+    let done = desk.hand_over(&asked, &[("pin", "4321")]);
+    assert!(done.to().ends_with(&connected), "{}", done.to());
+    assert_eq!(
+        desk.account("print").unwrap()["signed_in"]["person"],
+        "haru"
     );
 
-    let there = accounts(&desk);
-    assert!(there.contains("for haru"), "{there}");
-    let holds = ["/accounts/disconnect", id.as_str()];
-    let gone = desk.send(&there, &holds, &[]);
+    let gone = of(&desk, "/accounts/disconnect", id);
     assert_eq!(gone.to(), "/accounts");
-    let there = accounts(&desk);
-    assert!(
-        !there.contains("print") && there.contains("studio"),
-        "{there}"
-    );
+    assert!(desk.account("print").is_none() && desk.account("studio").is_some());
 }
 
 /// Whether the page of that answer may lead to this address by a form.
@@ -84,11 +78,10 @@ fn an_account_is_connected_by_signing_in_at_the_service() {
     let lab = Lab::new();
     let desk = lab.desk();
     // The studio is the person's own account there already.
-    let there = accounts(&desk);
-    desk.send(&there, &["/accounts/disconnect"], &[]);
+    of(&desk, "/accounts/disconnect", &id_of(&desk, "studio"));
 
     let asked = begin(&desk, "print", "sign-in");
-    let led = desk.send(&asked.body, &["/gate/"], &[("setup", "any")]);
+    let led = desk.hand_over(&asked, &[("setup", "any")]);
     assert_eq!(led.status, 303, "{}", led.body);
     let to = led.to();
     assert!(to.starts_with("https://made-up.example/allow?"), "{to}");
@@ -102,8 +95,9 @@ fn an_account_is_connected_by_signing_in_at_the_service() {
     );
 
     let done = desk.open(&format!("{back}?state={state}&code=allowed"));
-    let told = desk.open(done.to()).body;
-    assert!(told.contains("print is connected."), "{told}");
+    let id = id_of(&desk, "print");
+    let connected = format!("/accounts/connect?connected={id}");
+    assert_eq!(done.to(), connected);
     // The link is good for once.
     let again = desk.open(&format!("{back}?state={state}&code=allowed"));
     assert!(
@@ -113,35 +107,29 @@ fn an_account_is_connected_by_signing_in_at_the_service() {
     );
 
     // One who signs in again has the same account as before.
-    let there = accounts(&desk);
-    let id = between(&there, "id=\"account-", "\"").to_owned();
-    let asked = desk.send(&there, &["/accounts/sign-in", &id], &[]);
-    let led = desk.send(&asked.body, &["/gate/"], &[("setup", "any")]);
+    let asked = of(&desk, "/accounts/sign-in", &id);
+    let led = desk.hand_over(&asked, &[("setup", "any")]);
     let state = between(led.to(), "state=", "&").to_owned();
     let done = desk.open(&format!("{back}?state={state}&code=allowed"));
-    assert!(
-        done.to().ends_with(&format!("connected={id}")),
-        "{}",
-        done.to()
-    );
-    assert_eq!(accounts(&desk).matches("id=\"account-").count(), 1);
+    assert_eq!(done.to(), connected);
+    assert_eq!(desk.accounts().len(), 1);
 
     let asked = begin(&desk, "press", "sign-in");
-    let led = desk.send(&asked.body, &["/gate/"], &[("setup", "any")]);
+    let led = desk.hand_over(&asked, &[("setup", "any")]);
     let state = between(led.to(), "state=", "&").to_owned();
     let refused = desk.open(&format!("{back}?state={state}&error=access_denied"));
     assert_eq!(refused.to(), "/accounts/connect?refused");
-    assert!(!accounts(&desk).contains("press"));
+    assert!(desk.account("press").is_none());
 }
 
 #[test]
 fn a_sign_in_that_ended_is_told_of_once_and_waits_until_the_person_signs_in_again() {
     let lab = Lab::new();
     let desk = lab.desk();
-    let id = between(&accounts(&desk), "id=\"account-", "\"").to_owned();
+    let id = id_of(&desk, "studio");
     // It comes after the studio, and the message has to go through it.
     let asked = begin(&desk, "yard", "keys");
-    desk.send(&asked.body, &["/gate/"], &[("pin", "1234")]);
+    desk.hand_over(&asked, &[("pin", "1234")]);
     assert_eq!(desk.desk()["signed_out"], json!([]));
 
     lab.board.end_sign_in("studio");
@@ -155,12 +143,12 @@ fn a_sign_in_that_ended_is_told_of_once_and_waits_until_the_person_signs_in_agai
         told,
         json!([{ "id": id, "name": "studio", "service": "made-up", "tells_news": true }])
     );
-    let page = desk.open("/accounts/again").body;
-    assert!(page.contains("Sign in to studio again"), "{page}");
-    assert!(!page.contains("Sign in to yard again"), "{page}");
+    let signed_out =
+        || ["studio", "yard"].map(|one| desk.account(one).unwrap()["signed_out"].take());
+    assert_eq!(signed_out(), [json!(true), json!(false)]);
 
-    let asked = desk.send(&page, &["/accounts/sign-in", &id], &[]);
-    let led = desk.send(&asked.body, &["/gate/"], &[("setup", "any")]);
+    let asked = of(&desk, "/accounts/sign-in", &id);
+    let led = desk.hand_over(&asked, &[("setup", "any")]);
     let state = between(led.to(), "state=", "&");
     let done = desk.open(&format!("/accounts/connect?state={state}&code=allowed"));
     assert!(
@@ -172,9 +160,7 @@ fn a_sign_in_that_ended_is_told_of_once_and_waits_until_the_person_signs_in_agai
         posted(&lab, "person").is_empty().then_some(())
     });
     assert_eq!(desk.desk()["signed_out"], json!([]));
-    let page = desk.open("/accounts/again").body;
-    assert!(page.contains("Every account is signed in"), "{page}");
-    assert!(!page.contains("/accounts/sign-in"), "{page}");
+    assert_eq!(signed_out(), [json!(false), json!(false)]);
     // One taken back would leave no trace on the board.
     let sent = desk.open("/api/sent").body;
     assert_eq!(sent.matches("message.post").count(), 1, "{sent}");
@@ -196,7 +182,7 @@ fn a_clerk_that_does_not_know_a_new_account_leaves_and_the_next_one_does() {
 
     let desk = lab.desk();
     let asked = begin(&desk, "print", "keys");
-    desk.send(&asked.body, &["/gate/"], &[("pin", "1234")]);
+    desk.hand_over(&asked, &[("pin", "1234")]);
     crate::lab::until("the clerk left", || (!clerk.process.runs()).then_some(()));
     lab.board.say(Speaker::Person, "person", None, "And today?");
     let next = lab.run();
