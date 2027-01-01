@@ -31,6 +31,9 @@ const WHILE_IT_STARTS: &str = match cfg!(target_os = "macos") {
     false => "This takes a moment.",
 };
 
+pub(super) const BELIEVE: &str = "believe";
+pub(super) const ASK: &str = "ask";
+
 const SIGN_IN: &str = "sign-in";
 const KEYS: &str = "keys";
 
@@ -335,7 +338,10 @@ impl Visit<'_> {
 
     fn finish_sign_in(&self, state: &str) -> Result<Reply> {
         let answer = match self.query.get("code") {
-            Some(code) => SignInAnswer::Code(code.into()),
+            Some(code) => SignInAnswer::Code {
+                code: code.into(),
+                issuer: self.query.get("iss").map(Into::into),
+            },
             None => SignInAnswer::Refused,
         };
         // On to an address without the code, which the browser keeps.
@@ -367,6 +373,7 @@ impl Visit<'_> {
             name: name.into(),
             service: service.into(),
             person: Some(person.to_owned()).filter(|person| !person.is_empty()),
+            description: None,
             replace: false,
         };
         let what = match how {
@@ -406,6 +413,28 @@ impl Visit<'_> {
             true => Ok(Reply::go("/settings#accounts")),
             false => Err(Error::Unknown("account any more")),
         }
+    }
+
+    /// Whether what the service says only reads passes from now on.
+    pub(super) fn believe_account(&self, doors: &Doors) -> Result<Reply> {
+        let field = |name| self.form.get(name).unwrap_or_default();
+        let (account, how) = (field("account"), field("how"));
+        let believes = match how {
+            BELIEVE => true,
+            ASK => false,
+            _ => return Err(Error::Malformed("the form is not complete".into())),
+        };
+        // To be asked more often takes nothing but the login.
+        let signed = format!("{account} {how}");
+        if believes && !self.is_signed(doors, "/accounts/believe", &signed)? {
+            return Ok(not_accepted());
+        }
+        let accounts = self.page.outside.accounts()?;
+        if !accounts.iter().any(|one| one.id.as_str() == account) {
+            return Err(Error::Unknown("account any more"));
+        }
+        self.consent()?.trust(account, believes)?;
+        Ok(Reply::go("/settings#accounts"))
     }
 
     /// The page the keys are typed on.

@@ -23,6 +23,7 @@ pub(crate) fn post(id: &str) -> Action {
             reaches_others: Some(true),
             can_be_undone: Some(false),
         },
+        claims_to_read: false,
         reach: Some(Reach {
             kind: "private channel".into(),
             people: 1,
@@ -854,15 +855,123 @@ fn do_not_ask_again_is_a_rule_of_the_persons() {
     assert!(matches!(refused, Err(Error::Malformed(_))));
     let kept = std::fs::read_to_string(bench.places.rules()).unwrap();
     assert_eq!(kept, ask);
+}
 
-    let mut bench = Bench::new("");
-    let nowhere = Action {
+/// What nobody knows anything of, as a server of tools may offer it.
+fn unknown(id: &str, text: &str) -> Action {
+    Action {
         targets: Vec::new(),
-        ..post("a")
+        facts: Facts::default(),
+        reach: None,
+        ..saying(id, text)
+    }
+}
+
+#[test]
+fn a_tool_whose_target_nobody_knows_is_allowed_for_itself_so_many_times_a_day() {
+    let mut bench = Bench::new("");
+    bench.ask(&unknown("a", "1"));
+    let now = bench.now;
+    let written = (bench.consent).allow_always("a", 2, None, &bench.studio, now);
+    let line = "allow message.post to targets nobody knows on studio, 2 in a day";
+    assert_eq!(written.unwrap().describe(), line);
+    bench.restart();
+    let rules = bench.consent.rules_written().unwrap();
+    assert_eq!(rules[0].describe(), line);
+
+    assert_eq!(bench.ask(&unknown("b", "2")), Answer::Pass);
+    assert_eq!(bench.ask(&unknown("c", "3")), Answer::Pass);
+    assert_eq!(bench.ask(&unknown("d", "4")), Answer::Waiting, "used up");
+    bench.later(24 * 60 + 1);
+    let other = Action {
+        tool: "messages.list".into(),
+        ..unknown("e", "5")
     };
-    bench.ask(&nowhere);
-    let refused = bench.consent.allow_always("a", 1, None, &bench.studio, now);
-    assert!(matches!(refused, Err(Error::Malformed(_))));
+    assert_eq!(bench.ask(&other), Answer::Waiting, "another tool");
+    let known = Action {
+        facts: Facts::default(),
+        ..saying("f", "6")
+    };
+    assert_eq!(bench.ask(&known), Answer::Waiting, "its target is known");
+    assert_eq!(bench.ask(&unknown("g", "7")), Answer::Pass);
+}
+
+#[test]
+fn what_forbids_or_asks_holds_against_a_rule_for_unknown_targets() {
+    let allow = "[[rule]]\naccount = \"studio\"\naction = \"message.post\"\nunknown_target = true\ndecision = \"allow\"\nper_day = 2\n";
+    // Where it goes nobody knows, so it can go there.
+    let never = rule("never", "*", "#payroll");
+    let mut bench = Bench::new(&format!("{allow}{never}"));
+    assert_eq!(bench.ask(&unknown("a", "1")), stop("rule"));
+    let ask = rule("ask", "*", "#payroll");
+    let mut bench = Bench::new(&format!("{allow}{ask}"));
+    assert_eq!(bench.ask(&unknown("a", "1")), Answer::Waiting);
+}
+
+/// The service says of it that it only reads, and nobody checked that.
+fn claimed(id: &str, text: &str) -> Action {
+    Action {
+        claims_to_read: true,
+        ..unknown(id, text)
+    }
+}
+
+#[test]
+fn what_a_service_says_only_reads_passes_where_the_person_trusts_it() {
+    let mut bench = Bench::new("");
+    assert_eq!(bench.ask(&claimed("a", "1")), Answer::Waiting);
+    assert_eq!(
+        bench.state("a"),
+        State::Waiting,
+        "the person, not the model"
+    );
+
+    bench.consent.trust("c1", true).unwrap();
+    bench.restart();
+    assert!(bench.consent.trusts("c1").unwrap());
+    // As many as any reading.
+    for at in 0..100 {
+        assert_eq!(bench.ask(&claimed(&format!("n{at}"), "2")), Answer::Pass);
+    }
+    assert_eq!(
+        bench.ask(&unknown("b", "3")),
+        Answer::Waiting,
+        "it claims nothing"
+    );
+    // What is known counts, whatever the service says.
+    let posts = Action {
+        claims_to_read: true,
+        ..saying("c", "4")
+    };
+    assert_eq!(bench.ask(&posts), Answer::Waiting);
+
+    bench.consent.trust("c1", false).unwrap();
+    assert_eq!(bench.ask(&claimed("d", "5")), Answer::Waiting);
+}
+
+#[test]
+fn trust_is_for_the_account_it_was_given_to() {
+    let mut bench = Bench::new("");
+    bench.consent.trust("c0", true).unwrap();
+    assert_eq!(bench.ask(&claimed("a", "1")), Answer::Waiting);
+}
+
+#[test]
+fn a_rule_holds_against_what_a_service_says_only_reads() {
+    for (decision, answer) in [("never", stop("rule")), ("ask", Answer::Waiting)] {
+        let mut bench = Bench::new(&rule(decision, "message.post", "#payroll"));
+        bench.consent.trust("c1", true).unwrap();
+        assert_eq!(bench.ask(&claimed("a", "1")), answer, "{decision}");
+    }
+}
+
+#[test]
+fn what_waited_passes_once_the_person_trusts_the_service_and_waits_no_more() {
+    let mut bench = Bench::new("");
+    assert_eq!(bench.ask(&claimed("a", "1")), Answer::Waiting);
+    bench.consent.trust("c1", true).unwrap();
+    assert_eq!(bench.ask(&claimed("a", "1")), Answer::Pass);
+    assert_eq!(bench.consent.waiting(bench.now).unwrap(), 0);
 }
 
 #[test]

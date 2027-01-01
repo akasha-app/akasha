@@ -199,14 +199,15 @@ decision = "never"
 - **The strictest matching rule wins**, whatever the order in the file.
   When none matches, the class decides as in the table above.
 - A rule that allows a reaching or final action names its targets and its
-  number per day. `*` is accepted only for `ask` and `never`.
+  number per day. `*` is accepted only for `ask` and `never`. The
+  [exception](#tools-gate-knows-little-of) is a tool whose target nobody knows.
 - `never` also covers reading, and it binds everybody, Akasha included.
 - A rule that allows holds for the secretary. With `who`, the id the Settings
   page shows for one of the [other AIs](desk.md#other-ais), it holds for that one
   instead.
-- A tool that Gate knows nothing of is never taken for a reading. The person is
-  asked about it, and never the model. No rule can allow it, since nobody knows
-  what it is done to.
+- A tool whose doings Gate does not know is never taken for a reading. The
+  person is asked about it, and never the model, unless
+  [they decided otherwise](#tools-gate-knows-little-of).
 - **A rule holds for a tool, whatever that does.** One tool of GitHub's opens an
   issue, changes it and closes it. The Desk says so where it offers a rule.
 - A rule file that cannot be read stops every action, and so does a rule that
@@ -228,6 +229,49 @@ misled can still write something foolish to a target it is allowed to
 write to. That is the reason for naming targets and limiting the number.
 
 The secretary can propose a rule in words. It has no way to submit one.
+
+### Tools Gate knows little of
+
+Gate has code for a few services. Others are connected through a server of
+tools, and there Gate knows what a description names and no more. The
+[decision](../adr/20270101-let-the-person-decide-which-accounts-to-believe-about-their-tools.md)
+says why the person can settle this, and how far.
+
+**What the service says of reading.** The server can say of a tool that it only
+reads. Gate hands that on as a claim, apart from the facts. Akasha goes by it only
+for an account of which the person said so under Settings, with their passkey. Such a
+call then passes, and counts as a reading in the limit of an hour. Without
+that, the person is asked, and the question says what the service claims.
+
+- What Gate knows counts before the claim, and so does a rule: one that forbids
+  stops the call, and one that asks has it wait.
+- The choice lies in Akasha's records by the identity of the account. Another one
+  under the same name starts without it.
+- Taking it back needs no passkey, as it only has more asked. What already waits
+  for the person when they believe the service still waits for their answer.
+
+**A rule for the tool alone.** Where nobody knows the target, the Desk offers to let
+the tool pass so many times a day. It says that this cannot be narrowed to one
+place. The file then has `unknown_target = true` where the targets would be:
+
+```toml
+[[rule]]
+account = "studio-plans"
+action = "save_issue"
+unknown_target = true
+decision = "allow"
+per_day = 20
+```
+
+- It has to be written out, so that forgetting `to` allows nothing.
+- It holds only where the target is not known. Once a description names it, the
+  person is asked again, and can then say which one.
+- A rule that forbids or asks for some target holds against it, since the call
+  can go there.
+
+**A target a description names** is a target like any other. What is allowed there
+is allowed for it and nowhere else, and the person is still asked about the
+rest, since what the tool does stays unknown.
 
 ### The model
 

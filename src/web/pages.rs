@@ -553,15 +553,25 @@ impl Visit<'_> {
             true => Html::none(),
             false => html!("<p>It also reaches {}.</p>", notified.join(", ")),
         };
-        let again = match (action["target"].is_null(), passkey) {
-            (true, _) => Html::none(),
-            (false, true) => html!(
+        let claimed = match action["claims_to_read"] == true {
+            true => html!(
+                r#"<p>The service says that it only reads. Nobody checked that. Whether you go by it is set for each account, <a href="/settings#accounts">under Settings</a>.</p>"#
+            ),
+            false => Html::none(),
+        };
+        let again = match (passkey, action["target"].is_null()) {
+            (true, true) => html!(
+                r#"<label><input type="checkbox" name="again" value="1"> Do not ask about {} again, whatever it does and wherever, up to {} a day. Nobody knows what it is done to, so this cannot be narrowed to one place.</label>"#,
+                word(&action["action"]),
+                i64::from(PER_DAY)
+            ),
+            (true, false) => html!(
                 r#"<label><input type="checkbox" name="again" value="1"> Do not ask about {} to {} again, whatever it does there, up to {} a day</label>"#,
                 word(&action["action"]),
                 words(&action["target"]),
                 i64::from(PER_DAY)
             ),
-            (false, false) => html!(
+            (false, _) => html!(
                 r#"<span class="faint">To stop being asked about the like, <a href="/settings#passkeys">register this device</a>.</span>"#
             ),
         };
@@ -577,7 +587,7 @@ impl Visit<'_> {
         html!(
             r#"<form method="post" action="/actions" class="action sheet" data-signs="{}">{}<input type="hidden" name="ref" value="{}">
             <div class="ends"><h3>{}{}</h3>{}</div>
-            <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}{}{}{}{}{}
+            <p class="faint">{} · {} · waits since {}</p>{}{}{}{}{}{}{}{}{}{}{}{}
             <div class="row"><button class="main" name="do" value="send">Send</button>
             <button name="do" value="drop">Drop</button>{}</div><span class="says alarm" role="alert"></span></form>"#,
             reference,
@@ -594,6 +604,7 @@ impl Visit<'_> {
             name,
             notified,
             unknown,
+            claimed,
             earlier,
             text,
             unseen,

@@ -1,28 +1,37 @@
 //! What Gate is connected to and what it did, as the page shows it.
 
 use super::Visit;
-use super::connect::{BACK, CHANGED, steps_again};
+use super::connect::{ASK, BACK, BELIEVE, CHANGED, steps_again};
 use super::doors::Doors;
 use super::html::{Html, html};
 use super::pages::{Kept, LISTED, list, time, words};
 use crate::error::{Error, Result};
 use crate::outside::{is_in_doubt, is_signed_out};
-use akasha_gate::{Account, CallView, Entry, LedgerFilter};
+use akasha_gate::{Account, CallView, Entry, LedgerFilter, Tool};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 impl Visit<'_> {
     pub(super) fn accounts(&self, doors: &Doors) -> Result<Html> {
         let instead = self.no_way_to_change(doors, BACK, CHANGED)?;
-        let changes = |account: &Account| match instead {
-            Some(_) => Html::none(),
-            None => self.changes(account),
+        let mut consent = self.consent()?;
+        let mut changes = |account: &Account| -> Result<Html> {
+            Ok(match instead {
+                Some(_) => Html::none(),
+                None => {
+                    let trusts = consent.trusts(account.id.as_str())?;
+                    self.changes(account, trusts)
+                }
+            })
         };
         let shown = match self.page.outside.accounts() {
             _ if !self.has_gate() => html!("<p>No account is connected.</p>"),
             Ok(accounts) => {
-                let lines = accounts.iter().map(|one| account(one, changes(one)));
-                list(lines, "No account is connected.")
+                let lines: Result<Vec<Html>> = accounts
+                    .iter()
+                    .map(|one| Ok(account(one, changes(one)?)))
+                    .collect();
+                list(lines?.into_iter(), "No account is connected.")
             }
             Err(error) => html!(r#"<p class="alarm">{}</p>"#, error.to_string()),
         };
@@ -36,7 +45,57 @@ impl Visit<'_> {
         Ok(html!("{}{}{}", shown, connect, record))
     }
 
-    fn changes(&self, account: &Account) -> Html {
+    /// Nothing where the service claims of no tool what Gate does not know.
+    fn belief(&self, account: &Account, trusts: bool) -> Html {
+        let tools = self.page.outside.tools(&account.id).unwrap_or_default();
+        let claimed = tools.iter().filter(|tool| is_claimed(tool));
+        let claimed: Vec<&str> = claimed.map(|tool| tool.name.as_str()).collect();
+        // The person can take it back also while nobody can tell the tools.
+        if claimed.is_empty() && !trusts {
+            return Html::none();
+        }
+        let (now, how, words) = match trusts {
+            true => (
+                "You believe what this service says of its tools: those it says only read pass without a question.",
+                ASK,
+                "Ask me again",
+            ),
+            false => (
+                "This service says of some tools that they only read. Nobody checked that, so you are asked. Where you believe it, these tools pass without a question, and so does each one it says that of later. A tool that changes something in spite of it would do so unasked. Your rules hold all the same.",
+                BELIEVE,
+                "Believe it",
+            ),
+        };
+        let named = match claimed.is_empty() {
+            true => Html::none(),
+            false => html!(
+                r#"<details><summary>Tools it says only read</summary><p class="said">{}</p></details>"#,
+                claimed.join(", ")
+            ),
+        };
+        let signs = match trusts {
+            true => Html::none(),
+            false => html!(
+                r#" data-signs="{} {}" data-always"#,
+                account.id.as_str(),
+                how
+            ),
+        };
+        html!(
+            r#"<p>{}</p>{}<form method="post" action="/accounts/believe"{}>{}
+            <input type="hidden" name="account" value="{}"><input type="hidden" name="how" value="{}">
+            <button>{}</button> <span class="says alarm" role="alert"></span></form>"#,
+            now,
+            named,
+            signs,
+            self.hidden(),
+            account.id.as_str(),
+            how,
+            words
+        )
+    }
+
+    fn changes(&self, account: &Account, trusts: bool) -> Html {
         // Elsewhere signing in again makes another account.
         let again = match account.service.as_str() {
             "github" => {
@@ -51,9 +110,10 @@ impl Visit<'_> {
             _ => Html::none(),
         };
         html!(
-            r#"<details id="{}"><summary>Change</summary>{}<div class="row">{}{}</div>
+            r#"<details id="{}"><summary>Change</summary>{}{}<div class="row">{}{}</div>
             <p class="faint">Disconnecting removes its keys and drops what still waits. A rule of yours that names it waits for the next account you connect under this name. What you allowed at the service is taken back there.</p></details>"#,
             format!("account-{}", account.id.as_str()),
+            self.belief(account, trusts),
             again,
             self.step(account, "/accounts/rekey", "Give it new keys"),
             self.step(account, "/accounts/disconnect", "Disconnect")
@@ -160,6 +220,11 @@ impl Visit<'_> {
     }
 }
 
+/// Whether only the service says of it that it reads.
+fn is_claimed(tool: &Tool) -> bool {
+    tool.reads_only.is_none() && tool.claimed.reads_only == Some(true)
+}
+
 fn account(account: &Account, changes: Html) -> Html {
     let signed = &account.signed_in;
     let person = signed.person.as_ref();
@@ -226,6 +291,7 @@ fn decided(decided: &Value) -> String {
     match word("by") {
         "class" => "only you can see it".into(),
         "rule" => format!("by your rule: {}", word("rule")),
+        "claim" => "the service says that it only reads, and you trust it in that".into(),
         "model" => format!("by the model: {}", word("why")),
         "person" if decided["yes"] != true => "you said no".into(),
         "person" if decided["changed"] == true => "you agreed, with a text of your own".into(),
@@ -275,6 +341,7 @@ mod tests {
             listening: true,
             trouble: None,
             reading: None,
+            description: None,
             ended: None,
         }
     }

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::outside::{Connecting, SignedOut};
-use akasha_gate::{By, SignedInAs};
+use akasha_gate::{By, Claimed, SignedInAs};
 
 #[derive(Clone, Default)]
 pub(super) struct Linking {
@@ -66,6 +66,7 @@ impl Beyond for Linking {
             listening: true,
             trouble: None,
             reading: None,
+            description: None,
             ended: None,
         };
         let hub = Account {
@@ -99,7 +100,7 @@ impl Beyond for Linking {
     }
 
     fn finish_sign_in(&self, state: &str, answer: SignInAnswer) -> Result<Option<AccountId>> {
-        let account = matches!(answer, SignInAnswer::Code(_)).then(|| "a1".into());
+        let account = matches!(answer, SignInAnswer::Code { .. }).then(|| "a1".into());
         self.note(format!("{state} {answer:?}"), account)
     }
 
@@ -112,9 +113,19 @@ impl Beyond for Linking {
 
     fn tools(&self, _: &AccountId) -> Result<Vec<Tool>> {
         let tool = |name, reads| Tool::new(name, reads, json!({}));
+        let claimed = |name, reads_only| Tool {
+            reads_only: None,
+            claimed: Claimed {
+                reads_only,
+                ..Claimed::default()
+            },
+            ..tool(name, false)
+        };
         Ok(vec![
             tool("message.post", false),
             tool("messages.list", true),
+            claimed("search<all>", Some(true)),
+            claimed("send_away", None),
         ])
     }
 
@@ -346,6 +357,37 @@ fn an_account_gets_new_keys_or_goes_only_with_a_passkey_for_that_account() {
         &format!("account=a2&{answer}"),
     );
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn a_service_is_believed_only_with_a_passkey_and_until_the_person_says_otherwise() {
+    let (site, _, token, device) = linked();
+    let settings = || site.ask(PUBLISHED, &token, "/settings", None).body;
+    let page = settings();
+    assert!(page.contains("search&lt;all&gt;"), "{page}");
+    assert!(!page.contains("send_away"), "it claims nothing: {page}");
+    let set = |account: &str, how: &str, answer: &str| {
+        let form = format!("account={account}&how={how}&{answer}");
+        site.post(&token, "/accounts/believe", &form).status
+    };
+    let trusts = || site.consent().trusts("a1").unwrap();
+    for purpose in [
+        "",
+        "/accounts/believe a1 ask",
+        "/accounts/believe a2 believe",
+    ] {
+        let answer = by(&site, &device, purpose);
+        assert_eq!(set("a1", "believe", &answer), StatusCode::FORBIDDEN);
+        assert!(!trusts(), "{purpose}");
+    }
+    let answer = by(&site, &device, "/accounts/believe a1 believe");
+    assert_eq!(set("a1", "believe", &answer), StatusCode::SEE_OTHER);
+    assert!(trusts());
+    assert!(settings().contains("Ask me again"));
+    assert_eq!(set("a1", "ask", ""), StatusCode::SEE_OTHER);
+    assert!(!trusts());
+    let answer = by(&site, &device, "/accounts/believe a9 believe");
+    assert_eq!(set("a9", "believe", &answer), StatusCode::NOT_FOUND);
 }
 
 #[test]

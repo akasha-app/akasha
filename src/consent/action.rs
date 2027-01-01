@@ -26,6 +26,10 @@ pub struct Action {
     /// What it is done to. Empty where that is not known.
     pub targets: Vec<Target>,
     pub facts: Facts,
+    /// The service says that it only reads. Nobody checked that, so it is no
+    /// fact.
+    #[serde(default)]
+    pub claims_to_read: bool,
     /// Who sees it.
     pub reach: Option<Reach>,
     /// Whom it notifies besides those.
@@ -168,6 +172,12 @@ impl Action {
         self.facts.only_reads.is_none() && self.facts.reaches_others.is_none()
     }
 
+    /// Whether only the word of the service says that it reads. What is known
+    /// of it counts instead.
+    pub(super) fn is_claimed_to_read(&self) -> bool {
+        self.claims_to_read && self.is_unknown()
+    }
+
     /// What nobody could find out, by name.
     pub fn unknown(&self) -> Vec<&'static str> {
         [
@@ -245,6 +255,7 @@ impl Action {
             "notifies": self.notifies,
             "class": self.class(),
             "unknown": self.unknown(),
+            "claims_to_read": self.is_claimed_to_read(),
             "shows": shows,
             "reason": self.reason,
             "may_have_happened": self.may_have_happened,

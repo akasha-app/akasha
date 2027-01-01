@@ -182,7 +182,8 @@ Gate tells which services there are and how each can be connected, and the page
 has the words for it. A way it has no words for is offered all the same.
 
 - **Each step needs the answer of a passkey**, given for that account and that
-  step. A login alone changes no account.
+  step. A login alone changes no account, and only takes back that the service is
+  believed.
 - **The keys never come to Akasha.** The browser posts them to a path of Gate's
   own at the same address, which works once and for a quarter of an hour. Akasha
   draws the form and hands the path through without reading what is sent. It

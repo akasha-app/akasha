@@ -198,6 +198,7 @@ fn post(id: &str) -> Call {
         arguments: json!({ "to": "#proofs", "text": id }),
         provenance: by(Author::Ai),
         said: gate::Said::default(),
+        claimed: gate::Claimed::default(),
         known: Some(gate::Known {
             reads_only: Some(false),
             reaches_others: Some(true),
@@ -518,6 +519,63 @@ async fn what_the_connector_does_not_know_is_no_harmless_act() {
     }
     assert_eq!(shown["text"], json!(null));
     asked.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_service_claims_is_a_claim_until_the_person_believes_it() {
+    let bench = bench();
+    let claims = |id: &str, known: Option<gate::Known>| Call {
+        claimed: gate::Claimed {
+            reads_only: Some(true),
+            ..gate::Claimed::default()
+        },
+        known,
+        ..post(id)
+    };
+    let asked = bench.put(about(claims("a", None)));
+    bench.reaches("a", State::Waiting).await;
+    let shown = bench.consent().pending(State::Waiting).unwrap().remove(0);
+    assert_eq!(shown["claims_to_read"], true);
+    assert_ne!(shown["class"], "read");
+
+    bench.consent().trust("c1", true).unwrap();
+    // The question stands, as it does when a rule is written meanwhile.
+    asked.abort();
+    let answer = bench.ask(about(claims("b", None))).await;
+    assert_eq!(answer, gate::Answer::Pass);
+    // Gate knows better.
+    let posts = claims("c", post("c").known);
+    let asked = bench.put(about(posts));
+    bench.reaches("c", State::Judging).await;
+    asked.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_target_only_a_description_names_is_allowed_by_what_was_written_there() {
+    let bench = bench();
+    let call = |id: &str, place: &str| Call {
+        known: Some(gate::Known {
+            targets: Some(vec![gate::Target {
+                id: place.into(),
+                name: place.into(),
+                // Nobody asked the service whether it is another name of a
+                // place the person means.
+                unsure: true,
+                ..gate::Target::default()
+            }]),
+            ..gate::Known::default()
+        }),
+        ..post(id)
+    };
+    let allow = format!("{}per_day = 5\n", rule("allow", "message.post", "#proofs"));
+    bench.write(&allow);
+    let answer = bench.ask(about(call("a", "C1"))).await;
+    assert_eq!(answer, gate::Answer::Pass);
+    let asked = bench.put(about(call("b", "proofs")));
+    bench.reaches("b", State::Waiting).await;
+    asked.abort();
+    bench.write(&format!("{allow}{}", rule("never", "*", "#payroll")));
+    assert_eq!(bench.ask(about(call("c", "C1"))).await, stop("rule"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
