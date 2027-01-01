@@ -1,14 +1,20 @@
 //! A stand-in for the tools of Linear's MCP server as Gate hands them on, with
-//! one team and one project. What it answers has the shape the server gave in
-//! December 2026.
+//! one team and one project. It takes what the schemas of the server take, and
+//! answers in its words.
 
+use crate::linear_tools::{refused, said, tools};
 use akasha_task::{Calls, Result, TaskError, Trouble};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The most the server gives at once.
-pub const PAGE: usize = 250;
+pub const PAGE: usize = 50;
+
+const TEAM: &str = "00000000-0000-4000-8000-00000000000a";
+pub const PROJECT: &str = "00000000-0000-4000-8000-00000000000b";
+/// A team of the same name, but for what follows it.
+const OTHER: &str = "00000000-0000-4000-8000-00000000000c";
 
 /// The states of the team in the order it has them, with the kind of each.
 const STATES: [(&str, &str); 9] = [
@@ -38,7 +44,10 @@ pub struct Issue {
     pub state: &'static str,
     pub project: Option<String>,
     pub is_archived: bool,
+    pub is_trashed: bool,
     pub comments: Vec<String>,
+    /// What was replied to the comment at this place.
+    pub replies: Vec<(usize, String)>,
 }
 
 #[derive(Default)]
@@ -46,6 +55,8 @@ struct Room {
     issues: Vec<Issue>,
     called: Vec<String>,
     next: Option<Came>,
+    loses_one: bool,
+    told_as: Option<(&'static str, &'static str)>,
     waiting: Vec<(String, String, Map<String, Value>)>,
     kept: HashMap<String, Value>,
 }
@@ -83,6 +94,16 @@ impl Workspace {
         std::mem::take(&mut self.room().called)
     }
 
+    /// The oldest issue goes once a part of the list was read.
+    pub fn lose_one_midway(&self) {
+        self.room().loses_one = true;
+    }
+
+    /// From now on the server words this part of its answers in another way.
+    pub fn tell(&self, part: &'static str, otherwise: &'static str) {
+        self.room().told_as = Some((part, otherwise));
+    }
+
     pub fn next(&self, came: Came) {
         self.room().next = Some(came);
     }
@@ -106,10 +127,14 @@ impl Calls for Workspace {
     fn call(&self, tool: &str, given: Map<String, Value>, key: Option<&str>) -> Result<Value> {
         let mut room = self.room();
         room.called.push(tool.into());
-        assert_eq!(key.is_some(), tool.starts_with("save"), "{tool}");
+        assert_eq!(refused(tool, &given), None);
+        let reads = tools()
+            .iter()
+            .any(|one| one["name"] == tool && one["reads"] == true);
+        assert_eq!(key.is_none(), reads, "{tool}");
         if let Some(key) = key {
             if let Some(kept) = room.kept.get(key) {
-                return Ok(kept.clone());
+                return Ok(said(kept));
             }
             if let Some(Came::Waiting) = room.next.take() {
                 room.waiting.push((key.into(), tool.into(), given));
@@ -121,27 +146,51 @@ impl Calls for Workspace {
         if let Some(key) = key {
             room.kept.insert(key.into(), answer.clone());
         }
-        Ok(answer)
+        let told = said(&answer);
+        Ok(match room.told_as {
+            Some((part, otherwise)) => told.as_str().unwrap().replace(part, otherwise).into(),
+            None => told,
+        })
     }
 }
 
-/// A state by its kind, its name or its id. A kind stands for the first there is.
 fn known(state: &str) -> Option<&'static str> {
-    let found = STATES
-        .iter()
-        .find(|(name, kind)| *kind == state || *name == state);
+    let found = STATES.iter().find(|(name, _)| *name == state);
     found.map(|(name, _)| *name)
+}
+
+/// The state a call names. A kind stands for the first there is.
+fn asked(state: &Value) -> Option<&'static str> {
+    match state["type"].as_str() {
+        Some(asked) => {
+            let found = STATES.iter().find(|(_, kind)| *kind == asked);
+            found.map(|(name, _)| *name)
+        }
+        None => known(state["name"].as_str()?),
+    }
+}
+
+fn underlined(text: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        match lines.last_mut() {
+            Some(last) if line.trim() == "-" && !last.is_empty() => {
+                *last = format!("## {last}\n");
+            }
+            _ => lines.push(line.to_owned()),
+        }
+    }
+    lines.join("\n")
 }
 
 /// The Markdown the server writes for a text it was given.
 fn spelled(text: &str) -> String {
-    let lines = text
-        .trim()
-        .lines()
-        .map(|line| match line.strip_prefix("- ") {
-            Some(rest) => format!("* {rest}"),
-            None => line.to_owned(),
-        });
+    // A line above a lone mark is a heading.
+    let text = underlined(text.trim());
+    let lines = text.lines().map(|line| match line.strip_prefix("- ") {
+        Some(rest) => format!("* {rest}"),
+        None => line.to_owned(),
+    });
     let mut text = String::new();
     for line in lines {
         // A list is set off from what comes before it.
@@ -172,129 +221,219 @@ impl Room {
             state,
             project: None,
             is_archived: false,
+            is_trashed: false,
             comments: Vec::new(),
+            replies: Vec::new(),
         });
         n - 1
     }
 
-    fn at(&self, id: &str) -> Option<usize> {
-        let is = |one: &Issue| one.uuid == id || one.number == id;
+    fn at(&self, id: &Value) -> Option<usize> {
+        let is = |one: &Issue| *id == one.uuid || *id == one.number;
         self.issues.iter().position(is)
     }
 
-    fn answer(&mut self, tool: &str, given: &Map<String, Value>) -> Option<Value> {
-        let allowed: &[&str] = match tool {
-            "get_team" | "get_project" => &["query"],
-            "list_issues" => &["limit", "cursor", "orderBy", "team", "project", "fields"],
-            "get_issue" => &["id", "fields"],
-            "save_issue" => &["id", "title", "description", "team", "project", "state"],
-            "list_comments" => &["issueId", "limit", "orderBy"],
-            "save_comment" => &["issueId", "body"],
-            other => panic!("nobody calls {other}"),
+    /// Writes what a call gives into an issue.
+    fn write(&mut self, at: usize, given: &Map<String, Value>) -> Option<Value> {
+        let state = match given.get("state") {
+            Some(state) => Some(asked(state)?),
+            None => None,
         };
-        for name in given.keys() {
-            assert!(allowed.contains(&name.as_str()), "{tool} takes no {name}");
-        }
         let text = |name: &str| given.get(name).and_then(Value::as_str);
+        let issue = &mut self.issues[at];
+        if let Some(title) = text("title") {
+            issue.title = title.into();
+        }
+        if let Some(description) = text("description") {
+            issue.description = spelled(description);
+        }
+        if let Some(project) = given.get("project") {
+            issue.project = Some(project["id"].as_str()?.into());
+        }
+        issue.state = state.unwrap_or(issue.state);
+        Some(json!({ "issue": { "id": issue.uuid, "title": issue.title,
+                                 "identifier": issue.number } }))
+    }
+
+    fn answer(&mut self, tool: &str, given: &Map<String, Value>) -> Option<Value> {
+        let select = given.get("select");
         match tool {
-            "get_team" => {
-                let is_it = ["Studio", "STU", "t1"].contains(&text("query")?);
-                is_it.then(|| json!({ "id": "t1", "name": "Studio", "key": "STU" }))
-            }
-            "get_project" => {
-                let is_it = ["Spring show", "p1"].contains(&text("query")?);
-                is_it.then(|| json!({ "id": "p1", "name": "Spring show" }))
-            }
-            "list_issues" => {
-                let limit = given["limit"].as_u64().unwrap() as usize;
-                assert!(limit <= PAGE);
-                // What changes while it is read must not move between pages.
-                assert_eq!(text("orderBy"), Some("createdAt"));
-                let from: usize = text("cursor").map_or(0, |at| at.parse().unwrap());
-                let is_there = |one: &&Issue| {
-                    text("team") == Some("t1")
-                        && !one.is_archived
-                        && text("project").is_none_or(|id| one.project.as_deref() == Some(id))
+            "ListTeams" => {
+                let query = given["query"].as_str()?.to_lowercase();
+                let teams = [(OTHER, "Studio Annex", "ANX"), (TEAM, "Studio", "STU")];
+                let fits = |(_, name, key): &(&str, &str, &str)| {
+                    name.to_lowercase().contains(&query) || key.to_lowercase().contains(&query)
                 };
-                let found: Vec<_> = self.issues.iter().filter(is_there).collect();
-                let to = (from + limit).min(found.len());
-                let page = found[from..to].iter().map(|one| shown(one, given));
-                let mut answer =
-                    json!({ "issues": page.collect::<Value>(), "hasNextPage": to < found.len() });
-                if to < found.len() {
-                    answer["cursor"] = to.to_string().into();
+                let teams = teams.into_iter().filter(fits);
+                let teams =
+                    teams.map(|(id, name, key)| json!({ "id": id, "name": name, "key": key }));
+                Some(listed("teams", teams.collect(), given, select?))
+            }
+            "ListProjects" => {
+                assert_eq!(given["view"], json!({ "type": "Team", "teamId": TEAM }));
+                let names = [(OTHER, "Spring show, later"), (PROJECT, "Spring show")];
+                let all = names.map(|(id, name)| json!({ "id": id, "name": name }));
+                Some(listed("projects", all.into(), given, select?))
+            }
+            "ListIssues" => {
+                let view = json!({ "type": "Team", "teamId": TEAM, "facet": "all",
+                                   "includeSubTeams": false });
+                assert_eq!(given["view"], view);
+                // What changes while it is read must not move between pages.
+                assert_eq!(
+                    (&given["orderBy"], &given["orderDirection"]),
+                    (&"createdAt".into(), &"ASC".into())
+                );
+                let there = self
+                    .issues
+                    .iter()
+                    .filter(|one| !one.is_archived && !one.is_trashed);
+                let is_meant = |one: &Value| meant(&given["filter"], one);
+                let there = there.map(shown).filter(is_meant).collect();
+                let answer = listed("issues", there, given, select?);
+                if std::mem::take(&mut self.loses_one) {
+                    self.issues[0].is_archived = true;
                 }
                 Some(answer)
             }
-            "get_issue" => Some(shown(&self.issues[self.at(text("id")?)?], given)),
-            "save_issue" => {
-                let state = match text("state") {
-                    Some(state) => Some(known(state)?),
-                    None => None,
+            "RetrieveEntities" => {
+                let asked = &given["entities"][0];
+                let select = &given["selectByType"][asked["type"].as_str()?];
+                let one = match asked["type"].as_str()? {
+                    "Team" => (asked["id"] == TEAM)
+                        .then(|| json!({ "id": TEAM, "name": "Studio", "key": "STU" })),
+                    "Issue" => self.at(&asked["id"]).map(|at| shown(&self.issues[at])),
+                    other => panic!("nobody asks for a {other}"),
                 };
-                let at = match text("id") {
-                    Some(id) => self.at(id)?,
-                    None => {
-                        assert_eq!(text("team"), Some("t1"));
-                        self.enter(text("title")?, "", "Backlog")
-                    }
-                };
-                let issue = &mut self.issues[at];
-                if let Some(title) = text("title") {
-                    issue.title = title.into();
-                }
-                if let Some(description) = text("description") {
-                    issue.description = spelled(description);
-                }
-                if let Some(project) = text("project") {
-                    issue.project = Some(project.into());
-                }
-                issue.state = state.unwrap_or(issue.state);
-                Some(shown(issue, &Map::new()))
-            }
-            "list_comments" => {
-                let issue = &self.issues[self.at(text("issueId")?)?];
-                let limit = given["limit"].as_u64().unwrap() as usize;
-                let newest_first = issue.comments.iter().enumerate().rev().take(limit);
-                let shown = newest_first.map(|(n, body)| {
-                    json!({ "id": format!("c{n}"), "body": body,
-                            "createdAt": format!("2026-12-20T09:{:02}:{:02}.000Z", n / 60, n % 60),
-                            "author": { "id": "u1", "name": "Rin" } })
+                let one = one.map(|one| picked(&one, select));
+                let one = one.map(|mut one| {
+                    one["type"] = asked["type"].clone();
+                    one["entityName"] = asked["type"].clone();
+                    one
                 });
-                Some(json!({ "comments": shown.collect::<Value>(),
-                             "hasNextPage": issue.comments.len() > limit }))
+                Some(json!({ "entities": one.into_iter().collect::<Value>() }))
             }
-            "save_comment" => {
-                let at = self.at(text("issueId")?)?;
-                self.issues[at].comments.push(text("body")?.into());
-                Some(json!({ "id": "c", "body": text("body") }))
+            "CreateIssue" => {
+                assert_eq!(given["team"], json!({ "id": TEAM }));
+                let at = self.enter("", "", "Backlog");
+                self.write(at, given)
             }
-            _ => unreachable!("refused above"),
+            "UpdateIssue" => self.write(self.at(&given["issue"]["id"])?, given),
+            "PostComment" => {
+                let target = &given["target"];
+                assert_eq!(target["type"], "Issue");
+                let at = self.at(&target["id"])?;
+                self.issues[at]
+                    .comments
+                    .push(given["body"].as_str()?.into());
+                Some(
+                    json!({ "comment": { "type": "Comment", "id": "00000000-0000-4000-9000-00000000000c",
+                                         "parent": { "type": "Issue", "id": target["id"] } } }),
+                )
+            }
+            other => panic!("nobody calls {other}"),
         }
     }
 }
 
-/// An issue with the fields that were asked for, or with what is given
-/// without any.
-fn shown(issue: &Issue, given: &Map<String, Value>) -> Value {
-    let kind = STATES
-        .iter()
-        .find(|(name, _)| *name == issue.state)
-        .unwrap()
-        .1;
-    let all = json!({
-        "id": issue.number, "uuid": issue.uuid, "title": issue.title,
-        "description": issue.description, "status": issue.state, "statusType": kind,
+fn replies(issue: &Issue, to: usize) -> Value {
+    let all = issue.replies.iter().filter(|(at, _)| *at == to).enumerate();
+    let all = all.map(|(n, (_, body))| {
+        json!({ "id": format!("00000000-0000-4000-a000-{n:012}"), "body": body,
+                "createdAt": format!("2026-12-21T09:00:{n:02}.000Z"),
+                "author": { "id": "u2", "type": "User", "name": "Mika" },
+                "replies": [] })
+    });
+    all.collect()
+}
+
+/// All the server says of an issue, its latest comment first.
+fn shown(issue: &Issue) -> Value {
+    let kind = STATES.iter().find(|(name, _)| *name == issue.state);
+    let comments = issue.comments.iter().enumerate().rev().map(|(n, body)| {
+        json!({ "id": format!("00000000-0000-4000-9000-{n:012}"), "body": body,
+                "createdAt": format!("2026-12-20T09:{:02}:{:02}.000Z", n / 60, n % 60),
+                "author": { "id": "u1", "type": "User", "name": "Rin" },
+                "replies": replies(issue, n) })
+    });
+    let mut all = json!({
+        "id": issue.uuid, "title": issue.title,
+        "description": (!issue.description.is_empty()).then_some(&issue.description),
+        "statusType": kind.unwrap().1, "comments": comments.collect::<Value>(),
+        "project": issue.project.as_ref().map(|id| json!({ "id": id, "name": "Spring show" })),
         "url": format!("https://linear.example/issue/{}", issue.number),
         "archivedAt": issue.is_archived.then_some("2026-12-20T09:00:00.000Z"),
-        "team": "Studio", "teamId": "t1",
     });
-    let Some(fields) = given.get("fields").and_then(Value::as_array) else {
-        return all;
-    };
-    let mut picked = json!({ "id": issue.number });
-    for field in fields {
-        picked[field.as_str().unwrap()] = all[field.as_str().unwrap()].clone();
+    if issue.is_trashed {
+        all["trashed"] = true.into();
+    }
+    all
+}
+
+/// Whether an issue is of those a filter is for. The values are those the server
+/// tells of for each field.
+fn meant(filter: &Value, issue: &Value) -> bool {
+    filter.as_object().unwrap().iter().all(|(field, how)| {
+        let has = match field.as_str() {
+            "statusType" => &issue["statusType"],
+            "project" => &issue["project"]["id"],
+            other => panic!("nobody filters by {other}"),
+        };
+        match &how["$is"] {
+            Value::Array(all) => all.contains(has),
+            one => one == has,
+        }
+    })
+}
+
+/// The fields that were asked for, and those that always come along. The server
+/// refuses a field it does not know.
+fn picked(all: &Value, select: &Value) -> Value {
+    let mut picked = json!({ "id": all["id"] });
+    if all["trashed"] == true {
+        picked["trashed"] = true.into();
+    }
+    // These come along wherever they are.
+    for name in ["type", "replies"] {
+        if let Some(value) = all.get(name) {
+            picked[name] = value.clone();
+        }
+    }
+    for (field, how) in select.as_object().expect("it says which fields") {
+        let value = all
+            .get(field)
+            .unwrap_or_else(|| panic!("there is no field {field}"));
+        picked[field] = match (how, value) {
+            // None at all were only seen as an empty list.
+            (Value::Object(_), Value::Array(all)) if all.is_empty() => json!([]),
+            (Value::Object(how), Value::Array(all)) => {
+                window(all, how.get("offset"), how.get("limit"), &how["select"])
+            }
+            (Value::Object(_), Value::Null) => Value::Null,
+            (Value::Object(how), one) => self::picked(one, &how["select"]),
+            _ => value.clone(),
+        };
     }
     picked
+}
+
+fn listed(name: &str, all: Vec<Value>, given: &Map<String, Value>, select: &Value) -> Value {
+    let mut listed = window(&all, given.get("skip"), given.get("limit"), select);
+    let items = listed["items"].take();
+    json!({ "page": listed["page"], name: items })
+}
+
+fn window(all: &[Value], from: Option<&Value>, limit: Option<&Value>, select: &Value) -> Value {
+    let number = |value: Option<&Value>| value.and_then(Value::as_u64).map(|n| n as usize);
+    let from = number(from).unwrap_or(0).min(all.len());
+    let to = (from + number(limit).expect("it says how many")).min(all.len());
+    let items: Vec<Value> = all[from..to]
+        .iter()
+        .map(|one| picked(one, select))
+        .collect();
+    json!({
+        "page": { "offset": from, "count": items.len(), "totalCount": all.len(),
+                  "hasMore": to < all.len() },
+        "items": items,
+    })
 }

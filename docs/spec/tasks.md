@@ -117,6 +117,10 @@ person, until they [believe the account](../design/gate.md#tools-gate-knows-litt
 about what only reads. What changes an issue is asked about until a rule
 for the tool allows it.
 
+The `why` and `next` of an issue in Linear are written when it is made, or while it
+has no text. After that they stay as they are, because a long text may have been
+read only in part. Its title, its state and its comments can change.
+
 A draft on a board of GitHub can be moved but takes no words and no comments. It has to
 be made an issue first.
 
@@ -437,6 +441,7 @@ request. With `--text` it goes to stderr instead.
 | `waiting` | A step at the tracker waits for a decision |
 | `refused` | A step at the tracker was refused |
 | `tracker_failed` | The tracker did not do a step |
+| `unknown_answer` | The tracker answered a step in a form that is not known. A change can have been made |
 | `missing_permission` | The account may not do a step at the tracker, which was not tried |
 | `outcome_unknown` | Nobody can tell whether a step at the tracker was done |
 | `item_gone` | The item is not there any more |

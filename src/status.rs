@@ -252,6 +252,9 @@ pub(crate) fn trouble(what: &str, code: &str) -> String {
             "missing_permission" => {
                 "its account was connected without the permission for boards, so sign in to it again under Accounts in the settings"
             }
+            "unknown_answer" => {
+                "it answers in a form this version of Akasha does not know, which only a newer one can mend"
+            }
             "unknown_board" => {
                 "no open board of its owner has the title in the settings, so look at `board` and `owner` of `tracker` there"
             }
@@ -697,6 +700,8 @@ mod tests {
     fn the_person_is_told_whether_there_is_no_such_board_or_several() {
         let told = trouble(outside::BOARD, "unknown_board");
         assert!(told.contains("no open board"), "{told}");
+        let told = trouble(outside::BOARD, "unknown_answer");
+        assert!(told.contains("this version"), "{told}");
         let told = trouble(outside::BOARD, "several_boards");
         assert!(told.contains("several open boards"), "{told}");
     }
