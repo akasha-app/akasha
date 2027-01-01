@@ -29,13 +29,10 @@ const refresh = async () => {
     .parseFromString(await answer.text(), "text/html")
     .querySelector("main");
   if (!fresh || touched || fresh.dataset.version === main.dataset.version) return;
-  const room = document.documentElement;
-  const atEnd = room.scrollHeight - room.scrollTop - room.clientHeight < 40;
   const open = new Set(Array.from(main.querySelectorAll("details[open]"), (d) => d.id));
   main.replaceChildren(...fresh.childNodes);
   main.dataset.version = fresh.dataset.version;
   for (const id of open) document.getElementById(id)?.setAttribute("open", "");
-  if (main.dataset.follow !== undefined && atEnd) room.scrollTop = room.scrollHeight;
 };
 if (main.dataset.live !== undefined) {
   const again = () => setTimeout(() => refresh().catch(() => {}).finally(again), 3000);

@@ -125,7 +125,7 @@ fn inbox(places: &Places) -> Result<Value> {
     match std::env::var_os(run::ITEMS) {
         Some(copy) => Ok(serde_json::from_slice(&std::fs::read(copy)?)?),
         None => {
-            let items = Inbox::open(&places.inbox())?.latest(None, None, LATEST)?;
+            let items = Inbox::open(&places.inbox())?.latest(&[], LATEST)?;
             Ok(json!({ "items": items }))
         }
     }

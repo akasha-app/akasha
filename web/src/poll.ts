@@ -4,7 +4,7 @@ const AGAIN = 3000;
 interface Hears<T> {
   read: () => Promise<T>;
   heard: (said: T) => void;
-  lost: () => void;
+  lost: (error: unknown) => void;
   /** Whether anybody looks at the page. Nothing is read again until then. */
   isSeen: () => boolean;
 }
@@ -19,7 +19,7 @@ export function poll<T>({ read, heard, lost, isSeen }: Hears<T>) {
     const mine = last;
     const said = await read().then(
       (said) => () => heard(said),
-      () => lost,
+      (error: unknown) => () => lost(error),
     );
     if (mine !== last) return;
     said();

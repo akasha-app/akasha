@@ -139,7 +139,8 @@ tailscale serve --bg 4173
 - The confined agent cannot reach it: of this address its proxy leads to the
   [calls of its run](gate.md#how-the-secretary-reaches-it) and to nothing else.
 - What others wrote is shown as text and never as a page of its own. A
-  message must not be able to press a button.
+  message must not be able to press a button. [Markdown](#texts-in-markdown) is
+  drawn without giving that up.
 - Every change carries a proof that it came from the page itself, so that
   another site in the same browser cannot send it.
 
@@ -279,6 +280,35 @@ had selected or had begun to write.
 - The packages it is made with are fixed by `web/bun.lock`, and none of them may
   run a program while it is installed.
 - A page that an older Akasha served loads itself anew once another one answers.
+
+- **A step is the same form at the same address** whether a page of the server or
+  one of `web/` sends it. Asked for JSON, the server answers where to go or why
+  it did not happen in place of a page.
+- **An answer never goes to a question the person did not read.** Its text stays
+  while the page changes around it. Where the question became another one
+  meanwhile, it is not sent until the person has changed it.
+- **A run is read as a whole each time,** since any entry of it can still grow or
+  be erased. The page stays at the end while the person
+  is there, and stays where they read otherwise.
+
+### Texts in Markdown
+
+Reports, what the AI said and what arrived as Markdown are drawn, since a table
+or a list is hard to read as typed. Most of it was written by others or by an AI
+that read them, so drawing it must neither do anything nor hide anything:
+
+- The server turns Markdown into HTML, and the page never puts that HTML into
+  itself. It reads it in a document in which nothing runs or loads, and builds
+  the few plain elements it knows anew. Whatever else there was is left out.
+- A picture is not loaded but named with its address, since loading one tells its
+  server that the text was read.
+- Only a link by `https` can be followed, and where it leads stands beside it
+  whatever it is called. No link leads to another place of the Desk.
+- Where a word of the text would be gone once it is drawn, as in a comment or the
+  title of a link, the text is shown as it was typed, and the page says so. An
+  instruction that only an AI sees would be worth hiding from the person.
+- Messages of a chat and texts that leave through Gate are never drawn: what the
+  person agrees to is exactly what is sent.
 
 Pages that `web/` does not draw yet are drawn on the server by `src/web/pages.rs`
 at the same addresses, and a link between the two kinds loads the page.

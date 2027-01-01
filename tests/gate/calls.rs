@@ -97,12 +97,12 @@ fn a_run_calls_through_its_proxy_and_what_reaches_others_waits_for_the_person() 
     assert!(!desk.open("/").body.contains(TEXT));
 
     let call = waits["gate"]["call"].as_str().unwrap();
-    let ledger = desk.open(&format!("/ledger?call={call}")).body;
+    let ledger = desk.open(&format!("/api/ledger?call={call}")).body;
     for part in ["called", "answered", "done"] {
         assert!(ledger.contains(part), "{part}: {ledger}");
     }
     assert!(!ledger.contains(TEXT), "{ledger}");
-    let sent = desk.open("/sent").body;
+    let sent = desk.open("/api/sent").body;
     assert!(sent.contains("#proofs"), "{sent}");
 }
 
@@ -214,7 +214,7 @@ fn a_text_that_is_still_needed_is_named_where_it_is_erased() {
 fn what_is_judged_is_taken_back_when_its_run_is_cut_off() {
     let (lab, run) = asked_with("models.gate.kind = \"claude\"\n");
     let desk = lab.desk();
-    let ledger = || desk.open("/ledger").body;
+    let ledger = || desk.open("/api/ledger").body;
     std::thread::scope(|scope| {
         // Its proxy ends with it, so nobody answers this one.
         scope.spawn(|| run.is_cut_off_in(POST, to_all()));

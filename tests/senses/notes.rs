@@ -264,7 +264,7 @@ fn a_new_note_that_is_written_on_stays_one_item_with_all_of_it() {
         f.decide(waiting);
         f.write("notes/px17.md", "Pickup on Thursday.\n");
         f.sync();
-        let item = <[_; 1]>::try_from(f.inbox().latest(None, None, 9).unwrap());
+        let item = <[_; 1]>::try_from(f.inbox().latest(&[], 9).unwrap());
         let [item] = item.expect("one item");
         assert_eq!(item.state, State::Unread, "judged anew");
         assert_eq!(item.change.change, Created);
@@ -324,7 +324,7 @@ fn an_item_that_something_was_done_with_stays_as_it_is() {
         let f = known_note();
         f.write("notes/px17.md", "Pickup\n");
         f.sync();
-        let (inbox, n) = (f.inbox(), f.inbox().latest(None, None, 1).unwrap()[0].n);
+        let (inbox, n) = (f.inbox(), f.inbox().latest(&[], 1).unwrap()[0].n);
         match state {
             State::Running => {
                 f.decide(State::Now);
@@ -361,7 +361,7 @@ fn a_note_that_is_written_on_is_judged_no_later_for_it() {
     let mut f = known_note();
     f.write("notes/px17.md", "Pickup\n");
     f.sync();
-    let waits_since = |f: &Fixture| f.inbox().latest(None, None, 1).unwrap()[0].updated;
+    let waits_since = |f: &Fixture| f.inbox().latest(&[], 1).unwrap()[0].updated;
     let first = waits_since(&f);
     f.pass(30);
     f.write("notes/px17.md", "Pickup on Thursday.\n");

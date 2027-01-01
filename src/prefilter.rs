@@ -728,7 +728,7 @@ mod tests {
                 during: None,
             };
             assert!(self.inbox.store(&new).unwrap());
-            self.inbox.latest(None, None, 1).unwrap().remove(0)
+            self.inbox.latest(&[], 1).unwrap().remove(0)
         }
 
         fn shown(&self, item: &Item, names: &[&str]) -> Option<Shown> {

@@ -13,6 +13,16 @@ const STYLE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/web/dist/
 /// What is filled in before the page is handed out.
 const LANGUAGE: &str = r#"<html lang="en">"#;
 const PAGE: &str = r#"<meta name="akasha-page" content="" />"#;
+const PROOF: &str = r#"<meta name="akasha-proof" content="" />"#;
+
+/// The first part of each address that is drawn in the browser.
+const OURS: [&str; 7] = ["now", "more", "tasks", "inbox", "journal", "sent", "ledger"];
+
+pub fn draws(path: &str) -> bool {
+    path.split('/')
+        .nth(1)
+        .is_some_and(|page| OURS.contains(&page))
+}
 
 /// Names what this program serves, so that a page that an older one served
 /// knows that it is out of date.
@@ -28,8 +38,9 @@ pub fn file(path: &str) -> Option<Reply> {
     Some(Reply::new(StatusCode::OK, kind, body))
 }
 
-/// The one document behind every address that is drawn in the browser.
-pub fn index(config: &Config) -> Reply {
+/// The one document behind every address that is drawn in the browser. It
+/// carries the proof by which what it sends is known to come from there.
+pub fn index(config: &Config, proof: &str) -> Reply {
     // The settings take nothing but the letters of a language tag. Without
     // one, the page goes by the browser.
     let language = match config.language() {
@@ -40,8 +51,10 @@ pub fn index(config: &Config) -> Reply {
         r#"<meta name="akasha-page" content="{}" />"#,
         VERSION.as_str()
     );
+    let proof = format!(r#"<meta name="akasha-proof" content="{proof}" />"#);
     let index = INDEX
         .replacen(LANGUAGE, &language, 1)
-        .replacen(PAGE, &page, 1);
+        .replacen(PAGE, &page, 1)
+        .replacen(PROOF, &proof, 1);
     Reply::new(StatusCode::OK, "text/html; charset=utf-8", index)
 }

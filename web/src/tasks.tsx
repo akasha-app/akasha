@@ -1,0 +1,331 @@
+import { createSignal, For, Show } from "solid-js";
+import { t, time } from "./language.ts";
+import { createLimit, createOpen } from "./list.ts";
+import {
+  byWords,
+  type Errand,
+  errandState,
+  eventWords,
+  groupTasks,
+  type Noted,
+  type OneTask,
+  type Task,
+  taskLine,
+  taskState,
+} from "./records.ts";
+import { one } from "./route.ts";
+import { createReading, send } from "./server.ts";
+import {
+  Detail,
+  Empty,
+  Facts,
+  Filter,
+  Fold,
+  Group,
+  More,
+  Out,
+  Part,
+  Prose,
+  Ref,
+  Row,
+  Split,
+  State,
+  Told,
+} from "./ui.tsx";
+
+const isClosed = (task: Task) =>
+  task.state === "done" || task.state === "dropped";
+
+function Answer(props: { task: Task }) {
+  const [text, setText] = createSignal("");
+  // What was asked when the person last wrote, so that an answer never goes to
+  // a question that came in place of the one that was read.
+  const [asked, setAsked] = createSignal<string | null>(props.task.question);
+  const isSame = () => !text() || asked() === props.task.question;
+  const answer = (event: SubmitEvent) => {
+    event.preventDefault();
+    if (!isSame()) return;
+    const fields = { do: "answer", task: props.task.ref, answer: text() };
+    void send("/tasks", fields, t("Answered", "返事をしました"));
+  };
+  return (
+    <form class="answer" onSubmit={answer}>
+      <p class="question as-typed">{props.task.question}</p>
+      <textarea
+        rows="3"
+        required
+        aria-label={t("Your answer", "あなたの返事")}
+        placeholder={t("Your answer", "あなたの返事")}
+        value={text()}
+        onInput={(event) => {
+          setAsked(props.task.question);
+          setText(event.currentTarget.value);
+        }}
+      />
+      <Show when={!isSame()}>
+        <p class="hides" role="alert">
+          {t(
+            "The question changed while you wrote. Change your answer to fit it.",
+            "書いている間に質問が変わりました。返事を直すと送れます。",
+          )}
+        </p>
+      </Show>
+      <button type="submit" class="go" disabled={!isSame()}>
+        {t("Answer", "返事をする")}
+      </button>
+    </form>
+  );
+}
+
+const ErrandView = (props: { errand: Errand }) => {
+  const state = () => errandState(props.errand);
+  const end = (what: "stop" | "drop", done: string) =>
+    send("/crew", { do: what, errand: String(props.errand.errand) }, done);
+  return (
+    <div class="errand">
+      <p>
+        <State mark={state()[0]} words={state()[1]} />
+        <span class="hint">{time(props.errand.updated)}</span>
+      </p>
+      <p class="as-typed">{props.errand.about || props.errand.text}</p>
+      <Show when={props.errand.about}>
+        <Fold name={t("What it was told", "頼んだこと")}>
+          <p class="as-typed">{props.errand.text}</p>
+        </Fold>
+      </Show>
+      <p>
+        <code>{props.errand.folder}</code>
+        <Show when={props.errand.run}>
+          {(run) => <Ref kind="journal" of={run()} />}
+        </Show>
+        <Show when={props.errand.state === "running" && !props.errand.stopped}>
+          <button
+            type="button"
+            onClick={() => end("stop", t("Stopping it", "止めています"))}
+          >
+            {t("Stop", "止める")}
+          </button>
+        </Show>
+        <Show when={props.errand.state === "waiting"}>
+          <button
+            type="button"
+            onClick={() => end("drop", t("Called off", "取りやめました"))}
+          >
+            {t("Call off", "取りやめる")}
+          </button>
+        </Show>
+      </p>
+    </div>
+  );
+};
+
+const NotedLine = (props: { noted: Noted }) => (
+  <li>
+    <time>{time(props.noted.at)}</time>
+    <div>
+      {eventWords(props.noted)}{" "}
+      <small class="hint">{byWords(props.noted.by)}</small>
+      <For each={[props.noted.text, props.noted.note]}>
+        {(words) => (
+          <Show when={words}>
+            <p class="as-typed">{words}</p>
+          </Show>
+        )}
+      </For>
+      <Show when={Object.keys(props.noted.before ?? {}).length}>
+        <Fold name={t("As it was before", "前の内容")}>
+          <pre>{JSON.stringify(props.noted.before, null, 2)}</pre>
+        </Fold>
+      </Show>
+    </div>
+  </li>
+);
+
+const TaskView = (props: { of: OneTask }) => {
+  const task = () => props.of.task;
+  const act = (what: "now" | "drop", done: string) =>
+    send("/tasks", { do: what, task: task().ref }, done);
+  return (
+    <Detail
+      kind={t(`Task ${task().id}`, `仕事 ${task().id}`)}
+      mark={taskState(task())[0]}
+      state={taskState(task())[1]}
+      title={task().title}
+      bar={
+        !isClosed(task()) && (
+          <>
+            <Show when={task().state !== "asking"}>
+              <button
+                type="button"
+                onClick={() =>
+                  act(
+                    "now",
+                    t("It goes on with the next run", "次の実行で進めます"),
+                  )
+                }
+              >
+                {t("Work on it now", "いま進める")}
+              </button>
+            </Show>
+            <button
+              type="button"
+              class="stop"
+              onClick={() => act("drop", t("Dropped", "仕事をやめました"))}
+            >
+              {t("Drop it", "やめる")}
+            </button>
+          </>
+        )
+      }
+    >
+      <Show when={task().state === "asking"}>
+        <Answer task={task()} />
+      </Show>
+      <Facts
+        of={[
+          [t("Why", "理由"), task().why],
+          [t("Next", "次にすること"), task().next],
+          [t("Waits for", "待っているもの"), task().waits_for],
+          [t("Comes up", "始める時"), task().at && time(task().at as string)],
+          [t("Repeats", "くり返し"), task().every?.rule],
+          [t("Held by", "進めている人"), task().hold?.by],
+          [
+            t("Question", "聞いたこと"),
+            task().state !== "asking" && task().question,
+          ],
+          [t("Answer", "返事"), task().answer],
+        ]}
+      />
+      <Show when={props.of.link}>
+        {(link) => (
+          <p>
+            <Out link={link()} />
+          </p>
+        )}
+      </Show>
+      <Show when={props.of.report}>
+        {(report) => (
+          <Part name={t("Report", "報告")}>
+            <Prose text={report().text} html={report().html} />
+          </Part>
+        )}
+      </Show>
+      <Show when={props.of.errands.length}>
+        <Part name={t("Handed to the crew", "作業係に頼んだこと")}>
+          <For each={props.of.errands}>
+            {(errand) => <ErrandView errand={errand} />}
+          </For>
+        </Part>
+      </Show>
+      <Show when={props.of.run}>
+        {(run) => (
+          <Part name={t("Last worked on in", "最後に進めた実行")}>
+            <p class="refs">
+              <Ref kind="journal" of={run()} />
+            </p>
+          </Part>
+        )}
+      </Show>
+      <Part name={t("History", "これまで")}>
+        <ol class="log short">
+          <For each={props.of.log} keyed={false}>
+            {(noted) => <NotedLine noted={noted()} />}
+          </For>
+        </ol>
+        <Show when={props.of.log_more}>
+          <p class="hint">
+            {t(
+              "What was before this is not shown.",
+              "これより前は出していません。",
+            )}
+          </p>
+        </Show>
+      </Part>
+    </Detail>
+  );
+};
+
+const OneTaskView = (props: { id: string }) => {
+  const reading = createReading<OneTask>({
+    path: () => `/api/tasks/${props.id}`,
+  });
+  return <Told from={reading}>{(of) => <TaskView of={of()} />}</Told>;
+};
+
+export function TasksPage() {
+  const isOpenOnes = () => !new URLSearchParams(location.search).has("closed");
+  const [part, setPart] = createSignal(isOpenOnes() ? "open" : "closed");
+  const { limit, raise } = createLimit(part);
+  const reading = createReading<{ tasks: Task[]; more: boolean }>({
+    path: () =>
+      `/api/tasks?${part() === "closed" ? "closed&" : ""}limit=${limit()}`,
+  });
+  const groups = () => groupTasks(reading.told()?.tasks ?? []);
+  const open = createOpen(part, () =>
+    reading.isCurrent()
+      ? groups().flatMap((group) => group.of.map((task) => task.id))
+      : undefined,
+  );
+  return (
+    <Split
+      title={t("Tasks", "仕事")}
+      to="/tasks"
+      isOpen={!!one()}
+      tools={
+        <Filter
+          label={t("Which tasks", "見る仕事")}
+          value={part()}
+          set={setPart}
+          options={[
+            ["open", t("Open", "進行中")],
+            ["closed", t("Done", "終わった")],
+          ]}
+        />
+      }
+      list={
+        <Told from={reading}>
+          {(told) => (
+            <>
+              <For
+                each={groups()}
+                keyed={(group) => group.name}
+                fallback={
+                  <Empty>
+                    {part() === "open"
+                      ? t("Nothing is open.", "進行中の仕事はありません。")
+                      : t(
+                          "Nothing ended yet.",
+                          "終わった仕事はまだありません。",
+                        )}
+                  </Empty>
+                }
+              >
+                {(group) => (
+                  <Group name={group().name} count={group().of.length}>
+                    <For each={group().of}>
+                      {(task) => (
+                        <Row
+                          to={`/tasks/${task.id}`}
+                          on={open() === String(task.id)}
+                          mark={taskState(task)[0]}
+                          title={task.title}
+                          line={taskLine(task)}
+                          at={time(task.at ?? task.updated)}
+                        />
+                      )}
+                    </For>
+                  </Group>
+                )}
+              </For>
+              <More when={told().more} more={raise} />
+            </>
+          )}
+        </Told>
+      }
+    >
+      <Show when={open()} keyed>
+        {(id) => <OneTaskView id={id} />}
+      </Show>
+    </Split>
+  );
+}

@@ -39,8 +39,14 @@ export interface Spent {
   limits: { percent: number; resets: string | null }[];
 }
 
+/** The titles of the tasks and what the errands are for, by number. */
+export interface Names {
+  tasks: Record<string, string>;
+  errands: Record<string, { task: number; about: string }>;
+}
+
 /** What `/api/now` answers with. */
-export interface Now {
+export interface Now extends Names {
   page: string;
   serving: string | null;
   at_login: { works: boolean } | null;
@@ -52,9 +58,6 @@ export interface Now {
   unread_reports: number;
   latest: Run[];
   usage: Record<string, Spent>;
-  /** The titles of the tasks and what the errands are for, by number. */
-  tasks: Record<string, string>;
-  errands: Record<string, { task: number; about: string }>;
 }
 
 /** How many things on the Desk wait for the person. */
@@ -66,20 +69,20 @@ export const isCrews = (job: { errand?: number }) => job.errand !== undefined;
 export const who = (job: { errand?: number }) =>
   isCrews(job) ? t("Crew", "作業係") : t("Secretary", "秘書");
 
-const named = (now: Now, job: Partial<Job>) => {
+const named = (names: Names, job: Partial<Job>) => {
   if (job.errand !== undefined)
     return (
-      now.errands[job.errand]?.about ||
+      names.errands[job.errand]?.about ||
       t(`Errand ${job.errand}`, `作業 ${job.errand}`)
     );
   if (job.task !== undefined)
-    return now.tasks[job.task] || t(`Task ${job.task}`, `仕事 ${job.task}`);
+    return names.tasks[job.task] || t(`Task ${job.task}`, `仕事 ${job.task}`);
   if (job.conversation !== undefined)
     return t("A conversation", "チャットの会話");
 };
 
-export const runTitle = (now: Now, run: Run) =>
-  named(now, run) ??
+export const runTitle = (names: Names, run: Run) =>
+  named(names, run) ??
   t(
     `What arrived from ${run.sources?.join(", ")}`,
     `${run.sources?.join("、")} から届いたもの`,

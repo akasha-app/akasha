@@ -1,0 +1,91 @@
+import { expect, test } from "bun:test";
+import { byDay } from "./language.ts";
+import {
+  type Call,
+  callTitle,
+  decidedWords,
+  type Entry,
+  groupTasks,
+  type Item,
+  itemLine,
+  itemTitle,
+  showEntry,
+  type Task,
+} from "./records.ts";
+
+const item = (with_: Partial<Item>) =>
+  ({
+    source: "gate",
+    entity: "studio/C1",
+    service: "slack",
+    account: "studio",
+    state: "unread",
+    thing: null,
+    text: "",
+    ...with_,
+  }) as Item;
+
+test("who let an action out is told in words", () => {
+  const person = (yes: boolean, changed: boolean) =>
+    decidedWords({ by: "person", yes, changed });
+  expect(decidedWords({ by: "class" })).toBe("Only you can see it");
+  expect(person(true, false)).toBe("You agreed");
+  expect(person(true, true)).toBe("You agreed, with a text of your own");
+  expect(person(false, false)).toBe("You said no");
+  expect(decidedWords(null)).toBe("");
+});
+
+test("an action without words of its own is shown by its name", () => {
+  const call = (service: string, tool: string, targets: string[]) =>
+    callTitle({ service, tool, targets, account: "hub" } as unknown as Call);
+  expect(call("slack", "message.post", ["#proofs"])).toBe("Post to #proofs");
+  expect(call("slack", "message.post", [])).toBe("message.post at hub");
+  expect(call("mcp", "burn", ["Attic"])).toBe("burn at hub: Attic");
+});
+
+test("what arrived is called by who said what, or by the thing it is about", () => {
+  const said = item({ who: "mika", text: "Is it dry?\nAll of it?" });
+  expect(itemTitle(said)).toBe("mika: Is it dry?");
+  const changed = item({ thing: "press#12", who: "mika", what: "commented" });
+  expect(itemTitle(changed)).toBe("press#12");
+  expect(itemLine(changed)).toBe("New · studio · mika commented");
+  const note = item({ service: null, entity: "Paper", source: "notes" });
+  expect(itemTitle(note)).toBe("Paper");
+});
+
+test("every task is in one group, and no group is empty", () => {
+  const states = "due asking held later parked done dropped".split(" ");
+  const tasks = states.map((state, id) => ({ id, state }) as unknown as Task);
+  const groups = groupTasks(tasks);
+  expect(groups.flatMap((group) => group.of).length).toBe(tasks.length);
+  expect(groupTasks(tasks.slice(1, 2)).length).toBe(1);
+});
+
+test("what went wrong in a run is marked", () => {
+  const show = (kind: string, body: object) =>
+    showEntry({ kind, body } as Entry);
+  expect(show("permission", { allowed: false, what: "rm" }).bad).toBe(true);
+  expect(show("permission", { allowed: true, what: "ls" }).bad).toBe(false);
+  expect(show("host", { host: "example.com" }).bad).toBe(true);
+  const long = show("result", { status: "completed", output: "one\ntwo" });
+  expect([long.words, long.more, long.bad]).toEqual(["one", "one\ntwo", false]);
+  const tool = show("tool", { title: "Read", input: { path: "a.md" } });
+  expect(tool.more).toContain("a.md");
+});
+
+test("a list is set apart by the day", () => {
+  const now = new Date("2027-01-05T12:00:00");
+  const all = [
+    "2027-01-05T09:00:00",
+    "2027-01-04T23:00:00",
+    "2026-12-30T08:00:00",
+    "2027-01-05T08:00:00",
+  ];
+  const days = byDay(all, (at) => at, now);
+  expect(days.map((day) => day.name)).toEqual([
+    "Today",
+    "Yesterday",
+    "December 30, 2026",
+  ]);
+  expect(days[0]?.of.length).toBe(2);
+});

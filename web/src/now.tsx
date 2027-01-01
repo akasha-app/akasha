@@ -64,10 +64,13 @@ const Meter = (props: { whose: string; spent: Spent }) => {
   );
 };
 
+export const runMark = (run: Run) =>
+  run.outcome ? (wentWell(run) ? "ok" : "bad") : "run";
+
 const RunRow = (props: { now: Now; run: Run }) => (
   <Row
     to={`/journal/${props.run.run}`}
-    mark={props.run.outcome ? (wentWell(props.run) ? "ok" : "bad") : "run"}
+    mark={runMark(props.run)}
     title={runTitle(props.now, props.run)}
     line={`${who(props.run)} · ${outcomeWords(props.run)}`}
     at={

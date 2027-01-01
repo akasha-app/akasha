@@ -427,17 +427,14 @@ impl Inbox {
         )
     }
 
-    /// The latest items, the newest first, or those before `before`.
-    pub fn latest(
-        &self,
-        state: Option<State>,
-        before: Option<i64>,
-        limit: u32,
-    ) -> Result<Vec<Item>> {
-        self.items(
-            "WHERE (?1 IS NULL OR state=?1) AND (?2 IS NULL OR n<?2) ORDER BY n DESC LIMIT ?3",
-            params![state.map(State::name), before, limit],
-        )
+    /// The latest items in one of these states, or in any without them, the
+    /// newest first.
+    pub fn latest(&self, states: &[State], limit: u32) -> Result<Vec<Item>> {
+        let which = match states.is_empty() {
+            true => String::new(),
+            false => format!("WHERE state IN ({}) ", names(states)),
+        };
+        self.items(&format!("{which}ORDER BY n DESC LIMIT ?"), [limit])
     }
 
     pub fn item(&self, n: i64) -> Result<Option<Item>> {
@@ -974,7 +971,7 @@ mod tests {
             during: None,
         };
         inbox.store(&new).unwrap();
-        inbox.latest(None, None, 1).unwrap()[0].n
+        inbox.latest(&[], 1).unwrap()[0].n
     }
 
     /// Stores what Gate handed over and returns its flow.
@@ -1006,7 +1003,7 @@ mod tests {
             during: None,
         };
         inbox.store(&new).unwrap();
-        inbox.latest(None, None, 1).unwrap()[0].flow.clone()
+        inbox.latest(&[], 1).unwrap()[0].flow.clone()
     }
 
     fn message(ts: &str, thread: &str, channel: &str) -> Value {
@@ -1056,7 +1053,7 @@ mod tests {
         );
         arrived(&inbox, "b", thread, message("3.5", "1.5", "C1"));
         arrived(&inbox, "c", thread, message("4.5", "1.5", "C1"));
-        let last = inbox.latest(None, None, 1).unwrap()[0].n;
+        let last = inbox.latest(&[], 1).unwrap()[0].n;
         let ids = |items: Vec<Item>| -> Vec<String> {
             items.into_iter().map(|item| item.change.id).collect()
         };
@@ -1103,7 +1100,7 @@ mod tests {
         let said = |id: &str, thread: &str, ts: &str| {
             let conversation = format!("studio/C1/{thread}");
             arrived(&inbox, id, Some(&conversation), message(ts, thread, "C1"));
-            inbox.latest(None, None, 1).unwrap()[0].n
+            inbox.latest(&[], 1).unwrap()[0].n
         };
         let b1 = said("b1", "1.5", "1.6");
         let a = said("a", "2.5", "2.6");
@@ -1322,7 +1319,7 @@ mod tests {
                 .unwrap()
                 .extend(with.as_object().unwrap().clone());
             arrived(&inbox, id, Some("studio/C1/1.5"), arrival);
-            let n = inbox.latest(None, None, 1).unwrap()[0].n;
+            let n = inbox.latest(&[], 1).unwrap()[0].n;
             inbox
                 .decide(n, &Verdict::rule(State::Now, "x"), at(10))
                 .unwrap();

@@ -3,6 +3,7 @@ use super::*;
 use crate::consent::tests::{Studio, issue, post};
 use crate::consent::{Action, Answer as Told, Caller, Directory, Facts, State, Verdict};
 use crate::crew::{Order, Wish};
+use crate::journal::{Journal, Kind};
 use crate::outside::Connecting;
 use crate::process::Process;
 use crate::records::{Job, Records};
@@ -242,7 +243,12 @@ impl Site {
     }
 
     fn now(&self, token: &str) -> Value {
-        let told = self.get(token, "/api/now");
+        self.told(token, "now")
+    }
+
+    /// What a page that is drawn in the browser reads.
+    fn told(&self, token: &str, page: &str) -> Value {
+        let told = self.get(token, &format!("/api/{page}"));
         assert_eq!(told.status, StatusCode::OK, "{}", told.body);
         serde_json::from_str(&told.body).unwrap()
     }
@@ -293,7 +299,10 @@ fn nobody_sees_a_page_without_a_login() {
     let wrong = site.ask(HERE, "", "/login", Some("code=AAAAA-AAAAA"));
     assert!(wrong.cookie.is_none());
     assert_eq!(site.get(&token, "/nowhere").status, StatusCode::NOT_FOUND);
-    assert_eq!(site.get(&token, "/journal/7").status, StatusCode::NOT_FOUND);
+    for gone in ["tasks/7", "inbox/7", "journal/7", "journal/x", "now/7"] {
+        let reply = site.get(&token, &format!("/api/{gone}"));
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{gone}");
+    }
 }
 
 #[test]
@@ -422,6 +431,103 @@ fn a_change_needs_a_proof_from_the_page_itself() {
 }
 
 #[test]
+fn a_page_drawn_in_the_browser_is_answered_in_json() {
+    let site = Site::new();
+    let token = site.enter();
+    site.tasks("add", json!({ "title": "Order paper", "brief": true }));
+    let index = site.get(&token, "/tasks/1").body;
+    let carried = format!(r#"name="akasha-proof" content="{}""#, proof(&token));
+    assert!(index.contains(&carried), "{index}");
+    let ask = |form: String| {
+        let request = http::Request::post("/tasks")
+            .header(header::HOST, "localhost:4173")
+            .header(header::ORIGIN, HERE)
+            .header(header::ACCEPT, "application/json")
+            .header(header::COOKIE, format!("{COOKIE}={token}"));
+        let (parts, ()) = request.body(()).unwrap().into_parts();
+        let reply = site.page.answer(&parts, form.as_bytes());
+        assert!(reply.to.is_none(), "`fetch` would follow it");
+        let told: Value = serde_json::from_str(&reply.body).unwrap();
+        (reply.status, told)
+    };
+    let (status, told) = ask("task=1%401&do=drop".into());
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(told["error"], "Not from this page");
+    let form = |task: &str| format!("proof={}&task={task}&do=drop", proof(&token));
+    let (status, told) = ask(form("1%401"));
+    assert_eq!((status, told), (StatusCode::OK, json!({ "go": "/tasks" })));
+    let (status, told) = ask(form("1%401"));
+    assert!(!status.is_success() && told["error"].is_string(), "{told}");
+}
+
+#[test]
+fn a_list_begins_with_the_latest_and_tells_whether_there_is_more() {
+    let site = Site::new();
+    let token = site.enter();
+    for n in 1..=3 {
+        site.tasks(
+            "add",
+            json!({ "title": format!("Shelf {n}"), "brief": true }),
+        );
+    }
+    site.tasks("drop", json!({ "task": "1@1" }));
+    let titles = |page: &str| {
+        let told = site.told(&token, page);
+        let tasks = told["tasks"].as_array().unwrap();
+        let titles = tasks.iter().map(|task| task["title"].clone());
+        (titles.collect::<Vec<_>>(), told["more"].clone())
+    };
+    let all = (vec![json!("Shelf 2"), json!("Shelf 3")], json!(false));
+    assert_eq!(titles("tasks"), all);
+    assert_eq!(
+        titles("tasks?limit=1"),
+        (vec![json!("Shelf 2")], json!(true))
+    );
+    assert_eq!(
+        titles("tasks?closed"),
+        (vec![json!("Shelf 1")], json!(false))
+    );
+
+    let records = Records::open(&site.page.places).unwrap();
+    for _ in 0..3 {
+        let job = Job::Errand { errand: 1, task: 2 };
+        records.create(&job, Timestamp::now()).unwrap();
+    }
+    let told = site.told(&token, "journal?limit=2");
+    assert_eq!(
+        (&told["runs"][0]["run"], &told["more"]),
+        (&json!(3), &json!(true))
+    );
+    let told = site.told(&token, "journal?limit=3");
+    assert_eq!(
+        (&told["runs"][2]["run"], &told["more"]),
+        (&json!(1), &json!(false))
+    );
+}
+
+#[test]
+fn what_was_said_in_a_run_is_told_as_it_was_typed_and_drawn() {
+    let site = Site::new();
+    let token = site.enter();
+    let places = &site.page.places;
+    let job = Job::Errand { errand: 1, task: 2 };
+    let run = Records::open(places).unwrap();
+    let run = run.create(&job, Timestamp::now()).unwrap();
+    let journal = Journal::open(places).unwrap();
+    for text in ["One", "**Two**"] {
+        journal
+            .add(run, Kind::Message, &json!({ "text": text }))
+            .unwrap();
+    }
+    let told = site.told(&token, &format!("journal/{run}"));
+    let entries = told["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[1]["body"]["text"], "**Two**");
+    let html = entries[1]["html"].as_str().unwrap();
+    assert!(html.contains("<strong>Two</strong>"), "{html}");
+}
+
+#[test]
 fn an_answer_reaches_the_task_and_its_words_stay_text() {
     let site = Site::new();
     let token = site.enter();
@@ -481,7 +587,10 @@ fn a_report_stays_on_the_desk_until_the_person_read_it() {
     }
     let desk = page("/");
     assert!(desk.contains("Nothing waits") && !desk.contains("Two boxes"));
-    assert!(page("/tasks/1").contains(shown), "it can be read again");
+    let told = site.told(&token, "tasks/1")["report"].clone();
+    assert_eq!(told["text"], report, "it can be read again");
+    let html = told["html"].as_str().unwrap();
+    assert!(html.contains("&lt;b&gt;Order"), "{html}");
 }
 
 #[test]
@@ -497,9 +606,11 @@ fn the_last_report_can_be_read_again_after_a_long_history() {
         let edit = json!({ "task": format!("1@{version}"), "note": "Looked" });
         site.tasks("edit", edit);
     }
-    let page = site.get(&token, "/tasks/1").body;
-    assert!(page.contains("Two crates."));
-    assert_eq!(page.matches("Looked").count(), 200);
+    let told = site.told(&token, "tasks/1");
+    assert_eq!(told["report"]["text"], "Two crates.");
+    let log = told["log"].as_array().unwrap();
+    assert_eq!((log.len(), &told["log_more"]), (200, &json!(true)));
+    assert_eq!(log[0]["note"], "Looked", "the newest comes first");
 }
 
 #[test]
@@ -569,9 +680,18 @@ fn the_person_decides_on_the_desk_what_the_crew_may_do() {
     );
     assert_eq!(crew.answer_to(id).unwrap().as_deref(), Some("allow"));
 
-    let page = site.get(&token, &format!("/journal/{run}")).body;
-    assert!(page.contains("Stop it"));
-    assert!(site.get(&token, "/tasks/1").body.contains("Errand 2"));
+    let told = site.told(&token, &format!("journal/{run}"));
+    assert_eq!(
+        (&told["run"]["errand"], &told["task"]),
+        (&json!(1), &json!(1))
+    );
+    assert!(told["run"]["outcome"].is_null(), "it can be stopped");
+    assert_eq!(told["errands"]["1"]["about"], "Alles <i>drucken</i>");
+    let errands = site.told(&token, "tasks/1")["errands"].clone();
+    assert_eq!(
+        (&errands[0]["errand"], &errands[0]["state"]),
+        (&json!(2), &json!("dropped"))
+    );
     assert_eq!(
         post(&format!("do=stop&errand=1&run={run}")),
         StatusCode::SEE_OTHER
@@ -1530,28 +1650,30 @@ fn the_page_says_that_gate_does_not_run() {
     let token = site.enter();
     let settings = || site.get(&token, "/settings").body;
     assert!(settings().contains("No account is connected"));
+    assert_eq!(site.told(&token, "sent")["gate"], false);
     std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
     assert!(settings().contains("not_running"));
-    for path in ["/sent", "/ledger"] {
+    for path in ["/api/sent", "/api/ledger"] {
         let reply = site.get(&token, path);
         assert!(reply.body.contains("not_running"), "{path}");
     }
 }
 
 #[test]
-fn what_gate_did_is_shown_latest_first_and_page_by_page() {
+fn what_gate_did_is_told_latest_first() {
     let site = Site::beside(Near::default());
     std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
     let token = site.enter();
-    let page = site.get(&token, "/ledger?call=12").body;
-    assert!(page.contains("why: &lt;b&gt;"), "{page}");
-    assert!(
-        page.contains(r#"href="/ledger?before=7&amp;call=12""#),
-        "{page}"
+    let told = site.told(&token, "ledger?call=12");
+    let (latest, before) = (&told["entries"][0], &told["entries"][1]);
+    assert_eq!((&latest["n"], &before["n"]), (&json!(8), &json!(7)));
+    assert_eq!(
+        (&latest["call"], &latest["words"]),
+        (&json!("12"), &json!("why: <b>"))
     );
-    let page = site.get(&token, "/ledger?before=3&call=%22%3E").body;
-    assert!(!page.contains("Older") && !page.contains("\">\""));
-    assert!(site.get(&token, "/sent").body.contains("Nothing left"));
+    assert_eq!(told["more"], true);
+    let sent = site.told(&token, "sent");
+    assert_eq!((&sent["gate"], &sent["calls"]), (&json!(true), &json!([])));
 }
 
 /// The page asks nobody for what a task is called: it was read a while ago.
@@ -1581,16 +1703,15 @@ fn a_task_on_the_board_is_shown_as_it_was_read_last_and_leads_there() {
     outside.note_read(board, HashMap::from([(1, title)]));
 
     let token = site.enter();
-    let listed = site.get(&token, "/tasks").body;
-    assert!(listed.contains("Dry &lt;the&gt; proofs"), "{listed}");
-    assert!(listed.contains("A task on the board"), "{listed}");
-    let one = site.get(&token, "/tasks/1").body;
-    assert!(one.contains("Dry &lt;the&gt; proofs"), "{one}");
-    assert!(one.contains("href=\"https://github.example/1\""), "{one}");
-    let other = site.get(&token, "/tasks/2").body;
-    assert!(!other.contains("href=\"javascript"), "{other}");
+    let listed = site.told(&token, "tasks")["tasks"].clone();
+    assert_eq!(listed[0]["title"], "Dry <the> proofs");
+    assert_eq!(listed[1]["title"], "A task on the board");
+    let one = site.told(&token, "tasks/1");
+    assert_eq!(one["task"]["title"], "Dry <the> proofs");
+    let link = json!({ "to": "https://github.example/1", "host": "github.example" });
+    assert_eq!(one["link"], link);
+    assert_eq!(site.told(&token, "tasks/2")["link"], Value::Null);
 
     outside.set_board(None);
-    let listed = site.get(&token, "/tasks").body;
-    assert!(listed.contains("Nothing is open."), "{listed}");
+    assert_eq!(site.told(&token, "tasks")["tasks"], json!([]));
 }

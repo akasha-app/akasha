@@ -1601,7 +1601,7 @@ mod tests {
         };
         let inbox = Inbox::open(&places.inbox()).unwrap();
         inbox.store(&new).unwrap();
-        inbox.latest(None, None, 1).unwrap()[0].n
+        inbox.latest(&[], 1).unwrap()[0].n
     }
 
     #[test]

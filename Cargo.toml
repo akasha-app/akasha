@@ -36,6 +36,7 @@ path = "src/main.rs"
 acp-adapter = "0.22.4"
 akasha-gate = { git = "https://github.com/akasha-app/akasha-gate", rev = "5d8e23a8950b760acef14daa5be67b98ee006951" }
 akasha-task = { path = "crates/akasha-task" }
+arto-markdown = "0.51.2"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 getrandom = "0.4.4"
 jiff.workspace = true
