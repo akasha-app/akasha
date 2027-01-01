@@ -107,10 +107,11 @@ impl Visit<'_> {
             wishes.insert(id.to_string(), wish);
             names.tasks.insert(errand.wish.task);
         }
+        let mut tasks = self.open_tasks()?;
         let mut titles = Map::new();
         for id in names.tasks {
             // One that was erased has none any more.
-            if let Ok(shown) = self.task("show", json!({ "task": id.to_string(), "log": 1 })) {
+            if let Ok(shown) = tasks.ask("show", json!({ "task": id.to_string(), "log": 1 })) {
                 titles.insert(id.to_string(), shown["task"]["title"].clone());
             }
         }
