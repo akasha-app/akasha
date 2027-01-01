@@ -2,7 +2,10 @@ use super::passkey::tests::Device;
 use super::*;
 use crate::consent::tests::{Studio, issue, post};
 use crate::consent::{Action, Answer as Told, Caller, Directory, Facts, State, Verdict};
+use crate::crew::{Order, Wish};
 use crate::outside::Connecting;
+use crate::process::Process;
+use crate::records::{Job, Records};
 use crate::tasks::{Item, Place, Stage};
 use akasha_gate::{
     Account, AccountId, Ai, AiId, CallView, Confirmed, Connector, Entry, Grant, GrantAnswer,
@@ -234,6 +237,12 @@ impl Site {
         self.ask(HERE, token, path, None)
     }
 
+    fn now(&self, token: &str) -> Value {
+        let told = self.get(token, "/api/now");
+        assert_eq!(told.status, StatusCode::OK, "{}", told.body);
+        serde_json::from_str(&told.body).unwrap()
+    }
+
     fn enter(&self) -> String {
         let code = login(&self.page.places).unwrap();
         let form = format!("code={}", code["code"].as_str().unwrap());
@@ -281,6 +290,86 @@ fn nobody_sees_a_page_without_a_login() {
     assert!(wrong.cookie.is_none());
     assert_eq!(site.get(&token, "/nowhere").status, StatusCode::NOT_FOUND);
     assert_eq!(site.get(&token, "/journal/7").status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn what_a_page_reads_is_told_to_nobody_without_a_login() {
+    let site = Site::new();
+    let refused = site.get("", "/api/now");
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert!(refused.to.is_none() && !refused.body.contains("serving"));
+    let token = site.enter();
+    let unknown = site.get(&token, "/api/nowhere");
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(unknown.kind, "application/json");
+}
+
+#[test]
+fn a_page_drawn_in_the_browser_knows_the_language_and_what_served_it() {
+    let site = Site::new();
+    let token = site.enter();
+    let index = site.get(&token, "/now").body;
+    assert!(index.contains("<html>"), "{index}");
+    let told = site.now(&token);
+    let version = told["page"].as_str().unwrap();
+    assert!(index.contains(&format!(r#"name="akasha-page" content="{version}""#)));
+    for file in ["/app.js", "/app.css"] {
+        assert!(index.contains(&format!(r#""{file}""#)), "{index}");
+        assert_eq!(site.get("", file).status, StatusCode::OK);
+    }
+    let config = site.page.places.config();
+    let rest = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("language = \"ja\"\n{rest}")).unwrap();
+    let index = site.get(&token, "/now").body;
+    assert!(index.contains(r#"<html lang="ja">"#), "{index}");
+}
+
+#[test]
+fn what_runs_and_waits_is_told_with_its_names() {
+    let site = Site::new();
+    let token = site.enter();
+    for title in ["Count <b>", "Sort"] {
+        site.tasks("add", json!({ "title": title, "brief": true, "at": "now" }));
+    }
+    let places = &site.page.places;
+    let now = Timestamp::now();
+    let crew = Crew::open(places).unwrap();
+    let wish = |about: Option<&str>| {
+        Order::Add(Wish {
+            task: 2,
+            folder: "~".into(),
+            text: "Look at the shelves".into(),
+            about: about.map(Into::into),
+            continues: None,
+        })
+    };
+    crew.take(1, false, &[wish(None)], now).unwrap();
+    let report = json!({
+        "process": Process::current().unwrap(),
+        "since": now,
+        "problems": { "gate": "starting" },
+        "waiting": [{ "errand": 1, "why": "no_crew" }, { "task": 99, "why": "running" }],
+    });
+    std::fs::write(places.report(), report.to_string()).unwrap();
+    let job = Job::Task {
+        task: 1,
+        hold: "1.1".into(),
+        items: Vec::new(),
+    };
+    Records::open(places).unwrap().create(&job, now).unwrap();
+
+    let told = site.now(&token);
+    assert_eq!(
+        told["tasks"],
+        json!({ "1": "Count <b>", "2": "Sort" }),
+        "a task that is gone has no title"
+    );
+    let errands = json!({ "1": { "task": 2, "about": "Look at the shelves" } });
+    assert_eq!(told["errands"], errands);
+    assert_eq!(told["problems"][0]["what"], "gate");
+    assert_eq!(told["problems"][0]["code"], "starting");
+    let words = told["problems"][0]["words"].as_str().unwrap();
+    assert!(words.starts_with("Gate is starting"), "{words}");
 }
 
 #[test]

@@ -1,0 +1,24 @@
+{
+  "files": {
+    "includes": ["**", "!dist", "!src/icons.ts"]
+  },
+  "formatter": {
+    "indentStyle": "space"
+  },
+  "linter": {
+    "domains": {
+      "solid": "recommended"
+    },
+    "rules": {
+      "security": {
+        "noDangerouslySetInnerHtml": "error"
+      },
+      "suspicious": {
+        "noConsole": "error"
+      },
+      "style": {
+        "noDescendingSpecificity": "off"
+      }
+    }
+  }
+}

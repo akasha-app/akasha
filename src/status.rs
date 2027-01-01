@@ -409,7 +409,7 @@ impl HeldErrands {
     }
 }
 
-pub(crate) fn what_waits(waiting: &Waiting) -> String {
+fn what_waits(waiting: &Waiting) -> String {
     if let Some(errand) = waiting.errand {
         return format!("errand {errand}");
     }
@@ -423,7 +423,7 @@ pub(crate) fn what_waits(waiting: &Waiting) -> String {
     }
 }
 
-pub(crate) fn explain(why: Why) -> &'static str {
+fn explain(why: Why) -> &'static str {
     match why {
         Why::Later => "read together once a day",
         Why::Running => "after the run that is busy with the same",

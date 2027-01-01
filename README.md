@@ -85,11 +85,11 @@ used when their commands are installed. Gate is a part of Akasha.
    next. See [releasing](docs/design/releasing.md).
 
    Or build it from a copy of this repository, with Nix or with a current
-   stable Rust:
+   stable Rust and [Bun](https://bun.sh/):
 
    ```sh
    nix profile install .
-   cargo install --locked --path .
+   bash scripts/build-web.sh && cargo install --locked --path .
    ```
 
 2. Name the models in `~/.local/share/akasha/config.toml`. The small one decides

@@ -45,6 +45,9 @@ and nowhere else.
 
 Run `just ci` before reporting a change as done. CI runs the same recipe.
 
+The program holds the pages that are drawn in the browser. Run `just web` once
+before calling `cargo` by hand, and again after a change below `web/`.
+
 After changing what the agent may touch, or how it is started, also run
 `just confinement` on macOS and on Linux. It starts programs that try to get
 out and cannot run inside another sandbox, so use a disposable machine.
@@ -59,8 +62,10 @@ default is the person's own data.
 | `docs/` | concept, specs, ADRs and design |
 | `crates/akasha-task/` | the Tasks, which know nothing of the rest of Akasha |
 | `src/` | the library and the `akasha` command |
+| `web/` | the pages drawn in the browser, built into the command by `build.rs` |
 | `tests/` | `akasha serve` with an agent that fails and one that stands in, and with a service that stands in, what a release must not have, `akasha task`, Senses, erasing, and the confinement |
 | `skills/` | the skill of a secretary, which each run is also told, and that of `akasha task` |
+| `nix/` | how `flake.nix` fetches what the pages are made with |
 | `scripts/` | the version stamp the release runs and `just ci` checks, and the packaging and macOS signing of a release |
 | `.github/` | CI workflows |
 
@@ -95,5 +100,5 @@ within 72 characters. The body explains why.
 | `serve` | when a run starts, the resident program and the status |
 | `web` | the page, its login and erasing |
 | `skills` | `skills/` and their installation |
-| `build` | `Cargo.toml`, `flake.nix`, `justfile`, toolchain, `scripts/` |
+| `build` | `Cargo.toml`, `flake.nix`, `nix/`, `justfile`, toolchain, `scripts/` |
 | `ci` | `.github/workflows/` |

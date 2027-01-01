@@ -57,6 +57,34 @@
           # The tag this flake was fetched at, from VERSION; see
           # github:lambdalisue/nix-github-release.
           version = nix-github-release.lib.version { inherit self; };
+          # What the pages drawn in the browser are made with, laid out as
+          # web/bun.lock names it. `bun install` is not used: what it leaves
+          # differs between systems, so no single hash would hold, and a hash
+          # of the whole would have to be renewed with every dependency.
+          webModules = import ./nix/bun-modules.nix {
+            inherit pkgs;
+            lock = ./web/bun.lock;
+          };
+          web = pkgs.stdenvNoCC.mkDerivation {
+            name = "akasha-web";
+            src = lib.fileset.toSource {
+              root = ./web;
+              fileset = lib.fileset.difference ./web (
+                lib.fileset.unions [
+                  (lib.fileset.maybeMissing ./web/node_modules)
+                  (lib.fileset.maybeMissing ./web/dist)
+                ]
+              );
+            };
+            nativeBuildInputs = [ pkgs.bun ];
+            dontConfigure = true;
+            buildPhase = ''
+              export HOME=$TMPDIR
+              ln -s ${webModules}/node_modules node_modules
+              bun --bun node_modules/vite/bin/vite.js build
+            '';
+            installPhase = "cp -R dist $out";
+          };
           build = {
             pname = "akasha";
             # Cargo.toml's placeholder, so the dependency layer stays cached
@@ -67,6 +95,7 @@
               fileset = lib.fileset.unions [
                 ./Cargo.toml
                 ./Cargo.lock
+                ./build.rs
                 ./crates
                 ./src
                 ./tests
@@ -87,6 +116,10 @@
               build
               // {
                 cargoArtifacts = craneLib.buildDepsOnly build;
+                preBuild = ''
+                  mkdir -p web
+                  cp -R ${web} web/dist
+                '';
                 doInstallCheck = true;
                 installCheckPhase = ''
                   bash ${./scripts/check-keychain.sh} "$out/bin/akasha"
@@ -114,6 +147,7 @@
           cross = pkgs.mkShell {
             packages = [
               (rust.override { targets = [ "aarch64-apple-darwin" ]; })
+              pkgs.bun # Makes the pages drawn in the browser
               pkgs.cargo-zigbuild
               pkgs.just
               pkgs.llvm # llvm-otool, to see what a binary links
@@ -136,6 +170,7 @@
             packages = [
               rust
               pkgs.just
+              pkgs.bun # Makes the pages drawn in the browser
             ]
             ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ pkgs.libiconv ]
             # Confines the agent on Linux; `just confinement` needs it.

@@ -9,8 +9,12 @@ target=${2:-$host}
 [[ $tag == v* ]] || { echo "Expected a v-prefixed tag" >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# The binary embeds the skills and the configuration examples under docs/.
-cp -R Cargo.toml Cargo.lock crates src skills docs "$work/"
+bash scripts/build-web.sh
+# The binary embeds the skills, the configuration examples under docs/ and the
+# pages drawn in the browser.
+cp -R Cargo.toml Cargo.lock build.rs crates src skills docs "$work/"
+mkdir "$work/web"
+cp -R web/dist "$work/web/"
 perl scripts/stamp-version.pl "${tag#v}" "$work"
 
 name=akasha-$tag-$target

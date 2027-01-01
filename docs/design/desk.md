@@ -246,6 +246,30 @@ leads the person's browser to a page of the Desk.
 - **One that was ended stays known**, so that a rule that names it does not stop
   everything. Let in again, it is another one.
 
+## How the page is drawn
+
+The page is drawn in the browser by a program of its own in `web/`, made with
+Solid and Vite. The Desk is open all day and changes by itself every few
+seconds: drawn on the server, each change replaced what the person was reading,
+had selected or had begun to write.
+
+- **The server tells facts and decides.** A page reads `/api/…`, which answers
+  with codes, times and names; the page puts them into words in the language of
+  the person. What a step needs, such as a login, the proof or the passkey, is
+  checked by the server alone. Nothing the browser holds lets anything through.
+- **Every thing has an address,** and it is the one the chat has always linked
+  to.
+- **`akasha` holds the whole page.** It is made before the program and built
+  into it, so there is nothing to install beside it, and nothing is fetched from
+  anywhere else when it is opened. The policy the server sends allows neither
+  scripts and styles of other sites nor any that stand in the page itself.
+- The packages it is made with are fixed by `web/bun.lock`, and none of them may
+  run a program while it is installed.
+- A page that an older Akasha served loads itself anew once another one answers.
+
+Pages that `web/` does not draw yet are drawn on the server by `src/web/pages.rs`
+at the same addresses, and a link between the two kinds loads the page.
+
 ## Why not only a command
 
 A terminal is not at hand on the phone, and consent needs the whole text, a

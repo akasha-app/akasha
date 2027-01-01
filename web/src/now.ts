@@ -1,0 +1,265 @@
+import { t, time } from "./language.ts";
+
+export interface Job {
+  for: "items" | "conversation" | "task" | "errand";
+  sources?: string[];
+  conversation?: string;
+  task?: number;
+  errand?: number;
+}
+
+export interface Run extends Job {
+  run: number;
+  started: string;
+  ended?: string;
+  outcome?: string;
+  error?: string;
+  refused?: number;
+  hosts?: string[];
+}
+
+export interface Waiting {
+  task?: number;
+  errand?: number;
+  conversation?: string;
+  items?: number;
+  why: string | null;
+  until?: string;
+}
+
+export interface Problem {
+  what: string;
+  code: string;
+  words: string;
+}
+
+export interface Spent {
+  at: string;
+  share: number;
+  limits: { percent: number; resets: string | null }[];
+}
+
+/** What `/api/now` answers with. */
+export interface Now {
+  page: string;
+  serving: string | null;
+  at_login: { works: boolean } | null;
+  problems: Problem[];
+  today: Record<string, { used: number; limit?: number }>;
+  running: Run[];
+  waiting: Waiting[];
+  questions: number | null;
+  unread_reports: number;
+  latest: Run[];
+  usage: Record<string, Spent>;
+  /** The titles of the tasks and what the errands are for, by number. */
+  tasks: Record<string, string>;
+  errands: Record<string, { task: number; about: string }>;
+}
+
+/** How many things on the Desk wait for the person. */
+export const waits = (now?: Now) =>
+  (now?.questions ?? 0) + (now?.unread_reports ?? 0);
+
+export const isCrews = (job: { errand?: number }) => job.errand !== undefined;
+
+export const who = (job: { errand?: number }) =>
+  isCrews(job) ? t("Crew", "作業係") : t("Secretary", "秘書");
+
+const named = (now: Now, job: Partial<Job>) => {
+  if (job.errand !== undefined)
+    return (
+      now.errands[job.errand]?.about ||
+      t(`Errand ${job.errand}`, `作業 ${job.errand}`)
+    );
+  if (job.task !== undefined)
+    return now.tasks[job.task] || t(`Task ${job.task}`, `仕事 ${job.task}`);
+  if (job.conversation !== undefined)
+    return t("A conversation", "チャットの会話");
+};
+
+export const runTitle = (now: Now, run: Run) =>
+  named(now, run) ??
+  t(
+    `What arrived from ${run.sources?.join(", ")}`,
+    `${run.sources?.join("、")} から届いたもの`,
+  );
+
+export const waitTitle = (now: Now, waiting: Waiting) =>
+  named(now, waiting) ??
+  t(
+    waiting.items === 1
+      ? "1 thing that arrived"
+      : `${waiting.items} things that arrived`,
+    `届いたもの ${waiting.items}件`,
+  );
+
+/** Where more is told about what waits. */
+export function waitPlace(now: Now, waiting: Waiting): string {
+  const task =
+    waiting.errand === undefined
+      ? waiting.task
+      : now.errands[waiting.errand]?.task;
+  return task === undefined ? "/inbox" : `/tasks/${task}`;
+}
+
+const whys: Record<string, () => string> = {
+  later: () => t("Read together once a day", "1日に1回、まとめて読む"),
+  running: () =>
+    t("After the run busy with the same", "同じ件の実行が終わるのを待っている"),
+  parallel_limit: () =>
+    t("As many tasks as allowed are in work", "同時に進める数に達している"),
+  clerks: () =>
+    t("Every clerk that may work is busy", "秘書の手がすべてふさがっている"),
+  daily_limit: () =>
+    t("Today's limit of runs is reached", "今日の回数の上限に達した"),
+  retry_later: () =>
+    t("The last run moved nothing", "前の実行で進まなかったので、間をあける"),
+  signed_out: () =>
+    t(
+      "The agent is signed out; sign it in with `akasha agent`",
+      "AI がログアウトしている。`akasha agent` でログインする",
+    ),
+  no_crew: () =>
+    t("config.toml names no crew", "config.toml に作業係の設定がない"),
+  quiet: () =>
+    t("Until none of your words waits", "あなたの言葉への返事が先に済むまで"),
+  usage_share: () =>
+    t("The share of the usage limits is spent", "利用枠の決めた分を使いきった"),
+};
+export const whyWords = (why: string | null) =>
+  why ? (whys[why]?.() ?? why) : "";
+
+const outcomes: Record<string, () => string> = {
+  finished: () => t("Finished", "終わった"),
+  stopped: () => t("Stopped", "途中で止まった"),
+  timed_out: () => t("Took too long", "時間切れ"),
+  signed_out: () => t("The agent is signed out", "AI がログアウトしている"),
+  failed: () => t("Failed", "失敗した"),
+  died: () => t("Ended without a word", "途中で落ちた"),
+};
+
+export const wentWell = (run: Run) => run.outcome === "finished";
+
+export function outcomeWords(run: Run): string {
+  if (!run.outcome) return t("Running", "動いている");
+  const words = [outcomes[run.outcome]?.() ?? run.outcome];
+  if (run.error) words.push(run.error);
+  if (run.refused)
+    words.push(t(`${run.refused} refused`, `${run.refused}件を断った`));
+  if (run.hosts?.length)
+    words.push(
+      t(
+        `not let through to ${run.hosts.join(", ")}`,
+        `${run.hosts.join("、")} への通信を止めた`,
+      ),
+    );
+  return words.join(t(", ", "、"));
+}
+
+const gate: Record<string, () => [string, string]> = {
+  starting: () => [
+    t("Gate is starting", "Gate が始まるところです"),
+    t(
+      "The system may be asking you whether Akasha may use its key.",
+      "パソコンが「Akasha に鍵を使わせるか」を聞いているかもしれません。",
+    ),
+  ],
+  part_ended: () => [
+    t("A part of Gate ended", "Gate の一部が止まりました"),
+    t("Start `akasha serve` again.", "`akasha serve` を始め直してください。"),
+  ],
+  already_running: () => [
+    t("Gate does not run", "Gate が動いていません"),
+    t(
+      "Another Gate holds its folder. Stop that one.",
+      "別の Gate が同じフォルダを使っています。そちらを止めてください。",
+    ),
+  ],
+};
+
+const board: Record<string, () => string> = {
+  refused: () => "決めごとで禁じられています。",
+  waiting: () => "あなたの返事を待っています。",
+  missing_permission: () =>
+    "ボードを読む許可がないままつながれています。設定のアカウントから、もう一度ログインしてください。",
+  unknown_board: () =>
+    "設定に書かれた名前の、開いているボードがありません。`tracker` の `board` と `owner` を見てください。",
+  several_boards: () =>
+    "設定に書かれた名前のボードがいくつもあります。使うものに別の名前を付けてください。",
+};
+
+/** What does not work, and what the person can do. */
+export function problemWords(problem: Problem): [string, string] {
+  const { what, code, words } = problem;
+  if (what === "gate")
+    return (
+      gate[code]?.() ?? [
+        t("Gate does not run", "Gate が動いていません"),
+        t(
+          words,
+          `何も届かず、何も送れません（${code}）。くわしくは Gate のログにあります。`,
+        ),
+      ]
+    );
+  if (what === "board")
+    return [
+      t("The board of the tasks cannot be read", "仕事のボードが読めません"),
+      t(
+        words,
+        board[code]?.() ??
+          `設定の \`tracker\` とアカウントを見てください（${code}）。`,
+      ),
+    ];
+  return [t(`Problem with ${what}`, `${what} に問題があります`), code];
+}
+
+/** The page in one sentence. */
+export function summary(now: Now): string {
+  if (!now.serving)
+    return t(
+      "Akasha does not run, so nothing starts. Start it with `akasha serve`.",
+      "Akasha が動いていないので、何も始まりません。`akasha serve` で始めてください。",
+    );
+  const crew = now.running.filter(isCrews).length;
+  const own = now.running.length - crew;
+  const busy = [
+    own && t(`${own} of the secretary`, `秘書が${own}つ`),
+    crew && t(`${crew} of the crew`, `作業係が${crew}つ`),
+  ].filter(Boolean);
+  if (busy.length)
+    return t(
+      `Running: ${busy.join(", ")}.`,
+      `${busy.join("、")}動いています。`,
+    );
+  if (now.waiting.length)
+    return t(
+      "Nothing runs. What waits tells why below.",
+      "動いているものはありません。待っている理由は下にあります。",
+    );
+  return t(
+    "Nothing runs and nothing waits.",
+    "動いているものも、待っているものもありません。",
+  );
+}
+
+export const roles: Record<string, () => string> = {
+  secretary: () => t("Secretary", "秘書"),
+  crew: () => t("Crew", "作業係"),
+  triage: () => t("Sorting what arrives", "届いたものの仕分け"),
+  gate: () => t("Checking what goes out", "送るものの確認"),
+};
+
+export const today = (now: Now): string[] =>
+  Object.entries(now.today).map(([role, { used, limit }]) => {
+    const name = roles[role]?.() ?? role;
+    return limit === undefined
+      ? t(`${name}: ${used}`, `${name} ${used}回`)
+      : t(
+          `${name}: ${used} of ${limit}`,
+          `${name} ${used}回（上限 ${limit}回）`,
+        );
+  });
+
+export const resets = (at: string | null) =>
+  at ? t(`Starts again at ${time(at)}.`, `${time(at)} に戻る。`) : "";

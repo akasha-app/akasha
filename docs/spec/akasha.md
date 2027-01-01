@@ -291,9 +291,10 @@ of the crew is told it, for reports, questions and the `about` of an errand.
 So is the line that tells in a chat what the secretary does. The phrases that
 stand in for it follow the language where Gate has them, and are English
 otherwise.
-Without it they go by the language the person uses. It changes neither the
-language between the secretary and the crew, which is English, nor the labels
-of the page and the commands.
+Without it they go by the language the person uses. The labels of the page are
+Japanese for `ja` and English for every other language; without `language` they
+go by that of the browser. It changes neither the language between the secretary
+and the crew, which is English, nor the words of the commands.
 
 ## Clerks
 

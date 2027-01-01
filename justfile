@@ -9,24 +9,32 @@ default:
 # Format every source.
 fmt:
     cargo fmt --all
-    nix fmt flake.nix
+    nix fmt flake.nix nix/bun-modules.nix
+    cd web && bun run format
 
 # Check formatting without changing files.
 fmt-check:
     cargo fmt --all --check
 
+# Make the pages drawn in the browser, which the program holds. Needed once
+# before `cargo` is called by hand, and after a change below web/.
+web:
+    bash scripts/build-web.sh
+
 # Lint with every warning as an error.
-lint:
+lint: web
+    cd web && bun run lint && bun run check
     cargo clippy --workspace --all-targets -- -D warnings
 
 # Run the tests.
-test:
+test: web
+    cd web && bun test
     cargo test --workspace
 
 # Apply the real confinement and run an agent in it. It cannot run inside
 # another sandbox, and it starts programs that try to get out: use a
 # disposable machine or CI.
-confinement:
+confinement: web
     cargo test --test confinement --test serve -- --ignored
 
 # Stamp a copy of the manifests the way a release does, so a placeholder the
@@ -42,7 +50,7 @@ package:
 # Build everything for macOS and pack its release archive without a Mac. Run it
 # in `nix develop .#cross`. It starts nothing: the tests for macOS are run by
 # `just ci` on a Mac.
-darwin:
+darwin: web
     cargo zigbuild --locked --workspace --all-targets --target aarch64-apple-darwin
     bash scripts/package.sh v0.0.0-ci aarch64-apple-darwin
 

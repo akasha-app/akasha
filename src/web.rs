@@ -3,9 +3,11 @@
 
 mod accounts;
 mod ais;
+mod api;
 mod connect;
 mod doors;
 mod entrance;
+mod front;
 mod html;
 mod pages;
 mod passkey;
@@ -309,6 +311,13 @@ impl Page {
                     Error::Malformed(_) => StatusCode::BAD_REQUEST,
                     _ => StatusCode::INTERNAL_SERVER_ERROR,
                 };
+                if parts.uri.path().starts_with(api::UNDER) {
+                    let told = json!({ "error": error.to_string(), "code": error.code() });
+                    return Reply {
+                        status,
+                        ..Reply::json(&told)
+                    };
+                }
                 let page = pages::failed(&error.to_string()).into_string();
                 Reply::new(status, "text/html; charset=utf-8", page)
             }
@@ -331,6 +340,9 @@ impl Page {
         let from = parts.headers.get(header::ORIGIN);
         if post && from.is_none_or(|from| from.as_bytes() != address.origin.as_bytes()) {
             return Ok(Reply::words(StatusCode::FORBIDDEN, "Not from this page"));
+        }
+        if !post && let Some(file) = front::file(path) {
+            return Ok(file);
         }
         let form = Form::read(body);
         let query = Form::read(parts.uri.query().unwrap_or("").as_bytes());
@@ -405,6 +417,13 @@ impl Page {
             _ => {}
         }
         let Some(token) = token else {
+            if path.starts_with(api::UNDER) {
+                let told = json!({ "error": "This browser is not logged in" });
+                return Ok(Reply {
+                    status: StatusCode::UNAUTHORIZED,
+                    ..Reply::json(&told)
+                });
+            }
             let id = query.get("id").filter(|_| path == outside::ASKED_AT);
             return Ok(Reply::go(&match ais::asked(&*self.outside, id) {
                 Some(id) => format!("/login?asks={id}"),
