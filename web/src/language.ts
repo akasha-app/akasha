@@ -8,6 +8,10 @@ const tag = () =>
 export const t = (en: string, ja: string, language = tag()) =>
   /^ja\b/i.test(language) ? ja : en;
 
+/** The language the words stand in, which a screen reader has to go by. It is
+ * not always the one that was asked for. */
+export const spoken = (language = tag()) => t("en", "ja", language);
+
 /** A time of today is told by the clock alone. */
 export function time(at: string, now = new Date(), language = tag()): string {
   const date = new Date(at);

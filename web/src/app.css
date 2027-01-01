@@ -252,6 +252,11 @@ h1 {
   color: var(--text-2);
   font-size: 12px;
 }
+/* Nothing that the row leads to tells it again. */
+.now .row-line {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .row.quiet .row-title {
   color: var(--text-2);
   font-weight: 400;

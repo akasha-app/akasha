@@ -124,4 +124,9 @@ test("the page says first whether anything can start at all", () => {
   expect(summary(now({ serving: null, running }))).toContain("does not run");
   expect(summary(now({ running }))).toBe("Running: 1 of the secretary.");
   expect(summary(now())).toBe("Nothing runs and nothing waits.");
+  for (const some of [{ questions: 1 }, { unread_reports: 1 }]) {
+    const told = summary(now(some));
+    expect(told).toContain("waits for you");
+    expect(told).not.toContain("nothing waits");
+  }
 });

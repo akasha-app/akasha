@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
-import { span, t, time } from "./language.ts";
+import { span, spoken, t, time } from "./language.ts";
 
 test("who reads Japanese gets it, and everybody else English", () => {
   const words = (tag: string) => t("Now", "いま", tag);
   expect(["ja", "ja-JP", "JA"].map(words)).toEqual(["いま", "いま", "いま"]);
   expect(["en", "jam", "fr-CA"].map(words)).toEqual(["Now", "Now", "Now"]);
+});
+
+test("the page is marked with the language its words stand in", () => {
+  expect(["ja", "ja-JP"].map(spoken)).toEqual(["ja", "ja"]);
+  expect(["en-GB", "fr", "x-ours"].map(spoken)).toEqual(["en", "en", "en"]);
 });
 
 test("a time of another day is told with its day", () => {

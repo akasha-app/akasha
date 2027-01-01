@@ -360,6 +360,11 @@ export function summary(now: Now): string {
       "Nothing runs. What waits tells why below.",
       "動いているものはありません。待っている理由は下にあります。",
     );
+  if (waits(now))
+    return t(
+      "Nothing runs. What waits for you is on the Desk.",
+      "動いているものはありません。「待っている」に、あなたを待っているものがあります。",
+    );
   return t(
     "Nothing runs and nothing waits.",
     "動いているものも、待っているものもありません。",

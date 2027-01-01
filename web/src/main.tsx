@@ -6,7 +6,7 @@ import { AisPage, AskPage } from "./ais.tsx";
 import { FailedPage, KeysPage, onlyHere } from "./alone.tsx";
 import { FindButton, Finder } from "./finder.tsx";
 import { InboxPage } from "./inbox.tsx";
-import { t, time } from "./language.ts";
+import { spoken, t, time } from "./language.ts";
 import { LoginPage } from "./login.tsx";
 import { look, wear } from "./look.ts";
 import {
@@ -253,8 +253,7 @@ function App() {
   );
 }
 
-// The server left it out, since the person named no language.
-document.documentElement.lang ||= navigator.language;
+document.documentElement.lang = spoken();
 wear(look());
 follow();
 const place = document.getElementById("app");
