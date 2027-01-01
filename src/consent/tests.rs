@@ -1230,6 +1230,19 @@ fn of_several_consents_for_a_tool_the_smallest_number_is_told() {
     }
 }
 
+#[test]
+fn a_target_without_an_id_is_counted_as_one_nobody_knows() {
+    let text = "[[rule]]\naccount = \"studio\"\naction = \"message.post\"\nunknown_target = true\ndecision = \"allow\"\nper_day = 1\n";
+    let mut bench = Bench::new(text);
+    let somewhere = |id: &str, text: &str| Action {
+        targets: vec![Target::default()],
+        ..unknown(id, text)
+    };
+    assert_eq!(bench.ask(&somewhere("a", "1")), Answer::Pass);
+    assert_eq!(bench.ask(&somewhere("b", "2")), Answer::Waiting);
+    assert_eq!(bench.ask(&unknown("c", "3")), Answer::Waiting);
+}
+
 /// The service says of it that it only reads, and nobody checked that.
 fn claimed(id: &str, text: &str) -> Action {
     Action {

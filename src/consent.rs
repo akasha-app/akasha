@@ -1736,7 +1736,7 @@ fn allowed_since(
         let to = &one.action.targets;
         let is_there = match targets.is_empty() {
             // A rule for a target nobody knows.
-            true => to.is_empty(),
+            true => to.iter().all(|target| target.id.is_empty()),
             false => to.iter().any(|target| targets.contains(&target.id)),
         };
         !one.failed
