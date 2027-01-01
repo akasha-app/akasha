@@ -234,7 +234,7 @@ mod tests {
         }
 
         fn kept(&self) -> Vec<String> {
-            let items = self.pump().engine.inbox.latest(None, None, 1000).unwrap();
+            let items = self.pump().engine.inbox.latest(&[], 1000).unwrap();
             let text = |item: Item| {
                 item.change.arrival.unwrap()["text"]
                     .as_str()
@@ -285,7 +285,7 @@ mod tests {
             });
         }
         assert_eq!(pump.round(&lab.gate).unwrap(), 2);
-        let items = pump.engine.inbox.latest(None, None, 10).unwrap();
+        let items = pump.engine.inbox.latest(&[], 10).unwrap();
         let told = |item: &Item| item.change.arrival.as_ref().unwrap().get("told").cloned();
         let told: Vec<_> = items.iter().rev().map(told).collect();
         assert_eq!(told, [Some(true.into()), None]);

@@ -2182,7 +2182,7 @@ mod tests {
                 during: None,
             };
             assert!(self.serve.inbox.store(&new).unwrap());
-            self.serve.inbox.latest(None, None, 1).unwrap()[0].n
+            self.serve.inbox.latest(&[], 1).unwrap()[0].n
         }
 
         /// Triages what is unread, takes in what the models answer, and

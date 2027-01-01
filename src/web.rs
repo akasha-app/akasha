@@ -72,6 +72,8 @@ fn is_held(purpose: &str) -> bool {
 
 const COOKIE: &str = "akasha";
 
+const JSON: &str = "application/json";
+
 /// Gives a task the title of its item, which only the board and what was read
 /// of it know.
 fn with_title(task: &mut Value, titles: &HashMap<i64, String>) {
@@ -187,13 +189,32 @@ impl Reply {
     }
 
     fn json(value: &Value) -> Self {
-        Self::new(StatusCode::OK, "application/json", value.to_string())
+        Self::new(StatusCode::OK, JSON, value.to_string())
     }
 
     fn go(to: &str) -> Self {
         Self {
             to: Some(to.into()),
             ..Self::words(StatusCode::SEE_OTHER, "")
+        }
+    }
+
+    /// The same for a page drawn in the browser, which goes on by itself.
+    /// `fetch` would follow a redirect and not tell where it led.
+    fn into_json(self) -> Self {
+        let told = match &self.to {
+            Some(to) => json!({ "go": to }),
+            None if self.kind == JSON => return self,
+            None => json!({ "error": self.body }),
+        };
+        let status = match self.to {
+            Some(_) => StatusCode::OK,
+            None => self.status,
+        };
+        Self {
+            status,
+            cookie: self.cookie,
+            ..Self::json(&told)
         }
     }
 
@@ -319,7 +340,10 @@ impl Page {
     }
 
     fn answer(&self, parts: &http::request::Parts, body: &[u8]) -> Reply {
+        let accept = parts.headers.get(header::ACCEPT);
+        let wants_json = accept.is_some_and(|kind| kind == JSON);
         match self.route(parts, body) {
+            Ok(reply) if wants_json => reply.into_json(),
             Ok(reply) => reply,
             Err(error) => {
                 let status = match error {
@@ -327,7 +351,7 @@ impl Page {
                     Error::Malformed(_) => StatusCode::BAD_REQUEST,
                     _ => StatusCode::INTERNAL_SERVER_ERROR,
                 };
-                if parts.uri.path().starts_with(api::UNDER) {
+                if wants_json || parts.uri.path().starts_with(api::UNDER) {
                     let told = json!({ "error": error.to_string(), "code": error.code() });
                     return Reply {
                         status,

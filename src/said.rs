@@ -283,7 +283,7 @@ mod tests {
                 during: None,
             };
             assert!(self.inbox.store(&new).unwrap());
-            let item = self.inbox.latest(None, None, 1).unwrap().remove(0);
+            let item = self.inbox.latest(&[], 1).unwrap().remove(0);
             learn(&self.inbox, &item).unwrap();
             item
         }

@@ -23,6 +23,7 @@ pub mod inbox;
 pub mod install;
 pub mod journal;
 pub mod judge;
+mod markdown;
 pub mod outside;
 pub mod permission;
 pub mod places;

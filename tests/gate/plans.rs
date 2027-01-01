@@ -211,7 +211,7 @@ fn a_task_becomes_an_issue_once_the_person_let_it_pass() {
     // What somebody else writes there comes up by itself.
     plans.call("save_issue", &json!({ "title": "Order paper" }));
     until("it came up", || {
-        desk.open("/tasks")
+        desk.open("/api/tasks")
             .body
             .contains("Order paper")
             .then_some(())

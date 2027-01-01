@@ -1,6 +1,7 @@
 import { render } from "@solidjs/web";
 import { createEffect, For, Match, Show, Switch } from "solid-js";
 import "./app.css";
+import { InboxPage } from "./inbox.tsx";
 import { t, time } from "./language.ts";
 import {
   type Now,
@@ -11,8 +12,11 @@ import {
 } from "./now.ts";
 import { NowPage } from "./now.tsx";
 import { follow, page } from "./route.ts";
-import { clock, createReading } from "./server.ts";
-import { Icon } from "./ui.tsx";
+import { RunsPage } from "./runs.tsx";
+import { LedgerPage, SentPage } from "./sent.tsx";
+import { clock, createReading, notice } from "./server.ts";
+import { TasksPage } from "./tasks.tsx";
+import { Icon, Told } from "./ui.tsx";
 
 interface Place {
   to: string;
@@ -34,9 +38,13 @@ const control: Place[] = [
 const first = work.slice(0, 4);
 const others = [...work.slice(4), ...control];
 
-const { told: now, lost } = createReading<Now>("/api/now");
+const reading = createReading<Now>({
+  path: () => "/api/now",
+});
+const { told: now, lost } = reading;
 
-const isOn = (place: Place) => place.to === `/${page()}`;
+const isOn = (place: Place) =>
+  place.to === `/${page() === "ledger" ? "sent" : page()}`;
 
 const Link = (props: { place: Place }) => (
   <a
@@ -109,7 +117,7 @@ function App() {
         <Places of={control} />
         <Status />
       </nav>
-      <main class="detail-scroll">
+      <main>
         <Show when={lost() && now()}>
           <div class="lost" role="alert">
             <Icon name="alert" />
@@ -121,28 +129,34 @@ function App() {
         </Show>
         <Switch>
           <Match when={page() === "now"}>
-            <Show
-              when={now()}
-              fallback={
-                <article>
-                  <p class="lead">
-                    {lost()
-                      ? t(
-                          "Akasha does not answer.",
-                          "Akasha から返事がありません。",
-                        )
-                      : t("Reading…", "読んでいます…")}
-                  </p>
-                </article>
-              }
-            >
-              {(here) => <NowPage now={here()} />}
-            </Show>
+            <div class="detail-scroll">
+              <Told from={reading}>{(here) => <NowPage now={here()} />}</Told>
+            </div>
+          </Match>
+          <Match when={page() === "tasks"}>
+            <TasksPage />
+          </Match>
+          <Match when={page() === "inbox"}>
+            <InboxPage />
+          </Match>
+          <Match when={page() === "journal"}>
+            <RunsPage />
+          </Match>
+          <Match when={page() === "sent"}>
+            <SentPage />
+          </Match>
+          <Match when={page() === "ledger"}>
+            <LedgerPage />
           </Match>
           <Match when={page() === "more"}>
-            <More />
+            <div class="detail-scroll">
+              <More />
+            </div>
           </Match>
         </Switch>
+        <div class={["toast", { bad: !!notice()?.bad }]} role="status">
+          {notice()?.words}
+        </div>
       </main>
       <nav class="tabs" aria-label="Akasha">
         <For each={first}>{(place) => <Link place={place} />}</For>

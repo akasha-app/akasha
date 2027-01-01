@@ -3,19 +3,14 @@
 use super::doors::{self, Doors};
 use super::html::{Html, html};
 use super::{Reply, Visit, ais, api, front, version, with_title};
-use crate::changed::{Changed, host};
 use crate::config::Role;
 use crate::consent::{self, Consent, Decision, News};
 use crate::crew::{Asked, Crew, Errand, Stage};
 use crate::error::{Error, Result};
 use crate::folders::{self, WITH_REFERENCES};
-use crate::inbox::{Decided, Inbox, Item, State};
-use crate::journal::{Entry, Journal, Kind, shown_words};
 use crate::outside::{self, ASKED_AT};
-use crate::records::{Job, Outcome, Records};
-use crate::status::{self, about};
+use crate::status;
 use crate::tasks::Tasks;
-use crate::triage;
 use crate::wake::Waiting;
 use akasha_gate::Ai;
 use jiff::Timestamp;
@@ -25,9 +20,6 @@ use serde_json::{Value, json};
 /// How often a day a target is not asked about after the person said so.
 pub const PER_DAY: u32 = 20;
 
-pub const LISTED: u32 = 50;
-/// How many entries of its history the page of a task shows.
-const HISTORY: usize = 200;
 /// How much of an item a list shows.
 const EXCERPT: usize = 280;
 
@@ -60,8 +52,6 @@ fn document(title: &str, nav: Html, main: Html) -> Html {
 pub enum Kept {
     Still,
     Live,
-    /// Live, and it stays at its end.
-    Followed,
 }
 
 /// `asks` is the question of an AI the person came with, which they are led to
@@ -278,7 +268,7 @@ impl Visit<'_> {
             "/accounts/connect" => return self.connect_page(doors),
             ASKED_AT => return self.ask_page(doors),
             ais::AIS => return self.ais_page(doors),
-            "/now" | "/more" => return Ok(front::index(&self.config)),
+            _ if front::draws(path) => return Ok(front::index(&self.config, &self.proof())),
             _ if path.starts_with(api::UNDER) => return self.tell(path),
             _ => {}
         }
@@ -289,14 +279,6 @@ impl Visit<'_> {
         let id = id.map(|id| id.parse::<i64>().map_err(|_| Error::Unknown("page")));
         let page = match (page, id.transpose()?) {
             ("", None) => self.desk(doors),
-            ("inbox", None) => self.items(),
-            ("inbox", Some(n)) => self.item(n),
-            ("tasks", None) => self.tasks(),
-            ("tasks", Some(task)) => self.one_task(task),
-            ("journal", None) => self.runs(),
-            ("journal", Some(run)) => self.run(run),
-            ("sent", None) => self.sent(),
-            ("ledger", None) => self.ledger(),
             ("settings", None) => self.settings(doors),
             ("erase", None) => Ok(erase(self, None)),
             _ => Err(Error::Unknown("page")),
@@ -324,11 +306,6 @@ impl Visit<'_> {
             Kept::Still => html!("<main>{}</main>", main),
             Kept::Live => html!(
                 r#"<main data-live data-version="{}">{}</main>"#,
-                version,
-                main
-            ),
-            Kept::Followed => html!(
-                r#"<main data-live data-follow data-version="{}">{}</main>"#,
                 version,
                 main
             ),
@@ -684,255 +661,6 @@ impl Visit<'_> {
         )
     }
 
-    fn items(&self) -> Result<Html> {
-        let state = self.query.get("state").and_then(State::parse);
-        let before = self.query.get("before").and_then(|n| n.parse().ok());
-        let items = self.inbox()?.latest(state, before, LISTED)?;
-        let states = State::ALL.iter().map(|one| {
-            let name = one.name().replace('_', " ");
-            match Some(*one) == state {
-                true => html!(r#"<strong>{}</strong> "#, name),
-                false => html!(r#"<a href="/inbox?state={}">{}</a> "#, one.name(), name),
-            }
-        });
-        let more = match items.last().filter(|_| items.len() == LISTED as usize) {
-            Some(last) => {
-                let state =
-                    state.map_or_else(String::new, |state| format!("&state={}", state.name()));
-                html!(
-                    r#"<p><a href="/inbox?before={}{}">Older</a></p>"#,
-                    last.n,
-                    state
-                )
-            }
-            None => Html::none(),
-        };
-        let main = html!(
-            r#"<p class="faint"><a href="/inbox">all</a> {}</p>{}{}"#,
-            states.collect::<Html>(),
-            list(items.iter().map(item_line), "Nothing here."),
-            more
-        );
-        Ok(self.frame("Inbox", "/inbox", Kept::Live, main))
-    }
-
-    fn item(&self, n: i64) -> Result<Html> {
-        let item = self.inbox()?.item(n)?.ok_or(Error::Unknown("item"))?;
-        let mut details = json!(item.change);
-        if let Some(arrival) = item.change.arrival.as_ref().and_then(Value::as_object) {
-            for shown in ["text", "material"] {
-                if arrival.contains_key(shown) {
-                    details["arrival"]
-                        .as_object_mut()
-                        .map(|fields| fields.remove(shown));
-                }
-            }
-        }
-        let material = item
-            .change
-            .arrival
-            .as_ref()
-            .map(|arrival| words(&arrival["material"]));
-        let material = match material.filter(|text| !text.is_empty()) {
-            Some(text) => html!("<h2>Quoted or attached</h2><pre>{}</pre>", text),
-            None => Html::none(),
-        };
-        let said = match &item.said {
-            Some(said) => html!("<p>You said: {}</p>", said.as_str()),
-            None => Html::none(),
-        };
-        let main = html!(
-            r#"<ul class="list sheet">{}</ul>{}<pre class="sheet">{}</pre>{}
-            <form method="post" action="/inbox" class="row">{}<input type="hidden" name="item" value="{}">
-            <button class="main" name="do" value="now">Look at this now</button>
-            <button name="do" value="needless">This was not worth it</button>
-            <button name="do" value="missed">You should have woken up for this</button></form>
-            <h2>As it was recorded</h2><pre>{}</pre>"#,
-            item_line(&item),
-            said,
-            triage::cue(&item),
-            material,
-            self.hidden(),
-            item.n,
-            serde_json::to_string_pretty(&details).unwrap_or_default()
-        );
-        Ok(self.frame("Item", "/inbox", Kept::Still, main))
-    }
-
-    fn tasks(&self) -> Result<Html> {
-        let closed = self.query.get("closed").is_some();
-        let request = if closed {
-            json!({ "state": "all" })
-        } else {
-            json!({})
-        };
-        let answer = self.task("list", request)?;
-        let tasks = answer["tasks"].as_array().cloned().unwrap_or_default();
-        let lines = tasks.iter().map(|task| {
-            let at = match told_time(&task["at"]) {
-                at if at.is_empty() => String::new(),
-                at => format!(", {at}"),
-            };
-            html!(
-                r#"<li><div class="ends"><a href="/tasks/{}">{}</a><span class="faint">{}{}</span></div>
-                <span class="faint">{}</span></li>"#,
-                task["id"].as_i64().unwrap_or(0),
-                word(&task["title"]),
-                word(&task["state"]),
-                at,
-                word(&task["next"])
-            )
-        });
-        let other = match closed {
-            true => html!(r#"<a href="/tasks">only open ones</a>"#),
-            false => html!(r#"<a href="/tasks?closed">closed ones too</a>"#),
-        };
-        let main = html!(
-            r#"<p class="faint">{}</p>{}"#,
-            other,
-            list(lines, "Nothing is open.")
-        );
-        Ok(self.frame("Tasks", "/tasks", Kept::Live, main))
-    }
-
-    fn one_task(&self, id: i64) -> Result<Html> {
-        let shown = self
-            .task("show", json!({ "task": id.to_string(), "log": u32::MAX }))
-            .map_err(|_| Error::Unknown("task"))?;
-        let task = &shown["task"];
-        let open = !matches!(word(&task["state"]), "done" | "dropped");
-        let log = shown["log"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-        let reported = |entry: &&Value| entry["event"] == "done" && entry["text"].is_string();
-        let report = log.iter().rfind(reported).map(|entry| &entry["text"]);
-        let facts = [
-            ("State", word(&task["state"]).to_owned()),
-            ("Why", word(&task["why"]).to_owned()),
-            ("Next", word(&task["next"]).to_owned()),
-            ("Waits for", word(&task["waits_for"]).to_owned()),
-            ("Comes up", told_time(&task["at"])),
-            ("Repeats", word(&task["every"]["rule"]).to_owned()),
-            ("Held by", word(&task["hold"]["by"]).to_owned()),
-            ("Question", word(&task["question"]).to_owned()),
-            ("Answer", word(&task["answer"]).to_owned()),
-            ("Report", report.map(word).unwrap_or_default().to_owned()),
-        ];
-        let there = match task["item"]["url"].as_str().and_then(host) {
-            Some((link, host)) => html!(
-                r#"<p><a href="{}" target="_blank" rel="noopener noreferrer">Open at {}</a>, where the item of this task lives.</p>"#,
-                link,
-                host
-            ),
-            None => Html::none(),
-        };
-        let facts = facts
-            .iter()
-            .filter(|(_, what)| !what.is_empty())
-            .map(|(name, what)| {
-                html!(
-                    r#"<li><span class="faint">{}</span><div class="said">{}</div></li>"#,
-                    *name,
-                    what.as_str()
-                )
-            });
-        let question = match word(&task["state"]) == "asking" {
-            true => self.question(task, "/tasks"),
-            false if open => html!(
-                r#"<form method="post" action="/tasks" class="row">{}<input type="hidden" name="task" value="{}">
-                <button name="do" value="now">Work on it now</button>
-                <button name="do" value="drop">Drop it</button></form>"#,
-                self.hidden(),
-                word(&task["ref"])
-            ),
-            false => Html::none(),
-        };
-        let records = Records::open(&self.page.places)?;
-        let run = match records.last_of_task(id)? {
-            Some(run) => html!(
-                r#"<p>Last worked on in <a href="/journal/{}">run {}</a>.</p>"#,
-                run.id,
-                run.id
-            ),
-            None => Html::none(),
-        };
-        let errands = Crew::open(&self.page.places)?.of_task(id)?;
-        let errands = match errands.is_empty() {
-            true => Html::none(),
-            false => html!(
-                "<h2>Handed to the crew</h2>{}",
-                list(errands.iter().map(errand_line), "")
-            ),
-        };
-        let log = log.iter().rev().take(HISTORY).map(|entry| {
-            html!(
-                "<li><pre>{}</pre></li>",
-                serde_json::to_string_pretty(entry).unwrap_or_default()
-            )
-        });
-        let main = html!(
-            r#"<h2>{}</h2>{}<ul class="list sheet">{}</ul>{}{}{}<h2>History</h2>{}"#,
-            word(&task["title"]),
-            there,
-            facts.collect::<Html>(),
-            question,
-            run,
-            errands,
-            list(log, "")
-        );
-        Ok(self.frame("Task", "/tasks", Kept::Live, main))
-    }
-
-    fn runs(&self) -> Result<Html> {
-        let before = self.query.get("before").and_then(|n| n.parse().ok());
-        let runs = Records::open(&self.page.places)?.before(before, LISTED)?;
-        let more = match runs.last().filter(|_| runs.len() == LISTED as usize) {
-            Some(last) => html!(r#"<p><a href="/journal?before={}">Older</a></p>"#, last.id),
-            None => Html::none(),
-        };
-        let lines = runs.into_iter().map(|run| run_line(&run.into()));
-        let main = html!("{}{}", list(lines, "Nothing ran yet."), more);
-        Ok(self.frame("Journal", "/journal", Kept::Live, main))
-    }
-
-    fn run(&self, id: i64) -> Result<Html> {
-        let places = &self.page.places;
-        let run = Records::open(places)?
-            .run(id)?
-            .ok_or(Error::Unknown("run"))?;
-        let entries = Journal::open(places)?.of_run(id, 1)?;
-        let items = Inbox::open(&places.inbox())?.of_run(id)?;
-        let items = match items.is_empty() {
-            true => Html::none(),
-            false => {
-                let links = items
-                    .iter()
-                    .map(|item| html!(r#"<a href="/inbox/{}">{}</a> "#, item.n, item.n));
-                html!("<p>Items: {}</p>", links.collect::<Html>())
-            }
-        };
-        let kept = match run.ended {
-            None => Kept::Followed,
-            Some(_) => Kept::Still,
-        };
-        let stop = match run.job {
-            Job::Errand { errand, .. } if run.ended.is_none() => html!(
-                r#"<form method="post" action="/crew" class="row">{}<input type="hidden" name="errand" value="{}">
-                <input type="hidden" name="run" value="{}"><button name="do" value="stop">Stop it</button></form>"#,
-                self.hidden(),
-                errand,
-                id
-            ),
-            _ => Html::none(),
-        };
-        let main = html!(
-            r#"<ul class="list sheet">{}</ul>{}{}{}"#,
-            run_line(&run.into()),
-            stop,
-            items,
-            entries.iter().map(entry_block).collect::<Html>()
-        );
-        Ok(self.frame("Run", "/journal", kept, main))
-    }
-
     /// The person's rules, each with a way to take it back, and their policy.
     fn rules(&self, doors: &Doors) -> Result<Html> {
         let passkey = self.has_passkey(doors)?;
@@ -1253,143 +981,9 @@ fn held(waiting: &[Waiting], open: &[Errand]) -> Html {
     groups.collect()
 }
 
-fn errand_line(errand: &Errand) -> Html {
-    let run = match errand.run {
-        Some(run) => html!(r#"<a href="/journal/{}">Errand {}</a>"#, run, errand.id),
-        None => html!("Errand {}", errand.id),
-    };
-    let mut state = errand.state.name().to_owned();
-    if let Some(outcome) = errand.outcome {
-        state = outcome.name().replace('_', " ");
-    }
-    if let Some(error) = &errand.error {
-        state.push_str(&format!(" ({error})"));
-    }
-    html!(
-        r#"<li><div class="ends"><span>{} in {}</span><span class="faint">{}, {}</span></div>
-        <div class="said">{}</div></li>"#,
-        run,
-        errand.wish.folder.as_str(),
-        state,
-        time(errand.updated),
-        excerpt(&errand.wish.text)
-    )
-}
-
-fn run_line(run: &status::Shown) -> Html {
-    let (class, result) = match &run.result {
-        None => ("faint", "running".to_owned()),
-        Some(result) => {
-            let mut text = result.outcome.name().replace('_', " ");
-            if let Some(error) = &result.error {
-                text.push_str(&format!(" ({error})"));
-            }
-            if result.refused > 0 {
-                text.push_str(&format!(", {} refused", result.refused));
-            }
-            if !result.hosts.is_empty() {
-                text.push_str(&format!(", not let through to {}", result.hosts.join(", ")));
-            }
-            let well = result.outcome == Outcome::Finished && result.refused == 0;
-            (if well { "faint" } else { "alarm" }, text)
-        }
-    };
-    html!(
-        r#"<li><div class="ends"><a href="/journal/{}">Run {}</a><span class="faint">{}</span></div>
-        <div>{}</div><span class="{}">{}</span></li>"#,
-        run.run,
-        run.run,
-        time(run.started),
-        about(&run.job),
-        class,
-        result
-    )
-}
-
-/// What happened to a thing in a service, by whom, and the way there.
-fn happened(changed: Changed) -> Html {
-    let by = changed.by().map(|by| format!(" by {by}"));
-    let link = match changed.link() {
-        Some((link, host)) => html!(
-            r#" · <a href="{}" target="_blank" rel="noopener noreferrer">Open at {}</a>"#,
-            link,
-            host
-        ),
-        None => Html::none(),
-    };
-    html!(
-        r#"<div class="faint">{}{}{}</div>"#,
-        changed.what(),
-        by.unwrap_or_default(),
-        link
-    )
-}
-
-fn item_line(item: &Item) -> Html {
-    let by = match item.decided {
-        Some(Decided::Rule) => "by rule",
-        Some(Decided::Model) => "by the model",
-        Some(Decided::Prefilter) => "by the local model",
-        Some(Decided::Person) => "by you",
-        None => "",
-    };
-    let run = match item.run {
-        Some(run) => html!(r#" · <a href="/journal/{}">run {}</a>"#, run, run),
-        None => Html::none(),
-    };
-    let task = match item.task {
-        Some(task) => html!(r#" · <a href="/tasks/{}">task {}</a>"#, task, task),
-        None => Html::none(),
-    };
-    let arrival = item.change.arrival.as_ref();
-    let happened = arrival.and_then(Changed::of).map(happened);
-    html!(
-        r#"<li><div class="ends"><a href="/inbox/{}">{} · {}</a><span class="faint">{}</span></div>
-        <div class="said">{}</div>{}<span class="faint">{} {}: {}{}{}</span></li>"#,
-        item.n,
-        item.change.source.as_str(),
-        item.change.entity.as_str(),
-        told_time(&json!(item.change.observed_at)),
-        excerpt(&triage::cue(item)),
-        happened.unwrap_or_else(Html::none),
-        item.state.name().replace('_', " "),
-        by,
-        item.why.as_deref().unwrap_or(""),
-        run,
-        task
-    )
-}
-
-fn entry_block(entry: &Entry) -> Html {
-    let kind = json!(entry.kind);
-    let class = match entry.kind {
-        Kind::Permission if entry.body["allowed"] != true => "alarm",
-        Kind::Host => "alarm",
-        _ => "",
-    };
-    let words = shown_words(entry);
-    let whole = match entry.kind {
-        Kind::Prompt | Kind::Result | Kind::Thought if words.len() > 4 * EXCERPT => html!(
-            r#"<details id="entry-{}"><summary>{}</summary><pre>{}</pre></details>"#,
-            entry.n,
-            excerpt(&words),
-            words.as_str()
-        ),
-        Kind::Message => html!(r#"<div class="said">{}</div>"#, words.as_str()),
-        _ => html!(r#"<pre class="{}">{}</pre>"#, class, words.as_str()),
-    };
-    html!(
-        r#"<section><p class="faint">{} · {}</p>{}</section>"#,
-        time(entry.at),
-        word(&kind),
-        whole
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::changed;
 
     #[test]
     fn characters_nobody_sees_are_named() {
@@ -1398,55 +992,6 @@ mod tests {
             unseen("pay \u{202e}001\u{200b}\u{200b}"),
             ["U+200B", "U+202E"]
         );
-    }
-
-    fn line(with: Value) -> String {
-        item_line(&changed::tests::item(7, with)).into_string()
-    }
-
-    #[test]
-    fn the_inbox_shows_what_happened_to_what_and_leads_there() {
-        let shown = line(json!({}));
-        for part in [
-            "acme/press#12",
-            "Proof PX-17 is torn",
-            "It tears at the fold.",
-            "commented by mika",
-            r#"href="https://github.example/acme/press/issues/12#issuecomment-991""#,
-            "github.example</a>",
-        ] {
-            assert!(shown.contains(part), "{part}: {shown}");
-        }
-        let thing = json!({ "id": "task:9", "kind": "task", "title": "Order <b>paper</b>",
-                            "link": "https://tasks.example/9" });
-        let with = json!({ "what": "transferred", "user_name": null, "text": "", "link": null,
-                           "item": thing, "place": { "id": "l:1", "name": "Print queue" } });
-        let shown = line(with);
-        for part in [
-            "Print queue",
-            "Order &lt;b&gt;paper&lt;/b&gt;",
-            r#"href="https://tasks.example/9""#,
-        ] {
-            assert!(shown.contains(part), "{part}: {shown}");
-        }
-        assert!(shown.contains("changed") && !shown.contains("transferred"));
-    }
-
-    #[test]
-    fn the_inbox_leads_nowhere_by_a_link_that_is_not_what_it_seems() {
-        for link in [
-            "javascript:alert(1)",
-            "http://github.example/1",
-            "https://github.example@evil.example/1",
-            "https://github.example\\@evil.example/1",
-            "https:///1",
-            "//evil.example/1",
-            " https://github.example/1",
-            "",
-        ] {
-            let shown = line(json!({ "link": link, "item": { "id": "issue:55" } }));
-            assert_eq!(shown.matches("href=").count(), 1, "{link}: {shown}");
-        }
     }
 
     #[test]

@@ -1,12 +1,25 @@
 import { createSignal } from "solid-js";
 
 /** The pages drawn here. The server draws the others, and leads to them. */
-const OURS = ["now", "more"];
+const OURS = ["now", "more", "tasks", "inbox", "journal", "sent", "ledger"];
 
-const parts = () => location.pathname.split("/").filter(Boolean);
+/** An entry of the ledger is shown with the call it is about. */
+function canonical() {
+  const { pathname, search } = location;
+  const call = new URLSearchParams(search).get("call");
+  if (pathname === "/ledger" && call)
+    history.replaceState(null, "", `/sent/${encodeURIComponent(call)}`);
+}
+
+const parts = () => {
+  canonical();
+  return location.pathname.split("/").filter(Boolean);
+};
 const [route, setRoute] = createSignal(parts());
 
 export const page = () => route()[0] ?? "";
+/** Which of the things on the page is open. */
+export const one = () => route()[1];
 
 export const isOurs = (path: string) =>
   OURS.includes(path.split("/")[1]?.split(/[?#]/)[0] ?? "");

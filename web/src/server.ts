@@ -1,4 +1,6 @@
-import { createSignal, createStore, onCleanup, reconcile } from "solid-js";
+import { createEffect, createSignal, createStore, reconcile } from "solid-js";
+import { t } from "./language.ts";
+import { name } from "./name.ts";
 import { poll } from "./poll.ts";
 
 /** How long an answer may take before the person is told. */
@@ -7,47 +9,130 @@ const PATIENCE = 15_000;
 const meta = (name: string) =>
   document.querySelector<HTMLMetaElement>(`meta[name=akasha-${name}]`)?.content;
 
-async function read<T>(path: string): Promise<T> {
-  const answer = await fetch(path, { signal: AbortSignal.timeout(PATIENCE) });
-  // The login is over.
-  if (answer.status === 401) location.assign("/login");
+/** Akasha answered, but not with what was asked for. */
+export class Refusal extends Error {
+  constructor(
+    readonly status: number,
+    words: string,
+  ) {
+    super(words);
+  }
+}
+
+async function ask<T>(path: string, form?: URLSearchParams): Promise<T> {
+  const answer = await fetch(path, {
+    signal: AbortSignal.timeout(PATIENCE),
+    headers: { accept: "application/json" },
+    ...(form && { method: "POST", body: form }),
+  });
   const said = await answer.json();
-  if (!answer.ok) throw new Error(said.error);
+  // The login is over.
+  if (answer.status === 401 || said.go?.startsWith("/login"))
+    location.assign("/login");
+  if (!answer.ok) throw new Refusal(answer.status, said.error);
   return said;
 }
 
 /** When something was read last. What is told in "minutes ago" follows it. */
 export const [clock, setClock] = createSignal(new Date());
 
+const looks = new Set<() => Promise<void>>();
+
 /** What an address of the server tells, kept as it is there. */
-export function createReading<T extends object>(path: string) {
+export function createReading<T extends object>(of: {
+  /** What the server is asked for, or nothing. */
+  path: () => string | undefined;
+}) {
   const [told, setTold] = createStore<{ here?: T }>({});
   const [lost, setLost] = createSignal(false);
+  const [refusal, setRefusal] = createSignal<Refusal>();
+  const [heard, setHeard] = createSignal<string>();
+  let thing: string | undefined;
 
-  const heard = (here: T & { page?: string }) => {
-    // Another Akasha answers than the one this page came from.
-    if (here.page && here.page !== meta("page")) return location.reload();
+  const keep = (here: T | undefined) => {
     setTold((all) => {
-      if (all.here) reconcile(here as T, null)(all.here);
+      if (here && all.here) reconcile(here, name)(all.here);
       else all.here = here;
     });
-    setClock(new Date());
-    setLost(false);
   };
-  const reading = poll<T & { page?: string }>({
-    read: () => read(path),
-    heard,
-    lost: () => setLost(true),
-    isSeen: () => !document.hidden,
+  createEffect(of.path, (path) => {
+    // What was there stays while more of the same is read.
+    if (path?.split("?")[0] !== thing) keep(undefined);
+    thing = path?.split("?")[0];
+    setRefusal(undefined);
+    if (!path) return;
+    const reading = poll<T & { page?: string }>({
+      read: () => ask(path),
+      heard: (said) => {
+        // Another Akasha answers than the one this page came from.
+        if (said.page && said.page !== meta("page")) return location.reload();
+        keep(said);
+        setHeard(path);
+        setClock(new Date());
+        setLost(false);
+        setRefusal(undefined);
+      },
+      lost: (error) => {
+        const refused = error instanceof Refusal ? error : undefined;
+        if (refused?.status === 404) keep(undefined);
+        setRefusal(refused);
+        setLost(!refused);
+      },
+      isSeen: () => !document.hidden,
+    });
+    const seen = () => {
+      if (!document.hidden) void reading.look();
+    };
+    document.addEventListener("visibilitychange", seen);
+    looks.add(reading.look);
+    void reading.look();
+    return () => {
+      reading.stop();
+      looks.delete(reading.look);
+      document.removeEventListener("visibilitychange", seen);
+    };
   });
-  const seen = () => {
-    if (!document.hidden) void reading.look();
-  };
-  document.addEventListener("visibilitychange", seen);
-  onCleanup(() => {
-    reading.stop();
-    document.removeEventListener("visibilitychange", seen);
-  });
-  void reading.look();
-  return { told: () => told.here, lost };
+  /** Whether what is there is the answer to what is asked now, and not to
+   * what was asked before. */
+  const isCurrent = () => heard() === of.path();
+  return { told: () => told.here, isCurrent, lost, refusal };
+}
+
+// ---- What the person does
+
+/** What came of the last step, for a moment. */
+export const [notice, setNotice] = createSignal<{
+  words: string;
+  bad?: boolean;
+}>();
+let fades: ReturnType<typeof setTimeout> | undefined;
+
+function say(words: string, bad = false) {
+  clearTimeout(fades);
+  setNotice({ words, bad });
+  fades = setTimeout(() => setNotice(undefined), bad ? 8000 : 3000);
+}
+
+/** Sends a form as the page of the server did, and tells `done` once it is.
+ * Whether it was is the answer. */
+export async function send(
+  path: string,
+  fields: Record<string, string>,
+  done: string,
+): Promise<boolean> {
+  const form = new URLSearchParams({ proof: meta("proof") ?? "", ...fields });
+  try {
+    await ask(path, form);
+  } catch (error) {
+    const why =
+      error instanceof Refusal
+        ? error.message
+        : t("Akasha does not answer.", "Akasha から返事がありません。");
+    say(t(`That was not done. ${why}`, `できませんでした。${why}`), true);
+    return false;
+  } finally {
+    for (const look of looks) void look();
+  }
+  say(done);
+  return true;
 }
