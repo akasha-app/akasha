@@ -36,6 +36,10 @@ macro_rules! lets_nobody_in {
             Err(outside::not_running())
         }
 
+        fn describe(&self, _: &AccountId, _: Value, _: Confirmed) -> Result<()> {
+            Err(outside::not_running())
+        }
+
         fn grant_asked(&self, _: &str) -> Result<Grant> {
             Err(outside::not_running())
         }

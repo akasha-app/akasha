@@ -30,7 +30,8 @@ fn asked_with(settings: &str) -> (Lab, Run) {
     asked_in(Lab::with(settings))
 }
 
-fn asked_in(lab: Lab) -> (Lab, Run) {
+/// The same in this one.
+pub fn asked_in(lab: Lab) -> (Lab, Run) {
     let words = "Tell them that the proofs are dry.";
     lab.board.say(Speaker::Person, "person", None, words);
     let run = lab.run();

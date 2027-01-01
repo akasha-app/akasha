@@ -9,6 +9,7 @@ mod desk;
 mod hub;
 mod lab;
 mod notices;
+mod plans;
 mod run;
 mod sweep;
 mod wire;

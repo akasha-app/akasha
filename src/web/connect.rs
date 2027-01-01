@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::outside::Connecting;
 use crate::places::make_private;
 use akasha_gate::{AccountId, By, Confirmed, Connector, KeyForm, NewAccount, SignInAnswer, Way};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Where the browser comes back to, from Gate and from a service.
 pub(super) const BACK: &str = "/accounts/connect";
@@ -33,6 +33,11 @@ const WHILE_IT_STARTS: &str = match cfg!(target_os = "macos") {
 
 pub(super) const BELIEVE: &str = "believe";
 pub(super) const ASK: &str = "ask";
+
+/// The kind of service the person says the address of.
+const ANY: &str = "mcp";
+/// As whom Gate signs in where the service lets no program register.
+const OWN: &str = "own";
 
 const SIGN_IN: &str = "sign-in";
 const KEYS: &str = "keys";
@@ -93,6 +98,34 @@ fn words(service: &Connector, way: &Way, site: &str) -> Words {
             step(MIGHT);
             "GitHub, with a token of your own".into()
         }
+        ("linear", By::SignIn) => {
+            step("Go on here. There is nothing to type on the next page.");
+            step("Linear asks you to allow Gate, and leads you back.");
+            step(LITTLE);
+            "Linear, by signing in there".into()
+        }
+        ("linear", By::Keys) => {
+            step("In the settings of your account at Linear, make a personal API key.");
+            step("Go on here, and paste the key on the next page.");
+            step(LITTLE);
+            "Linear, with a key of your own".into()
+        }
+        (ANY, By::SignIn) => {
+            step(
+                "Say the address of its MCP server: one that begins with https, or one on the computer Akasha runs on, such as http://localhost:4000/mcp.",
+            );
+            step(
+                "Go on here. The service asks you to allow Gate, and leads you back. One that asks nobody to sign in is connected at once.",
+            );
+            step(LITTLE);
+            "Any other service with an MCP server, by signing in there".into()
+        }
+        (ANY, By::Keys) => {
+            step("Get a key or token for its MCP server at the service.");
+            step("Go on here, and paste it on the next page.");
+            step(LITTLE);
+            "Any other service with an MCP server, with a key you have".into()
+        }
         (other, By::SignIn) => {
             step("Go on here, and type what is asked for on the next page.");
             step("The service asks you to allow it, and leads you back.");
@@ -126,7 +159,7 @@ pub(super) fn steps_again(service: &str, site: &str) -> Vec<String> {
             "Press the button here, and paste both on the next page. GitHub leads you back.".into(),
         ],
         _ => vec![
-            "Press the button here, and type what is asked for on the next page.".into(),
+            "Press the button here, and go on from the next page.".into(),
             "The service leads you back.".into(),
         ],
     }
@@ -134,6 +167,9 @@ pub(super) fn steps_again(service: &str, site: &str) -> Vec<String> {
 
 /// What the secretary gets with an account of GitHub.
 const MIGHT: &str = "What is done there is done in your name, with the tools GitHub offers. They can merge, push and delete files and whole repositories wherever you can. Your rules and your answers on the Desk decide what of it happens.";
+
+/// What an account means that Gate has no code for.
+const LITTLE: &str = "Gate does not know what the tools there do, and nothing that happens there arrives. So you are asked about each call, until you make a rule for the tool, or choose in the settings to believe what the service says only reads.";
 
 const INVITE: &str = "Afterwards, invite the app to each channel it should know of, by typing /invite @Akasha there.";
 
@@ -179,7 +215,7 @@ fn label(field: &str) -> &str {
         "setup" => "Access token for configurations (xoxe.…)",
         "bot" => "Bot token (xoxb-…)",
         "app" => "App-level token (xapp-…)",
-        "token" => "Token",
+        "token" => "Key or token",
         "client_id" => "Client ID",
         "client_secret" => "Client secret",
         other => other,
@@ -233,6 +269,24 @@ impl Visit<'_> {
         }))
     }
 
+    /// Where the MCP server is, and as whom to sign in there.
+    fn address_fields(&self, way: &Way) -> Html {
+        let own = match way.by {
+            By::SignIn => html!(
+                r#"<p><label><input type="checkbox" name="client" value="{}"> I registered a client there</label>
+                <span class="faint">Only where the service lets no program register by itself. Its address to come back to is {}{}.</span></p>"#,
+                OWN,
+                self.config.web.origin(),
+                BACK
+            ),
+            By::Keys => Html::none(),
+        };
+        html!(
+            r#"<p><label>Address of its MCP server <input type="text" inputmode="url" name="address" autocomplete="off" autocapitalize="none" spellcheck="false" required></label></p>{}"#,
+            own
+        )
+    }
+
     pub(super) fn connect_page(&self, doors: &Doors) -> Result<Reply> {
         if let Some(state) = self.query.get("state") {
             return self.finish_sign_in(state);
@@ -278,6 +332,7 @@ impl Visit<'_> {
 
     fn way_form(&self, service: &Connector, way: &Way) -> Html {
         let words = words(service, way, &self.config.web.origin());
+        let takes_description = service.takes_description();
         let service = service.service();
         let how = match way.by {
             By::SignIn => SIGN_IN,
@@ -292,19 +347,25 @@ impl Visit<'_> {
             ),
             false => Html::none(),
         };
+        let (address, with) = match takes_description {
+            true => (self.address_fields(way), "name person address client"),
+            false => (Html::none(), "name person"),
+        };
         html!(
             r#"<details class="sheet"><summary>{}</summary><ol>{}</ol>
-            <form method="post" action="/accounts/connect" data-signs="{}" data-with="name person" data-always>{}
+            <form method="post" action="/accounts/connect" data-signs="{}" data-with="{}" data-always>{}
             <input type="hidden" name="service" value="{}"><input type="hidden" name="how" value="{}">
-            <p><label>What you call it <input type="text" name="name" autocomplete="off" autocapitalize="none" maxlength="32" pattern="[a-z0-9\-]+" title="Lower-case letters, digits and hyphens" required></label></p>{}
+            <p><label>What you call it <input type="text" name="name" autocomplete="off" autocapitalize="none" maxlength="32" pattern="[a-z0-9\-]+" title="Lower-case letters, digits and hyphens" required></label></p>{}{}
             <button class="main">Go on</button> <span class="says alarm" role="alert"></span></form></details>"#,
             words.title,
             steps.collect::<Html>(),
             format!("{service} {how}"),
+            with,
             self.hidden(),
             service,
             how,
-            person
+            person,
+            address
         )
     }
 
@@ -331,6 +392,10 @@ impl Visit<'_> {
             (1..=64).contains(&why.len()) && why.bytes().all(word)
         };
         match self.query.get("why").filter(is_word) {
+            Some("registration_needed") => alarm(&format!(
+                "This service lets no program register by itself. Register a client there, with {}{BACK} as the address to come back to. Then connect it again, and mark that you registered one.",
+                self.config.web.origin()
+            )),
             Some(why) => alarm(&format!("{} It said: {why}", failure(code))),
             None => alarm(failure(code)),
         }
@@ -365,7 +430,16 @@ impl Visit<'_> {
         let (service, how) = (field("service"), field("how"));
         let (name, person) = (field("name"), field("person"));
         // As the page puts it together.
-        let what = format!("{service} {how} {name} {person}");
+        let mut what = format!("{service} {how} {name} {person}");
+        let description = self.form.get("address").map(|address| {
+            let client = field("client");
+            what += &format!(" {address} {client}");
+            let mut description = json!({ "address": address.trim() });
+            if !client.is_empty() {
+                description["client"] = client.into();
+            }
+            description
+        });
         if !self.is_signed(doors, "/accounts/connect", &what)? {
             return Ok(not_accepted());
         }
@@ -373,7 +447,7 @@ impl Visit<'_> {
             name: name.into(),
             service: service.into(),
             person: Some(person.to_owned()).filter(|person| !person.is_empty()),
-            description: None,
+            description,
             replace: false,
         };
         let what = match how {
@@ -415,6 +489,40 @@ impl Visit<'_> {
         }
     }
 
+    /// Says which argument of a tool names its target.
+    pub(super) fn describe_account(&self, doors: &Doors) -> Result<Reply> {
+        let account = self.form.get("account").unwrap_or_default();
+        let said = self.form.all("target");
+        let signed = format!("{account} {}", said.join(" "));
+        if !self.is_signed(doors, "/accounts/describe", &signed)? {
+            return Ok(not_accepted());
+        }
+        let accounts = self.page.outside.accounts()?;
+        let found = accounts.iter().find(|one| one.id.as_str() == account);
+        let found = found.ok_or(Error::Unknown("account any more"))?;
+        let mut description = found.description.clone().ok_or_else(|| {
+            Error::Malformed("the targets of this service are known to Gate".into())
+        })?;
+        let mut tools = description["tools"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        for one in said {
+            match one.split_once(' ') {
+                Some((tool, argument)) => {
+                    tools.insert(tool.into(), json!({ "target": argument }));
+                }
+                None => {
+                    tools.remove(one);
+                }
+            }
+        }
+        description["tools"] = tools.into();
+        let confirmed = Confirmed::by_the_person();
+        (self.page.outside).describe(&found.id, description, confirmed)?;
+        Ok(Reply::go("/settings#accounts"))
+    }
+
     /// Whether what the service says only reads passes from now on.
     pub(super) fn believe_account(&self, doors: &Doors) -> Result<Reply> {
         let field = |name| self.form.get(name).unwrap_or_default();
@@ -437,12 +545,36 @@ impl Visit<'_> {
         Ok(Reply::go("/settings#accounts"))
     }
 
+    /// The sites a service may lead to. One the person runs here may have a
+    /// page of its own that is no https one.
+    fn leads_to(&self, what: &Connecting) -> &'static str {
+        let description = match what {
+            Connecting::SignIn(new) => new.description.clone(),
+            Connecting::SignInAgain(id) => {
+                let accounts = self.page.outside.accounts().unwrap_or_default();
+                let account = accounts.into_iter().find(|one| one.id == *id);
+                account.and_then(|one| one.description)
+            }
+            Connecting::Keys(_) | Connecting::NewKeys(_) => None,
+        };
+        let address = description.as_ref().and_then(|one| one["address"].as_str());
+        // Gate takes no address that begins with http but those of this computer.
+        match address {
+            // The policy of a page cannot name this host.
+            Some(address) if address.starts_with("http://[::1]") => "https: http:",
+            Some(address) if address.starts_with("http:") => {
+                "https: http://localhost:* http://127.0.0.1:*"
+            }
+            _ => "https:",
+        }
+    }
+
     /// The page the keys are typed on.
     fn key_form(&self, what: Connecting, by: Confirmed) -> Result<Reply> {
         // Which sites a service leads through until the person can sign in is
         // its own.
         let is_sign_in = matches!(what, Connecting::SignIn(_) | Connecting::SignInAgain(_));
-        let leads_to = is_sign_in.then(|| "https:".to_owned());
+        let leads_to = is_sign_in.then(|| self.leads_to(&what).to_owned());
         let form = match self.page.outside.connect(what, BACK, by) {
             Ok(form) => form,
             Err(error) => return failed(error),
@@ -460,14 +592,29 @@ impl Visit<'_> {
                 field.as_str()
             )
         });
+        let fields: Vec<Html> = fields.collect();
+        let (title, button, says) = match fields.is_empty() {
+            true => (
+                "Sign in at the service",
+                "Go there",
+                "This holds once and for 15 minutes.",
+            ),
+            false => (
+                "Hand over the keys",
+                "Hand over",
+                "This goes to Gate alone, once and within 15 minutes. Nothing else in Akasha gets to see it.",
+            ),
+        };
         let main = html!(
-            r#"<form method="post" action="{}" class="sheet">{}<button class="main">Hand over</button></form>
-            <p class="faint">This goes to Gate alone, once and within 15 minutes. Nothing else in Akasha gets to see it.</p>
+            r#"<form method="post" action="{}" class="sheet">{}<button class="main">{}</button></form>
+            <p class="faint">{}</p>
             <p><a href="/accounts/connect">Leave it</a></p>"#,
             post_to,
-            fields.collect::<Html>()
+            fields.into_iter().collect::<Html>(),
+            button,
+            says
         );
-        let page = self.frame("Hand over the keys", "/settings", Kept::Still, main);
+        let page = self.frame(title, "/settings", Kept::Still, main);
         Ok(Reply {
             leads_to,
             ..Reply::page(page)

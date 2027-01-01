@@ -95,25 +95,75 @@ impl Visit<'_> {
         )
     }
 
-    fn changes(&self, account: &Account, trusts: bool) -> Html {
-        // Elsewhere signing in again makes another account.
-        let again = match account.service.as_str() {
-            "github" => {
-                let steps = steps_again(&account.service, &self.config.web.origin());
-                let steps = steps.into_iter().map(|step| html!("<li>{}</li>", step));
+    /// Which argument says where a tool does what it does, for the tools that the
+    /// service does not say only read. Nothing where Gate knows that by itself.
+    fn targets(&self, account: &Account) -> Html {
+        let Some(description) = &account.description else {
+            return Html::none();
+        };
+        let tools = self.page.outside.tools(&account.id).unwrap_or_default();
+        let tools = tools.iter().filter(|tool| !is_claimed(tool));
+        let lines = tools.filter_map(|tool| {
+            let said = description["tools"][&tool.name]["target"].as_str();
+            let names = names_taken(&tool.schema);
+            let options = names.iter().map(|name| {
+                let value = format!("{} {name}", tool.name);
+                match said == Some(name) {
+                    true => html!(r#"<option value="{}" selected>{}</option>"#, value, *name),
+                    false => html!(r#"<option value="{}">{}</option>"#, value, *name),
+                }
+            });
+            (!names.is_empty()).then(|| {
                 html!(
-                    r#"<p>Sign in again where it lacks a permission, such as the one for boards. It stays the same account.</p><ol>{}</ol><div class="row">{}</div>"#,
+                    r#"<p><label>{} <select name="target"><option value="{}">not said</option>{}</select></label></p>"#,
+                    tool.name.as_str(),
+                    tool.name.as_str(),
+                    options.collect::<Html>()
+                )
+            })
+        });
+        let lines: Vec<Html> = lines.collect();
+        if lines.is_empty() {
+            return Html::none();
+        }
+        html!(
+            r#"<details><summary>Where its tools act</summary>
+            <p>Say which argument of a tool names the place it acts on, such as a team or a folder. You can then make rules for one place. Gate takes the name as it is written in the call, and does not ask the service about it.</p>
+            <form method="post" action="/accounts/describe" data-signs="{}" data-with="target" data-always>{}
+            <input type="hidden" name="account" value="{}">{}
+            <button>Keep this</button> <span class="says alarm" role="alert"></span></form></details>"#,
+            account.id.as_str(),
+            self.hidden(),
+            account.id.as_str(),
+            lines.into_iter().collect::<Html>()
+        )
+    }
+
+    fn changes(&self, account: &Account, trusts: bool) -> Html {
+        let again = match account.service.as_str() {
+            // There it makes another account.
+            "slack" => Html::none(),
+            service => {
+                let steps = steps_again(service, &self.config.web.origin());
+                let steps = steps.into_iter().map(|step| html!("<li>{}</li>", step));
+                let when = match service {
+                    "github" => "it lacks a permission, such as the one for boards",
+                    _ => "the service refuses what it should do",
+                };
+                html!(
+                    r#"<p>Sign in again where {}. It stays the same account.</p><ol>{}</ol><div class="row">{}</div>"#,
+                    when,
                     steps.collect::<Html>(),
                     self.step(account, "/accounts/sign-in", "Sign in again")
                 )
             }
-            _ => Html::none(),
         };
         html!(
-            r#"<details id="{}"><summary>Change</summary>{}{}<div class="row">{}{}</div>
+            r#"<details id="{}"><summary>Change</summary>{}{}{}<div class="row">{}{}</div>
             <p class="faint">Disconnecting removes its keys and drops what still waits. A rule of yours that names it waits for the next account you connect under this name. What you allowed at the service is taken back there.</p></details>"#,
             format!("account-{}", account.id.as_str()),
             self.belief(account, trusts),
+            self.targets(account),
             again,
             self.step(account, "/accounts/rekey", "Give it new keys"),
             self.step(account, "/accounts/disconnect", "Disconnect")
@@ -218,6 +268,21 @@ impl Visit<'_> {
         );
         Ok(self.frame("What Gate did", "/sent", Kept::Still, main))
     }
+}
+
+/// The arguments of a tool that can hold a name.
+fn names_taken(schema: &Value) -> Vec<&str> {
+    let is_name = |kind: &Value| {
+        ["string", "integer", "number"]
+            .iter()
+            .any(|one| kind == one)
+    };
+    let arguments = schema["properties"].as_object().into_iter().flatten();
+    let taken = arguments.filter(|(_, one)| match &one["type"] {
+        Value::Array(kinds) => kinds.iter().any(is_name),
+        kind => is_name(kind),
+    });
+    taken.map(|(name, _)| name.as_str()).collect()
 }
 
 /// Whether only the service says of it that it reads.
