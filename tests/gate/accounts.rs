@@ -5,6 +5,7 @@ use crate::desk::{Browser, between};
 use crate::lab::{Lab, until};
 use crate::wire::Answer;
 use akasha_gate::testing::Speaker;
+use serde_json::json;
 
 /// Goes on to the page the keys are typed on. With keys the service wants to be
 /// told who the person is.
@@ -143,7 +144,7 @@ fn a_sign_in_that_ended_is_told_of_once_and_waits_until_the_person_signs_in_agai
     // It comes after the studio, and the message has to go through it.
     let asked = begin(&desk, "yard", "keys");
     desk.send(&asked.body, &["/gate/"], &[("pin", "1234")]);
-    assert!(!desk.open("/").body.contains("/accounts/sign-in"));
+    assert_eq!(desk.desk()["signed_out"], json!([]));
 
     lab.board.end_sign_in("studio");
     let notice = until("the person is told", || {
@@ -151,7 +152,12 @@ fn a_sign_in_that_ended_is_told_of_once_and_waits_until_the_person_signs_in_agai
     });
     let begins = "Something waits for you on the Desk.";
     assert!(notice.text.starts_with(begins), "{}", notice.text);
-    let page = desk.open("/").body;
+    let told = desk.desk()["signed_out"].take();
+    assert_eq!(
+        told,
+        json!([{ "id": id, "name": "studio", "service": "made-up" }])
+    );
+    let page = desk.open("/accounts/again").body;
     assert!(page.contains("Sign in to studio again"), "{page}");
     assert!(!page.contains("Sign in to yard again"), "{page}");
 
@@ -167,8 +173,9 @@ fn a_sign_in_that_ended_is_told_of_once_and_waits_until_the_person_signs_in_agai
     until("nothing waits any more", || {
         posted(&lab, "person").is_empty().then_some(())
     });
-    let page = desk.open("/").body;
-    assert!(page.contains("Nothing waits for you."), "{page}");
+    assert_eq!(desk.desk()["signed_out"], json!([]));
+    let page = desk.open("/accounts/again").body;
+    assert!(page.contains("Every account is signed in"), "{page}");
     assert!(!page.contains("/accounts/sign-in"), "{page}");
     // One taken back would leave no trace on the board.
     let sent = desk.open("/api/sent").body;

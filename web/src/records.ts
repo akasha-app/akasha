@@ -472,7 +472,9 @@ const actions: Record<string, (to: string) => string> = {
     t(`Remove a message from ${to}`, `${to} の投稿を消す`),
   "slack messages.list": (to) => t(`Read ${to}`, `${to} を読む`),
 };
-export function callTitle(call: Call): string {
+export function callTitle(
+  call: Pick<Call, "service" | "account" | "tool" | "targets">,
+): string {
   const to = call.targets.join(t(", ", "、"));
   const words = actions[`${call.service} ${call.tool}`];
   if (to && words) return words(to);

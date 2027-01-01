@@ -8,15 +8,8 @@ const bytes = (text) => Uint8Array.from(text.match(/../g) ?? [], (two) => parseI
 // the middle of something on them.
 const main = document.querySelector("main");
 let touched = false;
-main.addEventListener("input", (event) => {
+main.addEventListener("input", () => {
   touched = true;
-  // A text that was changed is not sent together with others.
-  const action = event.target.closest("form.action");
-  const mark = action?.querySelector("input[name=ref][type=checkbox]");
-  if (event.target.name === "text" && mark) {
-    mark.checked = false;
-    mark.disabled = true;
-  }
 });
 
 const refresh = async () => {
@@ -74,15 +67,12 @@ const signed = async (purpose) => {
 main.addEventListener("submit", async (event) => {
   const form = event.target;
   const what = form.dataset.signs;
-  const choice = event.submitter?.value;
-  const again = form.querySelector("[name=again]:checked") && choice !== "drop";
-  if (what === undefined || !(again || form.dataset.always !== undefined)) return;
+  if (what === undefined) return;
   event.preventDefault();
   try {
     const fields = new FormData(form);
     const typed = (form.dataset.with?.split(" ") ?? []).map((name) => fields.getAll(name).join(" "));
     const answer = await signed([form.getAttribute("action"), what, ...typed].join(" "));
-    if (choice) answer.do = choice;
     // Those of an earlier try stay when the person goes back to the page.
     for (const old of form.querySelectorAll("[data-answer]")) old.remove();
     for (const [name, value] of Object.entries(answer)) {

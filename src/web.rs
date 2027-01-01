@@ -609,8 +609,8 @@ impl Visit<'_> {
     }
 
     /// Whether a rule may be made that lets something pass. The passkey answers
-    /// for that one, and then holds for the next ones for a while, since one
-    /// piece of work can need a rule for each tool and place.
+    /// for what was named, and that then holds for the next ones for a while,
+    /// since one piece of work can need a rule for each tool and place.
     fn may_let_pass(&self, doors: &Doors, path: &str, what: &str, now: Timestamp) -> Result<bool> {
         let Some(challenge) = self.form.get("challenge") else {
             return doors.holds(&self.token, now);
@@ -619,7 +619,7 @@ impl Visit<'_> {
         if !self.is_signed(doors, path, what)? {
             return Ok(false);
         }
-        // One that was asked for in another login is good for the action alone.
+        // One that was asked for in another login is good for what it names alone.
         let by = self.form.get("id").unwrap_or("");
         Ok(!is_own || doors.hold(by, &self.token, now)?)
     }
@@ -858,20 +858,16 @@ impl Visit<'_> {
     fn settle_actions(&self, send: bool, doors: &Doors, now: Timestamp) -> Result<Reply> {
         let named = self.form.all("ref");
         let again = self.form.get("again").filter(|_| send);
-        if again.is_some() {
-            let [reference] = named[..] else {
-                return Err(Error::Malformed("one action is let pass at a time".into()));
-            };
-            if !self.may_let_pass(doors, ACTIONS, reference, now)? {
-                return Ok(not_accepted());
-            }
+        if again.is_some() && !self.may_let_pass(doors, ACTIONS, &named.join(" "), now)? {
+            return Ok(not_accepted());
         }
         let mut consent = self.consent()?;
-        let settled: Result<Vec<Taken>> = named
+        // Each by itself, so that one that fails keeps back no other.
+        let settled: Vec<Result<Taken>> = named
             .iter()
             .map(|reference| self.settle_action(&mut consent, reference, send, again, now))
             .collect();
-        // Also where one of them failed: the others stand.
+        let settled: Result<Vec<Taken>> = settled.into_iter().collect();
         self.page.outside.look_again();
         match settled?.iter().all(|taken| *taken == Taken::Yes) {
             true => Ok(Reply::go("/")),
@@ -911,7 +907,7 @@ impl Visit<'_> {
         // Browsers send every end of a line as two characters.
         let plain = |text: &str| text.replace("\r\n", "\n");
         let there = asked.action.text().map(plain);
-        let text = self.form.get("text").map(plain);
+        let text = self.form.get(&format!("text:{reference}")).map(plain);
         let text = text.filter(|text| Some(text) != there.as_ref());
         consent.agree(id, round, text.as_deref(), now)
     }

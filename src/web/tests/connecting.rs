@@ -724,29 +724,31 @@ fn the_steps_for_a_token_name_all_that_gate_needs_at_github() {
 #[test]
 fn an_account_whose_sign_in_ended_waits_on_the_desk_until_the_person_signs_in_again() {
     let (site, gate, token, device) = linked();
-    let desk = |origin| site.ask(origin, &token, "/", None).body;
-    assert!(desk(PUBLISHED).contains("Nothing waits for you"));
+    let again = |origin| site.ask(origin, &token, "/accounts/again", None).body;
+    let waits = || site.desk(&token)["signed_out"].take();
+    let hub = json!([{ "id": "a2", "name": "hub", "service": "github" }]);
+    assert_eq!(waits(), json!([]));
     gate.ended.store(true, Ordering::Relaxed);
     // Gate, started again, cannot tell before it reached the service.
     gate.in_doubt.store(true, Ordering::Relaxed);
-    assert!(desk(PUBLISHED).contains("Nothing waits for you"));
+    assert_eq!(waits(), json!([]));
+    assert!(again(PUBLISHED).contains("Every account is signed in"));
     let known = SignedOut {
         ended: ["a1".to_owned(), "a2".to_owned()].into(),
         ..SignedOut::default()
     };
     site.consent().note_signed_out(known).unwrap();
-    let page = desk(PUBLISHED);
-    assert!(page.contains("hub") && !page.contains("studio"), "{page}");
+    assert_eq!(waits(), hub);
     site.consent()
         .note_signed_out(SignedOut::default())
         .unwrap();
     gate.in_doubt.store(false, Ordering::Relaxed);
 
-    let page = desk(PUBLISHED);
-    assert!(!page.contains("Nothing waits for you"), "{page}");
+    assert_eq!(waits(), hub);
+    let page = again(PUBLISHED);
     assert_eq!(page.matches("action=\"/accounts/sign-in\"").count(), 1);
     assert!(page.contains("hub") && !page.contains("studio"), "{page}");
-    let elsewhere = desk(HERE);
+    let elsewhere = again(HERE);
     assert!(elsewhere.contains("hub") && !elsewhere.contains("/accounts/sign-in"));
     assert!(elsewhere.contains(PUBLISHED), "{elsewhere}");
     let settings = site.ask(PUBLISHED, &token, "/settings", None).body;

@@ -36,17 +36,18 @@ import {
 const isClosed = (task: Task) =>
   task.state === "done" || task.state === "dropped";
 
-function Answer(props: { task: Task }) {
+export function Answer(props: { task: Task; done?: () => void }) {
   const [text, setText] = createSignal("");
   // What was asked when the person last wrote, so that an answer never goes to
   // a question that came in place of the one that was read.
   const [asked, setAsked] = createSignal<string | null>(props.task.question);
   const isSame = () => !text() || asked() === props.task.question;
-  const answer = (event: SubmitEvent) => {
+  const answer = async (event: SubmitEvent) => {
     event.preventDefault();
     if (!isSame()) return;
     const fields = { do: "answer", task: props.task.ref, answer: text() };
-    void send("/tasks", fields, t("Answered", "返事をしました"));
+    if (await send("/tasks", fields, t("Answered", "返事をしました")))
+      props.done?.();
   };
   return (
     <form class="answer" onSubmit={answer}>

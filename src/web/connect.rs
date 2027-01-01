@@ -362,7 +362,7 @@ impl Visit<'_> {
 
     fn set_up_form(&self) -> Html {
         html!(
-            r#"<form method="post" action="/accounts/set-up" class="sheet" data-signs="" data-always>{}
+            r#"<form method="post" action="/accounts/set-up" class="sheet" data-signs="">{}
             <p>{}</p>
             <button class="main">Set it up</button> <span class="says alarm" role="alert"></span></form>"#,
             self.hidden(),
@@ -390,7 +390,7 @@ impl Visit<'_> {
         };
         html!(
             r#"<details class="sheet"><summary>{}</summary><ol>{}</ol>
-            <form method="post" action="/accounts/connect" data-signs="{}" data-with="{}" data-always>{}
+            <form method="post" action="/accounts/connect" data-signs="{}" data-with="{}">{}
             <input type="hidden" name="service" value="{}"><input type="hidden" name="how" value="{}">
             <p><label>What you call it <input type="text" name="name" autocomplete="off" autocapitalize="none" maxlength="32" pattern="[a-z0-9\-]+" title="Lower-case letters, digits and hyphens" required></label></p>{}{}
             <button class="main">Go on</button> <span class="says alarm" role="alert"></span></form></details>"#,

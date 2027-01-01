@@ -3,7 +3,7 @@
 use super::connect::{ASK, BACK, BELIEVE, CHANGED, can_sign_in_again, steps_again};
 use super::doors::Doors;
 use super::html::{Html, html};
-use super::pages::list;
+use super::pages::{Kept, list};
 use super::{ALLOW, Reply, TOOL, Visit, not_accepted};
 use crate::consent::{Decision, OfTool, Rule};
 use crate::error::{Error, Result};
@@ -12,6 +12,9 @@ use akasha_gate::{Account, Tool};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+
+/// Where the Desk leads for the accounts whose sign-in has ended.
+pub(super) const AGAIN: &str = "/accounts/again";
 
 impl Visit<'_> {
     pub(super) fn accounts(&self, doors: &Doors) -> Result<Html> {
@@ -77,11 +80,7 @@ impl Visit<'_> {
         };
         let signs = match trusts {
             true => Html::none(),
-            false => html!(
-                r#" data-signs="{} {}" data-always"#,
-                account.id.as_str(),
-                how
-            ),
+            false => html!(r#" data-signs="{} {}""#, account.id.as_str(), how),
         };
         html!(
             r#"<p>{}</p>{}<form method="post" action="/accounts/believe"{}>{}
@@ -131,7 +130,7 @@ impl Visit<'_> {
         html!(
             r#"<details><summary>Where its tools act</summary>
             <p>Say which argument of a tool names the place it acts on, such as a team or a folder. You can then make rules for one place. Gate takes the name as it is written in the call, and does not ask the service about it.</p>
-            <form method="post" action="/accounts/describe" data-signs="{}" data-with="target" data-always>{}
+            <form method="post" action="/accounts/describe" data-signs="{}" data-with="target">{}
             <input type="hidden" name="account" value="{}">{}
             <button>Keep this</button> <span class="says alarm" role="alert"></span></form></details>"#,
             account.id.as_str(),
@@ -175,7 +174,7 @@ impl Visit<'_> {
     /// A step with the account that takes the passkey.
     fn step(&self, account: &Account, path: &'static str, words: &'static str) -> Html {
         html!(
-            r#"<form method="post" action="{}" data-signs="{}" data-always>{}
+            r#"<form method="post" action="{}" data-signs="{}">{}
             <input type="hidden" name="account" value="{}"><button>{}</button> <span class="says alarm" role="alert"></span></form>"#,
             path,
             account.id.as_str(),
@@ -185,16 +184,22 @@ impl Visit<'_> {
         )
     }
 
-    /// The accounts the person has to sign in to again, for the Desk. `known`
-    /// are those Akasha remembers.
-    pub(super) fn signed_out(&self, doors: &Doors, known: &BTreeSet<String>) -> Result<Vec<Html>> {
+    /// The accounts the person has to sign in to again. `known` are those
+    /// Akasha remembers.
+    pub(super) fn signed_out(&self, known: &BTreeSet<String>) -> Vec<Account> {
         let mut accounts = self.page.outside.accounts().unwrap_or_default();
         accounts.retain(|one| {
             is_signed_out(one) || is_in_doubt(one) && known.contains(one.id.as_str())
         });
+        accounts
+    }
+
+    /// Where the person signs in again to what the Desk names.
+    pub(super) fn again_page(&self, doors: &Doors) -> Result<Reply> {
+        let known = self.consent()?.signed_out()?;
         let mut shown = Vec::new();
-        for account in &accounts {
-            let way = match self.no_way_to_change(doors, "/", CHANGED)? {
+        for account in &self.signed_out(&known) {
+            let way = match self.no_way_to_change(doors, AGAIN, CHANGED)? {
                 Some(instead) => instead,
                 None => {
                     let steps = steps_again(&account.service, &self.config.web.origin());
@@ -215,7 +220,16 @@ impl Visit<'_> {
                 way
             ));
         }
-        Ok(shown)
+        let main = match shown.is_empty() {
+            true => html!(r#"<p>Every account is signed in. <a href="/">Back to the Desk</a></p>"#),
+            false => shown.into_iter().collect(),
+        };
+        Ok(Reply::page(self.frame(
+            "Sign in again",
+            "/",
+            Kept::Live,
+            main,
+        )))
     }
 
     /// The accounts with their tools and what the rules say of each. What a

@@ -84,14 +84,13 @@ fn an_ai_reads_at_once_and_waits_for_the_person_with_everything_else() {
     };
     let waits = post("Turn them.");
     assert_eq!(stands(&waits), "waiting", "{waits}");
-    let page = desk.open("/").body;
-    assert!(page.contains("Another AI asks for this"), "{page}");
-    desk.send(&page, &["/actions", "Turn them."], &[("do", "send")]);
+    assert_eq!(desk.action("Turn them.")["caller"]["is"], "ai");
+    desk.settle("Turn them.", &[("do", "send")]);
     until("it is posted", || (stands(&waits) == "done").then_some(()));
 
     // What it asked for goes with the tool.
     let waits = post("Dry them.");
-    assert!(desk.open("/").body.contains("Dry them."));
+    assert!(desk.is_asked("Dry them."));
     let page = desk.open("/ais").body;
     let changed = desk.send(&page, &["/ais/change"], &[("without", &posts)]);
     assert_eq!(changed.to(), "/ais");
@@ -102,7 +101,7 @@ fn an_ai_reads_at_once_and_waits_for_the_person_with_everything_else() {
     assert!(tools.contains(&READ.to_owned()) && !tools.contains(&POST.to_owned()));
     let is_gone = |text: &str| {
         until("nothing waits any more", || {
-            (!desk.open("/").body.contains(text)).then_some(())
+            (!desk.is_asked(text)).then_some(())
         });
     };
     is_gone("Dry them.");
@@ -111,7 +110,7 @@ fn an_ai_reads_at_once_and_waits_for_the_person_with_everything_else() {
     let changed = desk.send(&page, &["/ais/change"], &[("tool", &posts)]);
     assert_eq!(changed.to(), "/ais");
     post("Burn them.");
-    assert!(desk.open("/").body.contains("Burn them."));
+    assert!(desk.is_asked("Burn them."));
     let page = desk.open("/ais").body;
     assert_eq!(desk.send(&page, &["/ais/end"], &[]).to(), "/ais");
     is_gone("Burn them.");

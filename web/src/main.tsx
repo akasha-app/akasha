@@ -17,6 +17,7 @@ import { LedgerPage, SentPage } from "./sent.tsx";
 import { clock, createReading, notice } from "./server.ts";
 import { TasksPage } from "./tasks.tsx";
 import { Icon, Told } from "./ui.tsx";
+import { WaitPage } from "./wait.tsx";
 
 interface Place {
   to: string;
@@ -44,7 +45,8 @@ const reading = createReading<Now>({
 const { told: now, lost } = reading;
 
 const isOn = (place: Place) =>
-  place.to === `/${page() === "ledger" ? "sent" : page()}`;
+  place.to ===
+  `/${({ ledger: "sent", wait: "" } as Record<string, string>)[page()] ?? page()}`;
 
 const Link = (props: { place: Place }) => (
   <a
@@ -128,6 +130,9 @@ function App() {
           </div>
         </Show>
         <Switch>
+          <Match when={page() === "" || page() === "wait"}>
+            <WaitPage />
+          </Match>
           <Match when={page() === "now"}>
             <div class="detail-scroll">
               <Told from={reading}>{(here) => <NowPage now={here()} />}</Told>

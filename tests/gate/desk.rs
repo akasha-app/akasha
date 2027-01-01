@@ -94,10 +94,7 @@ impl Browser {
             name != "without" && !(name == "tool" && without.contains(value))
         });
         let path = attribute(head, "action").unwrap();
-        let chosen = |name: &str| fields.iter().any(|(one, _)| one == name);
-        if let Some(signs) = attribute(head, "data-signs")
-            && (head.contains("data-always") || chosen("again"))
-        {
+        if let Some(signs) = attribute(head, "data-signs") {
             let mut purpose = vec![path.clone(), signs];
             for name in attribute(head, "data-with")
                 .unwrap_or_default()
@@ -111,6 +108,48 @@ impl Browser {
         }
         let fields: Vec<_> = fields.iter().map(|(one, two)| (&**one, &**two)).collect();
         self.post(&path, &fields)
+    }
+
+    /// What waits for the person, as the page reads it.
+    pub fn desk(&self) -> Value {
+        serde_json::from_str(&self.open("/api/desk").body).unwrap()
+    }
+
+    /// Whether something in what waits says it.
+    pub fn is_asked(&self, says: &str) -> bool {
+        self.desk()["actions"].to_string().contains(says)
+    }
+
+    /// The action that waits and says it.
+    pub fn action(&self, says: &str) -> Value {
+        let desk = self.desk();
+        let mut actions = desk["actions"].as_array().unwrap().iter();
+        let action = actions.find(|one| one.to_string().contains(says));
+        action
+            .unwrap_or_else(|| panic!("nothing says {says}: {desk}"))
+            .clone()
+    }
+
+    /// Settles the action that says it, as the page does.
+    pub fn settle(&self, says: &str, typed: &[(&str, &str)]) -> Answer {
+        let action = self.action(says);
+        let reference = action["ref"].as_str().unwrap();
+        let page = self.open("/").body;
+        let proof = between(&page, r#"<meta name="akasha-proof" content=""#, "\"");
+        let mut fields = vec![("proof".to_owned(), proof.to_owned())];
+        fields.push(("ref".into(), reference.into()));
+        fields.extend(typed.iter().map(|(name, value)| {
+            let name = match *name {
+                "text" => format!("text:{reference}"),
+                name => name.into(),
+            };
+            (name, (*value).into())
+        }));
+        if typed.iter().any(|(name, _)| *name == "again") {
+            fields.extend(self.signed("webauthn.get", &format!("/actions {reference}")));
+        }
+        let fields: Vec<_> = fields.iter().map(|(one, two)| (&**one, &**two)).collect();
+        self.post("/actions", &fields)
     }
 
     fn register(&self) {

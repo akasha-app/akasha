@@ -1,7 +1,9 @@
 //! What the pages that are drawn in the browser read.
 
+mod desk;
 mod records;
 
+use super::doors::Doors;
 use super::{Reply, Visit, front};
 use crate::crew::Crew;
 use crate::error::{Error, Result};
@@ -43,13 +45,14 @@ impl Names {
 }
 
 impl Visit<'_> {
-    pub(super) fn tell(&self, path: &str) -> Result<Reply> {
+    pub(super) fn tell(&self, path: &str, doors: &Doors) -> Result<Reply> {
         let (page, one) = match path[UNDER.len()..].split_once('/') {
             Some((page, one)) => (page, Some(one)),
             None => (&path[UNDER.len()..], None),
         };
         let one = one.map(|n| n.parse::<i64>().map_err(|_| Error::Unknown("page")));
         let told = match (page, one.transpose()?) {
+            ("desk", None) => self.desk(doors),
             ("now", None) => self.now(),
             ("tasks", None) => self.tasks(),
             ("tasks", Some(id)) => self.one_task(id),

@@ -19,7 +19,8 @@ export class Refusal extends Error {
   }
 }
 
-async function ask<T>(path: string, form?: URLSearchParams): Promise<T> {
+/** Asks the server for something, or sends it a form. */
+export async function ask<T>(path: string, form?: URLSearchParams): Promise<T> {
   const answer = await fetch(path, {
     signal: AbortSignal.timeout(PATIENCE),
     headers: { accept: "application/json" },
@@ -113,20 +114,27 @@ function say(words: string, bad = false) {
   fades = setTimeout(() => setNotice(undefined), bad ? 8000 : 3000);
 }
 
+const refused = ({ status, message }: Refusal) =>
+  ({
+    403: t(message, "本人だと確かめられませんでした。"),
+    404: t(message, "もうないか、途中で変わりました。"),
+  })[status] ?? message;
+
 /** Sends a form as the page of the server did, and tells `done` once it is.
  * Whether it was is the answer. */
 export async function send(
   path: string,
-  fields: Record<string, string>,
+  fields: Record<string, string> | [name: string, value: string][],
   done: string,
 ): Promise<boolean> {
-  const form = new URLSearchParams({ proof: meta("proof") ?? "", ...fields });
+  const form = new URLSearchParams(fields);
+  form.set("proof", meta("proof") ?? "");
   try {
     await ask(path, form);
   } catch (error) {
     const why =
       error instanceof Refusal
-        ? error.message
+        ? refused(error)
         : t("Akasha does not answer.", "Akasha から返事がありません。");
     say(t(`That was not done. ${why}`, `できませんでした。${why}`), true);
     return false;
