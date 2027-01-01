@@ -1,8 +1,10 @@
 //! Consent and refusal given in advance, in a file the person writes.
 
 use super::action::{Caller, Target};
+use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::Deserialize;
+use std::cmp::Reverse;
 
 const ANY: &str = "*";
 const SECRETARY: &str = "secretary";
@@ -13,6 +15,16 @@ pub enum Decision {
     Allow,
     Ask,
     Never,
+}
+
+impl Decision {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Ask => "ask",
+            Self::Never => "never",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -181,12 +193,18 @@ impl Rule {
         self.decision == Decision::Allow && self.to.is_empty()
     }
 
+    /// Whether it is about this one tool and nothing else, for whoever uses it,
+    /// wherever it acts and without an end. Such a rule is set on the Desk.
+    pub(super) fn is_of_tool(&self, account: &str, tool: &str) -> bool {
+        self.account == account
+            && self.action == tool
+            && self.to.is_empty()
+            && self.who.is_none()
+            && self.until.is_none()
+    }
+
     fn line(&self, to: &str) -> String {
-        let decision = match self.decision {
-            Decision::Allow => "allow",
-            Decision::Ask => "ask",
-            Decision::Never => "never",
-        };
+        let decision = self.decision.name();
         let mut line = format!("{decision} {} to {to} on {}", self.action, self.account);
         if let Some(who) = &self.who {
             line += &format!(" for {who}");
@@ -203,21 +221,19 @@ impl Rule {
     /// The rule as an entry of the file. `named` is told beside its targets.
     pub(super) fn written(&self, named: &str) -> String {
         let text = |text: &str| toml::Value::String(text.into()).to_string();
-        let decision = match self.decision {
-            Decision::Allow => "allow",
-            Decision::Ask => "ask",
-            Decision::Never => "never",
-        };
+        let decision = self.decision.name();
         let to = if self.is_for_unknown() {
-            "unknown_target = true".into()
+            "unknown_target = true\n".into()
+        } else if self.to.is_empty() {
+            String::new()
         } else {
             let to: Vec<String> = self.to.iter().map(|one| text(one)).collect();
             // A line break in a name would end the comment.
             let named: String = named.chars().filter(|one| !one.is_control()).collect();
-            format!("to = [{}] # {named}", to.join(", "))
+            format!("to = [{}] # {named}\n", to.join(", "))
         };
         let mut entry = format!(
-            "[[rule]]\naccount = {}\naction = {}\n{to}\ndecision = \"{decision}\"\n",
+            "[[rule]]\naccount = {}\naction = {}\n{to}decision = \"{decision}\"\n",
             text(&self.account),
             text(&self.action),
         );
@@ -249,6 +265,55 @@ impl Rule {
             (Some(who), Caller::Ai { id, .. }) => who == id && who != SECRETARY,
             (Some(_), Caller::Akasha) => false,
         }
+    }
+}
+
+/// What the rules say of one tool, wherever it acts.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OfTool {
+    /// The strictest that is about this tool alone.
+    pub own: Option<Rule>,
+    /// What the other ones have done with it when the secretary uses it, such
+    /// as one about every tool of the account.
+    pub others: Option<Decision>,
+}
+
+impl OfTool {
+    pub fn find(rules: &[Rule], account: &str, tool: &str, now: Timestamp) -> Self {
+        let today = super::day_of(now);
+        let (own, others): (Vec<&Rule>, Vec<&Rule>) = rules
+            .iter()
+            .partition(|rule| rule.is_of_tool(account, tool));
+        let others = others.into_iter().filter(|rule| {
+            (rule.account == ANY || rule.account == account)
+                && (rule.action == ANY || rule.action == tool)
+                && rule.to.is_empty()
+                && rule.holds_by(&Caller::Secretary)
+                && rule.until.is_none_or(|until| today <= until)
+        });
+        // Of several that allow, the first to be used up ends them all.
+        let strictness = |rule: &&Rule| (rule.decision, Reverse(rule.per_day));
+        Self {
+            own: own.into_iter().max_by_key(strictness).cloned(),
+            others: others.map(|rule| rule.decision).max(),
+        }
+    }
+
+    /// Whether the person is asked about less, or more passes, where this
+    /// takes the place of its own rule.
+    pub(super) fn is_widened_by(&self, decision: Option<Decision>) -> bool {
+        // Without a rule the person is asked, but for what they believe.
+        let strictness = |decision| match decision {
+            Some(Decision::Allow) => 0,
+            None => 1,
+            Some(Decision::Ask) => 2,
+            Some(Decision::Never) => 3,
+        };
+        let own = self.own.as_ref().map(|rule| rule.decision);
+        // Also one that allows holds others back: once it is used up, they let
+        // nothing pass either.
+        let takes_back = decision.is_none() && own.is_some();
+        decision == Some(Decision::Allow) || takes_back || strictness(decision) < strictness(own)
     }
 }
 

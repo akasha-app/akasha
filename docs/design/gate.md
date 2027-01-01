@@ -281,6 +281,8 @@ per_day = 20
 ```
 
 - It has to be written out, so that forgetting `to` allows nothing.
+- The Desk writes it also before the tool is first asked about, but not where
+  Gate knows the place, for which it would never hold.
 - It holds only where the target is not known. Once a description names it, the
   person is asked again, and can then say which one.
 - A rule that forbids or asks for some target holds against it, since the call

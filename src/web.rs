@@ -50,9 +50,25 @@ const CHECKED: Duration = Duration::from_secs(5 * 60);
 /// How many questions for a passkey are open at once.
 const ASKED: usize = 64;
 
-/// Where the actions that wait are settled. Only for a rule that is made
-/// there does an earlier answer of a passkey hold.
+/// Where the actions that wait are settled.
 const ACTIONS: &str = "/actions";
+
+/// Where the rule for one tool is made.
+const TOOL: &str = "/accounts/tool";
+
+/// What the form for a tool says where the tool is to pass.
+const ALLOW: &str = "allow";
+
+/// Whether an earlier answer of a passkey holds for this too. That is only for
+/// a rule that lets something pass, and not for taking back one that forbids.
+fn is_held(purpose: &str) -> bool {
+    let mut words = purpose.split(' ');
+    match words.next() {
+        Some(ACTIONS) => true,
+        Some(TOOL) => words.nth(1) == Some(ALLOW),
+        _ => false,
+    }
+}
 
 const COOKIE: &str = "akasha";
 
@@ -395,8 +411,7 @@ impl Page {
             }
             (true, "/passkey/challenge") => {
                 let purpose = form.get("purpose").unwrap_or("");
-                let path = purpose.split(' ').next();
-                if let Some(token) = token.as_ref().filter(|_| path == Some(ACTIONS))
+                if let Some(token) = token.as_ref().filter(|_| is_held(purpose))
                     && doors.holds(token, now)?
                 {
                     return Ok(Reply::json(&json!({ "holds": true })));
@@ -569,15 +584,15 @@ impl Visit<'_> {
             .recognizes(doors, &self.address, &self.form, &purpose)
     }
 
-    /// Whether the like of this action may pass from now on. The passkey answers
-    /// for the action, and that then holds for the next ones for a while, since
-    /// one piece of work can need a rule for each tool and place.
-    fn may_let_pass(&self, doors: &Doors, reference: &str, now: Timestamp) -> Result<bool> {
+    /// Whether a rule may be made that lets something pass. The passkey answers
+    /// for that one, and then holds for the next ones for a while, since one
+    /// piece of work can need a rule for each tool and place.
+    fn may_let_pass(&self, doors: &Doors, path: &str, what: &str, now: Timestamp) -> Result<bool> {
         let Some(challenge) = self.form.get("challenge") else {
             return doors.holds(&self.token, now);
         };
         let is_own = self.page.asked_in(&self.token, challenge);
-        if !self.is_signed(doors, ACTIONS, reference)? {
+        if !self.is_signed(doors, path, what)? {
             return Ok(false);
         }
         // One that was asked for in another login is good for the action alone.
@@ -796,6 +811,7 @@ impl Visit<'_> {
             "/accounts/disconnect" => self.disconnect_account(doors),
             "/accounts/believe" => self.believe_account(doors),
             "/accounts/describe" => self.describe_account(doors),
+            TOOL => self.settle_tool(doors, now),
             "/ais/let-in" => self.let_ai_in(doors),
             "/ais/refuse" => self.refuse_ai(),
             "/ais/change" => self.change_ai(doors),
@@ -822,7 +838,7 @@ impl Visit<'_> {
             let [reference] = named[..] else {
                 return Err(Error::Malformed("one action is let pass at a time".into()));
             };
-            if !self.may_let_pass(doors, reference, now)? {
+            if !self.may_let_pass(doors, ACTIONS, reference, now)? {
                 return Ok(not_accepted());
             }
         }

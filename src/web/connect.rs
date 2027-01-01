@@ -8,7 +8,9 @@ use super::{Reply, Visit, not_accepted};
 use crate::error::{Error, Result};
 use crate::outside::Connecting;
 use crate::places::make_private;
-use akasha_gate::{AccountId, By, Confirmed, Connector, KeyForm, NewAccount, SignInAnswer, Way};
+use akasha_gate::{
+    Account, AccountId, By, Confirmed, Connector, KeyForm, NewAccount, SignInAnswer, Way,
+};
 use serde_json::{Value, json};
 
 /// Where the browser comes back to, from Gate and from a service.
@@ -148,6 +150,14 @@ fn words(service: &Connector, way: &Way, site: &str) -> Words {
     }
 }
 
+/// Whether the person can sign in again and it stays the same account. At Slack
+/// that makes another one.
+pub(super) fn can_sign_in_again(services: &[Connector], account: &Account) -> bool {
+    let service = services.iter().find(|one| one.service() == account.service);
+    account.service != "slack"
+        && service.is_some_and(|one| one.ways().iter().any(|way| way.by == By::SignIn))
+}
+
 /// How the person signs in again to an account there is.
 pub(super) fn steps_again(service: &str, site: &str) -> Vec<String> {
     match service {
@@ -207,6 +217,14 @@ fn coded(text: &str) -> String {
         _ => format!("%{byte:02X}"),
     });
     coded.collect()
+}
+
+/// What a form calls this way.
+fn how(way: &Way) -> &'static str {
+    match way.by {
+        By::SignIn => SIGN_IN,
+        By::Keys => KEYS,
+    }
 }
 
 /// What a field of Gate's takes, in words.
@@ -320,6 +338,28 @@ impl Visit<'_> {
         Ok(Reply::page(page))
     }
 
+    /// What can be connected, and in which ways. Gate says what the person has to
+    /// type; the words for it are those of the page.
+    pub(super) fn offers_json(&self) -> Result<Value> {
+        let offers = self.page.outside.services()?;
+        let offers = offers.iter().map(|service| {
+            let ways = service.ways().into_iter().map(|way| {
+                json!({
+                    "how": how(&way),
+                    "fields": way.fields,
+                    "needs_person": way.needs_person,
+                    "needs_address": service.takes_description(),
+                })
+            });
+            json!({
+                "service": service.service(),
+                "ways": ways.collect::<Vec<_>>(),
+                "app_definition": service.app_definition(),
+            })
+        });
+        Ok(offers.collect())
+    }
+
     fn set_up_form(&self) -> Html {
         html!(
             r#"<form method="post" action="/accounts/set-up" class="sheet" data-signs="" data-always>{}
@@ -334,10 +374,7 @@ impl Visit<'_> {
         let words = words(service, way, &self.config.web.origin());
         let takes_description = service.takes_description();
         let service = service.service();
-        let how = match way.by {
-            By::SignIn => SIGN_IN,
-            By::Keys => KEYS,
-        };
+        let how = how(way);
         let steps = words.steps.into_iter();
         let steps = steps.map(|step| html!("<li>{}</li>", step));
         let person = match way.needs_person {

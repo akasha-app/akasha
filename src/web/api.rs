@@ -15,6 +15,8 @@ impl Visit<'_> {
     pub(super) fn tell(&self, path: &str) -> Result<Reply> {
         let told = match &path[UNDER.len()..] {
             "now" => self.now(),
+            "accounts" => self.accounts_json(),
+            "offers" => self.offers_json(),
             _ => Err(Error::Unknown("page")),
         };
         told.map(|told| Reply::json(&told))
