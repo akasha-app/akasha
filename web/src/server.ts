@@ -14,6 +14,7 @@ export class Refusal extends Error {
   constructor(
     readonly status: number,
     words: string,
+    readonly code?: string,
   ) {
     super(words);
   }
@@ -27,16 +28,21 @@ function toLogin() {
   isLeaving = true;
 }
 
-/** Asks the server for something, or sends it a form. */
-export async function ask<T>(path: string, form?: URLSearchParams): Promise<T> {
+/** Asks the server for something, or sends it a form. Without a patience it is
+ * waited for as long as it takes. */
+export async function ask<T>(
+  path: string,
+  form?: URLSearchParams,
+  patience: number | null = PATIENCE,
+): Promise<T> {
   const answer = await fetch(path, {
-    signal: AbortSignal.timeout(PATIENCE),
+    signal: patience === null ? null : AbortSignal.timeout(patience),
     headers: { accept: "application/json" },
     ...(form && { method: "POST", body: form }),
   });
   const said = await answer.json();
   if (answer.status === 401 || said.go?.startsWith("/login")) toLogin();
-  if (!answer.ok) throw new Refusal(answer.status, said.error);
+  if (!answer.ok) throw new Refusal(answer.status, said.error, said.code);
   return said;
 }
 
@@ -125,21 +131,33 @@ function say(words: string, bad = false) {
   fades = setTimeout(() => setNotice(undefined), bad ? 8000 : 3000);
 }
 
-/** Why a step was refused, in the language of the person. */
-export const refused = ({ status, message }: Refusal) =>
-  ({
-    403: t(message, "本人だと確かめられませんでした。"),
-    404: t(message, "もうないか、途中で変わりました。"),
-  })[status] ?? message;
+/** Why a step came to nothing, in the language of the person. */
+export function why(error: unknown): string {
+  if (!(error instanceof Refusal))
+    return t("Akasha does not answer.", "Akasha から返事がありません。");
+  const { status, message, code } = error;
+  if (code === "busy")
+    return t(
+      "The secretary is at work. Try again once the run is over.",
+      "いま秘書が動いています。終わってから、もう一度試してください。",
+    );
+  return (
+    {
+      403: t(message, "本人だと確かめられませんでした。"),
+      404: t(message, "もうないか、途中で変わりました。"),
+    }[status] ?? message
+  );
+}
 
 /** Sends a form as the page of the server did. */
 export function submit<T>(
   path: string,
   fields: Record<string, string> | [name: string, value: string][],
+  patience?: number | null,
 ): Promise<T> {
   const form = new URLSearchParams(fields);
   form.set("proof", meta("proof") ?? "");
-  return ask(path, form);
+  return ask(path, form, patience);
 }
 
 /** The same, and tells `done` once it is.
@@ -152,11 +170,8 @@ export async function send(
   try {
     await submit(path, fields);
   } catch (error) {
-    const why =
-      error instanceof Refusal
-        ? refused(error)
-        : t("Akasha does not answer.", "Akasha から返事がありません。");
-    say(t(`That was not done. ${why}`, `できませんでした。${why}`), true);
+    const reason = why(error);
+    say(t(`That was not done. ${reason}`, `できませんでした。${reason}`), true);
     return false;
   } finally {
     lookAgain();

@@ -1,6 +1,7 @@
 //! Connecting accounts. The person agrees here, with a passkey, and types the
 //! keys into a form that the browser sends to Gate: none passes through here.
 
+use super::accounts::ACCOUNTS;
 use super::doors::Doors;
 use super::html::{Html, html};
 use super::pages::Kept;
@@ -330,11 +331,11 @@ impl Visit<'_> {
             (Kept::Live, main)
         };
         let main = html!(
-            r##"{}{}<p><a href="/settings#accounts">All accounts</a></p>"##,
+            r##"{}{}<p><a href="/accounts">All accounts</a></p>"##,
             told,
             main
         );
-        let page = self.frame("Connect an account", "/settings", kept, main);
+        let page = self.frame("Connect an account", ACCOUNTS, kept, main);
         Ok(Reply::page(page))
     }
 
@@ -521,7 +522,7 @@ impl Visit<'_> {
         let account = AccountId::from(account);
         let confirmed = Confirmed::by_the_person();
         match self.page.outside.disconnect(&account, confirmed)? {
-            true => Ok(Reply::go("/settings#accounts")),
+            true => Ok(Reply::go(ACCOUNTS)),
             false => Err(Error::Unknown("account any more")),
         }
     }
@@ -557,7 +558,7 @@ impl Visit<'_> {
         description["tools"] = tools.into();
         let confirmed = Confirmed::by_the_person();
         (self.page.outside).describe(&found.id, description, confirmed)?;
-        Ok(Reply::go("/settings#accounts"))
+        Ok(Reply::go(ACCOUNTS))
     }
 
     /// Whether what the service says only reads passes from now on.
@@ -579,7 +580,7 @@ impl Visit<'_> {
             return Err(Error::Unknown("account any more"));
         }
         self.consent()?.trust(account, believes)?;
-        Ok(Reply::go("/settings#accounts"))
+        Ok(Reply::go(ACCOUNTS))
     }
 
     /// The sites a service may lead to. One the person runs here may have a
@@ -651,7 +652,7 @@ impl Visit<'_> {
             button,
             says
         );
-        let page = self.frame(title, "/settings", Kept::Still, main);
+        let page = self.frame(title, ACCOUNTS, Kept::Still, main);
         Ok(Reply {
             leads_to,
             ..Reply::page(page)

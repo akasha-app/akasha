@@ -1,4 +1,3 @@
-import * as Checkbox from "@kobalte/core/checkbox";
 import {
   createEffect,
   createMemo,
@@ -40,18 +39,19 @@ import { go, one } from "./route.ts";
 import { createReading, send } from "./server.ts";
 import { Answer } from "./tasks.tsx";
 import {
+  Check,
   Detail,
   Empty,
   Facts,
   Fold,
   Group,
-  Icon,
   Problems,
   Prose,
   Ref,
   Row,
   Split,
   Told,
+  Unseen,
   Warn,
 } from "./ui.tsx";
 
@@ -59,17 +59,6 @@ import {
 interface Settles {
   done: () => void;
 }
-
-const Unseen = (props: { of: string[] }) => (
-  <Show when={props.of.length}>
-    <Warn bad>
-      {t(
-        `It holds characters that cannot be seen: ${props.of.join(", ")}`,
-        `目に見えない文字が混ざっています（${props.of.join("、")}）。`,
-      )}
-    </Warn>
-  </Show>
-);
 
 // ---- Actions
 
@@ -152,7 +141,7 @@ const ActBody = (props: {
           "The service says that it only reads. Nobody checked that.",
           "サービスは「読むだけ」と言っていますが、だれも確かめていません。",
         )}{" "}
-        <a href="/settings#accounts">
+        <a href="/accounts">
           {t("Set whether you go by it", "信じるかどうかを決める")}
         </a>
       </Warn>
@@ -452,23 +441,16 @@ function ActsView(
             ]}
           >
             <Show when={isOneOfMany(action())}>
-              <Checkbox.Root
-                class="check"
-                checked={isChosen(action())}
-                onChange={(on) =>
+              <Check
+                on={isChosen(action())}
+                set={(on) =>
                   setChosen((all) => {
                     all[action().ref] = on;
                   })
                 }
               >
-                <Checkbox.Input class="check-input" />
-                <Checkbox.Control class="check-box">
-                  <Checkbox.Indicator>
-                    <Icon name="ok" />
-                  </Checkbox.Indicator>
-                </Checkbox.Control>
-                <Checkbox.Label>{actionTitle(action())}</Checkbox.Label>
-              </Checkbox.Root>
+                {actionTitle(action())}
+              </Check>
               <Show when={!atFirst.has(action().ref)}>
                 <p class="hides">
                   {t(
@@ -694,7 +676,7 @@ const NewsView = (props: Settles & { news: News }) => (
         >
           {t("Read", "確かめた")}
         </button>
-        <a class="button" href="/settings#rules">
+        <a class="button" href="/rules">
           {t("See the rules", "決めごとを見る")}
         </a>
       </>
@@ -829,7 +811,7 @@ const Trouble = (props: { desk: Desk }) => (
     />
     <Show when={props.desk.stops || props.desk.lost.length}>
       <p class="foot">
-        <a class="link" href="/settings#rules">
+        <a class="link" href="/rules">
           {t("See the rules", "決めごとを見る")}
         </a>
       </p>

@@ -1,6 +1,7 @@
 //! Other AIs: letting one in, what it is shown, and its end. An AI leads the
 //! person's browser here, so that they are signed in proves no wish of theirs.
 
+use super::accounts::ACCOUNTS;
 use super::doors::Doors;
 use super::html::{Html, html};
 use super::pages::{Kept, hidden_characters, list, time};
@@ -43,12 +44,7 @@ impl Visit<'_> {
             None => (Some(sites(&grant.redirect)), self.ask_form(id)?),
         };
         let main = html!("{}{}", what_it_says(&grant), main);
-        let page = self.frame(
-            "Another AI asks to be let in",
-            "/settings",
-            Kept::Still,
-            main,
-        );
+        let page = self.frame("Another AI asks to be let in", AIS, Kept::Still, main);
         Ok(Reply {
             leads_to,
             ..Reply::page(page)
@@ -153,6 +149,14 @@ impl Visit<'_> {
     }
 
     pub(super) fn ais_page(&self, doors: &Doors) -> Result<Reply> {
+        if !self.has_gate() {
+            let main = html!(
+                r#"<p>No other AI can be let in yet. <a href="{}">Connect an account first.</a></p>"#,
+                ACCOUNTS
+            );
+            let page = self.frame("Other AIs", AIS, Kept::Still, main);
+            return Ok(Reply::page(page));
+        }
         let instead = self.no_way_to_change(doors, AIS, "What an AI is shown is changed")?;
         let mut ais = self.page.outside.ais()?;
         ais.reverse();
@@ -174,13 +178,13 @@ impl Visit<'_> {
         };
         let main = html!(
             r##"<p>To let one in, give it the address <code>{}/mcp</code>. It then asks for you here.</p>
-            {}{}{}<p><a href="/settings#ais">Settings</a></p>"##,
+            {}{}{}"##,
             self.config.web.origin(),
             instead.unwrap_or_else(Html::none),
             list(lines.into_iter(), "No other AI is let in."),
             ended
         );
-        let page = self.frame("Other AIs", "/settings", Kept::Still, main);
+        let page = self.frame("Other AIs", AIS, Kept::Still, main);
         Ok(Reply::page(page))
     }
 
@@ -239,31 +243,10 @@ impl Visit<'_> {
         self.page.outside.end_ai(&AiId::from(id))?;
         Ok(Reply::go(AIS))
     }
-
-    /// How many there are, and where they are.
-    pub(super) fn ais(&self) -> Html {
-        let there = match self.page.outside.ais() {
-            _ if !self.has_gate() => {
-                return html!("<p>Connect an account first.</p>");
-            }
-            Ok(ais) => ais.iter().filter(|ai| ai.ended.is_none()).count(),
-            Err(error) => return html!(r#"<p class="alarm">{}</p>"#, error.to_string()),
-        };
-        let there = match there {
-            0 => "None is let in.".to_owned(),
-            1 => "One is let in.".to_owned(),
-            many => format!("{many} are let in."),
-        };
-        html!(
-            r#"<p>{} <a href="{}">Let one in, or change what one is shown</a></p>"#,
-            there,
-            AIS
-        )
-    }
 }
 
 /// What an AI is called, as something it says and nobody checked.
-pub(super) fn called(name: Option<&str>) -> Html {
+fn called(name: Option<&str>) -> Html {
     match name {
         Some(name) => html!("calls itself <q>{}</q>{}", name, hidden_characters(name)),
         None => html!("gives no name"),

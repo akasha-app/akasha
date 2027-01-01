@@ -141,7 +141,7 @@ still started with its own instructions.
 | The crew | Built; tried with a stand-in for the agent, never with a real one |
 | Confined runs of Claude Code, Codex and Pi | Built. Claude Code and Codex ran signed in |
 | Gate with Slack and GitHub | Built in Gate, and tried there against stand-ins for both. For GitHub it hands on the tools of GitHub's own MCP server, which was tried with a real account by hand, through Gate alone. A real Slack was tried briefly with an earlier version |
-| Linear, and any service with an MCP server, as accounts | Built in Gate and connected on the Settings page; tried with stand-ins only |
+| Linear, and any service with an MCP server, as accounts | Built in Gate and connected on the Accounts page; tried with stand-ins only |
 | Cortex, Archive | Released as previews that can read [another record](several-secretaries.md) |
 | Changing settings on the Web page | Not built |
 | Installing the components together | Built as the [Homebrew formula](releasing.md#homebrew) |

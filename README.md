@@ -159,7 +159,7 @@ used when their commands are installed. Gate is a part of Akasha.
    Then register a passkey under Settings, Devices.
 
 8. To talk with the secretary in Slack, press “Connect an account” on the
-   Settings page. It first sets Gate up, which keeps the key to your accounts in
+   Accounts page. It first sets Gate up, which keeps the key to your accounts in
    the keychain, and then says what each service needs. For Slack you paste one
    token and allow the app there. Begin with a workspace nobody else is in.
    Linear and any other service with an MCP server are connected on the same page,

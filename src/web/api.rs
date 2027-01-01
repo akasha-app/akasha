@@ -3,6 +3,7 @@
 mod desk;
 mod devices;
 mod records;
+mod settings;
 
 use super::doors::Doors;
 use super::{Reply, Visit, front};
@@ -64,6 +65,8 @@ impl Visit<'_> {
             ("journal", Some(id)) => self.run(id),
             ("sent", None) => self.calls(),
             ("ledger", None) => self.entries(),
+            ("rules", None) => self.rules(doors),
+            ("settings", None) => self.settings(),
             ("accounts", None) => self.accounts_json(),
             ("offers", None) => self.offers_json(),
             _ => Err(Error::Unknown("page")),

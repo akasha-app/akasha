@@ -168,8 +168,10 @@ fn a_rule_for_an_ai_is_shown_with_what_it_calls_itself() {
     let (site, _, token, _) = linked();
     let rule = "[[rule]]\naccount = \"studio\"\naction = \"message.post\"\ndecision = \"never\"\nwho = \"i1\"\n";
     std::fs::write(site.page.places.rules(), rule).unwrap();
-    let page = site.ask(PUBLISHED, &token, "/settings", None).body;
-    assert!(page.contains("for i1"), "{page}");
-    assert!(page.contains("It calls itself <q>Old &lt;i&gt;one&lt;/i&gt;</q>"));
-    assert!(page.contains("One is let in."), "{page}");
+    let told = site.told(&token, "rules")["rules"][0].take();
+    assert_eq!(
+        (&told["who"], &told["calls_itself"]),
+        (&json!("i1"), &json!("Old <i>one</i>"))
+    );
+    assert_eq!(told["service"], "slack");
 }

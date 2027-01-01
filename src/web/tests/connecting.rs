@@ -378,9 +378,9 @@ fn what_gate_does_not_begin_is_told_on_the_page() {
 #[test]
 fn an_account_gets_new_keys_or_goes_only_with_a_passkey_for_that_account() {
     let (site, gate, token, device) = linked();
-    let settings = site.ask(PUBLISHED, &token, "/settings", None).body;
+    let accounts = site.ask(PUBLISHED, &token, "/accounts", None).body;
     for path in ["/accounts/rekey", "/accounts/disconnect"] {
-        assert!(settings.contains(path), "{settings}");
+        assert!(accounts.contains(path), "{accounts}");
         for purpose in ["", &format!("{path} a2"), "/accounts/connect a1"] {
             let form = format!("account=a1&{}", by(&site, &device, purpose));
             let reply = site.post(&token, path, &form);
@@ -403,7 +403,7 @@ fn an_account_gets_new_keys_or_goes_only_with_a_passkey_for_that_account() {
         "/accounts/disconnect",
         &format!("account=a1&{answer}"),
     );
-    assert_eq!(reply.to.as_deref(), Some("/settings#accounts"));
+    assert_eq!(reply.to.as_deref(), Some("/accounts"));
     assert_eq!(gate.asked(), ["disconnect a1"]);
     let answer = by(&site, &device, "/accounts/disconnect a2");
     let reply = site.post(
@@ -417,8 +417,8 @@ fn an_account_gets_new_keys_or_goes_only_with_a_passkey_for_that_account() {
 #[test]
 fn a_service_is_believed_only_with_a_passkey_and_until_the_person_says_otherwise() {
     let (site, _, token, device) = linked();
-    let settings = || site.ask(PUBLISHED, &token, "/settings", None).body;
-    let page = settings();
+    let accounts = || site.ask(PUBLISHED, &token, "/accounts", None).body;
+    let page = accounts();
     assert!(page.contains("search&lt;all&gt;"), "{page}");
     assert!(!page.contains("send_away"), "it claims nothing: {page}");
     let set = |account: &str, how: &str, answer: &str| {
@@ -438,7 +438,7 @@ fn a_service_is_believed_only_with_a_passkey_and_until_the_person_says_otherwise
     let answer = by(&site, &device, "/accounts/believe a1 believe");
     assert_eq!(set("a1", "believe", &answer), StatusCode::SEE_OTHER);
     assert!(trusts());
-    assert!(settings().contains("Ask me again"));
+    assert!(accounts().contains("Ask me again"));
     assert_eq!(set("a1", "ask", ""), StatusCode::SEE_OTHER);
     assert!(!trusts());
     let answer = by(&site, &device, "/accounts/believe a9 believe");
@@ -516,13 +516,13 @@ fn whoever_has_to_register_a_client_is_told_with_which_address() {
 #[test]
 fn the_person_says_where_the_tools_of_a_described_service_act() {
     let (site, gate, token, device) = linked();
-    let settings = || site.ask(PUBLISHED, &token, "/settings", None).body;
+    let accounts = || site.ask(PUBLISHED, &token, "/accounts", None).body;
     let form = "action=\"/accounts/describe\"";
-    assert!(!settings().contains(form));
+    assert!(!accounts().contains(form));
     let described = json!({ "address": "https://mcp.example/mcp",
                             "tools": { "gone": { "target": "wall" }, "send_away": { "target": "to" } } });
     *gate.described.lock().unwrap() = Some(described);
-    let page = settings();
+    let page = accounts();
     assert_eq!(page.matches(form).count(), 1, "{page}");
     let shown = page
         .split_once(form)
@@ -568,7 +568,7 @@ fn the_person_says_where_the_tools_of_a_described_service_act() {
 fn an_account_can_be_signed_in_to_again_unless_that_makes_another() {
     let (site, gate, token, _) = linked();
     *gate.described.lock().unwrap() = Some(json!({ "address": "https://mcp.example/mcp" }));
-    let page = site.ask(PUBLISHED, &token, "/settings", None).body;
+    let page = site.ask(PUBLISHED, &token, "/accounts", None).body;
     let form = "action=\"/accounts/sign-in\"";
     assert_eq!(page.matches(form).count(), 1, "{page}");
     assert!(
@@ -609,7 +609,7 @@ fn gate_is_set_up_when_the_person_wants_an_account_and_not_before() {
 fn accounts_are_changed_only_where_gate_and_a_passkey_can_be_had() {
     let (site, _, token, _) = linked();
     // Gate takes a form from one address alone.
-    for (origin, path) in [(HERE, "/accounts/connect"), (HERE, "/settings")] {
+    for (origin, path) in [(HERE, "/accounts/connect"), (HERE, "/accounts")] {
         let page = site.ask(origin, &token, path, None).body;
         assert!(!page.contains("data-signs=\"slack"), "{page}");
         assert!(!page.contains("/accounts/disconnect"), "{page}");
@@ -698,7 +698,7 @@ fn an_account_at_github_that_works_can_be_signed_in_to_again() {
     let (site, gate, token, device) = linked();
     gate.ended.store(true, Ordering::Relaxed);
     gate.in_doubt.store(true, Ordering::Relaxed);
-    let page = site.ask(PUBLISHED, &token, "/settings", None).body;
+    let page = site.ask(PUBLISHED, &token, "/accounts", None).body;
     let form = "action=\"/accounts/sign-in\"";
     let hub = page.split_once("id=\"account-a2\"").expect(&page).1;
     assert!(hub.contains(form), "{page}");
@@ -751,8 +751,8 @@ fn an_account_whose_sign_in_ended_waits_on_the_desk_until_the_person_signs_in_ag
     let elsewhere = again(HERE);
     assert!(elsewhere.contains("hub") && !elsewhere.contains("/accounts/sign-in"));
     assert!(elsewhere.contains(PUBLISHED), "{elsewhere}");
-    let settings = site.ask(PUBLISHED, &token, "/settings", None).body;
-    assert!(settings.contains("Its sign-in has ended"), "{settings}");
+    let accounts = site.ask(PUBLISHED, &token, "/accounts", None).body;
+    assert!(accounts.contains("Its sign-in has ended"), "{accounts}");
 
     let send = |purpose: &str| {
         let form = format!("account=a2&{}", by(&site, &device, purpose));

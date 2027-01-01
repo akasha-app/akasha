@@ -1,3 +1,4 @@
+import * as Checkbox from "@kobalte/core/checkbox";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, For, Match, Show, Switch } from "solid-js";
 import { paths } from "./icons.ts";
@@ -106,6 +107,18 @@ export const Warn = (props: { bad?: boolean; children: JSX.Element }) => (
   </div>
 );
 
+/** Warns of what the eye misses in a text the person decides by. */
+export const Unseen = (props: { of: string[] }) => (
+  <Show when={props.of.length}>
+    <Warn bad>
+      {t(
+        `It holds characters that cannot be seen: ${props.of.join(", ")}`,
+        `目に見えない文字が混ざっています（${props.of.join("、")}）。`,
+      )}
+    </Warn>
+  </Show>
+);
+
 export const Problems = (props: { of: [what: string, more: string][] }) => (
   <Show when={props.of.length}>
     <div class="problems" role="alert">
@@ -172,6 +185,22 @@ export const Filter = (props: {
       )}
     </For>
   </fieldset>
+);
+
+export const Check = (props: {
+  on: boolean;
+  set: (on: boolean) => void;
+  children: JSX.Element;
+}) => (
+  <Checkbox.Root class="check" checked={props.on} onChange={props.set}>
+    <Checkbox.Input class="check-input" />
+    <Checkbox.Control class="check-box">
+      <Checkbox.Indicator>
+        <Icon name="ok" />
+      </Checkbox.Indicator>
+    </Checkbox.Control>
+    <Checkbox.Label>{props.children}</Checkbox.Label>
+  </Checkbox.Root>
 );
 
 export const Empty = (props: { children: JSX.Element }) => (

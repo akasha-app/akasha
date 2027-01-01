@@ -1,15 +1,12 @@
 //! What each page shows.
 
-use super::accounts::AGAIN;
+use super::accounts::{ACCOUNTS, AGAIN};
 use super::doors::Doors;
 use super::html::{Html, html};
-use super::{DEVICES, Reply, Visit, ais, api, front, version};
-use crate::config::Role;
+use super::{Reply, Visit, ais, api, front, version};
 use crate::consent;
 use crate::error::{Error, Result};
-use crate::folders::{self, WITH_REFERENCES};
 use crate::outside::ASKED_AT;
-use akasha_gate::Ai;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::Value;
@@ -17,13 +14,16 @@ use serde_json::Value;
 /// How often a day a target is not asked about after the person said so.
 pub const PER_DAY: u32 = 20;
 
-const PAGES: [(&str, &str); 7] = [
+const PAGES: [(&str, &str); 10] = [
     ("/", "Desk"),
     ("/now", "Now"),
     ("/inbox", "Inbox"),
     ("/tasks", "Tasks"),
     ("/journal", "Journal"),
     ("/sent", "Sent"),
+    (ACCOUNTS, "Accounts"),
+    ("/rules", "Rules"),
+    (ais::AIS, "Other AIs"),
     ("/settings", "Settings"),
 ];
 
@@ -56,70 +56,6 @@ pub fn failed(why: &str) -> Html {
         why
     );
     document("Failed", Html::none(), main)
-}
-
-/// The page that finds and removes texts, with what an earlier step said.
-pub fn erase(visit: &Visit, answer: Option<&Value>) -> Html {
-    let list = |name: &str| {
-        let names = answer.and_then(|answer| answer[name].as_array());
-        names.cloned().unwrap_or_default()
-    };
-    let found = match answer.and_then(|answer| answer["items"].as_array()) {
-        None => Html::none(),
-        Some(items) if items.is_empty() => html!("<p>Nothing holds it.</p>"),
-        Some(items) => {
-            let boxes: Html = items
-                .iter()
-                .filter_map(|item| item["id"].as_str())
-                .map(|id| html!(
-                    r#"<li><label><input type="checkbox" name="id" value="{}" checked> {}</label></li>"#,
-                    id,
-                    id
-                ))
-                .collect();
-            html!(
-                r#"<form method="post" action="/erase" class="sheet">{}<ul class="list">{}</ul>
-                <button name="do" value="remove">Remove the marked for good</button></form>"#,
-                visit.hidden(),
-                boxes
-            )
-        }
-    };
-    let lines = |title: &'static str, names: Vec<Value>| match names.is_empty() {
-        true => Html::none(),
-        false => {
-            let names = names
-                .iter()
-                .map(|name| html!("<li>{}</li>", name.as_str().unwrap_or("")));
-            html!("<h2>{}</h2><ul>{}</ul>", title, names.collect::<Html>())
-        }
-    };
-    let unreached = answer.and_then(|answer| answer["unreached"].as_object());
-    let unreached = unreached.into_iter().flatten();
-    let unreached = unreached.map(|(name, code)| format!("{name}: {}", word(code)).into());
-    let main = html!(
-        r#"<p>This removes for good what must not be kept, from the Inbox, the Tasks, the errands, the Journal, what was asked before something went outside and what the agent left, and has Cortex, Archive and Gate erase it from what they hold. An action that waits for you and holds it does not happen.</p>
-        <form method="post" action="/erase" class="sheet">{}<label for="text">Text to find</label>
-        <input type="text" id="text" name="text" autocomplete="off" required>
-        <p><button name="do" value="find">Find</button></p></form>{}{}{}{}{}{}"#,
-        visit.hidden(),
-        found,
-        lines("Removed", list("erased")),
-        lines(
-            "Still needed for a call under way. Remove them once it is over",
-            list("under_way")
-        ),
-        lines("Not found", list("unknown")),
-        lines(
-            "These sources still say it. Change them first",
-            list("still_in")
-        ),
-        lines(
-            "Not reached. What they hold stays there",
-            unreached.collect()
-        ),
-    );
-    visit.frame("Erase", "/settings", Kept::Still, main)
 }
 
 pub fn time(at: Timestamp) -> String {
@@ -166,25 +102,15 @@ pub fn words(value: &Value) -> String {
 impl Visit<'_> {
     pub(super) fn show(&self, path: &str, doors: &Doors) -> Result<Reply> {
         match path {
-            "/accounts/connect" => return self.connect_page(doors),
-            AGAIN => return self.again_page(doors),
-            ASKED_AT => return self.ask_page(doors),
-            ais::AIS => return self.ais_page(doors),
-            _ if front::draws(path) => return Ok(front::index(&self.config, &self.proof())),
-            _ if path.starts_with(api::UNDER) => return self.tell(path, doors),
-            _ => {}
-        }
-        let (page, id) = match path[1..].split_once('/') {
-            Some((page, id)) => (page, Some(id)),
-            None => (&path[1..], None),
-        };
-        let id = id.map(|id| id.parse::<i64>().map_err(|_| Error::Unknown("page")));
-        let page = match (page, id.transpose()?) {
-            ("settings", None) => self.settings(doors),
-            ("erase", None) => Ok(erase(self, None)),
+            "/accounts/connect" => self.connect_page(doors),
+            AGAIN => self.again_page(doors),
+            ASKED_AT => self.ask_page(doors),
+            ais::AIS => self.ais_page(doors),
+            ACCOUNTS => self.accounts_page(doors),
+            _ if front::draws(path) => Ok(front::index(&self.config, &self.proof())),
+            _ if path.starts_with(api::UNDER) => self.tell(path, doors),
             _ => Err(Error::Unknown("page")),
-        };
-        page.map(Reply::page)
+        }
     }
 
     pub(super) fn hidden(&self) -> Html {
@@ -219,153 +145,6 @@ impl Visit<'_> {
         let keys = doors.passkeys()?;
         Ok(keys.iter().any(|key| key.host == self.address.host))
     }
-
-    /// The person's rules, each with a way to take it back, and their policy.
-    fn rules(&self, doors: &Doors) -> Result<Html> {
-        let passkey = self.has_passkey(doors)?;
-        let mut consent = self.consent()?;
-        let ais = self.page.outside.ais().unwrap_or_default();
-        let rules = match consent.rules_named() {
-            Ok(rules) => {
-                let rules = rules.iter().enumerate();
-                let rules = rules.map(|(at, rule)| self.rule(at, rule, &ais, passkey));
-                list(rules, "No rules.")
-            }
-            Err(error) => mended(error.to_string()),
-        };
-        let hint = match passkey {
-            true => Html::none(),
-            false => html!(
-                r#"<p class="faint">A rule is taken back with a passkey. Register this device below.</p>"#
-            ),
-        };
-        let places = &self.page.places;
-        let files = [("rules", places.rules()), ("policy", places.policy())];
-        let files = files.map(|(id, path)| {
-            let name = path.file_name().unwrap_or_default();
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|_| "not there".into());
-            html!(
-                r#"<details id="file-{}"><summary>{}</summary><pre>{}</pre></details>"#,
-                id,
-                name.to_string_lossy().into_owned(),
-                text
-            )
-        });
-        let granted = consent.granted()?.into_iter().map(|one| {
-            html!(
-                r#"<li><form method="post" action="/rules/granted" class="ends">{}<input type="hidden" name="granted" value="{}"><span>{}</span><button>Take back</button></form></li>"#,
-                self.hidden(),
-                one.id,
-                one.describe()
-            )
-        });
-        let granted = match granted.len() {
-            0 => Html::none(),
-            _ => list(granted, ""),
-        };
-        Ok(html!(
-            "{}{}{}{}",
-            rules,
-            hint,
-            granted,
-            files.into_iter().collect::<Html>()
-        ))
-    }
-
-    fn rule(&self, at: usize, named: &consent::Named, ais: &[Ai], passkey: bool) -> Html {
-        // What the person signs is the rule. What it is called is a remark.
-        let rule = named.rule.describe();
-        let button = match passkey {
-            true => html!("<button>Take back</button>"),
-            false => Html::none(),
-        };
-        let who = named.rule.who.as_deref();
-        let ai = ais.iter().find(|ai| who == Some(ai.id.as_str()));
-        let ai = ai.map_or_else(Html::none, |ai| {
-            html!(
-                r#" <span class="faint">It {}</span>"#,
-                ais::called(ai.calls_itself.as_deref())
-            )
-        });
-        html!(
-            r#"<li><form method="post" action="/rules" class="ends" data-signs="{}">{}
-            <input type="hidden" name="at" value="{}"><input type="hidden" name="rule" value="{}">
-            <span>{}{} <span class="says alarm" role="alert"></span></span>{}</form></li>"#,
-            rule.clone(),
-            self.hidden(),
-            at.to_string(),
-            rule,
-            named.describe(),
-            ai,
-            button
-        )
-    }
-
-    fn settings(&self, doors: &Doors) -> Result<Html> {
-        let places = &self.page.places;
-        let models = Role::ALL.iter().map(|&role| {
-            let set = match self.config.models.of(role) {
-                Some(agent) => {
-                    let model = agent.model.as_deref().unwrap_or("its usual model");
-                    let often = match agent.per_day {
-                        Some(limit) => format!("up to {limit} a day"),
-                        None => "with no number a day".into(),
-                    };
-                    format!("{}, {model}, {often}", agent.kind.name())
-                }
-                None => "not set".into(),
-            };
-            html!("<li>{}: {}</li>", role.name(), set)
-        });
-        let crew = match &self.config.models.crew {
-            Some(crew) => {
-                let model = crew.model.as_deref().unwrap_or("its usual model");
-                let often = match crew.per_day {
-                    Some(limit) => format!("up to {limit} a day"),
-                    None => "with no number a day".into(),
-                };
-                format!(
-                    "{}, {model}, {often} and {} at once, as your own agent and not confined",
-                    crew.kind.name(),
-                    crew.parallel
-                )
-            }
-            None => "not set".into(),
-        };
-        let models = models.chain([html!("<li>crew: {}</li>", crew)]);
-        let components = WITH_REFERENCES.map(|name| folders::settings(places, name));
-        let files = std::iter::once(places.config()).chain(components);
-        let files = files.map(|path| {
-            let name = path.strip_prefix(places.root()).unwrap_or(&path);
-            let name = name.to_string_lossy().into_owned();
-            let text = std::fs::read_to_string(path).unwrap_or_else(|_| "not there".into());
-            html!(
-                r#"<details id="{}"><summary>{}</summary><pre>{}</pre></details>"#,
-                name.clone(),
-                name,
-                text
-            )
-        });
-        let main = html!(
-            r#"<h2 id="accounts">Accounts</h2>{}<h2 id="ais">Other AIs</h2>{}<h2 id="rules">What may go out</h2>{}<h2>Models</h2>{}<h2>Files</h2><p class="faint">They are changed on the computer, not here.</p>{}
-            <h2>Devices</h2><p><a href="{}">Passkeys, and logging out</a></p>
-            <h2>Erase</h2><p><a href="/erase">Remove for good what must not be kept</a></p>"#,
-            self.accounts(doors)?,
-            self.ais(),
-            self.rules(doors)?,
-            list(models, ""),
-            files.collect::<Html>(),
-            DEVICES
-        );
-        Ok(self.frame("Settings", "/settings", Kept::Still, main))
-    }
-}
-
-fn mended(why: String) -> Html {
-    html!(
-        r#"<p class="alarm">Nothing goes out until the rules are mended: {}</p>"#,
-        why
-    )
 }
 
 pub fn list(lines: impl Iterator<Item = Html>, none: &'static str) -> Html {

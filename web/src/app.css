@@ -1,47 +1,32 @@
 :root {
-  color-scheme: light;
-  --ground: #f6f7fb;
-  --panel: #eff1f5;
-  --raised: #e5e7ed;
-  --select: #dbdee6;
-  --line: #dfe2e9;
-  --line-2: #c9cdd7;
-  --text: #3f4259;
-  --text-2: #5c5f77;
-  --text-3: #676a80;
-  --wait: #8a5200;
-  --wait-dot: #df8e1d;
-  --run: #1a5ad9;
-  --done: #2c7a1e;
-  --fail: #c00d35;
-  --go: #1e5bd0;
-  --go-text: #fff;
+  color-scheme: light dark;
+  --ground: light-dark(#f6f7fb, #131a24);
+  --panel: light-dark(#eff1f5, #192330);
+  --raised: light-dark(#e5e7ed, #242d3a);
+  --select: light-dark(#dbdee6, #2f3843);
+  --line: light-dark(#dfe2e9, #29323e);
+  --line-2: light-dark(#c9cdd7, #3d4651);
+  --text: light-dark(#3f4259, #cdcecf);
+  --text-2: light-dark(#5c5f77, #a5a8ab);
+  --text-3: light-dark(#676a80, #90959a);
+  --wait: light-dark(#8a5200, #dbc074);
+  --wait-dot: light-dark(#df8e1d, #dbc074);
+  --run: light-dark(#1a5ad9, #86abdc);
+  --done: light-dark(#2c7a1e, #81b29a);
+  --fail: light-dark(#c00d35, #e0788f);
+  --go: light-dark(#1e5bd0, #719cd6);
+  --go-text: light-dark(#fff, #101722);
   --sans:
     -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP",
     sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, "Hiragino Sans", monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --ground: #131a24;
-    --panel: #192330;
-    --raised: #242d3a;
-    --select: #2f3843;
-    --line: #29323e;
-    --line-2: #3d4651;
-    --text: #cdcecf;
-    --text-2: #a5a8ab;
-    --text-3: #90959a;
-    --wait: #dbc074;
-    --wait-dot: #dbc074;
-    --run: #86abdc;
-    --done: #81b29a;
-    --fail: #e0788f;
-    --go: #719cd6;
-    --go-text: #101722;
-  }
+:root[data-look="light"] {
+  color-scheme: light;
+}
+:root[data-look="dark"] {
+  color-scheme: dark;
 }
 
 * {
@@ -436,6 +421,11 @@ button.go:hover,
 .button.go:hover {
   filter: brightness(1.08);
 }
+button.danger {
+  border-color: var(--fail);
+  color: var(--fail);
+  font-weight: 600;
+}
 button.plain {
   border: 0;
   background: none;
@@ -504,6 +494,29 @@ input.mono {
 }
 .lines .hint {
   display: block;
+}
+.lines .check label {
+  font-size: 13px;
+  font-weight: 400;
+}
+.grid {
+  width: 100%;
+  border-collapse: collapse;
+}
+.grid th,
+.grid td {
+  padding: 8px 14px 8px 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.grid th {
+  font-weight: 500;
+}
+.grid thead > tr > * {
+  border-top: 0;
+  color: var(--text-3);
+  font-size: 12px;
 }
 .given {
   display: grid;
@@ -1186,6 +1199,25 @@ blockquote {
   }
   .split:not(.open) .row.on a {
     background: none;
+  }
+  .grid.wide,
+  .grid.wide tbody,
+  .grid.wide tr,
+  .grid.wide th,
+  .grid.wide td {
+    display: block;
+  }
+  .grid.wide thead {
+    display: none;
+  }
+  .grid.wide tr {
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+  }
+  .grid.wide th,
+  .grid.wide td {
+    padding: 1px 0;
+    border: 0;
   }
   .back {
     display: inline-flex;

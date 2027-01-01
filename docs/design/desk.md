@@ -75,7 +75,10 @@ Web page shows the rest:
 | Tasks | What is open, who has it and what was tried |
 | Journal | What one run thought, did, was refused and used, also while it runs |
 | Sent | What left through Gate, and what allowed it: a rule, the model or the person |
-| Settings | What is set, at first only for reading, and which accounts are connected and which other AIs were let in, which are changed there |
+| Accounts | What Gate is connected to. It is connected, changed and disconnected there |
+| Rules | What passes, is asked about or is forbidden, and the policy. Each rule is taken back there |
+| Other AIs | Which were let in and what each is shown, which is changed there |
+| Settings | The passkeys and logging out, erasing, and what is set in the files, only for reading |
 
 On the Inbox the person can say “this was not worth it” or “you should have
 woken up for this”. Triage gets these as examples. “Look at this now” hands
@@ -171,7 +174,7 @@ and a person who has to answer for each stops looking at what they answer.
 - They belong to the login in which the passkey was asked, never to another
   browser, and end with that login and with any passkey that is removed.
 - **Whoever comes to the browser within them can make rules**, which is the price.
-  Each can be read and taken back under Settings.
+  Each can be read and taken back under Rules.
 - The rule for one tool of an account takes the passkey in the same way where it
   lets something pass, since a service just connected can have many tools to
   settle. The answer is for that tool and that number. Taking the
@@ -185,7 +188,7 @@ and a person who has to answer for each stops looking at what they answer.
 
 ## Accounts
 
-Accounts are connected, given new keys and disconnected under Settings. Making
+Accounts are connected, given new keys and disconnected under Accounts. Making
 an app by hand, copying two keys and looking up one's own member ID put people
 off before the secretary has said a word. So where a service allows it, Gate
 makes the app, with a token the person generates there and pastes once, and the
@@ -199,7 +202,7 @@ has the words for it. A way it has no words for is offered all the same.
   server is, on the web or on this computer. Most take Gate in by themselves. One
   that does not says so, and the page then tells with which address to
   register a client there. Linear needs no address.
-- **What a service is not known for, the person says.** Under Settings they
+- **What a service is not known for, the person says.** Under Accounts they
   choose whether to believe what it says only reads, and which argument of a tool
   names the place it acts on. [Gate](gate.md#tools-gate-knows-little-of) says what
   follows from either.
@@ -230,7 +233,7 @@ has the words for it. A way it has no words for is offered all the same.
 - **An account whose sign-in ended waits on the Desk** until the person has signed
   in again. That is for the same account: its history and the rules for it stay,
   and what happened meanwhile arrives.
-- **One that works can be signed in to again on the Settings page**, unless that
+- **One that works can be signed in to again on the Accounts page**, unless that
   makes another account, as at Slack. Gate can come to ask for more than it did
   when the account was connected, and only the person can give it that.
 - Only the page with the form of a sign-in lets the browser go on to another
