@@ -6,9 +6,6 @@ use super::html::{Html, html};
 use super::{Reply, Visit, ais, api, front, version};
 use crate::consent;
 use crate::error::{Error, Result};
-use crate::outside::ASKED_AT;
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use serde_json::Value;
 
 /// How often a day a target is not asked about after the person said so.
@@ -58,13 +55,6 @@ pub fn failed(why: &str) -> Html {
     document("Failed", Html::none(), main)
 }
 
-pub fn time(at: Timestamp) -> String {
-    let at = at.to_zoned_datetime(TimeZone::system());
-    let today = jiff::ZonedDateTime::now().date() == at.date();
-    let form = if today { "%H:%M" } else { "%b %-d %H:%M" };
-    at.strftime(form).to_string()
-}
-
 fn word(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
@@ -104,8 +94,6 @@ impl Visit<'_> {
         match path {
             "/accounts/connect" => self.connect_page(doors),
             AGAIN => self.again_page(doors),
-            ASKED_AT => self.ask_page(doors),
-            ais::AIS => self.ais_page(doors),
             ACCOUNTS => self.accounts_page(doors),
             _ if front::draws(path) => Ok(front::index(&self.config, &self.proof())),
             _ if path.starts_with(api::UNDER) => self.tell(path, doors),
@@ -151,18 +139,6 @@ pub fn list(lines: impl Iterator<Item = Html>, none: &'static str) -> Html {
     match lines.collect::<Html>().into_string() {
         lines if lines.is_empty() => html!("<p>{}</p>", none),
         lines => html!(r#"<ul class="list sheet">{}</ul>"#, Html::made(lines)),
-    }
-}
-
-/// Warns of what the eye misses in a text the person is asked about.
-pub(super) fn hidden_characters(text: &str) -> Html {
-    let unseen = unseen(text);
-    match unseen.is_empty() {
-        true => Html::none(),
-        false => html!(
-            r#"<p class="alarm">The text holds characters that cannot be seen: {}</p>"#,
-            unseen.join(", ")
-        ),
     }
 }
 

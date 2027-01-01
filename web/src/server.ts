@@ -125,7 +125,7 @@ export const [notice, setNotice] = createSignal<{
 }>();
 let fades: ReturnType<typeof setTimeout> | undefined;
 
-function say(words: string, bad = false) {
+export function notify(words: string, bad = false) {
   clearTimeout(fades);
   setNotice({ words, bad });
   fades = setTimeout(() => setNotice(undefined), bad ? 8000 : 3000);
@@ -171,11 +171,14 @@ export async function send(
     await submit(path, fields);
   } catch (error) {
     const reason = why(error);
-    say(t(`That was not done. ${reason}`, `できませんでした。${reason}`), true);
+    notify(
+      t(`That was not done. ${reason}`, `できませんでした。${reason}`),
+      true,
+    );
     return false;
   } finally {
     lookAgain();
   }
-  say(done);
+  notify(done);
   return true;
 }

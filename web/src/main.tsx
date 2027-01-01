@@ -1,6 +1,7 @@
 import { render } from "@solidjs/web";
 import { createEffect, For, Match, Show, Switch } from "solid-js";
 import "./app.css";
+import { AisPage, AskPage } from "./ais.tsx";
 import { InboxPage } from "./inbox.tsx";
 import { t, time } from "./language.ts";
 import { LoginPage } from "./login.tsx";
@@ -13,7 +14,7 @@ import {
   waits,
 } from "./now.ts";
 import { NowPage } from "./now.tsx";
-import { follow, page } from "./route.ts";
+import { follow, one, page } from "./route.ts";
 import { RulesPage } from "./rules.tsx";
 import { RunsPage } from "./runs.tsx";
 import { LedgerPage, SentPage } from "./sent.tsx";
@@ -167,6 +168,9 @@ function App() {
           <Match when={page() === "rules"}>
             <RulesPage />
           </Match>
+          <Match when={page() === "ais"}>
+            <AisPage />
+          </Match>
           <Match when={page() === "more"}>
             <div class="detail-scroll">
               <More />
@@ -193,5 +197,17 @@ document.documentElement.lang ||= navigator.language;
 wear(look());
 follow();
 const place = document.getElementById("app");
-// The login is read anew once it is over, and so never changes into the rest.
-if (place) render(() => (page() === "login" ? <LoginPage /> : <App />), place);
+if (place)
+  render(
+    () => (
+      <Switch fallback={<App />}>
+        <Match when={page() === "login"}>
+          <LoginPage />
+        </Match>
+        <Match when={page() === "ais" && one() === "ask"}>
+          <AskPage />
+        </Match>
+      </Switch>
+    ),
+    place,
+  );

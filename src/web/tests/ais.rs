@@ -6,12 +6,6 @@ use super::*;
 const ASK: &str = "/ais/ask?id=w-1";
 const POST: &str = "tool=a1%2Fmessage.post";
 
-fn policy(reply: Reply) -> String {
-    let response = reply.into_response();
-    let policy = &response.headers()[header::CONTENT_SECURITY_POLICY];
-    policy.to_str().unwrap().to_owned()
-}
-
 #[test]
 fn an_ai_is_let_in_only_with_a_passkey_for_what_was_marked() {
     let (site, gate, token, device) = linked();
@@ -49,29 +43,33 @@ fn an_ai_is_let_in_only_with_a_passkey_for_what_was_marked() {
     assert_eq!(gate.asked(), ["w-1 Refuse"]);
 }
 
+/// What is told at the address the page is published under.
+fn told(site: &Site, token: &str, page: &str) -> Value {
+    let reply = site.ask(PUBLISHED, token, &format!("/api/{page}"), None);
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    serde_json::from_str(&reply.body).unwrap()
+}
+
 #[test]
-fn what_an_ai_says_is_shown_as_text_and_marks_nothing() {
+fn an_ai_that_asks_is_told_of_with_where_the_answer_goes() {
     let (site, _, token, _) = linked();
-    let reply = site.ask(PUBLISHED, &token, ASK, None);
-    let page = reply.body.clone();
-    assert!(page.contains("calls itself <q>Draft &lt;b&gt;helper&lt;/b&gt;</q>"));
-    assert!(page.contains("<code>http://localhost:3118/callback</code>"));
-    assert!(page.contains("any program there"), "{page}");
-    assert!(!page.contains(r#"href="http://localhost"#), "{page}");
-    assert!(page.contains(r#"value="a1/message.post""#), "{page}");
-    assert!(!page.contains(r#"" checked"#), "{page}");
-    // Browsers hold the page also to where the answer leads.
-    let policy = policy(reply);
-    assert!(policy.contains("form-action 'self' https: http://localhost:3118;"));
-    assert!(policy.contains("frame-ancestors 'none'"));
+    let told = told(&site, &token, "ask?id=w-1");
+    let asks = &told["asks"];
+    assert_eq!(asks["calls_itself"], "Draft <b>helper</b>");
+    assert_eq!(asks["redirect"], "http://localhost:3118/callback");
+    assert_eq!(asks["is_here"], true);
+    assert!(told["elsewhere"].is_null() && told["passkey"] == true);
+    let tools = told["accounts"][0]["tools"].as_array().unwrap();
+    let ids: Vec<&Value> = tools.iter().map(|one| &one["id"]).collect();
+    assert!(ids.contains(&&json!("a1/message.post")), "{ids:?}");
 }
 
 #[test]
 fn a_question_that_is_over_is_told_and_answers_nothing() {
     let (site, gate, token, device) = linked();
-    let page = site.ask(PUBLISHED, &token, "/ais/ask?id=w-9", None);
-    assert_eq!(page.status, StatusCode::NOT_FOUND);
-    assert!(page.body.contains("ask again"), "{}", page.body);
+    let over = site.ask(PUBLISHED, &token, "/api/ask?id=w-9", None);
+    assert_eq!(over.status, StatusCode::NOT_FOUND);
+    assert!(over.body.contains("ask again"), "{}", over.body);
     let answer = by(&site, &device, "/ais/let-in w-9 ");
     let reply = site.post(&token, "/ais/let-in", &format!("asks=w-9&{answer}"));
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
@@ -114,14 +112,9 @@ fn whoever_has_to_open_the_desk_first_comes_back_to_the_question() {
 #[test]
 fn what_an_ai_is_shown_changes_only_with_a_passkey_in_either_direction() {
     let (site, gate, token, device) = linked();
-    let page = site.ask(PUBLISHED, &token, "/ais", None).body;
-    assert!(
-        page.contains(r#"value="a1/messages.list" checked"#),
-        "{page}"
-    );
-    assert!(page.contains(r#"value="a1/message.post">"#), "{page}");
     // What it is shown of an account that is gone is not lost in silence.
-    assert!(page.contains(r#"value="a0/list_issues" checked"#), "{page}");
+    let shown = told(&site, &token, "ais")["ais"][0]["tools"].take();
+    assert_eq!(shown, json!(["a1/messages.list", "a0/list_issues"]));
 
     let change = |form: &str| site.post(&token, "/ais/change", form);
     for (form, purpose) in [
@@ -146,21 +139,26 @@ fn an_ai_is_ended_at_once_and_stays_in_the_list_of_those_that_ended() {
     let reply = site.post(&token, "/ais/end", "ai=i2");
     assert_eq!(reply.to.as_deref(), Some("/ais"));
     assert_eq!(gate.asked(), ["end i2"]);
-    let page = site.ask(PUBLISHED, &token, "/ais", None).body;
-    let (there, ended) = page.split_once(r#"<details id="ended">"#).unwrap();
-    assert!(there.contains(r#"name="ai" value="i2""#) && !there.contains("i1"));
-    assert!(ended.contains("Old &lt;i&gt;one&lt;/i&gt;") && ended.contains("i1"));
-    assert!(!ended.contains(r#"name="ai""#), "{ended}");
+    let ais = told(&site, &token, "ais")["ais"].take();
+    assert_eq!((&ais[0]["id"], &ais[1]["id"]), (&json!("i2"), &json!("i1")));
+    assert!(ais[0]["ended"].is_null() && ais[1]["ended"].is_string());
 }
 
 #[test]
-fn ais_are_let_in_and_changed_only_where_gate_and_a_passkey_can_be_had() {
+fn the_page_names_the_address_where_ais_can_be_let_in() {
     let (site, _, token, _) = linked();
-    for path in [ASK, "/ais"] {
-        let page = site.ask(HERE, &token, path, None).body;
-        assert!(!page.contains("data-signs"), "{page}");
-        assert!(page.contains(&format!("{PUBLISHED}/ais")), "{page}");
+    for page in ["/api/ask?id=w-1", "/api/ais"] {
+        let told = site.ask(HERE, &token, page, None).body;
+        let told: Value = serde_json::from_str(&told).unwrap();
+        assert_eq!(told["elsewhere"], PUBLISHED);
+        assert_eq!(told["address"], format!("{PUBLISHED}/mcp"));
     }
+    let site = Site::new();
+    let told = site.told(&site.enter(), "ais");
+    assert_eq!(
+        (&told["has_gate"], &told["ais"]),
+        (&json!(false), &json!([]))
+    );
 }
 
 #[test]

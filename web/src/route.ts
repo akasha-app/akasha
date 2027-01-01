@@ -12,6 +12,7 @@ const OURS = [
   "sent",
   "ledger",
   "rules",
+  "ais",
   "settings",
 ];
 
