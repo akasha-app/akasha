@@ -143,7 +143,7 @@ still started with its own instructions.
 | Cortex, Archive | Released as previews that can read [another record](several-secretaries.md) |
 | Changing settings on the Web page | Not built |
 | Installing the components together | Built as the [Homebrew formula](releasing.md#homebrew) |
-| Starting at login | Not built |
+| Starting at login | [Built](../spec/akasha.md#starting-at-login); tried on disposable machines with real launchd and real systemd, never with a new login on macOS |
 | `akasha erase` asking Cortex, Archive and Gate | Built; tried with stand-ins for Cortex and Archive, and with Gate itself |
 | Gate inside `akasha serve`, asking Akasha as a hook; the way of a run to it; accounts on the Desk | Built. Claude Code and Codex listed and called its tools, unconfined and with a stand-in for the model. Whole calls were tried with a stand-in for the agent and one for the service, never with a real account |
 | Showing what a run does, and telling a conversation what waits | [Built](talking.md#what-it-does-at-the-moment). Tried with a stand-in for the service, never with a real one |
