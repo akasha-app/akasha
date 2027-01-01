@@ -124,6 +124,21 @@ main {
   min-height: 0;
   overflow: auto;
 }
+.find {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  min-height: 30px;
+  padding: 0 9px;
+  color: var(--text-3);
+  font-weight: 400;
+}
+.find kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: 11px;
+}
 .places {
   display: grid;
   gap: 1px;
@@ -1144,6 +1159,55 @@ blockquote {
   background: var(--ground);
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
 }
+.modal-place.top {
+  align-items: start;
+  padding-top: 12vh;
+}
+.modal.finder {
+  width: min(560px, 100%);
+  gap: 6px;
+  padding: 8px;
+}
+.finder input {
+  min-height: 38px;
+  border: 0;
+  background: none;
+  font-size: 15px;
+}
+.finder input:focus {
+  outline: none;
+}
+.finder [role="listbox"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.finder a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 6px;
+}
+.finder a:hover {
+  background: var(--raised);
+}
+.finder a.on {
+  background: var(--select);
+}
+.finder .clip {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.finder small {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.finder .hint:not(:empty) {
+  padding: 4px 10px 8px;
+}
 .modal:focus {
   outline: none;
 }
@@ -1356,6 +1420,13 @@ blockquote {
   }
   .log li > div {
     grid-column: 2;
+  }
+  .finder a {
+    min-height: 44px;
+  }
+  article > .find {
+    min-height: 48px;
+    font-size: 15px;
   }
   .places.big a {
     min-height: 48px;

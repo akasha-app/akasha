@@ -4,6 +4,7 @@ import "./app.css";
 import { AccountsPage } from "./accounts.tsx";
 import { AisPage, AskPage } from "./ais.tsx";
 import { FailedPage, KeysPage, onlyHere } from "./alone.tsx";
+import { FindButton, Finder } from "./finder.tsx";
 import { InboxPage } from "./inbox.tsx";
 import { t, time } from "./language.ts";
 import { LoginPage } from "./login.tsx";
@@ -48,6 +49,29 @@ const control: Place[] = [
 /** What the bar at the foot of a phone has room for. */
 const first = work.slice(0, 4);
 const others = [...work.slice(4), ...control];
+/** What the finder can go to beside the things. */
+const pages = [
+  ...work,
+  ...control,
+  { to: "/settings/look", icon: "settings", name: t("Look", "見た目") },
+  {
+    to: "/settings/devices",
+    icon: "key",
+    name: t("Devices and passkeys", "端末とパスキー"),
+  },
+  {
+    to: "/settings/models",
+    icon: "ais",
+    name: t("Models and limits", "AI と上限"),
+  },
+  { to: "/settings/files", icon: "file", name: t("Files", "設定ファイル") },
+  {
+    to: "/settings/erase",
+    icon: "trash",
+    name: t("Erase", "残った言葉を消す"),
+  },
+  { to: "/ledger", icon: "sent", name: t("What Gate did", "Gate の記録") },
+].map((place) => ({ ...place, kind: t("Page", "画面") }));
 
 const reading = createReading<Now>({
   // Nobody is let in yet, or something else stands in place of the pages.
@@ -116,6 +140,7 @@ const More = () => (
   <article>
     <h1>{t("More", "ほか")}</h1>
     <Places of={others} big />
+    <FindButton big />
   </article>
 );
 
@@ -129,6 +154,7 @@ function App() {
   return (
     <div class="app">
       <nav class="side" aria-label="Akasha">
+        <FindButton />
         <Places of={work} />
         <Places of={control} />
         <Status />
@@ -196,6 +222,7 @@ function App() {
           <span>{t("More", "ほか")}</span>
         </a>
       </nav>
+      <Finder pages={pages} />
     </div>
   );
 }
