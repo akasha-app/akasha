@@ -84,13 +84,16 @@ fn whoever_has_to_open_the_desk_first_comes_back_to_the_question() {
     let get = |token: &str, path: &str| site.ask(PUBLISHED, token, path, None);
     let to = |reply: Reply| reply.to.unwrap();
     assert_eq!(to(get("", ASK)), "/login?asks=w-1");
-    let page = get("", "/login?asks=w-1").body;
-    assert!(page.contains(r#"data-then="/ais/ask?id=w-1""#), "{page}");
-    assert!(page.contains(r#"name="asks" value="w-1""#), "{page}");
+    let then = |asks: &str| {
+        let told = get("", &format!("/api/login?asks={asks}")).body;
+        let told: Value = serde_json::from_str(&told).unwrap();
+        told["then"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(then("w-1"), ASK);
 
     let post = |form: &str| site.ask(PUBLISHED, "", "/login", Some(form));
     let wrong = post("code=AAAAA-AAAAA&asks=w-1");
-    assert_eq!(to(wrong), "/login?wrong&asks=w-1");
+    assert_eq!(wrong.status, StatusCode::FORBIDDEN);
     let code = login(&site.page.places).unwrap();
     let code = code["code"].as_str().unwrap();
     let reply = post(&format!("code={code}&asks=w-1"));
@@ -101,9 +104,7 @@ fn whoever_has_to_open_the_desk_first_comes_back_to_the_question() {
     // Only to a question Gate knows, and to nothing else.
     for other in ["w-9", "//evil.example", "https:%2F%2Fevil.example", ""] {
         assert_eq!(to(get("", &format!("/ais/ask?id={other}"))), "/login");
-        let page = get("", &format!("/login?asks={other}")).body;
-        assert!(page.contains(r#"data-then="/""#), "{page}");
-        assert!(!page.contains("evil") && !page.contains("w-9"), "{page}");
+        assert_eq!(then(other), "/");
         let code = login(&site.page.places).unwrap();
         let code = code["code"].as_str().unwrap();
         assert_eq!(to(post(&format!("code={code}&asks={other}"))), "/");

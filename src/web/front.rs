@@ -1,7 +1,7 @@
 //! The pages that are drawn in the browser. They are made from `web/`, which
 //! `build.rs` looks for.
 
-use super::{Reply, digest};
+use super::{DEVICES, Reply, digest};
 use crate::config::Config;
 use axum::http::StatusCode;
 use std::sync::LazyLock;
@@ -21,9 +21,11 @@ const OURS: [&str; 9] = [
 ];
 
 pub fn draws(path: &str) -> bool {
-    path.split('/')
+    let is_ours = path
+        .split('/')
         .nth(1)
-        .is_some_and(|page| OURS.contains(&page))
+        .is_some_and(|page| OURS.contains(&page));
+    is_ours || path == DEVICES
 }
 
 /// Names what this program serves, so that a page that an older one served

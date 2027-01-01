@@ -1,6 +1,7 @@
 //! What the pages that are drawn in the browser read.
 
 mod desk;
+mod devices;
 mod records;
 
 use super::doors::Doors;
@@ -53,6 +54,7 @@ impl Visit<'_> {
         let one = one.map(|n| n.parse::<i64>().map_err(|_| Error::Unknown("page")));
         let told = match (page, one.transpose()?) {
             ("desk", None) => self.desk(doors),
+            ("devices", None) => self.devices(doors),
             ("now", None) => self.now(),
             ("tasks", None) => self.tasks(),
             ("tasks", Some(id)) => self.one_task(id),

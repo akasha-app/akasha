@@ -15,6 +15,48 @@ interface Challenge {
   holds?: boolean;
 }
 
+/** Makes a passkey for this address, as the form that registers it carries
+ * it. Nothing where the person or the device declined. */
+export async function created(
+  challenge: string,
+): Promise<[name: string, value: string][] | undefined> {
+  const passkey = await navigator.credentials
+    .create({
+      publicKey: {
+        challenge: bytes(challenge),
+        rp: { name: "Akasha" },
+        user: {
+          id: crypto.getRandomValues(new Uint8Array(16)),
+          name: "akasha",
+          displayName: "Akasha",
+        },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        authenticatorSelection: {
+          residentKey: "required",
+          userVerification: "required",
+        },
+      },
+    })
+    .catch(() => null);
+  if (
+    !(passkey instanceof PublicKeyCredential) ||
+    !(passkey.response instanceof AuthenticatorAttestationResponse)
+  )
+    return undefined;
+  const { response } = passkey;
+  const key = response.getPublicKey();
+  return (
+    (key && [
+      ["challenge", challenge],
+      ["id", hex(passkey.rawId)],
+      ["key", hex(key)],
+      ["client_data", hex(response.clientDataJSON)],
+      ["authenticator_data", hex(response.getAuthenticatorData())],
+    ]) ||
+    undefined
+  );
+}
+
 /** The answer of a passkey as a form carries it. What it is good for stands in
  * the question, so that it can be used for nothing else. */
 export async function signed(

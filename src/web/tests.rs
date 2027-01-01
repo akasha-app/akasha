@@ -852,7 +852,7 @@ fn a_registered_device_opens_the_page_once_for_each_challenge() {
         site.ask(PUBLISHED, token, "/passkey/register", Some(&form))
     };
     assert_eq!(register("").to.as_deref(), Some("/login"));
-    assert_eq!(register(&token).to.as_deref(), Some("/settings"));
+    assert_eq!(register(&token).to.as_deref(), Some(DEVICES));
     assert_eq!(register(&token).status, StatusCode::FORBIDDEN, "used");
 
     // The device of the test counts no further, as a copied one would not.
@@ -949,12 +949,6 @@ fn only_a_passkey_lets_another_one_in_or_removes_one() {
     assert_eq!(kept().collect::<Vec<_>>(), ["ab"]);
 }
 
-/// The code a page shows.
-fn shown_code(page: &str) -> String {
-    let (_, rest) = page.split_once("<code class=\"code\">").expect("a code");
-    rest.split('<').next().unwrap().to_owned()
-}
-
 #[test]
 fn a_passkey_at_one_address_lets_in_one_at_another_and_a_login_does_not() {
     let site = Site::new();
@@ -979,17 +973,18 @@ fn a_passkey_at_one_address_lets_in_one_at_another_and_a_login_does_not() {
     let invite = || {
         site.reset();
         let answer = signed_to(&site, &here, Act::Get, PUBLISHED, "/passkey/invite ");
-        shown_code(&ask(PUBLISHED, &token, "/passkey/invite", &answer).body)
+        let told = ask(PUBLISHED, &token, "/passkey/invite", &answer).body;
+        let told: Value = serde_json::from_str(&told).unwrap();
+        told["code"].as_str().expect("a code").to_owned()
     };
     // Where nobody is logged in it does that as well.
     let code = invite();
     let entered = site.ask(HERE, "", "/login", Some(&format!("code={code}")));
-    assert_eq!(entered.to.as_deref(), Some("/settings#passkeys"));
+    assert_eq!(entered.to.as_deref(), Some(DEVICES));
     let there = self::token(&entered);
-    let settings = site.ask(HERE, &there, "/settings", None).body;
-    assert!(settings.contains("id=\"passkey-register\"") && !settings.contains("data-further"));
+    assert_eq!(site.told(&there, "devices")["is_invited"], true);
     let again = site.ask(HERE, "", "/login", Some(&format!("code={code}")));
-    assert_eq!(again.to.as_deref(), Some("/login?wrong"));
+    assert_eq!(again.status, StatusCode::FORBIDDEN);
     assert_eq!(
         register(&token, "cd"),
         StatusCode::FORBIDDEN,
@@ -1006,20 +1001,13 @@ fn a_passkey_at_one_address_lets_in_one_at_another_and_a_login_does_not() {
     );
     doors.remove_passkey("cd").unwrap();
 
-    // Whoever is logged in there types it on the Settings page.
+    // Whoever is logged in there types it on the page of the devices.
     let there = site.enter();
     let claim = |code: &str| ask(HERE, &there, "/passkey/claim", &format!("code={code}")).to;
     assert_eq!(register(&there, "cd"), StatusCode::FORBIDDEN);
-    assert!(
-        site.ask(HERE, &there, "/settings", None)
-            .body
-            .contains("/passkey/claim")
-    );
-    assert_eq!(
-        claim("AAAAA-AAAAA").as_deref(),
-        Some("/settings?wrong#passkeys")
-    );
-    assert_eq!(claim(&invite()).as_deref(), Some("/settings#passkeys"));
+    assert_eq!(site.told(&there, "devices")["is_invited"], false);
+    assert_eq!(claim("AAAAA-AAAAA"), None);
+    assert_eq!(claim(&invite()).as_deref(), Some(DEVICES));
     assert_eq!(register(&there, "cd"), StatusCode::SEE_OTHER);
 }
 
@@ -1039,12 +1027,12 @@ fn who_lost_every_passkey_begins_anew_and_the_desk_tells_of_it() {
     let refused = site.ask(PUBLISHED, "", "/passkey/login", Some(&form));
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     let enter = |code: &str| site.ask(PUBLISHED, "", "/login", Some(&format!("code={code}")));
-    assert_eq!(enter(&invited).to.as_deref(), Some("/login?wrong"));
+    assert_eq!(enter(&invited).status, StatusCode::FORBIDDEN);
 
     let token = token(&enter(login["code"].as_str().unwrap()));
     let form = signed(&site, &Device::another(), Act::Create, PUBLISHED);
     let first = site.post(&token, "/passkey/register", &form);
-    assert_eq!(first.to.as_deref(), Some("/settings"), "by the login alone");
+    assert_eq!(first.to.as_deref(), Some(DEVICES), "by the login alone");
     let first = told(&token);
     let mark = first["mark"].as_str().unwrap();
 
@@ -1061,21 +1049,41 @@ fn who_lost_every_passkey_begins_anew_and_the_desk_tells_of_it() {
 }
 
 #[test]
-fn the_page_offers_with_passkeys_only_what_can_be_done_here() {
+fn the_page_of_the_devices_knows_what_can_be_done_at_its_address() {
     let site = Site::new();
-    let at = |origin: &str, token: &str| site.ask(origin, token, "/settings", None).body;
-    let first = at(PUBLISHED, &site.enter());
-    assert!(first.contains("Register this device") && !first.contains("data-further"));
+    let at = |origin: &str, token: &str| -> Value {
+        let told = site.ask(origin, token, "/api/devices", None).body;
+        serde_json::from_str(&told).unwrap()
+    };
+    let none = at(PUBLISHED, &site.enter());
+    assert_eq!(none["passkeys"], json!([]));
+    assert_eq!(none["is_known"], false);
 
     let token = site.register(&Device::new());
     let known = at(PUBLISHED, &token);
-    assert!(known.contains("data-further") && known.contains("/passkey/remove"));
-    // The passkey may lie on another device than this one.
-    assert!(known.contains("/passkey/invite") && known.contains("/passkey/claim"));
+    assert_eq!(known["passkeys"][0]["host"], "desk.example.ts.net");
+    assert_eq!(known["is_known"], true);
+    assert!(!known.to_string().contains("\"key\""), "{known}");
     let elsewhere = at(HERE, &token);
-    assert!(!elsewhere.contains("id=\"passkey-register\""));
-    assert!(!elsewhere.contains("/passkey/remove") && !elsewhere.contains("/passkey/invite"));
-    assert!(elsewhere.contains("They belong to desk.example.ts.net"));
+    assert_eq!(elsewhere["here"], "localhost");
+    assert_eq!(elsewhere["is_known"], false);
+}
+
+#[test]
+fn the_page_of_the_login_tells_no_more_than_how_to_get_in() {
+    let site = Site::new();
+    let told = |origin: &str| -> Value {
+        let told = site.ask(origin, "", "/api/login", None);
+        assert_eq!(told.status, StatusCode::OK);
+        serde_json::from_str(&told.body).unwrap()
+    };
+    assert_eq!(told(HERE), json!({ "passkey": false, "then": "/" }));
+    site.register(&Device::new());
+    assert_eq!(told(PUBLISHED), json!({ "passkey": true, "then": "/" }));
+    assert_eq!(told(HERE)["passkey"], false, "it belongs to an address");
+    let page = site.ask(PUBLISHED, "", "/login", None);
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains(r#"name="akasha-proof" content="""#));
 }
 
 /// A value as a browser puts it into a form.
@@ -1115,7 +1123,7 @@ impl Site {
         let token = self.enter();
         let form = signed(self, device, Act::Create, PUBLISHED);
         let done = self.post(&token, "/passkey/register", &form);
-        assert_eq!(done.to.as_deref(), Some("/settings"));
+        assert_eq!(done.to.as_deref(), Some(DEVICES));
         self.reset();
         token
     }

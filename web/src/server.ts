@@ -19,6 +19,14 @@ export class Refusal extends Error {
   }
 }
 
+let isLeaving = false;
+
+/** Several questions can learn at once that the login is over. */
+function toLogin() {
+  if (!isLeaving) location.assign("/login");
+  isLeaving = true;
+}
+
 /** Asks the server for something, or sends it a form. */
 export async function ask<T>(path: string, form?: URLSearchParams): Promise<T> {
   const answer = await fetch(path, {
@@ -27,9 +35,7 @@ export async function ask<T>(path: string, form?: URLSearchParams): Promise<T> {
     ...(form && { method: "POST", body: form }),
   });
   const said = await answer.json();
-  // The login is over.
-  if (answer.status === 401 || said.go?.startsWith("/login"))
-    location.assign("/login");
+  if (answer.status === 401 || said.go?.startsWith("/login")) toLogin();
   if (!answer.ok) throw new Refusal(answer.status, said.error);
   return said;
 }
@@ -38,6 +44,11 @@ export async function ask<T>(path: string, form?: URLSearchParams): Promise<T> {
 export const [clock, setClock] = createSignal(new Date());
 
 const looks = new Set<() => Promise<void>>();
+
+/** Reads everything on the page again, since something was done to it. */
+export const lookAgain = () => {
+  for (const look of looks) void look();
+};
 
 /** What an address of the server tells, kept as it is there. */
 export function createReading<T extends object>(of: {
@@ -114,23 +125,32 @@ function say(words: string, bad = false) {
   fades = setTimeout(() => setNotice(undefined), bad ? 8000 : 3000);
 }
 
-const refused = ({ status, message }: Refusal) =>
+/** Why a step was refused, in the language of the person. */
+export const refused = ({ status, message }: Refusal) =>
   ({
     403: t(message, "本人だと確かめられませんでした。"),
     404: t(message, "もうないか、途中で変わりました。"),
   })[status] ?? message;
 
-/** Sends a form as the page of the server did, and tells `done` once it is.
+/** Sends a form as the page of the server did. */
+export function submit<T>(
+  path: string,
+  fields: Record<string, string> | [name: string, value: string][],
+): Promise<T> {
+  const form = new URLSearchParams(fields);
+  form.set("proof", meta("proof") ?? "");
+  return ask(path, form);
+}
+
+/** The same, and tells `done` once it is.
  * Whether it was is the answer. */
 export async function send(
   path: string,
   fields: Record<string, string> | [name: string, value: string][],
   done: string,
 ): Promise<boolean> {
-  const form = new URLSearchParams(fields);
-  form.set("proof", meta("proof") ?? "");
   try {
-    await ask(path, form);
+    await submit(path, fields);
   } catch (error) {
     const why =
       error instanceof Refusal
@@ -139,7 +159,7 @@ export async function send(
     say(t(`That was not done. ${why}`, `できませんでした。${why}`), true);
     return false;
   } finally {
-    for (const look of looks) void look();
+    lookAgain();
   }
   say(done);
   return true;
