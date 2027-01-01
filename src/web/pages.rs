@@ -2,7 +2,7 @@
 
 use super::doors::{self, Doors};
 use super::html::{Html, html};
-use super::{Reply, Visit, ais, version, with_title};
+use super::{Reply, Visit, ais, api, front, version, with_title};
 use crate::changed::{Changed, host};
 use crate::config::Role;
 use crate::consent::{self, Consent, Decision, News};
@@ -13,7 +13,7 @@ use crate::inbox::{Decided, Inbox, Item, State};
 use crate::journal::{Entry, Journal, Kind, shown_words};
 use crate::outside::{self, ASKED_AT};
 use crate::records::{Job, Outcome, Records};
-use crate::status::{self, about, explain, what_waits};
+use crate::status::{self, about};
 use crate::tasks::Tasks;
 use crate::triage;
 use crate::wake::Waiting;
@@ -282,6 +282,8 @@ impl Visit<'_> {
             "/accounts/connect" => return self.connect_page(doors),
             ASKED_AT => return self.ask_page(doors),
             ais::AIS => return self.ais_page(doors),
+            "/now" | "/more" => return Ok(front::index(&self.config)),
+            _ if path.starts_with(api::UNDER) => return self.tell(path),
             _ => {}
         }
         let (page, id) = match path[1..].split_once('/') {
@@ -291,7 +293,6 @@ impl Visit<'_> {
         let id = id.map(|id| id.parse::<i64>().map_err(|_| Error::Unknown("page")));
         let page = match (page, id.transpose()?) {
             ("", None) => self.desk(doors),
-            ("now", None) => self.now(),
             ("inbox", None) => self.items(),
             ("inbox", Some(n)) => self.item(n),
             ("tasks", None) => self.tasks(),
@@ -676,73 +677,6 @@ impl Visit<'_> {
             told_time(&report["at"]),
             word(&report["text"])
         )
-    }
-
-    fn now(&self) -> Result<Html> {
-        let status = status::status(&self.page.places)?;
-        let serving = match status.serving {
-            Some(since) => html!("<p>Akasha runs since {}.</p>", time(since)),
-            None => html!(r#"<p class="alarm">Akasha does not run, so nothing starts.</p>"#),
-        };
-        let problems = status
-            .problems
-            .iter()
-            .map(|(what, code)| html!(r#"<p class="alarm">{}</p>"#, status::trouble(what, code)));
-        let running = status.running.iter().map(|run| {
-            html!(
-                r#"<li><a href="/journal/{}">Run {}</a> for {}, since {}</li>"#,
-                run.run,
-                run.run,
-                about(&run.job),
-                time(run.started)
-            )
-        });
-        let questions = match status.questions {
-            None | Some(0) => None,
-            Some(1) => Some("1 question".to_owned()),
-            Some(n) => Some(format!("{n} questions")),
-        };
-        let questions = questions
-            .map(|words| html!(r#"<li>{} for you on <a href="/">the Desk</a></li>"#, words));
-        let waiting = status.waiting.iter().map(|waiting| {
-            let until = waiting.until.map(|at| format!(", until {}", time(at)));
-            html!(
-                "<li>{}, {}{}</li>",
-                what_waits(waiting),
-                waiting.why.map_or("", explain),
-                until.unwrap_or_default()
-            )
-        });
-        let today = status.today.iter().map(|(role, today)| {
-            let used = match today.limit {
-                Some(limit) => format!("{} of {limit}", today.used),
-                None => today.used.to_string(),
-            };
-            html!("<li>{}: {}</li>", *role, used)
-        });
-        let spent = status.usage.iter().flat_map(|(whose, spent)| {
-            spent.usage.limits.iter().map(move |limit| {
-                let until = limit.resets.map(|at| format!(", until {}", time(at)));
-                let words = format!(
-                    "{whose}: {}% of a window spent{}, as read at {}; held back past {}%",
-                    limit.percent,
-                    until.unwrap_or_default(),
-                    time(spent.usage.at),
-                    spent.share * 100.0
-                );
-                html!("<li>{}</li>", words)
-            })
-        });
-        let main = html!(
-            "{}{}<h2>Running</h2>{}<h2>Waiting</h2>{}<h2>Used today</h2>{}<h2>Last runs</h2>{}",
-            serving,
-            problems.collect::<Html>(),
-            list(running, "Nothing runs."),
-            list(questions.into_iter().chain(waiting), "Nothing waits."),
-            list(today.chain(spent), ""),
-            list(status.latest.iter().map(run_line), "Nothing ran yet."),
-        );
-        Ok(self.frame("Now", "/now", Kept::Live, main))
     }
 
     fn items(&self) -> Result<Html> {

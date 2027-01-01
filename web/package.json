@@ -1,0 +1,24 @@
+{
+  "name": "akasha-web",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "build": "bun --bun vite build",
+    "check": "tsc --noEmit",
+    "format": "biome check --write .",
+    "lint": "biome ci --error-on-warnings .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@solidjs/vite-plugin": "3.0.1",
+    "@solidjs/web": "2.0.6",
+    "solid-js": "2.0.6",
+    "vite": "8.4.6"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/bun": "1.5.0",
+    "typescript": "7.1.2"
+  }
+}

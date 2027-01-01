@@ -5,3 +5,5 @@ result
 /dist/
 /.claude/worktrees/
 /.env
+/web/node_modules
+/web/dist
