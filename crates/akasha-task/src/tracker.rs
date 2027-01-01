@@ -21,6 +21,12 @@ pub trait Tracker {
     /// foreseen looks like one, and whoever goes on has to read the item again.
     fn once_there(&self, edit: Edit) -> Edit;
 
+    /// What tells one body from another. A service can spell the same text in
+    /// another way than it was given.
+    fn compared(&self, body: &str) -> String {
+        body.to_owned()
+    }
+
     fn change(&self, id: &str, edit: &Edit, key: &str) -> Result<()>;
 
     fn comment(&self, id: &str, text: &str, key: &str) -> Result<()>;

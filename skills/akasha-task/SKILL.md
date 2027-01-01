@@ -40,7 +40,8 @@ Short requests can use options instead: `akasha task edit 12@3 --at +1d`.
 
 ## When the item lives on a board
 
-The user can have their open work on a board others see too. A task then has an
+The user can have their open work on a board others see too, at GitHub or in
+Linear. A task then has an
 `item` with a `url` and a `stage`. You use the same commands; the title, `why`
 and `next` you write go to the board, everything else stays here.
 

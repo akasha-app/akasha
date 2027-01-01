@@ -264,7 +264,8 @@ impl Tasks {
             next: text("next").map(str::to_owned),
         };
         let item = tracker.create(title, &body.write(), key)?;
-        let digest = item.body.as_deref().map(|body| digest(&item.title, body));
+        let body = item.body.as_deref().map(|body| tracker.compared(body));
+        let digest = body.map(|body| digest(&item.title, &body));
         went.made = Some(link(place, &item, digest));
         let mut answer = self.here("add", request, clock, Some(&went))?;
         fill(&mut answer["task"], &item);
@@ -289,12 +290,13 @@ impl Tasks {
             self.rehearse(op, request, clock, &went)?;
         }
         let edit = plan(op, request, &item)?;
-        let there = self.tracker(task)?.once_there(edit.clone());
+        let tracker = self.tracker(task)?;
+        let there = tracker.once_there(edit.clone());
         let (title, body) = (
             there.title.as_ref().unwrap_or(&item.title),
             there.body.as_ref().or(item.body.as_ref()),
         );
-        went.digest = body.map(|body| digest(title, body));
+        went.digest = body.map(|body| digest(title, &tracker.compared(body)));
         if let Some(digest) = went.digest.clone().filter(|_| edit.has_words()) {
             let begun = Begun {
                 digest,
@@ -391,7 +393,7 @@ impl Tasks {
         let Some(body) = &item.body else {
             return Ok(false);
         };
-        let now = digest(&item.title, body);
+        let now = digest(&item.title, &self.tracker(task)?.compared(body));
         self.store.write(|session| {
             let mut task = session.find(task)?;
             let Some(link) = &mut task.item else {

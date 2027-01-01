@@ -1,9 +1,11 @@
 //! Open work that a person and their secretary share.
 
+mod calls;
 mod content;
 mod elsewhere;
 mod error;
 mod github;
+mod linear;
 mod list;
 mod request;
 mod root;
@@ -13,9 +15,11 @@ mod task;
 mod text;
 mod tracker;
 
+pub use calls::*;
 pub use elsewhere::*;
 pub use error::*;
 pub use github::*;
+pub use linear::*;
 pub use list::*;
 pub use request::*;
 pub use text::*;

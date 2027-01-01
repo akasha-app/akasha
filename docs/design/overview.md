@@ -133,6 +133,7 @@ still started with its own instructions.
 | --- | --- |
 | Senses, Inbox, Triage, Alarm, Wake, Tasks, Journal, the Gate model, Desk and Web, erasing | Built as `akasha serve`; tried with stand-ins for the models and for Slack, and with a real Slack only briefly in an earlier version |
 | Tasks whose items live on a board of GitHub Projects | Built; reading was tried briefly with a real board on 2026-12-31, writing with a stand-in for GitHub only |
+| Tasks whose items are issues of a team in Linear | Built; tried with a stand-in for Linear only |
 | Clerks holding flows, workers, reports told in the flow a task came from, the nightly dream | Built; tried with stand-ins for the agent only |
 | Holding runs back at a share of the usage limits | Built for what Claude Code and Codex report during a turn; never tried against a real window |
 | Keeping a writable folder in jj or Git and recording it before and after each run | Built; tried with temporary repositories |

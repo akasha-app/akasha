@@ -5,9 +5,7 @@ use super::{LONGEST, Outside, Up};
 use crate::error::Result;
 use crate::places::Places;
 use crate::serve::{self, Event, Events};
-use crate::tasks::{
-    Board, Calls, GithubProject, Place, TaskError, Tasks, Tracker, Trouble, answered,
-};
+use crate::tasks::{Board, Calls, Place, TaskError, Tasks, Tracker, Trouble, answered};
 use akasha_gate::{GateError, Request, State};
 use jiff::Timestamp;
 use serde_json::{Map, Value};
@@ -74,7 +72,7 @@ impl Outside {
         let _ = self
             .0
             .1
-            .wait_timeout_while(self.stand(), board.every, is_same);
+            .wait_timeout_while(self.stand(), board.every(), is_same);
     }
 }
 
@@ -82,19 +80,16 @@ impl Outside {
 pub fn follow_board(outside: &Outside, places: &Places, events: &Events) {
     follow(outside, places, events, |board| {
         let up = outside.there()?;
-        let calls = Reading {
-            up,
-            account: board.account.clone(),
-        };
-        Some(GithubProject::new(board.project(), Box::new(calls)))
+        let account = board.account().to_owned();
+        Some(board.tracker(Reading { up, account }))
     });
 }
 
-fn follow<T: Tracker>(
+fn follow(
     outside: &Outside,
     places: &Places,
     events: &Events,
-    reach: impl Fn(&Board) -> Option<T>,
+    reach: impl Fn(&Board) -> Option<Box<dyn Tracker + Send>>,
 ) {
     let tell = |event| {
         let _ = events.blocking_send(event);
@@ -256,7 +251,7 @@ mod tests {
             {
                 let (places, outside, wall) = (places.clone(), outside.clone(), wall.clone());
                 std::thread::spawn(move || {
-                    follow(&outside, &places, &events, |_| Some(wall.clone()));
+                    follow(&outside, &places, &events, |_| Some(Box::new(wall.clone())));
                 });
             }
             Self {
