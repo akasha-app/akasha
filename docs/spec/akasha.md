@@ -403,6 +403,7 @@ their own `erase` and Gate within Akasha.
 | `run:31` | What was recorded of a run |
 | `action:12` | The texts of an action that was asked about. One that waits, or was agreed to and has not begun, does not happen |
 | `said:...` | What somebody said, as it was kept to decide on actions |
+| `granted:3` | What passes unasked until a task ends, with the names of its places. The person is asked again |
 | `file:...` | A file the agent keeps or worked on, such as a session, by its path, or by `#` and a digest of it when its name holds the text |
 | `cortex:...` | What Cortex keeps of a memory or a link, by its ID there |
 | `archive:...` | Where a document or what Archive keeps beside it says the text, by its ID there |

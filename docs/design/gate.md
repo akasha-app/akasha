@@ -224,6 +224,23 @@ decision = "never"
   under this name, and its targets are looked up there anew. Of what was said in
   the old one, Akasha forgets whatever any rule that forbids can be about.
 
+**Consent can also be for the rest of one task.** A task often needs the same act
+several times, and a rule would let it pass for good. What the person lets pass
+until the task ends covers the same account, tool and target as the action they
+looked at, or the tool alone where nobody knows the target.
+
+- It lies in Akasha's records and not in the file of rules, since it goes with the
+  task. It ends when the task is done or dropped, each time of one that repeats,
+  and does not come back when the task is opened again. The Desk lists it and
+  takes it back.
+- It counts after every rule, so one that asks or forbids holds against it. It
+  has a number per day like a rule, counted for that task.
+- It is for the secretary alone. What nobody but the person sees and nothing can
+  undo is asked about each time, and so is a text with characters that cannot be
+  seen.
+- An action that belongs to no task cannot have it. Where nobody can tell whether
+  the task is open, the person is asked.
+
 Rules look at who and what, not at whether a text is wise. A run that was
 misled can still write something foolish to a target it is allowed to
 write to. That is the reason for naming targets and limiting the number.

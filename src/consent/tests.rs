@@ -64,6 +64,8 @@ pub(crate) struct Studio {
     /// By name and connection, and whether it was disconnected.
     accounts: Vec<(&'static str, &'static str, bool)>,
     away: bool,
+    /// Of every task. None while they are closed.
+    endings: Option<usize>,
 }
 
 impl Default for Studio {
@@ -75,6 +77,7 @@ impl Default for Studio {
             unlisted: false,
             accounts: vec![("studio", "c1", false)],
             away: false,
+            endings: Some(1),
         }
     }
 }
@@ -112,6 +115,10 @@ impl Directory for Studio {
 
     fn ais(&self) -> Vec<String> {
         vec!["ai1".into()]
+    }
+
+    fn endings(&self, _: i64) -> Option<usize> {
+        self.endings
     }
 }
 
@@ -855,6 +862,154 @@ fn do_not_ask_again_is_a_rule_of_the_persons() {
     assert!(matches!(refused, Err(Error::Malformed(_))));
     let kept = std::fs::read_to_string(bench.places.rules()).unwrap();
     assert_eq!(kept, ask);
+}
+
+/// The same for a task, as its run asks.
+fn for_task(task: i64, action: Action) -> Action {
+    Action {
+        subject: format!("task:{task}"),
+        replies_in: None,
+        ..action
+    }
+}
+
+/// With the like of an action for task 4 let pass so many times a day.
+fn granted(per_day: u32) -> Bench {
+    let mut bench = Bench::new("");
+    bench.ask(&for_task(4, post("a")));
+    let now = bench.now;
+    let given = (bench.consent).allow_for_task("a", per_day, &bench.studio, now);
+    let line =
+        format!("allow message.post to #proofs on studio until task 4 ends, {per_day} in a day");
+    assert_eq!(given.unwrap().describe(), line);
+    bench
+}
+
+#[test]
+fn the_like_passes_for_one_task_alone_and_so_many_times_a_day() {
+    let mut bench = granted(2);
+    bench.restart();
+    let said = |id: &str, task: i64| for_task(task, saying(id, id));
+    assert_eq!(bench.ask(&said("b", 4)), Answer::Pass);
+    assert_eq!(bench.ask(&said("c", 5)), Answer::Waiting, "another task");
+    assert_eq!(bench.ask(&saying("d", "d")), Answer::Waiting, "no task");
+    let elsewhere = Action {
+        targets: vec![Target {
+            id: "C9".into(),
+            name: "#payroll".into(),
+            ..Target::default()
+        }],
+        ..said("e", 4)
+    };
+    assert_eq!(bench.ask(&elsewhere), Answer::Waiting, "another place");
+    let nowhere = Action {
+        targets: Vec::new(),
+        ..said("f", 4)
+    };
+    assert_eq!(bench.ask(&nowhere), Answer::Waiting, "nobody knows where");
+    let other = Action {
+        tool: "messages.list".into(),
+        ..said("g", 4)
+    };
+    assert_eq!(bench.ask(&other), Answer::Waiting, "another tool");
+    assert_eq!(bench.ask(&by_ai(said("h", 4))), Answer::Waiting, "an AI");
+    assert_eq!(bench.ask(&said("i", 4)), Answer::Pass);
+    assert_eq!(bench.ask(&said("j", 4)), Answer::Waiting, "used up");
+}
+
+#[test]
+fn what_passes_for_a_task_ends_with_it_and_when_the_person_takes_it_back() {
+    let said = |id: &str| for_task(4, saying(id, id));
+    let mut bench = granted(9);
+    bench.studio.endings = None;
+    assert_eq!(bench.ask(&said("b")), Answer::Waiting, "the task ended");
+    bench.studio.endings = Some(2);
+    assert_eq!(bench.ask(&said("c")), Answer::Waiting, "opened again");
+    bench.ask(&said("d"));
+    let now = bench.now;
+    (bench.consent)
+        .allow_for_task("d", 9, &bench.studio, now)
+        .unwrap();
+    assert_eq!(bench.ask(&said("e")), Answer::Pass);
+
+    let mut bench = granted(9);
+    bench.consent.end_task(5).unwrap();
+    assert_eq!(bench.ask(&said("b")), Answer::Pass);
+    bench.consent.end_task(4).unwrap();
+    assert_eq!(bench.ask(&said("c")), Answer::Waiting);
+
+    let mut bench = granted(9);
+    let given = bench.consent.granted().unwrap().remove(0);
+    assert_eq!((given.task, given.to[0].name.as_str()), (4, "#proofs"));
+    assert!(bench.consent.take_back(given.id).unwrap());
+    assert!(!bench.consent.take_back(given.id).unwrap());
+    assert_eq!(bench.ask(&said("b")), Answer::Waiting);
+}
+
+#[test]
+fn the_place_something_passes_to_for_a_task_is_found_where_it_is_erased() {
+    let mut bench = granted(9);
+    bench.consent.erase_action("a", bench.now).unwrap();
+    assert_eq!(bench.consent.find("#proofs").unwrap(), ["granted:1"]);
+    assert!(bench.consent.take_back(1).unwrap());
+    assert!(bench.consent.find("#proofs").unwrap().is_empty());
+}
+
+#[test]
+fn a_rule_that_asks_or_forbids_holds_against_what_passes_for_a_task() {
+    let said = |id: &str| for_task(4, saying(id, id));
+    let mut bench = granted(9);
+    bench.write(&rule("ask", "message.post", "#proofs"));
+    assert_eq!(bench.ask(&said("b")), Answer::Waiting);
+    let now = bench.now;
+    let refused = (bench.consent).allow_for_task("b", 9, &bench.studio, now);
+    assert!(matches!(refused, Err(Error::Malformed(_))));
+    bench.write(&rule("never", "message.post", "#proofs"));
+    assert_eq!(bench.ask(&said("c")), stop("rule"));
+}
+
+#[test]
+fn what_is_looked_at_each_time_never_passes_for_a_task() {
+    let hidden = saying("b", "Dry\u{202E}.");
+    let last = Action {
+        facts: Facts {
+            only_reads: Some(false),
+            reaches_others: Some(false),
+            can_be_undone: Some(false),
+        },
+        ..saying("b", "Gone.")
+    };
+    let another = by_ai(saying("b", "Dry."));
+    for action in [hidden, last, another] {
+        let action = for_task(4, action);
+        let mut bench = granted(9);
+        assert_eq!(bench.ask(&action), Answer::Waiting, "{action:?}");
+        let now = bench.now;
+        let refused = (bench.consent).allow_for_task("b", 9, &bench.studio, now);
+        assert!(matches!(refused, Err(Error::Malformed(_))), "{action:?}");
+        let waiting = bench.consent.pending(State::Judging).unwrap();
+        let waiting = [waiting, bench.consent.pending(State::Waiting).unwrap()].concat();
+        let shown = waiting.iter().find(|one| one["id"] == "b").unwrap();
+        assert!(shown["task"].is_null());
+    }
+}
+
+#[test]
+fn a_tool_whose_target_nobody_knows_passes_for_a_task_as_well() {
+    let mut bench = Bench::new("");
+    bench.ask(&for_task(4, unknown("a", "1")));
+    let now = bench.now;
+    let shown = bench.consent.pending(State::Waiting).unwrap();
+    assert_eq!(shown[0]["task"], 4);
+    (bench.consent)
+        .allow_for_task("a", 1, &bench.studio, now)
+        .unwrap();
+    assert_eq!(bench.ask(&for_task(4, unknown("b", "2"))), Answer::Pass);
+    assert_eq!(
+        bench.ask(&for_task(4, unknown("c", "3"))),
+        Answer::Waiting,
+        "used up"
+    );
 }
 
 /// What nobody knows anything of, as a server of tools may offer it.

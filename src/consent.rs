@@ -8,6 +8,7 @@
 mod action;
 mod carried;
 mod erasing;
+mod granted;
 mod hook;
 mod notices;
 mod rules;
@@ -15,7 +16,9 @@ mod rules;
 pub(crate) mod tests;
 mod words;
 
+pub(crate) use action::is_unseen;
 pub use action::{Action, ActsAs, Caller, Class, Facts, Reach, Target};
+pub use granted::{Granted, Place as GrantedPlace};
 pub(crate) use hook::subject_of;
 pub use hook::{Akasha, Around};
 pub use notices::{Came, Notice, Stands};
@@ -28,6 +31,7 @@ use crate::judge::Judgment;
 use crate::outside::SignedOut;
 use crate::places::Places;
 use carried::Before;
+use granted::Work;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -132,6 +136,10 @@ pub trait Directory {
 
     /// The ids of the AIs the person let in.
     fn ais(&self) -> Vec<String>;
+
+    /// How often an open task ended so far. None while it is closed, and where
+    /// nobody can tell.
+    fn endings(&self, task: i64) -> Option<usize>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,6 +232,8 @@ pub enum Decided {
     },
     /// The service says that it only reads, and the person trusts it in that.
     Claim,
+    /// The person let the like of it pass until the task ends.
+    Task,
     Model {
         why: String,
     },
@@ -317,6 +327,17 @@ enum Trouble {
     Failed(Error),
 }
 
+impl Trouble {
+    /// It for the person who makes a rule just now.
+    fn told(self) -> Error {
+        match self {
+            Self::File(why) => Error::Malformed(why),
+            Self::Away => Error::Malformed("the service cannot be reached".into()),
+            Self::Failed(error) => error,
+        }
+    }
+}
+
 impl<E: Into<Error>> From<E> for Trouble {
     fn from(error: E) -> Self {
         Self::Failed(error.into())
@@ -340,6 +361,7 @@ impl Consent {
         create_schema(&connection, words::SCHEMA)?;
         create_schema(&connection, carried::SCHEMA)?;
         create_schema(&connection, notices::SCHEMA)?;
+        create_schema(&connection, granted::SCHEMA)?;
         Ok(Self {
             connection,
             rules: places.rules(),
@@ -393,6 +415,8 @@ impl Consent {
             return Ok(stop("unknown_account"));
         }
         let limits = self.limits;
+        // Outside the transaction: what tells it can be slow.
+        let work = Work::of(action, directory);
         // One that cannot be read is not the one the model went by.
         let policy = self.policy().ok().map(|text| digest(&text));
         let tx = self.begin()?;
@@ -433,10 +457,10 @@ impl Consent {
                 Some(asked) if asked.action.round > action.round => stop("asked_anew"),
                 Some(asked) => {
                     let round = supersede(&tx, asked, action)?;
-                    first(&tx, &rules, action, round, limits, now)?
+                    first(&tx, &rules, action, (round, work), limits, now)?
                 }
                 None if !spend(&tx, action, false, now)? => stop("too_often"),
-                None => first(&tx, &rules, action, 1, limits, now)?,
+                None => first(&tx, &rules, action, (1, work), limits, now)?,
             }
         };
         tx.commit()?;
@@ -729,13 +753,7 @@ impl Consent {
         }
         let names: Vec<&str> = action.targets.iter().map(|one| one.name.as_str()).collect();
         text += &format!("\n{}", rule.written(&names.join(", ")));
-        let (pinned, ..) = self
-            .pin(&text, directory)
-            .map_err(|trouble| match trouble {
-                Trouble::File(why) => Error::Malformed(why),
-                Trouble::Away => wrong("the service cannot be reached"),
-                Trouble::Failed(error) => error,
-            })?;
+        let (pinned, ..) = self.pin(&text, directory).map_err(Trouble::told)?;
         let unused = |_: &Pinned| Ok::<_, Error>(false);
         let found = rules::judge(&pinned, act(&action), &action.targets, day_of(now), unused)?;
         if found.is_none_or(|one| one.rule.decision != Decision::Allow) {
@@ -743,6 +761,49 @@ impl Consent {
         }
         self.rewrite_rules(&before, &text)?;
         Ok(rule)
+    }
+
+    /// Lets the like of an action pass until the task it is for ends. It is
+    /// refused where a rule would have the person asked all the same.
+    pub fn allow_for_task(
+        &mut self,
+        id: &str,
+        per_day: u32,
+        directory: &(impl Directory + ?Sized),
+        now: Timestamp,
+    ) -> Result<Granted> {
+        let wrong = |why: &str| Error::Malformed(why.into());
+        let action = self.asked(id)?.ok_or(Error::Unknown("action"))?.action;
+        let work = Work::of(&action, directory);
+        let work = work.ok_or_else(|| wrong("this has to be asked about each time"))?;
+        let rules = self.rules(directory).map_err(Trouble::told)?;
+        let tx = self.begin()?;
+        if judge(&tx, &rules, &action, now)?.is_some_and(|one| one.decision != Decision::Allow) {
+            return Err(wrong("a stricter rule holds for this action"));
+        }
+        let granted = granted::add(&tx, &action, work, per_day)?;
+        tx.commit()?;
+        Ok(granted)
+    }
+
+    /// What passes until a task ends, the oldest first.
+    pub fn granted(&mut self) -> Result<Vec<Granted>> {
+        granted::all(&self.begin()?)
+    }
+
+    /// Has the person asked again. False when it was gone already.
+    pub fn take_back(&mut self, granted: i64) -> Result<bool> {
+        let sql = "DELETE FROM granted WHERE id=?";
+        let is_gone = self.connection.execute(sql, [granted])? > 0;
+        self.flush()?;
+        Ok(is_gone)
+    }
+
+    /// Nothing passes for the task any more, also if it is opened again.
+    pub fn end_task(&mut self, task: i64) -> Result<()> {
+        let sql = "DELETE FROM granted WHERE task=?";
+        self.connection.execute(sql, [task])?;
+        self.flush()
     }
 
     /// The rules as the person wrote them, in the order of the file. It shows
@@ -1356,7 +1417,7 @@ fn first(
     tx: &Transaction,
     rules: &[Pinned],
     action: &Action,
-    round: u32,
+    (round, work): (u32, Option<Work>),
     limits: Limits,
     now: Timestamp,
 ) -> Result<Answer> {
@@ -1413,6 +1474,9 @@ fn first(
         }
         (Some(rule), None) => asked.put(State::Passed, None, by_rule(&rule)),
         (None, None) if !asks => asked.put(State::Passed, None, Some(Decided::Class)),
+        (None, None) if granted::lets_pass(tx, action, work, now)? => {
+            asked.put(State::Passed, None, Some(Decided::Task));
+        }
         // The model compares with what was said to the secretary, and that is
         // no consent for another AI.
         (None, None) if by_ai => asked.put(State::Waiting, Some("another_ai"), None),
@@ -1542,7 +1606,8 @@ fn judge(
 ) -> Result<Option<Rule>> {
     let used_up = |pinned: &Pinned| {
         let since = now - SignedDuration::from_hours(24);
-        let used = allowed_since(tx, action, &pinned.targets, since)?;
+        let by_rule = |one: &Asked| matches!(one.decided, Some(Decided::Rule { .. }));
+        let used = allowed_since(tx, action, &pinned.targets, since, by_rule)?;
         Ok::<_, Error>(used >= pinned.rule.per_day.unwrap_or(0) as usize)
     };
     let found = rules::judge(rules, act(action), &action.targets, day_of(now), used_up)?;
@@ -1564,12 +1629,14 @@ fn passes_by_claim(
     Ok(rule.is_none_or(|rule| rule.decision == Decision::Allow))
 }
 
-/// How many actions like it a rule let through for these targets since then.
+/// How many actions like it passed for these targets since then, of those that
+/// passed for this reason.
 fn allowed_since(
     tx: &Transaction,
     action: &Action,
     targets: &[String],
     since: Timestamp,
+    is_why: impl Fn(&Asked) -> bool,
 ) -> Result<usize> {
     let which = "connection=?1 AND passed>?2";
     let since = since.as_millisecond();
@@ -1585,7 +1652,7 @@ fn allowed_since(
             && one.action.caller.is(&action.caller)
             && one.action.tool == action.tool
             && is_there
-            && matches!(one.decided, Some(Decided::Rule { .. }))
+            && is_why(one)
     };
     Ok(passed.iter().filter(counts).count())
 }
@@ -1731,6 +1798,7 @@ fn show(tx: &Transaction, asked: &Asked) -> Result<Value> {
     shown["created"] = json!(asked.created);
     shown["round"] = asked.round.into();
     shown["expires"] = json!(asked.expires);
+    shown["task"] = json!(action.grantable());
     Ok(shown)
 }
 

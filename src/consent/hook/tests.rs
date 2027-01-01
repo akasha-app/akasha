@@ -59,6 +59,10 @@ impl Directory for Stand {
     fn ais(&self) -> Vec<String> {
         self.studio.ais()
     }
+
+    fn endings(&self, task: i64) -> Option<usize> {
+        self.studio.endings(task)
+    }
 }
 
 impl Around for Stand {

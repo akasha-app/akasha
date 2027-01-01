@@ -192,12 +192,8 @@ fn excerpt(text: &str) -> String {
 
 /// The characters that change what a text says without being seen in it.
 fn unseen(text: &str) -> Vec<String> {
-    let hidden = |c: &char| {
-        (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-            || matches!(u32::from(*c), 0xAD | 0x61C | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E
-                | 0x2060..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0xE0000..=0xE007F)
-    };
-    let found: std::collections::BTreeSet<char> = text.chars().filter(hidden).collect();
+    let hidden = text.chars().filter(|c| consent::is_unseen(*c));
+    let found: std::collections::BTreeSet<char> = hidden.collect();
     found
         .into_iter()
         .map(|c| format!("U+{:04X}", u32::from(c)))
@@ -559,6 +555,14 @@ impl Visit<'_> {
             ),
             false => Html::none(),
         };
+        let meanwhile = match action["task"].as_i64().filter(|_| passkey) {
+            Some(task) => html!(
+                r#"<label><input type="checkbox" name="again" value="task"> Do not ask about the like until task {} ends, up to {} a day</label>"#,
+                task,
+                i64::from(PER_DAY)
+            ),
+            None => Html::none(),
+        };
         let again = match (passkey, action["target"].is_null()) {
             (true, true) => html!(
                 r#"<label><input type="checkbox" name="again" value="1"> Do not ask about {} again, whatever it does and wherever, up to {} a day. Nobody knows what it is done to, so this cannot be narrowed to one place.</label>"#,
@@ -575,6 +579,7 @@ impl Visit<'_> {
                 r#"<span class="faint">To stop being asked about the like, <a href="/settings#passkeys">register this device</a>.</span>"#
             ),
         };
+        let again = html!("{}{}", meanwhile, again);
         let to = match words(&action["target"]) {
             nowhere if nowhere.is_empty() => nowhere,
             there => format!(" to {there}"),
@@ -1025,10 +1030,23 @@ impl Visit<'_> {
                 text
             )
         });
+        let granted = consent.granted()?.into_iter().map(|one| {
+            html!(
+                r#"<li><form method="post" action="/rules/granted" class="ends">{}<input type="hidden" name="granted" value="{}"><span>{}</span><button>Take back</button></form></li>"#,
+                self.hidden(),
+                one.id,
+                one.describe()
+            )
+        });
+        let granted = match granted.len() {
+            0 => Html::none(),
+            _ => list(granted, ""),
+        };
         Ok(html!(
-            "{}{}{}",
+            "{}{}{}{}",
             rules,
             hint,
+            granted,
             files.into_iter().collect::<Html>()
         ))
     }

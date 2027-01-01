@@ -165,6 +165,8 @@ and a person who has to answer for each stops looking at what they answer.
   browser, and end with that login and with any passkey that is removed.
 - **Whoever comes to the browser within them can make rules**, which is the price.
   Each can be read and taken back under Settings.
+- What passes until a task ends takes the passkey in the same way, as it opens
+  the same for a while. Taking it back needs none.
 - Every other step that takes the passkey asks each time: taking a rule back, since the rule can be
   one that forbids, a passkey more or less, the steps with an account, and what
   another AI is shown. Those are rare, or open more than one place.

@@ -21,6 +21,7 @@ use crate::error::{Error, Result};
 use crate::judge::{self, Judgment};
 use crate::places::Places;
 use crate::serve::{Event, Events, code, with_memories};
+use crate::tasks::Tasks;
 use akasha_gate::{
     Account, AccountId, Connector, EventMark, Gate, HeldEvent, Hook, KeySource, MasterKey,
     ReceiverName, Settings, Task, Web,
@@ -412,6 +413,11 @@ impl Directory for Reaching {
         let known = self.gate().map(|gate| gate.ais()).unwrap_or_default();
         let ids = known.into_iter().map(|one| one.id.as_str().to_owned());
         ids.collect()
+    }
+
+    fn endings(&self, task: i64) -> Option<usize> {
+        let mut tasks = Tasks::open(&self.places.tasks()).ok()?;
+        tasks.endings(task).ok()?
     }
 }
 
