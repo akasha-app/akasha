@@ -232,6 +232,7 @@ pub enum Decided {
         rule: String,
     },
     /// The service says that it only reads, and the person trusts it in that.
+    /// Only earlier versions wrote it down, and their records are still read.
     Claim,
     /// The person let the like of it pass until the task ends.
     Task,
@@ -438,19 +439,10 @@ impl Consent {
         } else {
             forget_forbidden(&tx, &rules, directory, now)?;
             let asked = find(&tx, &action.id)?;
-            let is_open = |asked: &Asked| {
-                asked.action.round == action.round
-                    && (asked.state.is_undecided() || asked.state == State::Approved)
-            };
-            let passes =
-                asked.as_ref().is_none_or(is_open) && passes_by_claim(&tx, &rules, action, now)?;
+            // What was asked already is the person's to answer.
+            let passes = asked.is_none() && passes_by_claim(&tx, &rules, action, now)?;
             match asked {
-                _ if passes && !spend(&tx, action, true, now)? => stop("too_often"),
-                Some(mut asked) if passes => {
-                    asked.put(State::Passed, None, Some(Decided::Claim));
-                    save(&tx, &mut asked, now)?;
-                    asked.answer()
-                }
+                None if passes && !spend(&tx, action, true, now)? => stop("too_often"),
                 None if passes => Answer::Pass,
                 Some(asked) if asked.action.round == action.round => {
                     again(&tx, &rules, policy, asked, action, now)?

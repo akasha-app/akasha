@@ -1288,12 +1288,18 @@ fn a_rule_holds_against_what_a_service_says_only_reads() {
 }
 
 #[test]
-fn what_waited_passes_once_the_person_trusts_the_service_and_waits_no_more() {
+fn what_waits_still_waits_for_an_answer_once_the_person_trusts_the_service() {
     let mut bench = Bench::new("");
-    assert_eq!(bench.ask(&claimed("a", "1")), Answer::Waiting);
+    for (id, text) in [("a", "1"), ("b", "2")] {
+        assert_eq!(bench.ask(&claimed(id, text)), Answer::Waiting);
+    }
     bench.consent.trust("c1", true).unwrap();
+    assert_eq!(bench.ask(&claimed("a", "1")), Answer::Waiting);
+    assert_eq!(bench.agree("a", None), Taken::Yes);
     assert_eq!(bench.ask(&claimed("a", "1")), Answer::Pass);
-    assert_eq!(bench.consent.waiting(bench.now).unwrap(), 0);
+
+    bench.now += SignedDuration::from_hours(24 * 365);
+    assert_eq!(bench.ask(&claimed("b", "2")), stop("expired"));
 }
 
 #[test]
