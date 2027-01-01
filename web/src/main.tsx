@@ -1,8 +1,10 @@
 import { render } from "@solidjs/web";
 import { createEffect, For, Match, Show, Switch } from "solid-js";
 import "./app.css";
+import { DevicesPage } from "./devices.tsx";
 import { InboxPage } from "./inbox.tsx";
 import { t, time } from "./language.ts";
+import { LoginPage } from "./login.tsx";
 import {
   type Now,
   outcomeWords,
@@ -40,7 +42,8 @@ const first = work.slice(0, 4);
 const others = [...work.slice(4), ...control];
 
 const reading = createReading<Now>({
-  path: () => "/api/now",
+  // Nobody is let in yet, and there is nothing to tell.
+  path: () => (page() === "login" ? undefined : "/api/now"),
 });
 const { told: now, lost } = reading;
 
@@ -153,6 +156,9 @@ function App() {
           <Match when={page() === "ledger"}>
             <LedgerPage />
           </Match>
+          <Match when={page() === "settings"}>
+            <DevicesPage />
+          </Match>
           <Match when={page() === "more"}>
             <div class="detail-scroll">
               <More />
@@ -178,4 +184,5 @@ function App() {
 document.documentElement.lang ||= navigator.language;
 follow();
 const place = document.getElementById("app");
-if (place) render(() => <App />, place);
+// The login is read anew once it is over, and so never changes into the rest.
+if (place) render(() => (page() === "login" ? <LoginPage /> : <App />), place);

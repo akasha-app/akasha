@@ -43,10 +43,6 @@ const send = async (path, fields) => {
   return answer.json();
 };
 
-const say = (words) => {
-  document.querySelector("#passkey-says").textContent = words;
-};
-
 // What the answer is good for stands in the question, so that no answer can be
 // used for anything else. Nothing is asked while an earlier answer holds for it.
 const signed = async (purpose) => {
@@ -84,46 +80,5 @@ main.addEventListener("submit", async (event) => {
     form.submit();
   } catch (error) {
     form.querySelector(".says").textContent = error.message;
-  }
-});
-
-document.querySelector("#passkey-login")?.addEventListener("click", async (event) => {
-  const { then } = event.target.dataset;
-  try {
-    await send("/passkey/login", await signed(""));
-    location.href = then;
-  } catch (error) {
-    say(error.message);
-  }
-});
-
-document.querySelector("#passkey-register")?.addEventListener("click", async (event) => {
-  try {
-    const { proof, further } = event.target.dataset;
-    // First, so that no passkey is made that cannot be registered.
-    const by = further === undefined ? {} : await signed("/passkey/register");
-    const { challenge } = await send("/passkey/challenge", {});
-    const user = crypto.getRandomValues(new Uint8Array(16));
-    const passkey = await navigator.credentials.create({
-      publicKey: {
-        challenge: bytes(challenge),
-        rp: { name: "Akasha" },
-        user: { id: user, name: "akasha", displayName: "Akasha" },
-        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-        authenticatorSelection: { residentKey: "required", userVerification: "required" },
-      },
-    });
-    await send("/passkey/register", {
-      ...Object.fromEntries(Object.entries(by).map(([name, value]) => [`by_${name}`, value])),
-      proof,
-      challenge,
-      id: hex(passkey.rawId),
-      key: hex(passkey.response.getPublicKey()),
-      client_data: hex(passkey.response.clientDataJSON),
-      authenticator_data: hex(passkey.response.getAuthenticatorData()),
-    });
-    location.reload();
-  } catch (error) {
-    say(error.message);
   }
 });

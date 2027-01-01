@@ -461,6 +461,85 @@ textarea {
   line-height: 1.7;
   resize: vertical;
 }
+input[type="text"] {
+  font: inherit;
+  color: inherit;
+  min-height: 30px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--ground);
+}
+input.mono {
+  font-family: var(--mono);
+}
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.inline input {
+  flex: 1;
+  min-width: 140px;
+  max-width: 260px;
+}
+.field {
+  display: grid;
+  gap: 5px;
+}
+.field label {
+  font-weight: 600;
+}
+.lines li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+}
+.lines p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lines .hint {
+  display: block;
+}
+.given {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--panel);
+}
+.code {
+  font: 600 20px / 1.6 var(--mono);
+}
+.alone {
+  height: 100%;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--panel);
+}
+.sheet {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(380px, 100%);
+  padding: 26px 28px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--ground);
+}
+.sheet h1 {
+  font-size: 18px;
+}
+button.wide {
+  justify-self: stretch;
+  min-height: 36px;
+}
 textarea::placeholder {
   color: var(--text-3);
 }
@@ -1126,8 +1205,12 @@ blockquote {
   .fold summary {
     min-height: 36px;
   }
-  textarea {
+  textarea,
+  input[type="text"] {
     font-size: 16px;
+  }
+  input[type="text"] {
+    min-height: 40px;
   }
   .ref {
     min-height: 28px;

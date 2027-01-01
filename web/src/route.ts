@@ -31,8 +31,12 @@ export const page = () => route()[0] ?? "";
 /** Which of the things on the page is open. */
 export const one = () => route()[1];
 
-export const isOurs = (path: string) =>
-  OURS.includes(path.split("/")[1]?.split(/[?#]/)[0] ?? "");
+export function isOurs(path: string) {
+  const [plain = ""] = path.split(/[?#]/);
+  return (
+    plain === "/settings/devices" || OURS.includes(plain.split("/")[1] ?? "")
+  );
+}
 
 export function go(to: string) {
   if (!isOurs(to)) return location.assign(to);

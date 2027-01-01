@@ -153,9 +153,9 @@ impl Browser {
     }
 
     fn register(&self) {
-        let page = self.open("/settings").body;
-        let button = page.split(r#"id="passkey-register""#).nth(1).expect(&page);
-        let proof = attribute(button.split('>').next().unwrap(), "data-proof").unwrap();
+        let page = self.open("/settings/devices").body;
+        let proof = page.split(r#"name="akasha-proof""#).nth(1).expect(&page);
+        let proof = attribute(proof.split('>').next().unwrap(), "content").unwrap();
         let mut fields = self.signed("webauthn.create", "");
         let key = self.device.verifying_key().to_public_key_der().unwrap();
         fields.push(("key".into(), hex(key.as_bytes())));

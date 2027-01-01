@@ -53,6 +53,12 @@ const ASKED: usize = 64;
 /// Where the actions that wait are settled.
 const ACTIONS: &str = "/actions";
 
+/// Where a browser is let in.
+const LOGIN: &str = "/login";
+
+/// Where the passkeys are registered and removed.
+const DEVICES: &str = "/settings/devices";
+
 /// Where the rule for one tool is made.
 const TOOL: &str = "/accounts/tool";
 
@@ -102,7 +108,7 @@ fn with_code(
     let code = issue(&Doors::open(places)?, Timestamp::now())?;
     Ok(json!({
         "code": code,
-        "url": format!("{}/login", config.web.origin()),
+        "url": format!("{}{LOGIN}", config.web.origin()),
         "minutes": doors::CODE / 60,
     }))
 }
@@ -406,31 +412,30 @@ impl Page {
                     script,
                 ));
             }
-            (false, "/login") => {
-                let asks = ais::asked(&*self.outside, query.get("asks"));
-                if token.is_some() {
-                    return Ok(Reply::go(&asks.map_or("/".into(), |id| ais::question(&id))));
-                }
-                let keys = doors.passkeys()?;
-                let known = keys.iter().any(|key| key.host == address.host);
-                let wrong = query.get("wrong").is_some();
-                return Ok(Reply::page(pages::login(known, wrong, asks.as_deref())));
+            (false, LOGIN) => {
+                return Ok(match token {
+                    Some(_) => Reply::go(&self.after_login(query.get("asks"))),
+                    None => front::index(&config, ""),
+                });
             }
-            (true, "/login") => {
+            (false, "/api/login") => {
+                let keys = doors.passkeys()?;
+                return Ok(Reply::json(&json!({
+                    "passkey": keys.iter().any(|key| key.host == address.host),
+                    "then": self.after_login(query.get("asks")),
+                })));
+            }
+            (true, LOGIN) => {
                 let code = form.get("code").unwrap_or("");
-                let asks = ais::asked(&*self.outside, form.get("asks"));
                 return Ok(match doors.enter(code, now)? {
                     Some(token) if doors.is_invited(&token, now)? => {
-                        self.let_in(&address, &token, "/settings#passkeys")
+                        self.let_in(&address, &token, DEVICES)
                     }
                     Some(token) => {
-                        let to = asks.map_or("/".into(), |id| ais::question(&id));
+                        let to = self.after_login(form.get("asks"));
                         self.let_in(&address, &token, &to)
                     }
-                    None => Reply::go(&match asks {
-                        Some(id) => format!("/login?wrong&asks={id}"),
-                        None => "/login?wrong".into(),
-                    }),
+                    None => wrong_code(),
                 });
             }
             (true, "/passkey/challenge") => {
@@ -465,8 +470,8 @@ impl Page {
             }
             let id = query.get("id").filter(|_| path == outside::ASKED_AT);
             return Ok(Reply::go(&match ais::asked(&*self.outside, id) {
-                Some(id) => format!("/login?asks={id}"),
-                None => "/login".into(),
+                Some(id) => format!("{LOGIN}?asks={id}"),
+                None => LOGIN.into(),
             }));
         };
         if post && form.get("proof") != Some(proof(&token).as_str()) {
@@ -488,6 +493,13 @@ impl Page {
             let _ = self.events.blocking_send(Event::Changed);
         }
         Ok(reply)
+    }
+
+    /// Where the person wanted to go: to the question of another AI that led
+    /// them here, or to the Desk.
+    fn after_login(&self, asks: Option<&str>) -> String {
+        let asks = ais::asked(&*self.outside, asks);
+        asks.map_or("/".into(), |id| ais::question(&id))
     }
 
     fn let_in(&self, address: &Address, token: &str, to: &str) -> Reply {
@@ -574,6 +586,10 @@ impl Page {
         }
         doors.note_counter(&key.id, counter)
     }
+}
+
+fn wrong_code() -> Reply {
+    Reply::words(StatusCode::FORBIDDEN, "That code is wrong or over")
 }
 
 fn not_accepted() -> Reply {
@@ -795,13 +811,13 @@ impl Visit<'_> {
                 // good. The first came with the code from the computer.
                 let register = |by| doors.register(&new, by, &self.token, now);
                 if register(By::First)? || register(By::Invite)? {
-                    return Ok(Reply::go("/settings"));
+                    return Ok(Reply::go(DEVICES));
                 }
                 let by = self.form.under("by_");
                 let known = (self.page).recognizes(doors, &self.address, &by, path)?;
                 let id = by.get("id").unwrap_or("");
                 Ok(match known && register(By::Passkey(id))? {
-                    true => Reply::go("/settings"),
+                    true => Reply::go(DEVICES),
                     false => not_accepted(),
                 })
             }
@@ -810,15 +826,21 @@ impl Visit<'_> {
                     return Ok(not_accepted());
                 }
                 let code = doors.invite(field("id")?, &self.token, now)?;
-                Ok(code.map_or_else(not_accepted, |code| Reply::page(self.invited(&code))))
-            }
-            "/passkey/claim" => {
-                let to = match doors.claim(field("code")?, &self.token, now)? {
-                    true => "/settings#passkeys",
-                    false => "/settings?wrong#passkeys",
+                let Some(code) = code else {
+                    return Ok(not_accepted());
                 };
-                Ok(Reply::go(to))
+                let link = self.config.web.origin();
+                let is_elsewhere = link != self.address.origin;
+                Ok(Reply::json(&json!({
+                    "code": code,
+                    "minutes": doors::CODE / 60,
+                    "link": is_elsewhere.then_some(link),
+                })))
             }
+            "/passkey/claim" => Ok(match doors.claim(field("code")?, &self.token, now)? {
+                true => Reply::go(DEVICES),
+                false => wrong_code(),
+            }),
             "/passkey/remove" => {
                 // Without any left, the next one would be the first again.
                 let id = field("key")?;
@@ -826,7 +848,7 @@ impl Visit<'_> {
                     return Ok(not_accepted());
                 }
                 doors.remove_passkey(id)?;
-                Ok(Reply::go("/settings"))
+                Ok(Reply::go(DEVICES))
             }
             "/accounts/set-up" => self.set_up_gate(doors),
             "/accounts/connect" => self.connect_account(doors),
@@ -847,7 +869,7 @@ impl Visit<'_> {
                 }
                 Ok(Reply {
                     cookie: Some(self.address.cookie("", 0)),
-                    ..Reply::go("/login")
+                    ..Reply::go(LOGIN)
                 })
             }
             _ => Err(Error::Unknown("page")),

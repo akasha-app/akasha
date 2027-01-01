@@ -282,7 +282,7 @@ impl Visit<'_> {
         let missing = !self.has_passkey(doors)?;
         Ok(missing.then(|| {
             html!(
-                r#"<p class="faint">This takes a passkey. First <a href="/settings#passkeys">register one</a>.</p>"#
+                r#"<p class="faint">This takes a passkey. First <a href="/settings/devices">register one</a>.</p>"#
             )
         }))
     }

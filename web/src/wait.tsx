@@ -31,7 +31,7 @@ import {
   waitLine,
   waitTitle,
 } from "./desk.ts";
-import { Modal } from "./dialog.tsx";
+import { Confirm } from "./dialog.tsx";
 import { t, time } from "./language.ts";
 import { problemWords } from "./now.ts";
 import { signed } from "./passkey.ts";
@@ -256,149 +256,75 @@ function LetPass(props: {
   };
   const [chosen, setChosen] = createSignal<"task" | "1">();
   const until = () => (task() ? (chosen() ?? "task") : "1");
-  const [isBusy, setBusy] = createSignal(false);
-  const [failed, setFailed] = createSignal("");
-  let asking = new AbortController();
-  onCleanup(() => asking.abort());
-  // An answer given after the person went back lets nothing pass.
-  const close = () => {
-    asking.abort();
-    setFailed("");
-    props.close();
-  };
-  const pass = async () => {
-    setBusy(true);
-    setFailed("");
-    asking = new AbortController();
-    try {
-      await props.pass(until(), asking.signal);
-    } catch (error) {
-      if (!asking.signal.aborted)
-        setFailed(error instanceof Error ? error.message : String(error));
-    }
-    setBusy(false);
-  };
   return (
-    <Modal
+    <Confirm
       open={props.open}
-      close={close}
+      close={props.close}
       title={t("Do not ask again", "次から聞かない")}
+      passkey={props.desk.passkey}
+      holds={props.desk.holds}
+      go={t("Let them pass", "決めて、進める")}
+      hint={t(
+        "You can take it back in the Settings.",
+        "設定でいつでも取り消せます。",
+      )}
+      act={(signal) => props.pass(until(), signal)}
     >
-      <Show
-        when={props.desk.passkey}
-        fallback={
-          <>
-            <p>
-              {t(
-                "This takes a passkey, and none is registered for this address yet.",
-                "本人だと確かめるため、パスキーを使います。この端末はまだ登録されていません。",
-              )}
-            </p>
-            <div class="modal-bar">
-              <a class="button go" href="/settings#passkeys">
-                {t("Register this device", "この端末を登録する")}
-              </a>
-              <button type="button" onClick={close}>
-                {t("Back", "戻る")}
-              </button>
-            </div>
-          </>
-        }
-      >
-        <p>
-          {t(
-            "What you chose goes out now. After that, these pass without a question, whatever they say:",
-            "選んだものをいま進めます。次からは、中身が違っても、次のことを聞かずに通します。",
-          )}
-        </p>
-        <ul class="made">
-          <For each={likes(props.actions)}>
-            {(like) => (
-              <li>
-                <strong>{actionTitle(like)}</strong>
-                <span>
+      <p>
+        {t(
+          "What you chose goes out now. After that, these pass without a question, whatever they say:",
+          "選んだものをいま進めます。次からは、中身が違っても、次のことを聞かずに通します。",
+        )}
+      </p>
+      <ul class="made">
+        <For each={likes(props.actions)}>
+          {(like) => (
+            <li>
+              <strong>{actionTitle(like)}</strong>
+              <span>
+                {t(
+                  `${like.account}, up to ${props.desk.per_day} a day`,
+                  `${like.account}、1日${props.desk.per_day}回まで`,
+                )}
+              </span>
+              <Show when={like.target === null}>
+                <span class="care">
                   {t(
-                    `${like.account}, up to ${props.desk.per_day} a day`,
-                    `${like.account}、1日${props.desk.per_day}回まで`,
+                    "Nobody knows what it is done to, so this cannot be narrowed to one place.",
+                    "何に対して行うかわからないので、場所では絞れません。どこに対しても通します。",
                   )}
                 </span>
-                <Show when={like.target === null}>
-                  <span class="care">
-                    {t(
-                      "Nobody knows what it is done to, so this cannot be narrowed to one place.",
-                      "何に対して行うかわからないので、場所では絞れません。どこに対しても通します。",
-                    )}
-                  </span>
-                </Show>
-              </li>
+              </Show>
+            </li>
+          )}
+        </For>
+      </ul>
+      <Show when={task()}>
+        <fieldset class="choices">
+          <legend class="hush">{t("For how long", "いつまで")}</legend>
+          <For
+            each={
+              [
+                ["task", t("Until this work is over", "この仕事が終わるまで")],
+                ["1", t("From now on", "これからずっと")],
+              ] as const
+            }
+          >
+            {([id, words]) => (
+              <label>
+                <input
+                  type="radio"
+                  name="until"
+                  checked={until() === id}
+                  onChange={() => setChosen(id)}
+                />
+                {words}
+              </label>
             )}
           </For>
-        </ul>
-        <Show when={task()}>
-          <fieldset class="choices">
-            <legend class="hush">{t("For how long", "いつまで")}</legend>
-            <For
-              each={
-                [
-                  [
-                    "task",
-                    t("Until this work is over", "この仕事が終わるまで"),
-                  ],
-                  ["1", t("From now on", "これからずっと")],
-                ] as const
-              }
-            >
-              {([id, words]) => (
-                <label>
-                  <input
-                    type="radio"
-                    name="until"
-                    checked={until() === id}
-                    onChange={() => setChosen(id)}
-                  />
-                  {words}
-                </label>
-              )}
-            </For>
-          </fieldset>
-        </Show>
-        <Show when={failed()}>
-          <p class="bad" role="alert">
-            {failed()}
-          </p>
-        </Show>
-        <div class="modal-bar">
-          <button
-            type="button"
-            class="go"
-            disabled={isBusy()}
-            onClick={() => void pass()}
-          >
-            {isBusy()
-              ? t("One moment…", "確かめています…")
-              : t("Let them pass", "決めて、進める")}
-          </button>
-          <button type="button" onClick={close}>
-            {t("Back", "戻る")}
-          </button>
-        </div>
-        <p class="hint">
-          {props.desk.holds
-            ? t(
-                "You answered with your passkey a moment ago, so you are not asked for it now.",
-                "さっき確かめたばかりなので、いまはパスキーを聞きません。",
-              )
-            : t(
-                "Your passkey confirms it.",
-                "押すと、パスキーで本人かを確かめます。",
-              )}{" "}
-          {t(
-            "You can take it back in the Settings.",
-            "設定でいつでも取り消せます。",
-          )}
-        </p>
+        </fieldset>
       </Show>
-    </Modal>
+    </Confirm>
   );
 }
 

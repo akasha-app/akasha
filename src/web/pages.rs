@@ -1,9 +1,9 @@
 //! What each page shows.
 
 use super::accounts::AGAIN;
-use super::doors::{self, Doors};
+use super::doors::Doors;
 use super::html::{Html, html};
-use super::{Reply, Visit, ais, api, front, version};
+use super::{DEVICES, Reply, Visit, ais, api, front, version};
 use crate::config::Role;
 use crate::consent;
 use crate::error::{Error, Result};
@@ -50,36 +50,6 @@ pub enum Kept {
 
 /// `asks` is the question of an AI the person came with, which they are led to
 /// next.
-pub fn login(passkeys: bool, wrong: bool, asks: Option<&str>) -> Html {
-    let wrong = match wrong {
-        true => html!(r#"<p class="alarm" role="alert">That code is wrong or over.</p>"#),
-        false => Html::none(),
-    };
-    let passkey = match passkeys {
-        true => html!(
-            r#"<p><button class="main" id="passkey-login" type="button" data-then="{}">Open with a passkey</button>
-            <span id="passkey-says" class="alarm" role="alert"></span></p>"#,
-            asks.map_or_else(|| "/".to_owned(), ais::question)
-        ),
-        false => Html::none(),
-    };
-    let asks = match asks {
-        Some(id) => html!(r#"<input type="hidden" name="asks" value="{}">"#, id),
-        None => Html::none(),
-    };
-    let main = html!(
-        r#"<main><h1>Open the page</h1>{}{}<form method="post" action="/login" class="sheet">{}
-        <label for="code">Code</label>
-        <input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" required>
-        <p class="faint">Run <code>akasha web login</code> on the computer Akasha runs on. If every passkey is lost, <code>akasha web login --forget-passkeys</code> begins anew.</p>
-        <button>Open</button></form></main>"#,
-        wrong,
-        passkey,
-        asks
-    );
-    document("Login", Html::none(), main)
-}
-
 pub fn failed(why: &str) -> Html {
     let main = html!(
         r#"<main><h1>That did not work</h1><p class="sheet">{}</p><p><a href="/">Back to the Desk</a></p></main>"#,
@@ -331,29 +301,6 @@ impl Visit<'_> {
         )
     }
 
-    /// The code for a passkey elsewhere, shown this once.
-    pub fn invited(&self, code: &str) -> Html {
-        let origin = self.config.web.origin();
-        let there = match origin == self.address.origin {
-            true => Html::none(),
-            false => html!(
-                r#" The page is published at <a href="{}/login">{}</a>."#,
-                origin.as_str(),
-                origin.as_str()
-            ),
-        };
-        let main = html!(
-            r#"<p>Open the page on the other device, or at the other address, and type this code where it asks for one:</p>
-            <p class="sheet"><code class="code">{}</code></p>
-            <p class="faint">It registers one passkey, within {} minutes. If you are logged in there, type it on the Settings page.{}</p>
-            <p><a href="/settings#passkeys">Back to the Settings</a></p>"#,
-            code,
-            (doors::CODE / 60).to_string(),
-            there
-        );
-        self.frame("A code for another device", "/settings", Kept::Still, main)
-    }
-
     fn settings(&self, doors: &Doors) -> Result<Html> {
         let places = &self.page.places;
         let models = Role::ALL.iter().map(|&role| {
@@ -399,85 +346,16 @@ impl Visit<'_> {
                 text
             )
         });
-        let keys = doors.passkeys()?;
-        let known = self.has_passkey(doors)?;
-        let invited = doors.is_invited(&self.token, Timestamp::now())?;
-        let button = |further: Html| {
-            html!(
-                r#"<div class="row"><button type="button" id="passkey-register" data-proof="{}"{}>Register this device</button>
-                <span id="passkey-says" class="alarm" role="alert"></span></div>"#,
-                self.proof(),
-                further
-            )
-        };
-        let claim = || {
-            let wrong = match self.query.get("wrong") {
-                Some(_) => {
-                    html!(r#"<p class="alarm" role="alert">That code is wrong or over.</p>"#)
-                }
-                None => Html::none(),
-            };
-            html!(
-                r#"{}<form method="post" action="/passkey/claim" class="row">{}<label for="code">Code</label>
-                <input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" required>
-                <button>Go on</button></form>"#,
-                wrong,
-                self.hidden()
-            )
-        };
-        let register = match keys.first() {
-            None => button(Html::none()),
-            Some(_) if invited => html!(
-                r#"<p class="faint">Your code lets one device in here, for a few minutes.</p>{}"#,
-                button(Html::none())
-            ),
-            Some(_) if known => html!(
-                r#"<p class="faint">Another is added, and one is removed, with a passkey that is registered here. A device that has none, or another address, such as that for the phone, needs a code instead.</p>{}
-                <form method="post" action="/passkey/invite" class="row" data-signs="">{}
-                <button>Get a code for another device</button><span class="says alarm" role="alert"></span></form>{}"#,
-                button(html!(" data-further")),
-                self.hidden(),
-                claim()
-            ),
-            Some(first) => html!(
-                r#"<p class="faint">They belong to {}. To register this device here as well, get a code on the Settings page there.</p>{}"#,
-                first.host.as_str(),
-                claim()
-            ),
-        };
-        let keys = keys.iter().map(|key| {
-            let remove = match known {
-                true => html!(
-                    r#"<form method="post" action="/passkey/remove" data-signs="{}">{}
-                    <input type="hidden" name="key" value="{}"><span class="says alarm" role="alert"></span>
-                    <button>Remove</button></form>"#,
-                    key.id.as_str(),
-                    self.hidden(),
-                    key.id.as_str()
-                ),
-                false => Html::none(),
-            };
-            html!(
-                r#"<li class="ends"><span>{}, since {}</span>{}</li>"#,
-                key.host.as_str(),
-                time(key.created),
-                remove
-            )
-        });
         let main = html!(
             r#"<h2 id="accounts">Accounts</h2>{}<h2 id="ais">Other AIs</h2>{}<h2 id="rules">What may go out</h2>{}<h2>Models</h2>{}<h2>Files</h2><p class="faint">They are changed on the computer, not here.</p>{}
-            <h2 id="passkeys">Passkeys</h2>{}{}
-            <h2>Sessions</h2><form method="post" action="/leave" class="row">{}
-            <button name="do" value="this">Log out</button><button name="do" value="all">Log out everywhere</button></form>
+            <h2>Devices</h2><p><a href="{}">Passkeys, and logging out</a></p>
             <h2>Erase</h2><p><a href="/erase">Remove for good what must not be kept</a></p>"#,
             self.accounts(doors)?,
             self.ais(),
             self.rules(doors)?,
             list(models, ""),
             files.collect::<Html>(),
-            list(keys, "None is registered."),
-            register,
-            self.hidden()
+            DEVICES
         );
         Ok(self.frame("Settings", "/settings", Kept::Still, main))
     }

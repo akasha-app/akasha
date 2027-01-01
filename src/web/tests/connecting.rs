@@ -620,7 +620,7 @@ fn accounts_are_changed_only_where_gate_and_a_passkey_can_be_had() {
     let token = site.enter();
     let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
     assert!(!page.contains("data-signs"), "{page}");
-    assert!(page.contains("/settings#passkeys"), "{page}");
+    assert!(page.contains("/settings/devices"), "{page}");
 }
 
 #[test]

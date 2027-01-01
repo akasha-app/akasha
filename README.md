@@ -156,7 +156,7 @@ used when their commands are installed. Gate is a part of Akasha.
 7. Open <http://localhost:4173> with the code from `akasha web login`. For
    the phone, publish the page in your own network with
    `tailscale serve --bg 4173` and name that address as `web.link` below.
-   Then register a passkey on the Settings page.
+   Then register a passkey under Settings, Devices.
 
 8. To talk with the secretary in Slack, press “Connect an account” on the
    Settings page. It first sets Gate up, which keeps the key to your accounts in
