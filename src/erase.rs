@@ -125,11 +125,16 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
         let number = name.parse::<i64>().ok();
         let found = match (kind, number) {
             ("inbox", Some(n)) => inbox.erase(n)?,
-            ("task", Some(task)) => tasks.erase(task)?,
+            ("task", Some(task)) => {
+                // It names the places the task reached.
+                consent.end_task(task)?;
+                tasks.erase(task)?
+            }
             ("errand", Some(errand)) => crew.erase(errand)?,
             ("run", Some(run)) => journal.erase(run)?,
             ("action", _) => consent.erase_action(name, Timestamp::now())?,
             ("said", _) => consent.erase_said(name)?,
+            ("granted", Some(granted)) => consent.take_back(granted)?,
             ("file", _) => remove_file(places, &records, name)?,
             ("cortex" | "archive" | "gate", _) => continue,
             _ => false,

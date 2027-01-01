@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 /// A list of its own in Tokyo, on Monday 2026-12-21 at nine in the morning.
 pub struct Fixture {
     _dir: tempfile::TempDir,
-    tasks: Tasks,
+    pub tasks: Tasks,
     moment: Moment,
 }
 

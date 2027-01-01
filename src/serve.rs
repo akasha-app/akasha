@@ -430,6 +430,7 @@ impl Serve {
         let told = self.triage()?;
         alarm.ring_at(told);
         self.hand_back()?;
+        self.end_granted()?;
         if self.records.dreams()?.is_none() {
             let planted = self.plant_dream();
             self.note("tasks", planted);
@@ -954,6 +955,19 @@ impl Serve {
         self.put_question(task["ref"].as_str().unwrap_or(""), None, &question)?;
         let id = task["id"].as_i64().unwrap_or_default();
         self.inbox.give_up(&numbers, id, Timestamp::now())
+    }
+
+    /// Clears away what the person let pass for tasks that ended since.
+    fn end_granted(&mut self) -> Result<()> {
+        for one in self.consent.granted()? {
+            let endings = self.tasks.endings(one.task).map_err(Into::into);
+            if let Some(endings) = self.note("tasks", endings)
+                && endings != Some(one.endings)
+            {
+                self.consent.take_back(one.id)?;
+            }
+        }
+        Ok(())
     }
 
     fn is_open(&mut self, task: i64) -> bool {

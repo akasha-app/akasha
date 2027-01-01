@@ -279,6 +279,47 @@ fn an_action_of_a_task_rests_on_the_words_of_the_conversation_it_came_from() {
     comes_to(&worker, &waits, "done");
 }
 
+#[test]
+fn what_passes_until_a_task_ends_is_asked_about_as_soon_as_it_ended() {
+    let (lab, run) = asked();
+    let mut tasks = Tasks::open(&lab.places.tasks()).unwrap();
+    let mut change = |op: &str, request: Value| {
+        let Value::Object(request) = request else {
+            unreachable!()
+        };
+        tasks.handle(op, request, Moment::current).unwrap()
+    };
+    let add = json!({ "title": "Tell them", "why": "It was asked for", "next": "Post it" });
+    let task = change("add", add)["task"]["id"].to_string();
+    run.end();
+
+    let worker = lab.run();
+    assert!(matches!(worker.job, Job::Task { .. }), "{:?}", worker.job);
+    let waits = waits_for_all(&worker);
+    let desk = lab.desk();
+    let page = desk.open("/").body;
+    let typed = [("do", "send"), ("again", "task")];
+    let sent = desk.send(&page, &["/actions", TEXT], &typed);
+    assert_eq!(sent.status, 303, "{}", sent.body);
+    comes_to(&worker, &waits, "done");
+    let post = |text: &str| {
+        let told = worker.call(POST, json!({ "to": "#proofs", "text": text }));
+        state(&told).to_owned()
+    };
+    assert_eq!(post("The covers are dry."), "done");
+
+    let shown = change("show", json!({ "task": task }));
+    let drop = json!({ "task": shown["task"]["ref"] });
+    change("drop", drop);
+    let shown = change("show", json!({ "task": task }));
+    change("reopen", json!({ "task": shown["task"]["ref"] }));
+    assert_eq!(post("The spines are dry."), "waiting");
+    until("nothing passes any more", || {
+        let page = desk.open("/settings").body;
+        (!page.contains(&format!("until task {task} ends"))).then_some(())
+    });
+}
+
 /// The keys of the account are made up as well: `4711`.
 #[test]
 fn nothing_that_is_called_gets_into_the_log() {

@@ -657,6 +657,14 @@ impl Visit<'_> {
                 Ok(Reply::go("/"))
             }
             "/rules" => self.drop_rule(field("at")?, field("rule")?, doors),
+            // To be asked more often takes nothing but the login.
+            "/rules/granted" => {
+                let granted = field("granted")?.parse().map_err(|_| wrong())?;
+                match self.consent()?.take_back(granted)? {
+                    true => Ok(Reply::go("/settings#rules")),
+                    false => Err(Error::Unknown("consent any more")),
+                }
+            }
             "/tasks" => {
                 let by = "person";
                 if field("do")? == "read" {
@@ -809,8 +817,8 @@ impl Visit<'_> {
     /// Sends or drops the actions that are named, each as the person saw it.
     fn settle_actions(&self, send: bool, doors: &Doors, now: Timestamp) -> Result<Reply> {
         let named = self.form.all("ref");
-        let again = send && self.form.get("again").is_some();
-        if again {
+        let again = self.form.get("again").filter(|_| send);
+        if again.is_some() {
             let [reference] = named[..] else {
                 return Err(Error::Malformed("one action is let pass at a time".into()));
             };
@@ -836,7 +844,7 @@ impl Visit<'_> {
         consent: &mut Consent,
         reference: &str,
         send: bool,
-        again: bool,
+        again: Option<&str>,
         now: Timestamp,
     ) -> Result<Taken> {
         let named = reference.rsplit_once('@');
@@ -849,12 +857,16 @@ impl Visit<'_> {
         if asked.round != round {
             return Ok(Taken::Stale);
         }
-        if again {
+        if let Some(how_long) = again {
             let directory = self.page.outside.directory();
             let directory = directory.ok_or_else(outside::not_running)?;
             // First: where that is not possible, nothing is sent, and the
             // person decides again.
-            consent.allow_always(id, pages::PER_DAY, None, &*directory, now)?;
+            if how_long == "task" {
+                consent.allow_for_task(id, pages::PER_DAY, &*directory, now)?;
+            } else {
+                consent.allow_always(id, pages::PER_DAY, None, &*directory, now)?;
+            }
         }
         // Browsers send every end of a line as two characters.
         let plain = |text: &str| text.replace("\r\n", "\n");

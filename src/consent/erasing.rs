@@ -1,6 +1,6 @@
 //! Finds and removes a text in what was asked about and what was said for it.
 
-use super::{Action, Asked, Consent, Decided, State, reconsider, select, words};
+use super::{Action, Asked, Consent, Decided, State, granted, reconsider, select, words};
 use crate::error::Result;
 use crate::journal::holds;
 use jiff::Timestamp;
@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 impl Consent {
-    /// Names what holds the text: `action:` with the id of an action, or
-    /// `said:` with the name of a message at the service.
+    /// Names what holds the text: `action:` with the id of an action, `said:`
+    /// with the name of a message at the service, or `granted:` with the id of
+    /// what passes until a task ends.
     pub fn find(&mut self, text: &str) -> Result<Vec<String>> {
         let tx = self.begin()?;
         let actions = select(&tx, "true", [])?;
@@ -22,6 +23,12 @@ impl Consent {
         found.dedup();
         for said in words::holding_text(&tx, text)? {
             found.push(format!("said:{said}"));
+        }
+        for one in granted::all(&tx)? {
+            let names: Vec<&str> = one.to.iter().map(|place| place.name.as_str()).collect();
+            if holds(&json!(names), text) {
+                found.push(format!("granted:{}", one.id));
+            }
         }
         let mut seen = BTreeSet::new();
         found.retain(|id| seen.insert(id.clone()));
@@ -58,7 +65,7 @@ impl Consent {
     }
 
     /// Takes what was removed out of the log beside the database as well.
-    fn flush(&self) -> Result<()> {
+    pub(super) fn flush(&self) -> Result<()> {
         let truncate = "PRAGMA wal_checkpoint(TRUNCATE)";
         Ok(self.connection.query_row(truncate, params![], |_| Ok(()))?)
     }

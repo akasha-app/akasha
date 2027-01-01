@@ -78,7 +78,7 @@ main.addEventListener("submit", async (event) => {
   const form = event.target;
   const what = form.dataset.signs;
   const choice = event.submitter?.value;
-  const again = form.elements.again?.checked && choice !== "drop";
+  const again = form.querySelector("[name=again]:checked") && choice !== "drop";
   if (what === undefined || !(again || form.dataset.always !== undefined)) return;
   event.preventDefault();
   try {

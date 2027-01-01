@@ -335,3 +335,21 @@ fn the_history_keeps_the_whole_rhythm_that_was_replaced() {
     let log = f.log(&task);
     assert_eq!(log[1]["before"], json!({ "every": task["every"] }));
 }
+
+#[test]
+fn each_time_a_task_ends_is_counted_and_nothing_while_it_is_closed() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({ "at": "2026-12-21T09:00", "every": "day" }));
+    let id = task["id"].as_i64().unwrap();
+    assert_eq!(f.tasks.endings(id).unwrap(), Some(0));
+    let noted = f.change("comment", json!({ "task": id.to_string(), "text": "done" }));
+    assert_eq!(f.tasks.endings(id).unwrap(), Some(0));
+    let again = f.change("done", json!({ "task": noted["ref"] }));
+    assert_eq!(f.tasks.endings(id).unwrap(), Some(1), "it repeats");
+    let dropped = f.change("drop", json!({ "task": again["ref"] }));
+    assert_eq!(f.tasks.endings(id).unwrap(), None);
+    f.change("reopen", json!({ "task": dropped["ref"] }));
+    assert_eq!(f.tasks.endings(id).unwrap(), Some(2));
+    f.tasks.erase(id).unwrap();
+    assert_eq!(f.tasks.endings(id).unwrap(), None);
+}

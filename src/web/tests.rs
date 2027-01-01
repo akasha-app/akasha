@@ -137,6 +137,10 @@ impl Directory for Asked {
     fn ais(&self) -> Vec<String> {
         self.0.ais()
     }
+
+    fn endings(&self, task: i64) -> Option<usize> {
+        self.0.endings(task)
+    }
 }
 
 impl Beyond for Near {
@@ -1218,6 +1222,42 @@ fn two_that_wait() -> (Site, Device, String) {
 
 fn always(id: &str, answer: &str) -> String {
     format!("ref={id}%401&do=send&again=1&{answer}")
+}
+
+#[test]
+fn the_like_passes_until_the_task_ends_only_by_a_passkey_and_is_taken_back_without() {
+    let site = Site::beside(Near::default());
+    let device = Device::new();
+    let of_task = |id: &str| Action {
+        subject: "task:4".into(),
+        ..post(id)
+    };
+    site.waits(&of_task("a"));
+    site.waits(&post("z"));
+    let token = site.register(&device);
+    let page = site.ask(PUBLISHED, &token, "/", None).body;
+    assert_eq!(page.matches("until task 4 ends").count(), 1, "{page}");
+    let send = |id: &str, answer: &str| {
+        let form = format!("ref={id}%401&do=send&again=task&{answer}");
+        site.post(&token, "/actions", &form).status
+    };
+    assert_eq!(send("a", ""), StatusCode::FORBIDDEN);
+    assert!(site.consent().granted().unwrap().is_empty());
+    let answer = signed_to(&site, &device, Act::Get, PUBLISHED, "/actions a@1");
+    assert_eq!(send("a", &answer), StatusCode::SEE_OTHER);
+    assert_eq!(site.rules(), "");
+    let granted = site.consent().granted().unwrap();
+    assert_eq!(granted.len(), 1);
+    assert_ne!(send("z", ""), StatusCode::SEE_OTHER, "it is for no task");
+    assert_eq!(site.ask_again(&post("z")), Told::Waiting);
+
+    let settings = || site.ask(PUBLISHED, &token, "/settings", None).body;
+    assert!(settings().contains(&granted[0].describe()));
+    let form = format!("granted={}", granted[0].id);
+    let take_back = || site.post(&token, "/rules/granted", &form).status;
+    assert_eq!(take_back(), StatusCode::SEE_OTHER);
+    assert!(!settings().contains(&granted[0].describe()));
+    assert_eq!(take_back(), StatusCode::NOT_FOUND);
 }
 
 /// Whether the page would ask this browser for the passkey.

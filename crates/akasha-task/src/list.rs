@@ -61,6 +61,21 @@ impl Tasks {
         })
     }
 
+    /// How often the task was done or dropped so far, each time of one that
+    /// repeats among them. None while it is closed, or not there any more.
+    pub fn endings(&mut self, task: i64) -> Result<Option<usize>> {
+        self.store.read(|session| {
+            match session.find(task) {
+                Ok(task) if task.closed.is_none() => {}
+                Ok(_) | Err(TaskError::UnknownTask) => return Ok(None),
+                Err(error) => return Err(error),
+            }
+            let (log, _) = session.log(task, usize::MAX)?;
+            let ends = |entry: &&Value| matches!(entry["event"].as_str(), Some("done" | "drop"));
+            Ok(Some(log.iter().filter(ends).count()))
+        })
+    }
+
     /// Every task with a report the person has not read, however many.
     pub fn unread(&mut self, now: Timestamp) -> Result<Vec<Value>> {
         self.store.read(|session| {

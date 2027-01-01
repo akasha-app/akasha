@@ -172,6 +172,22 @@ impl Action {
         self.facts.only_reads.is_none() && self.facts.reaches_others.is_none()
     }
 
+    /// Whether it holds characters that change what a text says without being
+    /// seen in it.
+    pub(super) fn hides_something(&self) -> bool {
+        fn hides(value: &Value) -> bool {
+            match value {
+                Value::String(text) => text.contains(is_unseen),
+                Value::Array(several) => several.iter().any(hides),
+                Value::Object(named) => named
+                    .iter()
+                    .any(|(name, value)| name.contains(is_unseen) || hides(value)),
+                _ => false,
+            }
+        }
+        hides(&self.arguments) || self.shows.as_ref().is_some_and(|it| it.contains(is_unseen))
+    }
+
     /// Whether only the word of the service says that it reads. What is known
     /// of it counts instead.
     pub(super) fn is_claimed_to_read(&self) -> bool {
@@ -268,6 +284,13 @@ impl Action {
         let place = self.arguments.pointer(self.wording.as_ref()?)?;
         place.as_str()
     }
+}
+
+/// Whether the eye misses the character, though it can change what a text says.
+pub(crate) fn is_unseen(c: char) -> bool {
+    (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        || matches!(u32::from(c), 0xAD | 0x61C | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E
+            | 0x2060..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0xE0000..=0xE007F)
 }
 
 #[cfg(test)]
