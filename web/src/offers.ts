@@ -401,7 +401,7 @@ export function nameFlaw(name: string, taken: string[]): string {
 
 /** Keys would pass in the open to any other address. */
 export const addressFlaw = (address: string) =>
-  /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$))/.test(
+  /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$))/i.test(
     address,
   )
     ? ""

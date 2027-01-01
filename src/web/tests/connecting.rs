@@ -471,6 +471,7 @@ fn a_service_is_believed_only_with_a_passkey_and_until_the_person_says_otherwise
     assert_eq!(set("a9", "believe", &answer), StatusCode::NOT_FOUND);
 }
 
+const HERE_TOO: &str = "https: http://localhost:* http://127.0.0.1:*";
 const PLANS: &str =
     "service=mcp&how=sign-in&name=plans&address=http%3A%2F%2Flocalhost%3A4000%2Fmcp";
 
@@ -509,11 +510,23 @@ fn a_server_is_connected_by_the_address_the_passkey_was_asked_for() {
             .contains("form-action 'self' https: http://localhost:*")
     );
 
-    let here = PLANS.replace("localhost", "%5B%3A%3A1%5D");
-    let page = connect(&here, &format!("{typed} http://[::1]:4000/mcp "));
-    let response = page.into_response();
-    let policy = response.headers()[header::CONTENT_SECURITY_POLICY].to_str();
-    assert!(policy.unwrap().contains("form-action 'self' https: http:;"));
+    for (address, leads_to) in [
+        ("http://[::1]:4000/mcp", HERE_TOO),
+        ("HTTP://LOCALHOST:4000/mcp", HERE_TOO),
+        ("https://localhost:4000/mcp", HERE_TOO),
+        ("https://127.0.0.1/mcp", HERE_TOO),
+        ("http://localhost:4000/team tools/mcp", HERE_TOO),
+        ("https://localhost.example/mcp", "https:"),
+        ("https://mcp.example/localhost", "https:"),
+    ] {
+        let form = format!("service=mcp&how=sign-in&name=plans&address={address}");
+        let page = connect(&form, &format!("{typed} {address} "));
+        let response = page.into_response();
+        let policy = response.headers()[header::CONTENT_SECURITY_POLICY].to_str();
+        let forms = format!("form-action 'self' {leads_to};");
+        let policy = policy.unwrap();
+        assert!(policy.contains(&forms), "{address}: {policy}");
+    }
     gate.asked();
 
     let own =
