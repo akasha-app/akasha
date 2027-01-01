@@ -142,6 +142,8 @@ impl Lab {
         serde_json::from_slice(&stdout).unwrap()
     }
 
+    /// What it returns was read before `what` looked anywhere else, and a part
+    /// of it before the rest. Ask again for what came of it in another place.
     fn until(&self, what: impl Fn(&Value) -> bool) -> Value {
         let patience = Instant::now() + Duration::from_secs(60);
         loop {
@@ -404,7 +406,8 @@ fn what_no_run_could_handle_becomes_a_question_and_starts_no_more_runs() {
     let lab = Lab::new(10).start();
     lab.until(|status| status["serving"] != Value::Null);
     lab.receive(true);
-    let status = lab.until(|status| status["inbox"]["given_up"] == 1);
+    lab.until(|status| status["inbox"]["given_up"] == 1);
+    let status = lab.answer(&["status"]);
     assert_eq!(*runs(&status), 2);
     assert_eq!(status["latest"][0]["conversation"], "chat/D1/1");
     let asking = lab.answer(&["task", "list", "--state", "asking"]);
@@ -559,7 +562,8 @@ fn what_came_of_an_action_wakes_the_secretary_only_when_work_follows() {
         }));
     }
     let lab = lab.start();
-    let status = lab.until(|status| status["inbox"]["given_up"] == 1);
+    lab.until(|status| status["inbox"]["given_up"] == 1);
+    let status = lab.answer(&["status"]);
     assert_eq!(status["inbox"]["kept"], 1);
     assert_eq!(*runs(&status), 2, "only what failed was tried, twice");
 }
@@ -918,7 +922,8 @@ fn a_confined_secretary_hands_work_out_and_checks_it() {
     let lab = Lab::with_crew(STAND_IN);
     lab.add_task();
     let lab = lab.start();
-    let status = lab.until(|_| lab.task("1")["task"]["state"] == "done");
+    lab.until(|_| lab.task("1")["task"]["state"] == "done");
+    let status = lab.answer(&["status"]);
     assert_eq!(*runs(&status), 2);
     assert_eq!(status["today"]["crew"]["used"], 1);
     assert!(lab.path("home/carried-out").exists());
@@ -1003,7 +1008,8 @@ fn a_run_goes_on_when_its_programs_are_updated() {
     lab.until(|_| lab.path("data/data/task/begun").exists());
     lab.install("2");
     std::fs::remove_file(wait).unwrap();
-    let status = lab.until(|_| lab.task("1")["task"]["state"] == "done");
+    lab.until(|_| lab.task("1")["task"]["state"] == "done");
+    let status = lab.answer(&["status"]);
     assert_eq!(*runs(&status), 2, "{status:#}");
 }
 
