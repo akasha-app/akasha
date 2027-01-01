@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { byDay, t, time } from "./language.ts";
-import { createLimit, createOpen } from "./list.ts";
+import { BACK, createLimit, createOpen } from "./list.ts";
 import {
   type Call,
   callState,
@@ -146,6 +146,12 @@ export function SentPage() {
     () => "sent",
     () => calls().map((call) => call.call),
   );
+  const listed = (all = calls()) => all.find(({ call }) => call === open());
+  // What leads here from elsewhere can be older than what the list begins with.
+  const earlier = createReading<{ calls: Call[] }>({
+    path: () =>
+      reading.told()?.more && !listed() ? `/api/sent?limit=${BACK}` : undefined,
+  });
   return (
     <Split
       title={t("Sent", "送ったもの")}
@@ -188,7 +194,7 @@ export function SentPage() {
     >
       <Show when={open()} keyed>
         {(id) => (
-          <CallView id={id} call={calls().find((call) => call.call === id)} />
+          <CallView id={id} call={listed() ?? listed(earlier.told()?.calls)} />
         )}
       </Show>
     </Split>

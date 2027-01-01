@@ -80,6 +80,12 @@ Web page shows the rest:
 | Other AIs | Which were let in and what each is shown, which is changed there |
 | Settings | The passkeys and logging out, erasing, and what is set in the files, only for reading |
 
+From every page the person can search for a page or a thing by a name, a number
+or a word and go there. The browser looks through what the pages were told
+anyway, and of what grows only through the latest, so nothing is kept for the
+search and nothing else learns what was searched for. Below ⌘K, or Ctrl K where
+there is no ⌘, it opens; J and K step through the list of a page.
+
 On the Inbox the person can say “this was not worth it” or “you should have
 woken up for this”. Triage gets these as examples. “Look at this now” hands
 an item to the secretary.
