@@ -202,6 +202,7 @@ fn an_account_is_in_doubt_until_something_was_known_of_it() {
         listening,
         trouble: trouble.map(|code| code.parse().unwrap()),
         reading: None,
+        description: None,
         ended: None,
     };
     let mut known = BTreeSet::new();

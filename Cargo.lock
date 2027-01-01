@@ -158,9 +158,10 @@ dependencies = [
 [[package]]
 name = "akasha-gate"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8#38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=5d8e23a8950b760acef14daa5be67b98ee006951#5d8e23a8950b760acef14daa5be67b98ee006951"
 dependencies = [
  "akasha-gate-connector",
+ "akasha-gate-connector-described",
  "akasha-gate-connector-github",
  "akasha-gate-connector-slack",
  "akasha-gate-core",
@@ -178,7 +179,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8#38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=5d8e23a8950b760acef14daa5be67b98ee006951#5d8e23a8950b760acef14daa5be67b98ee006951"
 dependencies = [
  "jiff 1.1.1",
  "reqwest",
@@ -191,9 +192,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "akasha-gate-connector-described"
+version = "0.0.0"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=5d8e23a8950b760acef14daa5be67b98ee006951#5d8e23a8950b760acef14daa5be67b98ee006951"
+dependencies = [
+ "akasha-gate-connector",
+ "akasha-gate-connector-mcp",
+ "base64",
+ "getrandom 0.4.4",
+ "jiff 1.1.1",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "akasha-gate-connector-github"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8#38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=5d8e23a8950b760acef14daa5be67b98ee006951#5d8e23a8950b760acef14daa5be67b98ee006951"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-connector-mcp",
@@ -210,7 +229,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-mcp"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8#38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=5d8e23a8950b760acef14daa5be67b98ee006951#5d8e23a8950b760acef14daa5be67b98ee006951"
 dependencies = [
  "akasha-gate-connector",
  "futures-util",
@@ -224,7 +243,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-slack"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8#38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=5d8e23a8950b760acef14daa5be67b98ee006951#5d8e23a8950b760acef14daa5be67b98ee006951"
 dependencies = [
  "akasha-gate-connector",
  "futures-util",
@@ -240,7 +259,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-core"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8#38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=5d8e23a8950b760acef14daa5be67b98ee006951#5d8e23a8950b760acef14daa5be67b98ee006951"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-vault",
@@ -260,7 +279,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-vault"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8#38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=5d8e23a8950b760acef14daa5be67b98ee006951#5d8e23a8950b760acef14daa5be67b98ee006951"
 dependencies = [
  "age",
  "akasha-gate-connector",
@@ -274,7 +293,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-web"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8#38c5cefa3ce3b35a7c041d6fb2b2c3452ad4ccc8"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=5d8e23a8950b760acef14daa5be67b98ee006951#5d8e23a8950b760acef14daa5be67b98ee006951"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-core",
@@ -3909,6 +3928,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

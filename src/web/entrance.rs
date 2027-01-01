@@ -278,6 +278,7 @@ mod tests {
             name: "hub".into(),
             service: "github".into(),
             person: None,
+            description: None,
             replace: false,
         };
         let back = "/accounts/connect";

@@ -85,6 +85,8 @@ CREATE TABLE IF NOT EXISTS spent(
   subject TEXT NOT NULL,
   reads INTEGER NOT NULL,
   at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS trusted(
+  connection TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS seen(
   what TEXT PRIMARY KEY,
   mark TEXT NOT NULL);
@@ -220,6 +222,8 @@ pub enum Decided {
     Rule {
         rule: String,
     },
+    /// The service says that it only reads, and the person trusts it in that.
+    Claim,
     Model {
         why: String,
     },
@@ -402,13 +406,27 @@ impl Consent {
         } else if action.class() == Class::Read {
             // Reading cannot wait for an answer, so `ask` keeps it back too.
             match judge(&tx, &rules, action, now)? {
-                _ if !spend(&tx, action, READINGS_AN_HOUR, now)? => stop("too_often"),
+                _ if !spend(&tx, action, true, now)? => stop("too_often"),
                 Some(rule) if rule.decision != Decision::Allow => stop("rule"),
                 _ => Answer::Pass,
             }
         } else {
             forget_forbidden(&tx, &rules, directory, now)?;
-            match find(&tx, &action.id)? {
+            let asked = find(&tx, &action.id)?;
+            let is_open = |asked: &Asked| {
+                asked.action.round == action.round
+                    && (asked.state.is_undecided() || asked.state == State::Approved)
+            };
+            let passes =
+                asked.as_ref().is_none_or(is_open) && passes_by_claim(&tx, &rules, action, now)?;
+            match asked {
+                _ if passes && !spend(&tx, action, true, now)? => stop("too_often"),
+                Some(mut asked) if passes => {
+                    asked.put(State::Passed, None, Some(Decided::Claim));
+                    save(&tx, &mut asked, now)?;
+                    asked.answer()
+                }
+                None if passes => Answer::Pass,
                 Some(asked) if asked.action.round == action.round => {
                     again(&tx, &rules, policy, asked, action, now)?
                 }
@@ -417,7 +435,7 @@ impl Consent {
                     let round = supersede(&tx, asked, action)?;
                     first(&tx, &rules, action, round, limits, now)?
                 }
-                None if !spend(&tx, action, ACTIONS_AN_HOUR, now)? => stop("too_often"),
+                None if !spend(&tx, action, false, now)? => stop("too_often"),
                 None => first(&tx, &rules, action, 1, limits, now)?,
             }
         };
@@ -685,7 +703,7 @@ impl Consent {
     ) -> Result<Rule> {
         let wrong = |why: &str| Error::Malformed(why.into());
         let action = self.asked(id)?.ok_or(Error::Unknown("action"))?.action;
-        if action.targets.is_empty() || action.targets.iter().any(|one| one.id.is_empty()) {
+        if action.targets.iter().any(|one| one.id.is_empty()) {
             return Err(wrong("nobody knows what this action is done to"));
         }
         let who = match &action.caller {
@@ -763,6 +781,22 @@ impl Consent {
             true => self.note_seen("rules", &digest(after)),
             false => Ok(()),
         }
+    }
+
+    /// Whether what the service of this account says only reads passes unasked.
+    /// The person says so for the account there is, and not for the next one
+    /// under its name.
+    pub fn trust(&mut self, connection: &str, trusts: bool) -> Result<()> {
+        let sql = match trusts {
+            true => "INSERT OR IGNORE INTO trusted VALUES(?)",
+            false => "DELETE FROM trusted WHERE connection=?",
+        };
+        self.connection.execute(sql, [connection])?;
+        Ok(())
+    }
+
+    pub fn trusts(&mut self, connection: &str) -> Result<bool> {
+        is_trusted(&self.begin()?, connection)
     }
 
     fn rules_text(&mut self) -> Result<String> {
@@ -1261,11 +1295,14 @@ impl Asked {
 /// Counts an action for the work it belongs to, however many runs that has.
 /// False when it did as many within the hour. One that is asked about again
 /// was counted already.
-fn spend(tx: &Transaction, action: &Action, most: usize, now: Timestamp) -> Result<bool> {
+fn spend(tx: &Transaction, action: &Action, reads: bool, now: Timestamp) -> Result<bool> {
     let hour_ago = (now - SignedDuration::from_hours(1)).as_millisecond();
     tx.execute("DELETE FROM spent WHERE at<=?", [hour_ago])?;
     let sql = "SELECT count(*), coalesce(sum(id=?3),0) FROM spent WHERE subject=?1 AND reads=?2";
-    let reads = action.class() == Class::Read;
+    let most = match reads {
+        true => READINGS_AN_HOUR,
+        false => ACTIONS_AN_HOUR,
+    };
     let values = params![action.subject, reads, action.id];
     let (spent, again): (i64, i64) =
         tx.query_row(sql, values, |row| Ok((row.get(0)?, row.get(1)?)))?;
@@ -1302,6 +1339,12 @@ fn supersede(tx: &Transaction, mut before: Asked, action: &Action) -> Result<u32
     save(tx, &mut before, since)?;
     words::drop_subject(tx, &grounds(&action.id))?;
     Ok(before.round + 1)
+}
+
+fn is_trusted(tx: &Transaction, connection: &str) -> Result<bool> {
+    let sql = "SELECT 1 FROM trusted WHERE connection=?";
+    let found = tx.query_row(sql, [connection], |_| Ok(())).optional()?;
+    Ok(found.is_some())
 }
 
 fn another() -> Error {
@@ -1506,6 +1549,21 @@ fn judge(
     Ok(found.map(|pinned| pinned.rule.clone()))
 }
 
+/// Whether it goes by the word of a service the person trusts. What a rule asks
+/// about waits for the person, which what is known to read cannot do.
+fn passes_by_claim(
+    tx: &Transaction,
+    rules: &[Pinned],
+    action: &Action,
+    now: Timestamp,
+) -> Result<bool> {
+    if !action.is_claimed_to_read() || !is_trusted(tx, &action.connection)? {
+        return Ok(false);
+    }
+    let rule = judge(tx, rules, action, now)?;
+    Ok(rule.is_none_or(|rule| rule.decision == Decision::Allow))
+}
+
 /// How many actions like it a rule let through for these targets since then.
 fn allowed_since(
     tx: &Transaction,
@@ -1517,11 +1575,16 @@ fn allowed_since(
     let since = since.as_millisecond();
     let passed = select(tx, which, params![action.connection, since])?;
     let counts = |one: &&Asked| {
-        let to = |target: &Target| targets.contains(&target.id);
+        let to = &one.action.targets;
+        let is_there = match targets.is_empty() {
+            // A rule for a target nobody knows.
+            true => to.is_empty(),
+            false => to.iter().any(|target| targets.contains(&target.id)),
+        };
         !one.failed
             && one.action.caller.is(&action.caller)
             && one.action.tool == action.tool
-            && one.action.targets.iter().any(to)
+            && is_there
             && matches!(one.decided, Some(Decided::Rule { .. }))
     };
     Ok(passed.iter().filter(counts).count())

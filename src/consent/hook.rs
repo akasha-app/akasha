@@ -322,6 +322,7 @@ fn action_of(call: &Call, question: &gate::Question) -> Option<Action> {
             reaches_others: known.reaches_others,
             can_be_undone: known.undo,
         },
+        claims_to_read: call.claimed.reads_only == Some(true),
         reach: known.reach.map(|reach| Reach {
             kind: reach.kind,
             public: reach.public,

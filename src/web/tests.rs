@@ -1,7 +1,7 @@
 use super::passkey::tests::Device;
 use super::*;
 use crate::consent::tests::{Studio, issue, post};
-use crate::consent::{Action, Answer as Told, Caller, Directory, State, Verdict};
+use crate::consent::{Action, Answer as Told, Caller, Directory, Facts, State, Verdict};
 use crate::outside::Connecting;
 use crate::tasks::{Item, Place, Stage};
 use akasha_gate::{
@@ -1069,6 +1069,44 @@ fn the_like_passes_from_now_on_only_by_a_passkey_answered_for_that_action() {
     assert_eq!(site.ask_again(&saying("b", "Another.")), Told::Pass);
     site.reset();
     assert_eq!(again(&answer), StatusCode::FORBIDDEN, "used");
+}
+
+#[test]
+fn a_tool_whose_target_nobody_knows_is_let_pass_as_a_whole_and_the_page_says_so() {
+    let site = Site::beside(Near::default());
+    let device = Device::new();
+    let search = |id: &str, text: &str| Action {
+        targets: Vec::new(),
+        facts: Facts::default(),
+        claims_to_read: true,
+        ..saying(id, text)
+    };
+    site.waits(&search("a", "paper"));
+    site.waits(&post("b"));
+    let token = site.register(&device);
+    let page = site.ask(PUBLISHED, &token, "/", None).body;
+    let form = |id: &str| {
+        let forms = page.split("<form").filter(|form| form.contains(id));
+        forms.collect::<String>()
+    };
+    let (unknown, known) = (form(r#"value="a@1""#), form(r#"value="b@1""#));
+    let cannot = "cannot be narrowed to one place";
+    let claims = "The service says that it only reads";
+    assert!(
+        unknown.contains(cannot) && unknown.contains(claims),
+        "{unknown}"
+    );
+    assert!(
+        !known.contains(cannot) && !known.contains(claims),
+        "{known}"
+    );
+
+    let answer = signed_to(&site, &device, Act::Get, PUBLISHED, "/actions a@1");
+    let reply = site.post(&token, "/actions", &always("a", &answer));
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(site.ask_again(&search("a", "paper")), Told::Pass);
+    assert_eq!(site.ask_again(&search("c", "ink")), Told::Pass);
+    assert_eq!(site.ask_again(&post("b")), Told::Waiting);
 }
 
 /// A site with two actions that wait, a device and its login.

@@ -30,6 +30,8 @@ struct Written {
     action: String,
     #[serde(default)]
     to: Vec<String>,
+    #[serde(default)]
+    unknown_target: bool,
     decision: Decision,
     per_day: Option<u32>,
     until: Option<toml::value::Datetime>,
@@ -43,7 +45,8 @@ pub struct Rule {
     pub who: Option<String>,
     pub account: String,
     pub action: String,
-    /// Empty stands for every target.
+    /// Empty stands for every target. Of a rule that allows it stands for a
+    /// target nobody knows, and for no other.
     pub to: Vec<String>,
     pub decision: Decision,
     pub per_day: Option<u32>,
@@ -129,8 +132,11 @@ fn check(written: Written) -> Result<Rule, &'static str> {
         true => Vec::new(),
         false => written.to,
     };
-    if allows && to.is_empty() {
-        return Err("a rule that allows names its targets in `to`");
+    if written.unknown_target && !(allows && to.is_empty()) {
+        return Err("`unknown_target` belongs to a rule that allows and has no `to`");
+    }
+    if allows && to.is_empty() && !written.unknown_target {
+        return Err("a rule that allows names its targets in `to`, or has `unknown_target = true`");
     }
     if allows && written.per_day.is_none_or(|most| most == 0) {
         return Err("a rule that allows says how many `per_day`");
@@ -163,9 +169,16 @@ impl Rule {
 
     fn targets(&self) -> String {
         match self.to.is_empty() {
+            true if self.is_for_unknown() => "targets nobody knows".into(),
             true => "anything".into(),
             false => self.to.join(", "),
         }
+    }
+
+    /// Whether it allows a tool where nobody knows what that is done to. Once
+    /// the target is known, the person can say which, so it holds no more.
+    pub(super) fn is_for_unknown(&self) -> bool {
+        self.decision == Decision::Allow && self.to.is_empty()
     }
 
     fn line(&self, to: &str) -> String {
@@ -195,14 +208,18 @@ impl Rule {
             Decision::Ask => "ask",
             Decision::Never => "never",
         };
-        let to: Vec<String> = self.to.iter().map(|one| text(one)).collect();
-        // A line break in a name would end the comment.
-        let named: String = named.chars().filter(|one| !one.is_control()).collect();
+        let to = if self.is_for_unknown() {
+            "unknown_target = true".into()
+        } else {
+            let to: Vec<String> = self.to.iter().map(|one| text(one)).collect();
+            // A line break in a name would end the comment.
+            let named: String = named.chars().filter(|one| !one.is_control()).collect();
+            format!("to = [{}] # {named}", to.join(", "))
+        };
         let mut entry = format!(
-            "[[rule]]\naccount = {}\naction = {}\nto = [{}] # {named}\ndecision = \"{decision}\"\n",
+            "[[rule]]\naccount = {}\naction = {}\n{to}\ndecision = \"{decision}\"\n",
             text(&self.account),
             text(&self.action),
-            to.join(", "),
         );
         if let Some(who) = &self.who {
             entry += &format!("who = {}\n", text(who));
@@ -300,6 +317,9 @@ impl Pinned {
     /// it too, and wherever it may lie in.
     fn holds_for(&self, target: &Target) -> bool {
         let names = |id: &String| self.targets.contains(id);
+        if self.rule.is_for_unknown() {
+            return target.id.is_empty();
+        }
         self.targets.is_empty()
             || names(&target.id)
             || self.rule.decision != Decision::Allow
@@ -539,6 +559,12 @@ mod tests {
             rule("*", good),
             rule("studio", "decision = \"allow\"\nper_day = 1\n"),
             rule("studio", "to = []\ndecision = \"allow\"\nper_day = 1\n"),
+            rule(
+                "studio",
+                "to = [\"#a\"]\nunknown_target = true\ndecision = \"allow\"\nper_day = 1\n",
+            ),
+            rule("studio", "unknown_target = true\ndecision = \"allow\"\n"),
+            rule("studio", "unknown_target = true\ndecision = \"never\"\n"),
             rule(
                 "studio",
                 "to = [\"*\"]\ndecision = \"allow\"\nper_day = 1\n",
