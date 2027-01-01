@@ -173,6 +173,8 @@ export interface Item {
   person: boolean;
   what: string | null;
   thing: string | null;
+  /** Whether only the beginning of the text came. */
+  cut: boolean;
   text: string;
   link: Link | null;
   run: number | null;
@@ -217,7 +219,12 @@ const happenings: Record<string, () => string> = {
   changed: () => t("changed", "変わった"),
 };
 export const happened = (item: Item) =>
-  item.what ? (happenings[item.what]?.() ?? item.what) : "";
+  [
+    item.what && (happenings[item.what]?.() ?? item.what),
+    item.cut && t("only its beginning came", "届いたのは冒頭だけ"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 const firstLine = (text: string) => text.trim().split("\n")[0] ?? "";
 

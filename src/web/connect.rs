@@ -101,17 +101,54 @@ fn words(service: &Connector, way: &Way, site: &str) -> Words {
             step(MIGHT);
             "GitHub, with a token of your own".into()
         }
-        ("linear", By::SignIn) => {
-            step("Go on here. There is nothing to type on the next page.");
-            step("Linear asks you to allow Gate, and leads you back.");
-            step(LITTLE);
-            "Linear, by signing in there".into()
-        }
         ("linear", By::Keys) => {
             step("In the settings of your account at Linear, make a personal API key.");
             step("Go on here, and paste the key on the next page.");
-            step(LITTLE);
+            step(NOTHING);
+            step(ASKED);
             "Linear, with a key of your own".into()
+        }
+        (service @ ("gmail" | "google_calendar"), By::SignIn) => {
+            step(&format!(
+                "Leave the type at Web application and have the client used for an AI agent. Under Authorized redirect URIs, add {site}{BACK}."
+            ));
+            step("Agree to what Google asks, and copy the Client ID and the Client secret.");
+            step(
+                "Go on here, and paste both on the next page. Gate keeps them in its vault, encrypted, to renew the sign-in.",
+            );
+            step(
+                "Google asks you to allow the client, and leads you back. Where its project is only being tested, Google ends the sign-in after seven days.",
+            );
+            let title = match service {
+                "gmail" => {
+                    step(
+                        "Gate looks every few minutes at the newest conversations in the inbox, and of each with something new the beginning of its latest message arrives. After a pause in which a great many came, the older ones are missing. Mail can be read, sorted and drafted there. You send it yourself.",
+                    );
+                    "Gmail"
+                }
+                _ => {
+                    step(
+                        "Gate looks every few minutes, and what is new or changed in your main calendar for the next seven days arrives.",
+                    );
+                    "Google Calendar"
+                }
+            };
+            step(ASKED);
+            format!("{title}, by signing in at Google")
+        }
+        (service @ ("linear" | "clickup" | "slite"), By::SignIn) => {
+            let title = match service {
+                "linear" => "Linear",
+                "clickup" => "ClickUp",
+                _ => "Slite",
+            };
+            step("Go on here. There is nothing to type on the next page.");
+            step(&format!(
+                "{title} asks you to allow Gate, and leads you back."
+            ));
+            step(NOTHING);
+            step(ASKED);
+            format!("{title}, by signing in there")
         }
         (ANY, By::SignIn) => {
             step(
@@ -120,13 +157,15 @@ fn words(service: &Connector, way: &Way, site: &str) -> Words {
             step(
                 "Go on here. The service asks you to allow Gate, and leads you back. One that asks nobody to sign in is connected at once.",
             );
-            step(LITTLE);
+            step(NOTHING);
+            step(ASKED);
             "Any other service with an MCP server, by signing in there".into()
         }
         (ANY, By::Keys) => {
             step("Get a key or token for its MCP server at the service.");
             step("Go on here, and paste it on the next page.");
-            step(LITTLE);
+            step(NOTHING);
+            step(ASKED);
             "Any other service with an MCP server, with a key you have".into()
         }
         (other, By::SignIn) => {
@@ -144,6 +183,9 @@ fn words(service: &Connector, way: &Way, site: &str) -> Words {
     {
         steps.insert(0, app(service.service(), definition));
     }
+    if is_of_google(service.service()) && way.by == By::SignIn {
+        steps.insert(0, client_at_google());
+    }
     Words {
         title,
         steps,
@@ -151,12 +193,16 @@ fn words(service: &Connector, way: &Way, site: &str) -> Words {
     }
 }
 
-/// Whether the person can sign in again and it stays the same account. At Slack
-/// that makes another one.
+/// Whether the person can sign in again and it stays the same account.
 pub(super) fn can_sign_in_again(services: &[Connector], account: &Account) -> bool {
     let service = services.iter().find(|one| one.service() == account.service);
-    account.service != "slack"
-        && service.is_some_and(|one| one.ways().iter().any(|way| way.by == By::SignIn))
+    service.is_some_and(Connector::is_for_the_same)
+}
+
+/// Whether the service hands out keys the person can give to the account.
+pub(super) fn takes_keys(services: &[Connector], account: &Account) -> bool {
+    let service = services.iter().find(|one| one.service() == account.service);
+    service.is_some_and(|one| one.ways().iter().any(|way| way.by == By::Keys))
 }
 
 /// How the person signs in again to an account there is.
@@ -169,6 +215,13 @@ pub(super) fn steps_again(service: &str, site: &str) -> Vec<String> {
             "Copy its Client ID. GitHub shows a client secret only once, so generate a new one if you did not keep it.".into(),
             "Press the button here, and paste both on the next page. GitHub leads you back.".into(),
         ],
+        service if is_of_google(service) => vec![
+            format!(
+                "At https://console.cloud.google.com/auth/clients, open the client you made. Its Authorized redirect URIs have to name {site}{BACK}."
+            ),
+            "Copy its Client ID. Google shows a client secret only once, so add a new one if you did not keep it.".into(),
+            "Press the button here, and paste both on the next page. Google leads you back.".into(),
+        ],
         _ => vec![
             "Press the button here, and go on from the next page.".into(),
             "The service leads you back.".into(),
@@ -180,9 +233,23 @@ pub(super) fn steps_again(service: &str, site: &str) -> Vec<String> {
 const MIGHT: &str = "What is done there is done in your name, with the tools GitHub offers. They can merge, push and delete files and whole repositories wherever you can. Your rules and your answers on the Desk decide what of it happens.";
 
 /// What an account means that Gate has no code for.
-const LITTLE: &str = "Gate does not know what the tools there do, and nothing that happens there arrives. So you are asked about each call, until you make a rule for the tool, or choose in the settings to believe what the service says only reads.";
+const ASKED: &str = "Gate does not know what the tools there do. So you are asked about each call, until you make a rule for the tool, or choose under Accounts to believe what the service says only reads.";
+
+const NOTHING: &str = "Nothing that happens there arrives.";
 
 const INVITE: &str = "Afterwards, invite the app to each channel it should know of, by typing /invite @Akasha there.";
+
+fn is_of_google(service: &str) -> bool {
+    matches!(service, "gmail" | "google_calendar")
+}
+
+/// One client does for every service of Google, so the link asks for them all.
+fn client_at_google() -> Html {
+    html!(
+        r#"<a href="{}" target="_blank" rel="noopener noreferrer">Make a client at Google</a> that only you can use: choose a new project, or one of your own. Where you have made it before, go on with that one."#,
+        "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true"
+    )
+}
 
 /// How the person makes the app the keys are those of.
 fn app(service: &str, definition: &str) -> Html {

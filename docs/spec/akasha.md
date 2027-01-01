@@ -180,7 +180,9 @@ an `arrival` of the kind `change`. The Triage model judges it as every other
 item, by what happened to which thing, how the thing stood then and what was
 written. That the service tells the person of it, as `for_person` says, is a
 clue for the model and wakes nobody by itself. What the secretary did there
-itself is skipped.
+itself is skipped where Gate can tell. It cannot for a service it knows [only by a
+description](https://github.com/akasha-app/akasha-gate/blob/main/docs/spec/described.md#news),
+such as a calendar.
 
 Nothing in a change is the person's word, whoever's account made it. It belongs
 to no conversation: nobody is answered there, and the report of a task that came

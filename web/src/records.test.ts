@@ -49,6 +49,10 @@ test("what arrived is called by who said what, or by the thing it is about", () 
   const changed = item({ thing: "press#12", who: "mika", what: "commented" });
   expect(itemTitle(changed)).toBe("press#12");
   expect(itemLine(changed)).toBe("New · studio · mika commented");
+  const begun = item({ thing: "Bowls", what: "created", cut: true });
+  expect(itemLine(begun)).toBe(
+    "New · studio · created · only its beginning came",
+  );
   const note = item({ service: null, entity: "Paper", source: "notes" });
   expect(itemTitle(note)).toBe("Paper");
 });

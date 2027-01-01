@@ -37,6 +37,11 @@ impl<'a> Changed<'a> {
         self.0["text"].as_str().unwrap_or_default()
     }
 
+    /// Whether only the beginning of it came.
+    pub fn is_cut(self) -> bool {
+        self.0["cut"] == true
+    }
+
     /// What happened. Services add words of their own for it.
     pub fn what(self) -> &'static str {
         match self.0["what"].as_str() {
@@ -97,6 +102,7 @@ impl<'a> Changed<'a> {
             ("for_person", self.0["for_person"].clone()),
             ("reason", self.0["reason"].clone()),
             ("made_for", json!(made_for)),
+            ("cut", json!(self.is_cut().then_some(true))),
         ]
     }
 

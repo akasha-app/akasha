@@ -3,8 +3,9 @@
 
 use crate::calls::asked_in;
 use crate::desk::Browser;
-use crate::lab::{Lab, until};
+use crate::lab::{Beside, Lab, until};
 use crate::run::Run;
+use akasha::inbox::Inbox;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{Method, StatusCode, Uri};
@@ -19,6 +20,7 @@ use std::sync::{Arc, Mutex};
 struct Plans {
     port: u16,
     issues: Arc<Mutex<Vec<Value>>>,
+    mails: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Plans {
@@ -53,6 +55,7 @@ impl Plans {
         match tool {
             "get_team" => json!({ "id": "t1", "name": "Studio" }),
             "list_issues" => json!({ "issues": *issues, "hasNextPage": false }),
+            "search_threads" => json!({ "threads": *self.mails.lock().unwrap() }),
             "save_issue" => {
                 let n = issues.len() + 1;
                 let issue = json!({
@@ -79,6 +82,7 @@ fn tools() -> Value {
     json!([
         tool("get_team", true, &["query"]),
         tool("list_issues", true, &["team"]),
+        tool("search_threads", true, &["query", "pageSize", "view"]),
         tool("save_issue", false, &["title", "team", "description"]),
     ])
 }
@@ -177,6 +181,82 @@ fn a_service_gate_knows_nothing_of_is_used_as_far_as_the_person_says() {
     let_pass(&desk, &run, &waits, "Cut the mats");
     assert_eq!(state(&save(&run, "Hang the prints", "ENG")), "done");
     assert_eq!(state(&save(&run, "Call the bank", "OPS")), "waiting");
+}
+
+/// Nobody can tell whether another word means the same place.
+#[test]
+fn a_place_the_person_forbids_is_not_reached_by_another_name_for_it() {
+    let (lab, run, desk, plans) = connected("");
+    let typed = [("target", "save_issue team")];
+    let said = desk.send(&accounts(&desk), &["/accounts/describe"], &typed);
+    assert_eq!(said.status, 303, "{}", said.body);
+    let rule = |to: &str, decision: &str| {
+        format!(
+            "[[rule]]\naccount = \"plans\"\naction = \"save_issue\"\nto = [\"team:{to}\"]\ndecision = \"{decision}\"\n"
+        )
+    };
+    let says = |rules: &[String]| std::fs::write(lab.places.rules(), rules.concat()).unwrap();
+
+    says(&[rule("ENG", "never")]);
+    for team in ["ENG", "Engineering", "OPS"] {
+        let stopped = save(&run, "Dry the proofs", team);
+        assert_eq!(stopped["gate"]["code"], "rule", "{stopped}");
+    }
+    let nowhere = json!({ "title": "Dry the proofs" });
+    let stopped = run.call("plans__save_issue", nowhere);
+    assert_eq!(stopped["gate"]["code"], "rule", "{stopped}");
+    let allows = rule("OPS", "allow") + "per_day = 9\n";
+    says(&[rule("ENG", "ask"), allows.clone()]);
+    let waits = save(&run, "Order paper", "OPS");
+    assert_eq!(state(&waits), "waiting", "{waits}");
+    says(&[allows]);
+    assert_eq!(state(&save(&run, "Cut the mats", "OPS")), "done");
+    assert_eq!(state(&save(&run, "Cut the mats", "Operations")), "waiting");
+    assert_eq!(plans.titles(), ["Cut the mats"]);
+}
+
+#[test]
+fn a_mail_that_comes_reaches_the_inbox() {
+    let mailbox = Plans::open();
+    // What is older than a day is no news when it first shows up.
+    let now = jiff::Timestamp::now().to_string();
+    let mail = |id: &str, subject: &str| {
+        json!({
+            "id": id, "viewUrl": format!("https://mail.example/{id}"),
+            "messages": [{ "date": now, "subject": subject,
+                           "snippet": "The glaze is dry.", "sender": "mika@pottery.example" }],
+        })
+    };
+    mailbox.mails.lock().unwrap().push(mail("m1", "An old one"));
+    let service = Beside::Described {
+        service: "gmail",
+        port: mailbox.port,
+    };
+    let lab = Lab::beside("", &[service]);
+    let desk = lab.desk();
+    until("Gate looks there", || {
+        let accounts = desk.open("/api/accounts").body;
+        let accounts: Value = serde_json::from_str(&accounts).ok()?;
+        let accounts = accounts["accounts"].as_array()?;
+        let mail = accounts.iter().find(|one| one["name"] == "gmail")?;
+        (mail["listening"] == true).then_some(())
+    });
+    // To forbid one of its tools says nothing of what may come in.
+    let rule = "[[rule]]\naccount = \"gmail\"\naction = \"save_issue\"\nto = [\"*\"]\ndecision = \"never\"\n";
+    std::fs::write(lab.places.rules(), rule).unwrap();
+    mailbox.mails.lock().unwrap().insert(0, mail("m2", "Bowls"));
+    let inbox = Inbox::open(&lab.places.inbox()).unwrap();
+    let all = until("the mail is there", || {
+        let all = inbox.latest(&[], 9).unwrap();
+        (!all.is_empty()).then_some(all)
+    });
+    assert_eq!(all.len(), 1, "what was there before is no news");
+    let arrived = all[0].change.arrival.as_ref().unwrap();
+    assert_eq!(arrived["item"]["title"], "Bowls");
+    assert_eq!(arrived["text"], "The glaze is dry.");
+    assert_eq!(arrived["cut"], true, "the service gives no more of it");
+    assert_eq!(arrived["user_name"], "mika@pottery.example");
+    assert!(!all[0].person, "the service alone says who wrote it");
 }
 
 #[test]

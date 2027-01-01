@@ -8,7 +8,7 @@ use crate::wire;
 use akasha::outside::Key;
 use akasha::places::Places;
 use akasha::serve;
-use akasha_gate::testing::Board;
+use akasha_gate::testing::{Board, Described};
 use akasha_gate::{Connector, Gate, KeySource, MasterKey, Settings, Web};
 use serde_json::json;
 use std::cell::Cell;
@@ -42,6 +42,34 @@ pub struct Lab {
     seen: Cell<i64>,
 }
 
+/// What stands in for a service besides the board, each with one account.
+pub enum Beside {
+    /// GitHub, with the account `hub`.
+    Hub(Hub),
+    /// A service whose description comes with Gate, with an account called as it is.
+    Described { service: &'static str, port: u16 },
+}
+
+impl Beside {
+    fn connector(&self) -> Connector {
+        match self {
+            Self::Hub(hub) => hub.service().connector(),
+            Self::Described { service, port } => Described::at(service, *port).connector(),
+        }
+    }
+
+    async fn connect(&self, gate: &Gate) {
+        let connected = match self {
+            Self::Hub(hub) => hub.service().connect(gate, "hub", hub::TOKEN).await,
+            Self::Described { service, port } => {
+                let described = Described::at(service, *port);
+                described.connect(gate, service, "a key").await
+            }
+        };
+        connected.unwrap();
+    }
+}
+
 /// Waits for something that has to come.
 pub fn until<T>(what: &str, look: impl Fn() -> Option<T>) -> T {
     until_within(Duration::from_secs(30), what, look)
@@ -66,11 +94,11 @@ impl Lab {
 
     /// The same with these settings besides.
     pub fn with(settings: &str) -> Self {
-        Self::with_hub(settings, None)
+        Self::beside(settings, &[])
     }
 
-    /// The same with the account `hub` at what stands in for GitHub.
-    pub fn with_hub(settings: &str, hub: Option<&Hub>) -> Self {
+    /// The same with these services besides.
+    pub fn beside(settings: &str, others: &[Beside]) -> Self {
         let dir = tempfile::tempdir_in(&*ALL).unwrap().keep();
         let places = Places::at(dir.join("data")).unwrap();
         std::fs::create_dir_all(places.component("gate")).unwrap();
@@ -84,9 +112,9 @@ impl Lab {
 
         let (board, key) = (Board::new(), MasterKey::generate());
         let key = || MasterKey::parse(&key).unwrap();
-        connect(&places, &board, hub, key());
+        connect(&places, &board, others, key());
         {
-            let (places, services) = (places.clone(), connectors(&board, hub));
+            let (places, services) = (places.clone(), connectors(&board, others));
             let key = Key::Given(key());
             std::thread::spawn(move || serve::serve(&places, key, services).unwrap());
         }
@@ -124,20 +152,20 @@ impl Lab {
     }
 }
 
-fn connectors(board: &Board, hub: Option<&Hub>) -> Vec<Connector> {
-    let hub = hub.map(|hub| hub.service().connector());
+fn connectors(board: &Board, others: &[Beside]) -> Vec<Connector> {
+    let others = others.iter().map(Beside::connector);
     let described = akasha_gate::connectors().into_iter();
     let described = described.filter(Connector::takes_description);
-    let made_up = [board.connector()].into_iter().chain(hub);
+    let made_up = [board.connector()].into_iter().chain(others);
     made_up.chain(described).collect()
 }
 
 /// Gate runs before Akasha does, so that there is an account from the start.
-fn connect(places: &Places, board: &Board, hub: Option<&Hub>, key: MasterKey) {
+fn connect(places: &Places, board: &Board, others: &[Beside], key: MasterKey) {
     let settings = Settings {
         dir: places.component("gate"),
         key: KeySource::Given(key),
-        connectors: connectors(board, hub),
+        connectors: connectors(board, others),
         hooks: Vec::new(),
         receivers: Vec::new(),
         web: Web {
@@ -149,9 +177,8 @@ fn connect(places: &Places, board: &Board, hub: Option<&Hub>, key: MasterKey) {
     runtime.block_on(async {
         let gate = Gate::start(settings).await.unwrap();
         board.connect(&gate, "studio").await.unwrap();
-        if let Some(hub) = hub {
-            let hub = hub.service();
-            hub.connect(&gate, "hub", hub::TOKEN).await.unwrap();
+        for other in others {
+            other.connect(&gate).await;
         }
         gate.stop().await;
     });

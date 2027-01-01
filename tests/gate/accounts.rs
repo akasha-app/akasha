@@ -153,7 +153,7 @@ fn a_sign_in_that_ended_is_told_of_once_and_waits_until_the_person_signs_in_agai
     let told = desk.desk()["signed_out"].take();
     assert_eq!(
         told,
-        json!([{ "id": id, "name": "studio", "service": "made-up" }])
+        json!([{ "id": id, "name": "studio", "service": "made-up", "tells_news": true }])
     );
     let page = desk.open("/accounts/again").body;
     assert!(page.contains("Sign in to studio again"), "{page}");

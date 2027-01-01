@@ -16,6 +16,8 @@ pub(super) struct Linking {
     in_doubt: Arc<AtomicBool>,
     /// What is said of an account of a described service, if there is one.
     described: Arc<Mutex<Option<Value>>>,
+    /// Whether there is an account at Gmail, whose sign-in ended.
+    has_mail: Arc<AtomicBool>,
 }
 
 impl Linking {
@@ -99,6 +101,7 @@ impl Beyond for Linking {
             service: "slack".into(),
             signed_in: SignedInAs::default(),
             listening: true,
+            tells_news: true,
             trouble: None,
             reading: None,
             description: None,
@@ -118,11 +121,23 @@ impl Beyond for Linking {
             id: "a3".into(),
             name: "plans".into(),
             service: "mcp".into(),
+            listening: false,
+            tells_news: description.get("watch").is_some(),
             description: Some(description),
             ..studio.clone()
         });
         let hub = self.ended.load(Ordering::Relaxed).then_some(hub);
-        Ok([studio].into_iter().chain(hub).chain(plans).collect())
+        let mail = Account {
+            id: "a4".into(),
+            name: "post".into(),
+            service: "gmail".into(),
+            listening: false,
+            trouble: Some("sign_in_ended".parse().unwrap()),
+            ..studio.clone()
+        };
+        let mail = self.has_mail.load(Ordering::Relaxed).then_some(mail);
+        let all = [studio].into_iter().chain(hub).chain(plans).chain(mail);
+        Ok(all.collect())
     }
 
     fn calls(&self, _: usize) -> Result<Vec<CallView>> {
@@ -157,7 +172,12 @@ impl Beyond for Linking {
         )
     }
 
-    fn tools(&self, _: &AccountId) -> Result<Vec<Tool>> {
+    fn tools(&self, account: &AccountId) -> Result<Vec<Tool>> {
+        let described = self.described.lock().unwrap().clone();
+        let described = described.filter(|_| account.as_str() == "a3");
+        let target = described
+            .as_ref()
+            .map(|one| &one["tools"]["send_away"]["target"]);
         let tool = |name, reads| Tool::new(name, reads, json!({}));
         let claimed = |name, reads_only| Tool {
             reads_only: None,
@@ -172,6 +192,12 @@ impl Beyond for Linking {
             tool("messages.list", true),
             claimed("search<all>", Some(true)),
             Tool {
+                // By the description that came with Gate.
+                target: Some("board".into()),
+                ..claimed("shelve", None)
+            },
+            Tool {
+                target: target.and_then(|one| one.as_str()).map(Into::into),
                 schema: json!({ "properties": {
                     "folder": { "type": "string" }, "to": { "type": ["string", "null"] },
                     "tags": { "type": "array" } } }),
@@ -722,11 +748,54 @@ fn the_steps_for_a_token_name_all_that_gate_needs_at_github() {
 }
 
 #[test]
+fn a_service_that_comes_with_gate_is_told_of_with_what_arrives_from_it() {
+    let (site, _, token, _) = linked();
+    let page = site.ask(PUBLISHED, &token, "/accounts/connect", None).body;
+    let part = |title: &str| {
+        let part = page.split_once(&format!("<summary>{title}"));
+        let (_, part) = part.unwrap_or_else(|| panic!("{title}: {page}"));
+        part.split("</form>").next().unwrap()
+    };
+    for (service, arrives) in [
+        ("Gmail, by", "beginning of its latest message arrives"),
+        ("Google Calendar, by", "next seven days arrives"),
+    ] {
+        let told = part(service);
+        assert!(told.contains("https://console.cloud.google.com/"), "{told}");
+        let back = format!("{PUBLISHED}/accounts/connect");
+        assert!(told.contains(&back), "{told}");
+        assert!(told.contains(arrives), "{told}");
+        assert!(told.contains("asked about each call"), "{told}");
+    }
+    for service in ["Linear, by", "ClickUp, by", "Slite, by"] {
+        let told = part(service);
+        assert!(told.contains("Nothing that happens there arrives"));
+        assert!(told.contains("asked about each call"), "{told}");
+    }
+}
+
+#[test]
+fn new_keys_are_asked_for_only_where_the_service_hands_some_out() {
+    let (site, gate, token, _) = linked();
+    gate.has_mail.store(true, Ordering::Relaxed);
+    let all = told(&site, &token, "/api/accounts");
+    let takes = |n: usize| all["accounts"][n]["takes_keys"].clone();
+    assert_eq!([takes(0), takes(1)], [json!(true), json!(false)]);
+    let desk = site.ask(PUBLISHED, &token, "/accounts/again", None).body;
+    assert!(desk.contains("Sign in to post again"), "{desk}");
+    assert!(!desk.contains("/accounts/rekey"), "{desk}");
+    assert!(!desk.contains("token of your own"), "{desk}");
+    let accounts = site.ask(PUBLISHED, &token, "/accounts", None).body;
+    let form = "action=\"/accounts/rekey\"";
+    assert_eq!(accounts.matches(form).count(), 1, "{accounts}");
+}
+
+#[test]
 fn an_account_whose_sign_in_ended_waits_on_the_desk_until_the_person_signs_in_again() {
     let (site, gate, token, device) = linked();
     let again = |origin| site.ask(origin, &token, "/accounts/again", None).body;
     let waits = || site.desk(&token)["signed_out"].take();
-    let hub = json!([{ "id": "a2", "name": "hub", "service": "github" }]);
+    let hub = json!([{ "id": "a2", "name": "hub", "service": "github", "tells_news": true }]);
     assert_eq!(waits(), json!([]));
     gate.ended.store(true, Ordering::Relaxed);
     // Gate, started again, cannot tell before it reached the service.
@@ -807,6 +876,9 @@ fn the_accounts_are_told_of_with_what_is_known_and_what_is_only_claimed() {
     assert_eq!(studio["address"], Value::Null);
     assert_eq!(hub["trouble"], "sign_in_ended");
     assert_eq!(hub["can_sign_in_again"], true);
+    let silent = |one: &Value| (one["tells_news"].clone(), one["in_doubt"].clone());
+    assert_eq!(silent(hub), (json!(true), json!(false)));
+    assert_eq!(silent(plans), (json!(false), json!(false)));
     assert_eq!(plans["id"], "a3");
     assert_eq!(plans["address"], "https://mcp.example/mcp");
     assert_eq!(
@@ -832,6 +904,11 @@ fn the_accounts_are_told_of_with_what_is_known_and_what_is_only_claimed() {
     assert_eq!(search["claims_reads"], true);
     assert_eq!(search["knows_target"], false);
     assert_eq!(search["arguments"], Value::Null);
+    let shelve = tool(studio, "shelve");
+    assert_eq!(
+        (&shelve["knows_target"], &shelve["target"]),
+        (&json!(true), &json!("board"))
+    );
     assert_eq!(tool(studio, "send_away")["rule"], "never");
     let away = tool(plans, "send_away");
     assert_eq!(away["target"], "to");
@@ -908,9 +985,19 @@ fn a_tool_is_let_pass_only_with_a_passkey_for_that_tool_and_number() {
     let before = site.rules();
     assert_eq!(set("ask", "gone", ""), StatusCode::NOT_FOUND);
     assert_eq!(set("sometimes", "send_away", ""), StatusCode::BAD_REQUEST);
-    let answer = by(&site, &device, "/accounts/tool a1 allow 5 message.post");
-    let named = set("allow&per_day=5", "message.post", &answer);
-    assert_eq!(named, StatusCode::BAD_REQUEST, "its place is known");
+    for known in ["message.post", "shelve"] {
+        let answer = by(
+            &site,
+            &device,
+            &format!("/accounts/tool a1 allow 5 {known}"),
+        );
+        let named = set("allow&per_day=5", known, &answer);
+        assert_eq!(
+            named,
+            StatusCode::BAD_REQUEST,
+            "the place of {known} is known"
+        );
+    }
     assert_eq!(site.rules(), before);
 }
 

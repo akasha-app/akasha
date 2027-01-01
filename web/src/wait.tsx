@@ -641,10 +641,15 @@ const SignInView = (props: { account: SignedOut }) => (
     }
   >
     <p class="lead">
-      {t(
-        "The sign-in to this account has ended, so nothing goes there and nothing arrives. It stays the same account, with its history and your rules, and what happened meanwhile arrives afterwards.",
-        "ログインの期限が切れたので、何も送れず、何も届きません。アカウントも、これまでの記録も、決めごともそのままです。止まっていた分は、ログインのあとで届きます。",
-      )}
+      {props.account.tells_news
+        ? t(
+            "The sign-in to this account has ended, so nothing goes there and nothing arrives. It stays the same account, with its history and your rules, and Gate then looks for what happened meanwhile.",
+            "ログインの期限が切れたので、何も送れず、何も届きません。アカウントも、これまでの記録も、決めごともそのままです。止まっていた分は、ログインのあとで Gate が探しに行きます。",
+          )
+        : t(
+            "The sign-in to this account has ended, so nothing goes there. It stays the same account, with its history and your rules.",
+            "ログインの期限が切れたので、何も送れません。アカウントも、これまでの記録も、決めごともそのままです。",
+          )}
     </p>
     <Facts of={[[t("Service", "サービス"), props.account.service]]} />
   </Detail>

@@ -1,7 +1,7 @@
 //! What a run calls, and what becomes of it.
 
 use crate::hub::Hub;
-use crate::lab::{Lab, until};
+use crate::lab::{Beside, Lab, until};
 use crate::run::Run;
 use akasha::inbox::Inbox;
 use akasha::records::Job;
@@ -107,7 +107,7 @@ fn a_run_calls_through_its_proxy_and_what_reaches_others_waits_for_the_person() 
 #[test]
 fn what_the_person_lets_pass_from_now_on_passes_on_a_board_and_in_a_repository() {
     let hub = Hub::open();
-    let (lab, run) = asked_in(Lab::with_hub("", Some(&hub)));
+    let (lab, run) = asked_in(Lab::beside("", &[Beside::Hub(hub.clone())]));
     let desk = lab.desk();
     let add = |number: u64| {
         json!({ "method": "add_project_item", "owner": "acme", "owner_type": "org",

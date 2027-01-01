@@ -288,9 +288,27 @@ per_day = 20
 - A rule that forbids or asks for some target holds against it, since the call
   can go there.
 
-**A target a description names** is a target like any other. What is allowed there
-is allowed for it and nowhere else, and the person is still asked about the
-rest, since what the tool does stays unknown.
+**A target a description names** is known only as the call writes it. Gate does not
+ask the service, so the same place can go by its name in one call and by its id in
+the next. What is allowed there is allowed for it as it is written and nowhere else,
+and the person is still asked about the rest, since what the tool does stays unknown.
+
+- A rule that forbids or asks for one such place holds for every call of its tool,
+  whatever place that names. Whether another word means the same place nobody can tell,
+  and a rule that another word gets around would forbid nothing.
+- So it holds also where another place is allowed.
+
+**What comes from there.** Gate asks some of these services again and again what is
+new, and that arrives as what changed in any other. From the rest nothing arrives.
+Gate says which it is, since an account that is silent for good must not
+look like one whose sign-in may have ended.
+
+- Of a mail only the beginning comes. It is marked as cut for the secretary and the
+  models, and the Desk says so.
+- A rule that forbids reading keeps it out only where it names the tool Gate looks
+  with. One that forbids another tool, even one that reads, does not.
+- Who did it is never known. What the secretary did there itself comes back too, and
+  goes to Triage like anything else.
 
 ### The model
 
