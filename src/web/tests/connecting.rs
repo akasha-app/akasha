@@ -538,16 +538,28 @@ fn the_person_says_where_the_tools_of_a_described_service_act() {
         let form = format!("account=a3&target={target}&{answer}");
         site.post(&token, "/accounts/describe", &form).status
     };
-    let other = send("send_away+folder", "/accounts/describe a3 send_away to");
-    assert_eq!(other, StatusCode::FORBIDDEN);
+    for other in [
+        r#"["send_away to"]"#,
+        r#"["send_away","folder"]"#,
+        "send_away folder",
+    ] {
+        let other = send(
+            "send_away+folder",
+            &format!("/accounts/describe a3 {other}"),
+        );
+        assert_eq!(other, StatusCode::FORBIDDEN);
+    }
     assert_eq!(gate.asked(), Vec::<String>::new());
-    let done = send("send_away+folder", "/accounts/describe a3 send_away folder");
+    let done = send(
+        "send_away+folder",
+        r#"/accounts/describe a3 ["send_away folder"]"#,
+    );
     assert_eq!(done, StatusCode::SEE_OTHER);
     // What is not on the page stays as it was.
     let told = json!({ "address": "https://mcp.example/mcp",
                        "tools": { "gone": { "target": "wall" }, "send_away": { "target": "folder" } } });
     assert_eq!(gate.asked(), [format!("describe a3 {told}")]);
-    let done = send("send_away", "/accounts/describe a3 send_away");
+    let done = send("send_away", r#"/accounts/describe a3 ["send_away"]"#);
     assert_eq!(done, StatusCode::SEE_OTHER);
     let told = json!({ "address": "https://mcp.example/mcp",
                        "tools": { "gone": { "target": "wall" } } });

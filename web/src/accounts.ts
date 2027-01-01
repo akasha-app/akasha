@@ -219,6 +219,6 @@ export function toDescribe(account: string, said: [string, string][]) {
       ["account", account],
       ...targets.map((one) => ["target", one]),
     ] as [string, string][],
-    purpose: `/accounts/describe ${account} ${targets.join(" ")}`,
+    purpose: `/accounts/describe ${account} ${JSON.stringify(targets)}`,
   };
 }

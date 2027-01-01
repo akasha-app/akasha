@@ -97,7 +97,7 @@ test("the passkey signs what the server puts together from the form", () => {
     ["send", "to"],
     ["shelve", ""],
   ]);
-  expect(said.purpose).toBe("/accounts/describe a3 send to shelve");
+  expect(said.purpose).toBe('/accounts/describe a3 ["send to","shelve"]');
   expect(said.fields).toEqual([
     ["account", "a3"],
     ["target", "send to"],
