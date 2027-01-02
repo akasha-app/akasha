@@ -26,8 +26,13 @@ impl Answer {
 
 /// `head` is the line of the request and its headers.
 pub fn ask(port: u16, head: &str, body: &str) -> Answer {
-    let answer = sent(port, head, body);
-    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    let (answer, came) = sent(port, head, body);
+    let asked = head.lines().next().unwrap_or_default();
+    if let Err(error) = came {
+        panic!("{asked}: {error} after {answer:?}");
+    }
+    let whole = answer.split_once("\r\n\r\n");
+    let (head, body) = whole.unwrap_or_else(|| panic!("{asked}: no answer but {answer:?}"));
     Answer {
         status: head[9..12].parse().unwrap(),
         head: head.into(),
@@ -35,8 +40,9 @@ pub fn ask(port: u16, head: &str, body: &str) -> Answer {
     }
 }
 
-/// Everything that comes back, which is nothing where the other side ends.
-fn sent(port: u16, head: &str, body: &str) -> String {
+/// Everything that comes back, which is nothing where the other side ends, and
+/// whether the connection was closed in order.
+fn sent(port: u16, head: &str, body: &str) -> (String, std::io::Result<usize>) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     let length = body.len();
     write!(
@@ -45,8 +51,8 @@ fn sent(port: u16, head: &str, body: &str) -> String {
     )
     .unwrap();
     let mut answer = String::new();
-    let _ = stream.read_to_string(&mut answer);
-    answer
+    let came = stream.read_to_string(&mut answer);
+    (answer, came)
 }
 
 /// Asks for something of the Model Context Protocol, with a token where the
@@ -59,7 +65,7 @@ pub fn rpc(port: u16, token: Option<&str>, method: &str, params: Value) -> Answe
 /// The same for whoever is not there any more when the answer comes.
 pub fn unanswered(port: u16, method: &str, params: Value) {
     let (head, body) = request(None, method, params);
-    assert_eq!(sent(port, &head, &body), "");
+    assert_eq!(sent(port, &head, &body).0, "");
 }
 
 fn request(token: Option<&str>, method: &str, params: Value) -> (String, String) {
