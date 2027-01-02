@@ -49,6 +49,16 @@ export interface QuestionPart {
 export const askedFor = (question: string | null, part: QuestionPart) =>
   JSON.stringify([question, part.ask, part.choices, part.advised]);
 
+/** What was being written to a question before it had parts, for the first that
+ * is open. The person has to look at it again, as it may fit another. */
+export const begunFor = (
+  text: string,
+  parts: QuestionPart[],
+): Record<string, { text: string; asked: string }> => {
+  const open = parts.find((part) => part.answer === null);
+  return text.trim() && open ? { [open.id]: { text, asked: "" } } : {};
+};
+
 export interface Errand {
   errand: number;
   folder: string;

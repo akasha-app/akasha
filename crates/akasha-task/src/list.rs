@@ -4,7 +4,7 @@ use super::error::{Result, TaskError, Trouble};
 use super::request::{Request, check};
 use super::schedule::{Rule, read_time, read_zone, wall_clock};
 use super::store::{Session, Store};
-use super::task::{Closed, Deadline, Every, Part, State, Task, told};
+use super::task::{Beside, Closed, Deadline, Every, Part, State, Task, told};
 use super::tracker::Place;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -740,7 +740,20 @@ impl<'a> Change<'a> {
     fn ask(&self, task: &mut Task) -> Result<()> {
         self.word(task)?;
         task.hold = None;
-        task.ask(self.owned("question"), self.parts()?, self.now);
+        let (question, parts) = (self.owned("question"), self.parts()?);
+        match (question, self.owned("beside")) {
+            (_, Some(_)) if !parts.is_empty() => {
+                return Err(TaskError::malformed("what is asked beside has no parts"));
+            }
+            (Some(question), Some(name)) => {
+                let name = Beside {
+                    name,
+                    by: self.owned("by"),
+                };
+                task.ask_beside(question, name, self.now);
+            }
+            (question, _) => task.ask(question, parts, self.now),
+        }
         if !self.look_at(task)? {
             task.look_at(None);
         }

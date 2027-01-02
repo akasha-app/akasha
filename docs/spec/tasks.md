@@ -209,6 +209,15 @@ time, the task rests until the next answer. A release with `again` says that the
 work was not done, and the task comes up once more. The answer to the last part
 answers the question.
 
+What is asked while a question is open takes its place, unless the caller asks
+it `beside` that question, under a name. It is then one more part: what was open
+stays so, in its words and with its deadline, and what was answered stays
+answered. A question that had no parts is itself the first of them then. Asked
+beside again under the same name by the same caller, it takes the place of the
+one before, if that one is still open, also where nothing else was open then.
+What Akasha itself asks, about work that was refused something or does not move,
+never takes the place of what the secretary asked.
+
 The command cannot tell who answers. Recording as an answer what the person did
 not say is a mistake on the caller's side.
 
@@ -299,7 +308,7 @@ akasha task <operation> - < request.json
 | `comment` | `task`, `text` | the common ones |
 | `hold` | `task` | `until`, `hold`, and the common ones |
 | `release` | `task` | `hold`, `next`, `waits-for`, `until`, `because`, `at`, `zone`, `again`, and the common ones |
-| `ask` | `task`, `question` | `parts`, `hold`, `next`, `waits-for`, `until`, `because`, `at`, `zone`, and the common ones |
+| `ask` | `task`, `question` | `parts`, `beside`, `hold`, `next`, `waits-for`, `until`, `because`, `at`, `zone`, and the common ones |
 | `answer` | `task`, `answer` | `part`, `answers`, and the common ones |
 | `done` | `task` | `hold`, `report`, `until`, `because`, `zone`, and the common ones |
 | `read` | `report` | the common ones |

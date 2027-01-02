@@ -109,6 +109,7 @@ const OPERATIONS: &[Operation] = &[
         arguments: &["task", "question"],
         options: &[
             "parts",
+            "beside",
             "hold",
             "next",
             "waits_for",

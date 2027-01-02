@@ -1021,8 +1021,12 @@ impl Serve {
         Ok(!start.is_empty())
     }
 
+    /// Asks the person how to go on with the task. What the secretary asked
+    /// them about it stays open.
     fn put_question(&mut self, reference: &str, hold: Option<&str>, question: &str) -> Result<()> {
-        let mut request = json!({ "task": reference, "question": question, "by": "akasha" });
+        let mut request = json!({
+            "task": reference, "question": question, "beside": "akasha", "by": "akasha",
+        });
         if let Some(hold) = hold {
             request["hold"] = hold.into();
         }
@@ -3515,6 +3519,51 @@ mod tests {
         lab.serve.follow_task(1, hold, 1, &failed).unwrap();
         let due = lab.serve.ask_tasks("due", json!({})).unwrap();
         assert_eq!(due["due"][0]["reason"], "answered");
+    }
+
+    #[test]
+    fn what_akasha_asks_about_the_work_leaves_the_open_parts_to_be_answered() {
+        let asks = |lab: &mut Lab| {
+            let shown = lab.serve.ask_tasks("show", json!({ "task": "1" })).unwrap();
+            let task = shown["task"].clone();
+            assert_eq!(
+                (&task["state"], &task["question"]),
+                (&json!("asking"), &json!("What now?"))
+            );
+            let open = task["parts"].as_array().unwrap().iter();
+            let open = open.filter(|part| part["answer"].is_null());
+            let open: Vec<String> = open.map(|part| part["ask"].to_string()).collect();
+            (task["ref"].as_str().unwrap().to_owned(), open)
+        };
+        let mut lab = Lab::new(false, "");
+        let add = json!({ "title": "Away", "brief": true });
+        lab.serve.ask_tasks("add", add).unwrap();
+        let parts = json!([{ "ask": "Rin" }, { "ask": "Mika" }, { "ask": "Sora" }]);
+        let ask = json!({ "task": "1@1", "question": "What now?", "parts": parts });
+        lab.serve.ask_tasks("ask", ask).unwrap();
+        for (run, part) in [(7, "1"), (8, "2")] {
+            let (reference, _) = asks(&mut lab);
+            let answer = json!({ "task": reference, "part": part, "answer": "Another day" });
+            let answered = lab.serve.ask_tasks("answer", answer).unwrap();
+            let hold = json!({ "task": answered["task"]["ref"], "until": "+30m" });
+            let held = lab.serve.ask_tasks("hold", hold).unwrap();
+            let hold = held["task"]["hold"]["id"].as_str().unwrap();
+            let refused = Ended {
+                refused: 1,
+                ..Ended::with(Outcome::Failed)
+            };
+            lab.serve.follow_task(1, hold, run, &refused).unwrap();
+        }
+        let (reference, open) = asks(&mut lab);
+        assert_eq!(open.len(), 2, "{open:?}");
+        assert!(open[0].contains("Sora") && open[1].contains("Run 8 was refused"));
+
+        // As where every attempt moved nothing.
+        lab.serve
+            .put_question(&reference, None, "Should it try again?")
+            .unwrap();
+        let (_, open) = asks(&mut lab);
+        assert!(open[0].contains("Sora") && open[1].contains("try again"));
     }
 
     #[test]

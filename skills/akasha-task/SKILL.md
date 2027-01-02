@@ -141,7 +141,9 @@ EOF
 `show` has each part with its `id` and its `answer`, null while it is open. When
 only some are answered, do what follows from those and `release` the task without
 `--at`: it rests until the next answer. Do not ask the open ones again, which
-would replace the question with the answers it has.
+would replace the question with the answers it has. When you have to ask
+something else meanwhile, add it with `--beside` and a name for it, such as
+`akasha task ask 12@6 "Which hall?" --beside hall`.
 
 When the user decides, record what they said with `akasha task answer 12@5
 "Matte"`, and with `--part 1` what they said to that part alone. Never answer
