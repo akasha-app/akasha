@@ -51,6 +51,7 @@ as far as the confinement does. This page assumes the following, which
 | The confined agent cannot | Otherwise it could |
 | --- | --- |
 | Read or write Gate's directory, or the rules, the policy and the `local` of Akasha | Take the keys, rewrite its limits or answer for the person |
+| Read or write the state of the agents that [judge](#the-model) | Tell them what to answer |
 | Obtain the master key from the system's keychain | Open a stolen copy of the vault |
 | Inspect, control or stop `akasha serve` | Take the keys from memory |
 | Reach the Desk's port, or anything of the Desk but the calls of its run | Try the login, or approve its own request |

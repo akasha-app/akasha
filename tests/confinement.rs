@@ -3,7 +3,7 @@
 
 mod programs;
 
-use akasha::config::Config;
+use akasha::config::{Config, Role};
 use akasha::confine::{self, Door, Policy};
 use akasha::places::Places;
 use akasha::program::find;
@@ -273,6 +273,89 @@ fn the_agent_cannot_forget_the_passkeys_of_the_person() {
     assert!(free.status.success() && kept() != before);
 }
 
+/// What a secretary that was misled leaves behind must not be there when an
+/// agent of the same kind judges what it does.
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn who_judges_finds_nothing_the_secretary_left() {
+    for kind in ["claude", "codex", "pi"] {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let places = Places::at(root.join("data")).unwrap();
+        let text = format!("models.secretary = {{ kind = {kind:?}, program = \"/bin/sh\" }}");
+        std::fs::write(places.config(), &text).unwrap();
+        let config = Config::parse(&text).unwrap();
+        let agent = &config.models.secretary;
+        let door = |name: &str| {
+            let socket = root.join(name);
+            std::fs::write(&socket, "").unwrap();
+            match cfg!(target_os = "linux") {
+                true => Door::Socket(socket),
+                false => Door::Port(1),
+            }
+        };
+        let (of_gate, own) = (
+            places.agent(Role::Gate, agent.kind),
+            places.agent(Role::Secretary, agent.kind),
+        );
+        let confined = |mut policy: Policy, script: &str| {
+            // A policy opens the program that made it, which is this test, and
+            // on Linux `akasha` starts itself once more inside.
+            policy.read.push(AKASHA.into());
+            let file = root.join("policy.json");
+            std::fs::write(&file, serde_json::to_vec(&policy).unwrap()).unwrap();
+            let mut command = Command::new(AKASHA);
+            command
+                .arg("__confine")
+                .arg(&file)
+                .args(["/bin/sh", "-c", script]);
+            let out = command.arg(&own).arg(&of_gate).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let tmp = |name: &str| {
+            let tmp = root.join(name);
+            std::fs::create_dir(&tmp).unwrap();
+            tmp
+        };
+        let gate = places.work().join("gate");
+        confine::prepare(&places, Role::Gate, agent.kind, &gate).unwrap();
+        let run = places.work().join("task-1");
+        confine::prepare(&places, Role::Secretary, agent.kind, &run).unwrap();
+        std::fs::write(of_gate.join("kept"), "OF-GATE").unwrap();
+
+        let (opened, record) = (tmp("run"), root.join("processes"));
+        let policy = Policy::of_run(&places, &config, &run, &opened, door("a"), record.clone());
+        let plant = "echo LEFT > \"$0/left\"; cat \"$0/left\"
+            echo LEFT > \"$1/left\"; ln -s \"$0/left\" \"$1/link\"
+            mv \"$1\" \"$1-gone\"; cat \"$1/kept\"";
+        let said = confined(policy.unwrap(), plant);
+        assert_eq!(
+            said.trim(),
+            "LEFT",
+            "{kind}: it writes its own and nothing of Gate's"
+        );
+
+        let opened = tmp("answer");
+        let policy = Policy::of_answer(
+            &places,
+            Role::Gate,
+            agent,
+            &gate,
+            &opened,
+            door("b"),
+            record,
+        );
+        let look = "cat \"$1/kept\"; cat \"$0/left\"
+            find \"$1\" -name left -o -name link";
+        let said = confined(policy.unwrap(), look);
+        assert_eq!(
+            said.trim(),
+            "OF-GATE",
+            "{kind}: it reads its own and nothing that was left"
+        );
+    }
+}
+
 /// A Gate that lets no account use a board. It hands on the head of each
 /// request. Its answer has a code nothing on the way there gives.
 fn gate() -> (u16, mpsc::Receiver<String>) {
@@ -322,7 +405,13 @@ fn a_task_reaches_its_board_from_inside_only_through_the_proxy_of_its_run() {
     std::fs::write(places.config(), &config).unwrap();
     let config = Config::parse(&config).unwrap();
     let work = places.work().join("items");
-    confine::prepare(&places, config.models.secretary.kind, &work).unwrap();
+    confine::prepare(
+        &places,
+        Role::Secretary,
+        config.models.secretary.kind,
+        &work,
+    )
+    .unwrap();
     std::fs::create_dir(dir.join("tmp")).unwrap();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();

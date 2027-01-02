@@ -130,7 +130,7 @@ fn carry_out(role: &str, outer: &Path) -> Result<String> {
     let hosts = Hosts::new(&agent.hosts())
         .ok_or_else(|| Error::configuration("hosts must hold names or name:port"))?;
     let work = places.work().join(role.name());
-    prepare(&places, agent.kind, &work)?;
+    prepare(&places, role, agent.kind, &work)?;
     let tmp = outer.join(OPENED);
     let home = serve_home(&tmp)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -139,11 +139,11 @@ fn carry_out(role: &str, outer: &Path) -> Result<String> {
     let proxy = Proxy::new(hosts, Desk::of(&config.web));
     let door = runtime.block_on(confine::open(&proxy, outer))?;
     let record = outer.join(PROCESSES);
-    let policy = Policy::of_answer(&places, agent, &work, &tmp, door, record.clone())?;
+    let policy = Policy::of_answer(&places, role, agent, &work, &tmp, door, record.clone())?;
     let program = program::find(&agent.program())?.path;
     let wrapper = policy.write_wrapper(outer, &program)?;
     let own = Own {
-        state: places.agent(agent.kind),
+        state: places.agent(role, agent.kind),
         home,
         tools: false,
     };

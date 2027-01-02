@@ -15,7 +15,7 @@ use bubblewrap as system;
 use seatbelt as system;
 
 use crate::components::COMPONENTS;
-use crate::config::{Agent, AgentKind, Config};
+use crate::config::{Agent, AgentKind, Config, Role};
 use crate::error::{Error, Result};
 use crate::folders::{self, Folders, WITH_REFERENCES};
 use crate::places::{Places, make_private};
@@ -80,7 +80,7 @@ impl Policy {
         record: PathBuf,
     ) -> Result<Self> {
         let agent = &config.models.secretary;
-        let state = places.agent(agent.kind);
+        let state = places.agent(Role::Secretary, agent.kind);
         let mut read = program::own()?.reads;
         read.extend(program::find(&agent.program())?.reads);
         for name in COMPONENTS {
@@ -147,19 +147,30 @@ impl Policy {
             record,
         };
         policy.keep_closed(&Closed::of(places))?;
+        // Not among what is closed to every role, since those that judge open
+        // their own state in there.
+        if let Ok(judges) = places.judges().canonicalize() {
+            let mut opened = policy.read.iter().chain(&policy.write);
+            if opened.any(|path| path.starts_with(&judges)) {
+                return Err(Error::configuration(
+                    "a folder that is opened to the agent belongs to the agents that judge",
+                ));
+            }
+        }
         Ok(policy)
     }
 
     /// What a role that only answers may touch: its program and its login.
     pub fn of_answer(
         places: &Places,
+        role: Role,
         agent: &Agent,
         work: &Path,
         tmp: &Path,
         door: Door,
         record: PathBuf,
     ) -> Result<Self> {
-        let state = places.agent(agent.kind);
+        let state = places.agent(role, agent.kind);
         let work = work.canonicalize()?;
         let mut read = vec![work.clone()];
         read.extend(program::own()?.reads);
@@ -331,9 +342,9 @@ pub fn temporary() -> Result<tempfile::TempDir> {
 
 /// Creates the folders a run needs, and the settings that are protected in
 /// them, since a file that does not exist cannot be covered on Linux.
-pub fn prepare(places: &Places, kind: AgentKind, work: &Path) -> Result<()> {
+pub fn prepare(places: &Places, role: Role, kind: AgentKind, work: &Path) -> Result<()> {
     make_private(work)?;
-    let state = places.agent(kind);
+    let state = places.agent(role, kind);
     make_private(&state)?;
     for path in settings(kind, &state) {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -413,6 +424,7 @@ impl Closed {
             places.records(),
             places.web(),
             places.runs(),
+            places.judges(),
             places.component("gate"),
         ];
         to_both.extend(std::env::home_dir());
@@ -563,7 +575,7 @@ mod tests {
         );
         std::fs::write(root.join("cortex/config.toml"), cortex).unwrap();
         let work = places.work().join("items");
-        prepare(&places, AgentKind::Claude, &work).unwrap();
+        prepare(&places, Role::Secretary, AgentKind::Claude, &work).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let door = Door::Port(1);
         let policy =
@@ -618,7 +630,7 @@ mod tests {
         // A run that could write beside it could put another in its place, and
         // forget the person's passkeys.
         assert!(!writes(&places.local()));
-        let state = places.agent(AgentKind::Claude);
+        let state = places.agent(Role::Secretary, AgentKind::Claude);
         assert!(policy.protect.contains(&state.join("settings.json")));
         for path in settings(AgentKind::Claude, &state) {
             assert!(path.exists(), "{}", path.display());
@@ -633,7 +645,7 @@ mod tests {
         std::os::unix::fs::symlink("real", dir.join("link")).unwrap();
         config.folders.write = vec![dir.join("link")];
         let work = places.work().join("items");
-        prepare(&places, AgentKind::Claude, &work).unwrap();
+        prepare(&places, Role::Secretary, AgentKind::Claude, &work).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let door = Door::Port(1);
         let policy =
@@ -650,7 +662,7 @@ mod tests {
         std::fs::create_dir(&plain).unwrap();
         config.folders.write = vec![plain];
         let work = places.work().join("items");
-        prepare(&places, AgentKind::Claude, &work).unwrap();
+        prepare(&places, Role::Secretary, AgentKind::Claude, &work).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let door = Door::Port(1);
         let refused = Policy::of_run(&places, &config, &work, tmp.path(), door, "/r".into());
@@ -663,7 +675,7 @@ mod tests {
         let gone = dir.path().join("mira-private-letters");
         config.folders.read = vec![gone];
         let work = places.work().join("items");
-        prepare(&places, AgentKind::Claude, &work).unwrap();
+        prepare(&places, Role::Secretary, AgentKind::Claude, &work).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let door = Door::Port(1);
         let refused = Policy::of_run(&places, &config, &work, tmp.path(), door, "/r".into());
@@ -679,15 +691,77 @@ mod tests {
         let (_dir, places, config) = places();
         std::fs::create_dir(places.tasks()).unwrap();
         let work = places.work().join("triage");
-        prepare(&places, AgentKind::Claude, &work).unwrap();
+        prepare(&places, Role::Triage, AgentKind::Claude, &work).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let agent = &config.models.secretary;
         let door = Door::Port(1);
+        let role = Role::Triage;
         let policy =
-            Policy::of_answer(&places, agent, &work, tmp.path(), door, "/r".into()).unwrap();
-        assert_eq!(policy.write, [places.agent(AgentKind::Claude)]);
+            Policy::of_answer(&places, role, agent, &work, tmp.path(), door, "/r".into()).unwrap();
+        assert_eq!(policy.write, [places.agent(role, AgentKind::Claude)]);
         let reads = |path: &Path| policy.read.iter().any(|opened| path.starts_with(opened));
         assert!(reads(&work) && !reads(&places.tasks()));
+    }
+
+    #[test]
+    fn who_judges_and_the_secretary_reach_nothing_of_each_other() {
+        for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Pi] {
+            let (_dir, places, mut config) = places();
+            config.models.secretary.kind = kind;
+            let agent = &config.models.secretary;
+            let tmp = tempfile::tempdir().unwrap();
+            let door = || Door::Port(1);
+            let reaches = |policy: &Policy, path: &Path| {
+                let mut opened = policy.read.iter().chain(&policy.write);
+                opened.any(|opened| path.starts_with(opened) || opened.starts_with(path))
+            };
+            let run = places.work().join("task-1");
+            prepare(&places, Role::Secretary, kind, &run).unwrap();
+            let secretary =
+                Policy::of_run(&places, &config, &run, tmp.path(), door(), "/r".into()).unwrap();
+            let its_state = places.agent(Role::Secretary, kind);
+            assert!(reaches(&secretary, &its_state));
+
+            for role in [Role::Triage, Role::Gate] {
+                let work = places.work().join(role.name());
+                prepare(&places, role, kind, &work).unwrap();
+                let state = places.agent(role, kind);
+                let policy =
+                    Policy::of_answer(&places, role, agent, &work, tmp.path(), door(), "/r".into());
+                let policy = policy.unwrap();
+                assert!(reaches(&policy, &state));
+                for own in [&its_state, &run] {
+                    assert!(!reaches(&policy, own), "{kind:?} {role:?}");
+                }
+                for judges in [&state, &work] {
+                    assert!(!reaches(&secretary, judges), "{kind:?} {role:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_state_of_who_judges_cannot_be_opened_to_the_secretary() {
+        let (_dir, places, mut config) = places();
+        let work = places.work().join("items");
+        prepare(&places, Role::Secretary, AgentKind::Claude, &work).unwrap();
+        prepare(
+            &places,
+            Role::Gate,
+            AgentKind::Codex,
+            &places.work().join("gate"),
+        )
+        .unwrap();
+        let state = places.agent(Role::Gate, AgentKind::Codex);
+        let inside = state.join("sessions");
+        std::fs::create_dir(&inside).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        for folder in [state.parent().unwrap(), &state, &inside] {
+            config.folders.read = vec![folder.to_owned()];
+            let door = Door::Port(1);
+            let opened = Policy::of_run(&places, &config, &work, tmp.path(), door, "/r".into());
+            assert!(matches!(opened, Err(Error::Configuration(_))));
+        }
     }
 
     /// `akasha task` asks there, and the proxy says as which run.
@@ -695,7 +769,7 @@ mod tests {
     fn the_programs_of_a_run_are_told_where_its_own_proxy_leads_to_gate() {
         let (dir, places, config) = places();
         let work = places.work().join("items");
-        prepare(&places, AgentKind::Claude, &work).unwrap();
+        prepare(&places, Role::Secretary, AgentKind::Claude, &work).unwrap();
         let door = match cfg!(target_os = "macos") {
             true => Door::Port(4173),
             false => Door::Socket(dir.path().join("door")),
@@ -714,10 +788,12 @@ mod tests {
     fn settings_the_person_wrote_are_kept() {
         let (_dir, places, _) = places();
         let work = places.work().join("items");
-        prepare(&places, AgentKind::Claude, &work).unwrap();
-        let settings = places.agent(AgentKind::Claude).join("settings.json");
+        prepare(&places, Role::Secretary, AgentKind::Claude, &work).unwrap();
+        let settings = places
+            .agent(Role::Secretary, AgentKind::Claude)
+            .join("settings.json");
         std::fs::write(&settings, "{\"a\":1}").unwrap();
-        prepare(&places, AgentKind::Claude, &work).unwrap();
+        prepare(&places, Role::Secretary, AgentKind::Claude, &work).unwrap();
         assert_eq!(std::fs::read_to_string(settings).unwrap(), "{\"a\":1}");
     }
 
@@ -736,7 +812,7 @@ mod tests {
                         scope.spawn(move || {
                             let work = places.work().join(format!("w{n}"));
                             together.wait();
-                            prepare(places, AgentKind::Pi, &work)
+                            prepare(places, Role::Secretary, AgentKind::Pi, &work)
                         })
                     })
                     .collect();

@@ -1,4 +1,4 @@
-use crate::config::AgentKind;
+use crate::config::{AgentKind, Role};
 use crate::error::{Error, Result};
 use std::path::{Path, PathBuf};
 
@@ -164,10 +164,23 @@ impl Places {
         self.local().join("agent")
     }
 
-    /// The agent's own state: its login and sessions, apart from the
-    /// person's, whose agent would otherwise load what a confined one left.
-    pub fn agent(&self, kind: AgentKind) -> PathBuf {
-        self.agents().join(kind.name())
+    /// The state of an agent that serves the role: its login and sessions,
+    /// apart from the person's, whose agent would otherwise load what a
+    /// confined one left.
+    ///
+    /// Those that judge have one apart from the secretary's for the same
+    /// reason. They share it, as neither has a tool to leave anything with.
+    pub fn agent(&self, role: Role, kind: AgentKind) -> PathBuf {
+        let states = match role {
+            Role::Secretary => self.agents(),
+            Role::Triage | Role::Gate => self.judges(),
+        };
+        states.join(kind.name())
+    }
+
+    /// Where the states of those that judge lie, which no run may open.
+    pub fn judges(&self) -> PathBuf {
+        self.agents().join("judges")
     }
 }
 

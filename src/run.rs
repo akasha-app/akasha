@@ -5,7 +5,7 @@
 
 use crate::agent::{Launch, Own, PI_STATE, Talk, servers, takes_servers};
 use crate::components::Components;
-use crate::config::{self, AgentKind, Config};
+use crate::config::{self, AgentKind, Config, Role};
 use crate::confine::{self, Policy, prepare};
 use crate::crew::{self, Crew};
 use crate::error::{Error, Result};
@@ -164,10 +164,15 @@ fn of_its_own(places: &Places, id: i64) -> Result<Command> {
 
 /// Becomes the agent with the state unattended runs use. The person signs it
 /// in there once, apart from the agent they work with themselves.
-pub fn by_hand(places: &Places, agent: &config::Agent, args: &[OsString]) -> Result<Infallible> {
+pub fn by_hand(
+    places: &Places,
+    role: Role,
+    agent: &config::Agent,
+    args: &[OsString],
+) -> Result<Infallible> {
     let kind = agent.kind;
     let work = places.work().join("by-hand");
-    prepare(places, kind, &work)?;
+    prepare(places, role, kind, &work)?;
     let name = match kind {
         AgentKind::Claude => "CLAUDE_CONFIG_DIR",
         AgentKind::Codex => "CODEX_HOME",
@@ -175,7 +180,7 @@ pub fn by_hand(places: &Places, agent: &config::Agent, args: &[OsString]) -> Res
     };
     let error = Command::new(program::find(&agent.program())?.path)
         .args(args)
-        .env(name, places.agent(kind))
+        .env(name, places.agent(role, kind))
         .current_dir(work)
         .exec();
     Err(error.into())
@@ -344,7 +349,7 @@ fn work(
     let hosts = Hosts::new(&agent.hosts())
         .ok_or_else(|| Error::configuration("hosts must hold names or name:port"))?;
     let work = places.work().join(job.subject());
-    prepare(places, agent.kind, &work)?;
+    prepare(places, Role::Secretary, agent.kind, &work)?;
 
     let outer = std::fs::read_link(dir.join("tmp"))?;
     let tmp = outer.join(OPENED);
@@ -402,7 +407,7 @@ fn work(
     let program = program::find(&agent.program())?.path;
     let wrapper = policy.write_wrapper(&outer, &program)?;
     let own = Own {
-        state: places.agent(agent.kind),
+        state: places.agent(Role::Secretary, agent.kind),
         home,
         tools: true,
     };

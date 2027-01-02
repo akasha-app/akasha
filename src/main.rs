@@ -341,7 +341,7 @@ fn by_hand(args: &[OsString]) -> Result<std::convert::Infallible> {
     let places = Places::from_env()?;
     let config = Config::read(&places.config())?;
     let agent = config.models.of(role);
-    run::by_hand(&places, agent.ok_or(Error::Unknown("role"))?, args)
+    run::by_hand(&places, role, agent.ok_or(Error::Unknown("role"))?, args)
 }
 
 fn print(text: &str) -> ExitCode {

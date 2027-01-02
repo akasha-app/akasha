@@ -451,7 +451,8 @@ with the next run or answer that succeeds.
   new login is noticed by itself.
 - **The small models count too**, each time they are asked. Where two agents of
   Akasha's certainly use the same login, one of them working shows that the login
-  and the plan of the other are in order.
+  and the plan of the other are in order. The secretary and who judges do so
+  only with the same token, as they are signed in apart.
 - **Another agent in the settings starts anew.** What came of the program, the
   model or the variables that were set before says nothing of those that are set
   now, and no longer holds them back. Only a digest of them is kept.

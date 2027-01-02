@@ -110,17 +110,27 @@ used when their commands are installed. Gate is a part of Akasha.
    akasha agent            # then sign in as usual; Codex: akasha agent -- login
    ```
 
-   This start is not confined. Roles with the same kind of agent share the
-   login; for another kind name the role, as in `akasha agent triage`.
+   This start is not confined. What judges, `triage` and `gate`, has a login
+   and settings apart from the secretary's, so that nothing the secretary
+   writes is read by it. Sign it in as well, with `akasha agent triage`. The
+   two share that login when they have the same kind of agent; otherwise name
+   each. Pi also needs its provider there, in
+   `~/.local/share/akasha/local/agent/judges/pi/models.json`.
 
    Claude Code on macOS keeps its login in the keychain, which stays closed
    to unattended runs. Give it a token instead: make one with
    `claude setup-token`, write it into `~/.local/share/akasha/.env`, and add
-   `env = ["CLAUDE_CODE_OAUTH_TOKEN"]` to each role:
+   `env = ["CLAUDE_CODE_OAUTH_TOKEN"]` to each role. It serves all of them,
+   and no other login is needed:
 
    ```sh
    CLAUDE_CODE_OAUTH_TOKEN=<the token>
    ```
+
+   Where the roles shared one login under an earlier version, sign `triage`
+   and `gate` in once after the update, unless they have the token. Until then
+   you are asked about each action, what arrived waits, and `akasha status`
+   names who is signed out.
 
 4. Tell it what to read, in the same file. See
    [sources](docs/spec/akasha.md#sources) for session logs and exclusions:

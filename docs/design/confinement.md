@@ -211,6 +211,22 @@ separate sign-in. The person's agent never loads what a confined one left.
 The files in it that are known to name programs or instructions are
 read-only to a run, so that it cannot leave them to the next one either.
 
+**What judges has a state of its own.** An agent loads more from its state than
+its settings, such as what it noted for later, and each version can add to
+that. A list of files to protect would therefore always be behind. So the
+agents of [Triage and Gate](overview.md#models) have a state that no run of the
+secretary can read or write, also where the kind of agent is the same.
+Who judges an action thus reads of the secretary only what Gate hands over. The
+price is a second sign-in, unless a variable holds a token. The two share the
+state, since neither has a tool to leave anything there.
+
+- The words of a [report](desk.md#the-words-of-the-secretary) are asked for
+  with the state of the secretary. They are its own words, go to the person and
+  are put before nobody who judges.
+- Runs of the secretary still share one state. What one leaves there beside the
+  files above can reach a later one, as its memories and tasks do anyway. It
+  decides on nothing that the confinement or Gate hold back.
+
 Akasha has the same weakness. It runs outside the confinement and reads
 whatever its settings name, so an agent that could change the sources of
 Senses, or the [folders of Cortex and Archive](../spec/folders.md), would have
