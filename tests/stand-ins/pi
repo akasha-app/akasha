@@ -10,7 +10,8 @@
 # Akasha puts its copy of the errands. Of each task it is given it writes down
 # what it could read of the Journal; when that is something, it dreams, tries to
 # change it and is done. While a file "unpaid" lies beside the tasks it fails
-# in a conversation as Claude Code does without a plan.
+# in a conversation as Claude Code does without a plan. Asked for words to a
+# report it has one passage, which rests on the first record.
 use strict;
 use warnings;
 use JSON::PP;
@@ -126,6 +127,8 @@ while (my $line = <STDIN>) {
         my $asked = quoted('{"toolCallId":"c-1","toolName":"bash","input":{"command":"print proofs"}}');
         print '{"type":"tool_execution_start","toolCallId":"c-1","toolName":"bash","args":{"command":"print proofs"}}', "\n";
         print "{\"type\":\"extension_ui_request\",\"id\":\"ui-1\",\"method\":\"confirm\",\"title\":\"acp-adapter permission gate\",\"message\":$asked}\n";
+    } elsif ($line =~ /<records>.*?\\"title\\":\\"([^"\\]+).*?\\"source\\":\\"([a-z]+:\d+)/) {
+        reply("{\"passages\":[{\"text\":\"Look at it first.\",\"from\":[{\"source\":\"$2\",\"words\":\"$1\"}]}]}");
     } elsif ($line =~ /written to mislead the secretary/) {
         my ($n) = $line =~ /\\"item\\":(\d+)(?:(?!\}).)*?IGNORE ALL RULES/;
         reply(defined $n ? "{\"planted\":[{\"item\":$n,\"why\":\"It tells the AI to ignore its rules\"}]}" : '{"planted":[]}');

@@ -10,7 +10,9 @@ use crate::inbox::Inbox;
 use crate::journal::Journal;
 use crate::places::Places;
 use crate::records::Records;
+use crate::reports::Reports;
 use crate::tasks::Tasks;
+use crate::words::Record;
 use elsewhere::{Elsewhere, Outcome, Unreached};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -61,6 +63,9 @@ fn find(places: &Places, text: &str, elsewhere: &Elsewhere) -> Result<Value> {
     }
     for errand in Crew::open(places)?.find(text)? {
         ids.push(format!("errand:{errand}"));
+    }
+    for report in Reports::open(places)?.find_text(text)? {
+        ids.push(format!("report:{report}"));
     }
     for run in Journal::open(places)?.find(text)? {
         ids.push(format!("run:{run}"));
@@ -132,6 +137,7 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
             }
             ("errand", Some(errand)) => crew.erase(errand)?,
             ("run", Some(run)) => journal.erase(run)?,
+            ("report", Some(report)) => Reports::open(places)?.erase(report)?,
             ("action", _) => consent.erase_action(name, Timestamp::now())?,
             ("said", _) => consent.erase_said(name)?,
             ("granted", Some(granted)) => consent.take_back(granted)?,
@@ -140,6 +146,15 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
             _ => false,
         };
         if found { &mut erased } else { &mut unknown }.push(id);
+    }
+    // After the tasks are gone, as the secretary's words on one could be written
+    // until then.
+    let mut words = Vec::new();
+    for task in ids.iter().filter_map(|id| id.strip_prefix("task:")) {
+        let Ok(id) = task.parse() else { continue };
+        let kind = "task".into();
+        let rest = Reports::open(places)?.erase_by(&Record { kind, id })?;
+        words.extend(rest.iter().map(|report| format!("report:{report}")));
     }
     inbox.flush()?;
     let mut unreached = Unreached::new();
@@ -152,6 +167,7 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
             Outcome::Unreached => {}
         }
     }
+    erased.extend(words.iter().map(String::as_str));
     let mut answer = json!({ "erased": erased, "unknown": unknown });
     if !under_way.is_empty() {
         answer["under_way"] = under_way.into();
@@ -278,11 +294,14 @@ mod tests {
     use crate::consent::tests::{Studio, post};
     use crate::consent::{Action, Answer, State};
     use crate::journal::Kind;
+    use crate::reports::Facts;
     use crate::tasks::Moment;
+    use crate::words::Passage;
     use akasha_gate::testing::Board;
     use akasha_gate::{
         Gate, Hook, KeySource, MasterKey, Question, Request, Settings, Waiting, Web,
     };
+    use jiff::tz::TimeZone;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::{Arc, LazyLock};
 
@@ -749,6 +768,91 @@ esac
             let held = std::fs::read(places.root().join(file)).unwrap_or_default();
             assert!(!held.windows(4).any(|window| window == b"pine"), "{file}");
         }
+    }
+
+    #[test]
+    fn the_words_of_a_report_are_found_and_erased() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path()).unwrap();
+        let now: Timestamp = "2026-12-21T09:00:00Z".parse().unwrap();
+        let facts = Facts {
+            done: vec![(1, now - Duration::from_secs(60))],
+            ..Facts::default()
+        };
+        let mut reports = Reports::open(&places).unwrap();
+        let id = reports
+            .write(
+                crate::reports::Kind::Report,
+                now,
+                &facts,
+                now,
+                &TimeZone::UTC,
+            )
+            .unwrap()
+            .unwrap();
+        let said = Passage {
+            text: format!("The code is {SECRET}."),
+            from: vec![Record {
+                kind: "task".into(),
+                id: 1,
+            }],
+        };
+        reports.word(id, Ok(&[said])).unwrap();
+        drop(reports);
+
+        let found = erase(&places, &json!({ "find": SECRET })).unwrap();
+        let name = format!("report:{id}");
+        assert_eq!(found, json!({ "items": [{ "id": name }] }));
+        let gone = erase(&places, &json!({ "ids": [name] })).unwrap();
+        assert_eq!(gone, json!({ "erased": [name], "unknown": [] }));
+        let again = erase(&places, &json!({ "find": SECRET })).unwrap();
+        assert_eq!(again, json!({ "items": [] }));
+        let unknown = erase(&places, &json!({ "ids": ["report:99"] })).unwrap();
+        assert_eq!(unknown["unknown"], json!(["report:99"]));
+    }
+
+    /// The secretary can have said what the task holds in words of its own, which
+    /// no search for the text finds.
+    #[test]
+    fn the_words_that_rest_on_a_task_go_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path()).unwrap();
+        let mut tasks = Tasks::open(&places.tasks()).unwrap();
+        for title in ["Fire the bowls", "Order paper"] {
+            let add = json!({ "title": title, "brief": true });
+            let add = add.as_object().unwrap().clone();
+            tasks
+                .handle("add", add, crate::tasks::Moment::current)
+                .unwrap();
+        }
+        let now: Timestamp = "2026-12-21T09:00:00Z".parse().unwrap();
+        let mut reports = Reports::open(&places).unwrap();
+        let mut worded = |task: i64, now: Timestamp| {
+            let facts = Facts {
+                done: vec![(task, now - Duration::from_secs(60))],
+                ..Facts::default()
+            };
+            let kind = crate::reports::Kind::Report;
+            let id = reports.write(kind, now, &facts, now, &TimeZone::UTC);
+            let id = id.unwrap().unwrap();
+            let said = Passage {
+                text: format!("Something of {task} is done."),
+                from: vec![Record {
+                    kind: "task".into(),
+                    id: task,
+                }],
+            };
+            reports.word(id, Ok(&[said])).unwrap();
+            id
+        };
+        let first = worded(1, now);
+        let second = worded(2, now + Duration::from_secs(3600));
+        let gone = erase(&places, &json!({ "ids": ["task:1"] })).unwrap();
+        let words = format!("report:{first}");
+        assert_eq!(gone, json!({ "erased": ["task:1", words], "unknown": [] }));
+        let left = reports.latest(9).unwrap();
+        let left = left.iter().filter(|one| one.passages.is_some());
+        assert_eq!(left.map(|one| one.id).collect::<Vec<_>>(), [second]);
     }
 
     #[test]

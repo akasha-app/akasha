@@ -716,6 +716,8 @@ fn written(kinds: &[Kind]) -> Vec<Written> {
         at: at("08:30"),
         body: crate::reports::Body::default(),
         is_read: false,
+        passages: None,
+        unwritten: Some(String::new()),
     });
     all.collect()
 }

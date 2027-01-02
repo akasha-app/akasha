@@ -81,6 +81,48 @@ fn a_report_and_a_daily_report_name_what_they_tell_of() {
 }
 
 #[test]
+fn what_the_secretary_says_to_a_report_names_what_it_rests_on() {
+    let site = Site::new();
+    let token = site.enter();
+    site.done("Count", "Two crates.");
+    let id = site.reports(Kind::Report, &[]);
+    let told = || site.told(&token, "briefs")["briefs"][0].take();
+    let to_come = told();
+    assert_eq!(
+        (&to_come["by"], &to_come["unwritten"]),
+        (&json!("records"), &json!("to_come"))
+    );
+    assert_eq!(to_come["passages"], json!([]));
+    let from = json!([{ "kind": "task", "id": 1 }]);
+    let said = json!([{ "text": "Two *crates*.", "from": from }]);
+    let reports = Reports::open(&site.page.places).unwrap();
+    let passages: Vec<crate::words::Passage> = serde_json::from_value(said).unwrap();
+    reports.word(id, Ok(&passages)).unwrap();
+    let worded = told();
+    assert_eq!(
+        (&worded["by"], &worded["unwritten"]),
+        (&json!("secretary"), &Value::Null)
+    );
+    let passage = &worded["passages"][0];
+    assert_eq!(
+        (&passage["text"], &passage["from"]),
+        (&json!("Two *crates*."), &from)
+    );
+    assert!(
+        passage["html"]
+            .as_str()
+            .unwrap()
+            .contains("<em>crates</em>")
+    );
+    assert!(reports.erase(id).unwrap());
+    let erased = told();
+    assert_eq!(
+        (&erased["by"], &erased["unwritten"]),
+        (&json!("records"), &Value::Null)
+    );
+}
+
+#[test]
 fn what_was_erased_is_gone_from_the_reports() {
     let site = Site::new();
     let token = site.enter();

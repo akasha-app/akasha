@@ -7,7 +7,9 @@ use crate::places::Places;
 use crate::process::Process;
 use crate::standing::{self, CREW};
 use jiff::Timestamp;
-use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, Row, params};
+use rusqlite::{
+    Connection, ErrorCode, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -546,10 +548,11 @@ impl Records {
         Ok(self.runs(which, [task_subject(task)])?.pop())
     }
 
-    /// How many runs of the secretary started since then, without those whose
-    /// agent was kept from working and did nothing.
+    /// How often the secretary was started since then: its runs, without those
+    /// whose agent was kept from working and did nothing, and what it was asked
+    /// beside them.
     pub fn created_since(&self, time: Timestamp) -> Result<u32> {
-        self.count_since(SECRETARY, time)
+        Ok(self.count_since(SECRETARY, time)? + self.calls_since(Role::Secretary, time)?)
     }
 
     /// As `created_since`, of the crew.
@@ -768,20 +771,22 @@ impl Records {
         Ok(found.optional()?.unwrap_or(false))
     }
 
-    /// Counts one call of a role that only answers, unless it had as many as
-    /// it may since then.
+    /// Counts one question to a role, unless it was started as often as it may
+    /// be since then.
     pub fn call(&self, role: Role, limit: u32, since: Timestamp, now: Timestamp) -> Result<bool> {
-        let sql = "INSERT INTO calls (role, at) SELECT ?1, ?2
-                   WHERE (SELECT count(*) FROM calls WHERE role = ?1 AND at >= ?3) < ?4";
-        let params = params![
-            role.name(),
-            now.as_millisecond(),
-            since.as_millisecond(),
-            limit
-        ];
-        self.0
-            .execute("DELETE FROM calls WHERE at < ?1", [since.as_millisecond()])?;
-        Ok(self.0.execute(sql, params)? > 0)
+        let alone = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
+        alone.execute("DELETE FROM calls WHERE at < ?1", [since.as_millisecond()])?;
+        let used = match role {
+            Role::Secretary => self.created_since(since)?,
+            Role::Triage | Role::Gate => self.calls_since(role, since)?,
+        };
+        let may = used < limit;
+        if may {
+            let sql = "INSERT INTO calls (role, at) VALUES (?1, ?2)";
+            alone.execute(sql, params![role.name(), now.as_millisecond()])?;
+        }
+        alone.commit()?;
+        Ok(may)
     }
 
     pub fn calls_since(&self, role: Role, time: Timestamp) -> Result<u32> {
@@ -1058,6 +1063,10 @@ mod tests {
         assert!(call(Role::Gate, 10, 13), "each role has its own count");
         assert_eq!(records.calls_since(Role::Triage, at(10)).unwrap(), 2);
         assert!(call(Role::Triage, 20, 21), "the next day");
+        records.create(&task(1), at(30)).unwrap();
+        assert!(call(Role::Secretary, 30, 31));
+        assert!(!call(Role::Secretary, 30, 32), "its runs count as well");
+        assert_eq!(records.created_since(at(30)).unwrap(), 2);
     }
 
     #[test]

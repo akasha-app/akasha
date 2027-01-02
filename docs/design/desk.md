@@ -147,10 +147,49 @@ person likes, also [none](../spec/akasha.md#reports-and-daily-reports).
 - **Reading a report reads what it shows**: how each of its tasks ended counts as
   read too.
 
-They are made from the records, without asking a model. Only the numbers and the
-names of what they tell of are kept, and the titles are looked up when they are
-shown. So what the person erases from the Tasks is gone from the reports too. No
-run can read where they are kept.
+They are made from the records, without asking a model. Of these only the
+numbers and the names are kept, and the titles are looked up when they are
+shown. So a task the person erases is gone from the list of a report too. No run
+can read where the reports are kept.
+
+### The words of the secretary
+
+A list does not say what matters in it or how its parts hang together. So the
+secretary may put a few sentences above it. It is asked one question for each
+report, and sees the tasks that report tells of and nothing else. It has no
+tools: a run that looks around would cost many times as much, and could bring in
+what the report does not show. A task on a board is shown by the title that was
+read there last, and one of which no words are known is left out.
+
+**The report never depends on them.** It stands on the Desk as soon as its time
+comes. The message that tells of it waits until the words are there, or until it
+is clear that none will come, such as when the usage limits hold work back, the
+agent is signed out or ten minutes have gone by. What the person read before they
+came gets none, as they would stand where nobody looks any more. Why there are
+none is kept with the report.
+
+**Words that do not hold by the records are refused, all of them.** Who made one
+thing up is not to be trusted with the rest. The program looks at each passage:
+
+- It names the records it rests on, each with words that stand in that record.
+  The page links to those records, so the person can look for themselves.
+- Every number in it, and so every date and time, stands in a record it names,
+  with the same sign.
+  One the secretary worked out is refused as well, since nobody checked it.
+- It holds no address and no link, since others wrote some of the records.
+
+What a report of the last week said already is left out. Having nothing to add is
+a good answer, and the report then has no words.
+
+What the program cannot see is whether the secretary read a record rightly. It
+can still overstate what one says, give a guess without calling it one, write a
+number out in words, where it is not looked for, or say last week's sentence in
+other words. That is why the records stand below.
+
+The sentences are kept, since they cannot be made again. They can repeat what an
+erased task said, so [erasing](#erasing) finds them on their own. They can also
+say it in words that no search finds, so erasing a task removes the words that
+rest on it.
 
 ## Looking into a run
 

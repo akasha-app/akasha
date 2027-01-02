@@ -64,7 +64,7 @@ pub struct Models {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
-    /// Works with tools.
+    /// Works with tools, and puts reports into words without any.
     Secretary,
     /// Only answers whether an item is worth waking the secretary.
     Triage,

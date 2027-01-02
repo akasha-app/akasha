@@ -1,21 +1,25 @@
 //! The reports and the daily reports: when each is written, and what of the
-//! records goes into it. They name tasks and what waits by number, so no
-//! word of anybody is kept here. The time is an argument.
+//! records goes into it. They name tasks and what waits by number, so the only
+//! words kept here are those the secretary adds. The time is an argument.
 
 use crate::alarm::next_reading;
 use crate::config::Times;
 use crate::error::Result;
 use crate::inbox::create_schema;
 use crate::places::Places;
+use crate::words::{Passage, Record};
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_secs(20);
+/// Why there are no words where the person was done with it before they came.
+pub const READ_ALREADY: &str = "read_already";
+const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// How much later than planned one counts as missed.
 const MISSED: SignedDuration = SignedDuration::from_mins(10);
@@ -41,7 +45,9 @@ CREATE TABLE IF NOT EXISTS reports(
   since INTEGER NOT NULL,
   at INTEGER NOT NULL,
   body TEXT NOT NULL,
-  read INTEGER);
+  read INTEGER,
+  passages TEXT,
+  unwritten TEXT);
 CREATE TABLE IF NOT EXISTS asked(
   id TEXT PRIMARY KEY);
 ";
@@ -117,6 +123,19 @@ pub struct Written {
     pub at: Timestamp,
     pub body: Body,
     pub is_read: bool,
+    /// What the secretary says to it, which can be nothing. Before it was
+    /// asked, and where it could not, there is none.
+    pub passages: Option<Vec<Passage>>,
+    /// Why there are no words of the secretary, as a bare code, or an empty
+    /// one where nobody asked it for any.
+    pub unwritten: Option<String>,
+}
+
+impl Written {
+    /// Whether the secretary's words are still to come.
+    pub fn is_to_be_worded(&self) -> bool {
+        self.passages.is_none() && self.unwritten.is_none()
+    }
 }
 
 pub struct Reports(Connection);
@@ -236,7 +255,9 @@ impl Reports {
     pub fn open(places: &Places) -> Result<Self> {
         let connection = Connection::open(places.reports())?;
         connection.busy_timeout(PATIENCE)?;
+        connection.pragma_update(None, "secure_delete", true)?;
         create_schema(&connection, SCHEMA)?;
+        add_words(&connection)?;
         Ok(Self(connection))
     }
 
@@ -401,6 +422,91 @@ impl Reports {
         Ok(self.find("WHERE id=?1", [id])?.pop())
     }
 
+    /// Those the secretary is still to be asked for words to, the first one
+    /// first.
+    pub fn to_be_worded(&self) -> Result<Vec<Written>> {
+        self.find(
+            "WHERE passages IS NULL AND unwritten IS NULL ORDER BY id",
+            [],
+        )
+    }
+
+    /// Keeps what the secretary says to it without what it said within the week
+    /// before, or the code of why it says nothing. The first answer stands. What
+    /// the person read already gets no words, as they would not see them.
+    pub fn word(&self, id: i64, said: std::result::Result<&[Passage], &str>) -> Result<()> {
+        let alone = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
+        let told = self.find(
+            "WHERE passages IS NOT NULL AND at>=(SELECT at FROM reports WHERE id=?1)-?2",
+            [id, WEEK.as_millis().try_into().unwrap_or(i64::MAX)],
+        )?;
+        let is_read = self.find("WHERE id=?1 AND read IS NOT NULL", [id])?;
+        let said = match is_read.is_empty() {
+            true => said,
+            false => said.and(Err(READ_ALREADY)),
+        };
+        let told: Vec<Passage> = told
+            .into_iter()
+            .filter_map(|one| one.passages)
+            .flatten()
+            .collect();
+        let news = said.ok().map(|said| {
+            let mut news: Vec<&Passage> = Vec::new();
+            for one in said {
+                let mut before = told.iter().chain(news.iter().copied());
+                if !before.any(|other| other.says_the_same(one)) {
+                    news.push(one);
+                }
+            }
+            news
+        });
+        let passages = news.as_ref().map(serde_json::to_string).transpose()?;
+        alone.execute(
+            "UPDATE reports SET passages=?2, unwritten=?3
+             WHERE id=?1 AND passages IS NULL AND unwritten IS NULL",
+            params![id, passages, said.err()],
+        )?;
+        Ok(alone.commit()?)
+    }
+
+    /// Those in which the secretary's words hold the text.
+    pub fn find_text(&self, text: &str) -> Result<Vec<i64>> {
+        let worded = self.find("WHERE passages IS NOT NULL ORDER BY id", [])?;
+        let holds = |one: &Written| {
+            let mut passages = one.passages.iter().flatten();
+            passages.any(|passage| passage.text.contains(text))
+        };
+        Ok(worded
+            .iter()
+            .filter(|one| holds(one))
+            .map(|one| one.id)
+            .collect())
+    }
+
+    /// Removes the secretary's words for good. The rest holds no text, and
+    /// says what was told already.
+    pub fn erase(&self, id: i64) -> Result<bool> {
+        let sql =
+            "UPDATE reports SET passages=NULL, unwritten='' WHERE id=?1 AND passages IS NOT NULL";
+        let is_erased = self.0.execute(sql, [id])? > 0;
+        let truncate = "PRAGMA wal_checkpoint(TRUNCATE)";
+        self.0.query_row(truncate, [], |_| Ok(()))?;
+        Ok(is_erased)
+    }
+
+    /// Removes the words of every report that rest on the record, and names those
+    /// reports.
+    pub fn erase_by(&self, record: &Record) -> Result<Vec<i64>> {
+        let mut erased = Vec::new();
+        for one in self.find("WHERE passages IS NOT NULL ORDER BY id", [])? {
+            let mut passages = one.passages.iter().flatten();
+            if passages.any(|passage| passage.from.contains(record)) && self.erase(one.id)? {
+                erased.push(one.id);
+            }
+        }
+        Ok(erased)
+    }
+
     fn plan(&self, kind: Kind) -> Result<Option<(String, Timestamp)>> {
         let sql = "SELECT times,settled FROM plans WHERE kind=?1";
         let plan = self
@@ -410,8 +516,10 @@ impl Reports {
     }
 
     fn find(&self, which: &str, values: impl rusqlite::Params) -> Result<Vec<Written>> {
-        let sql =
-            format!("SELECT id,kind,planned,since,at,body,read IS NOT NULL FROM reports {which}");
+        let sql = format!(
+            "SELECT id,kind,planned,since,at,body,read IS NOT NULL,unwritten,passages
+             FROM reports {which}"
+        );
         let mut statement = self.0.prepare_cached(&sql)?;
         let rows = statement.query_map(values, |row| {
             let kind: String = row.get(1)?;
@@ -427,17 +535,45 @@ impl Reports {
                 at: time(row, 4)?,
                 body: Body::default(),
                 is_read: row.get(6)?,
+                unwritten: row.get(7)?,
+                passages: None,
             };
-            Ok((written, body))
+            Ok((written, body, row.get::<_, Option<String>>(8)?))
         })?;
         let mut found = Vec::new();
         for row in rows {
-            let (written, body) = row?;
-            let body = serde_json::from_str(&body)?;
-            found.push(Written { body, ..written });
+            let (written, body, passages) = row?;
+            found.push(Written {
+                body: serde_json::from_str(&body)?,
+                passages: passages
+                    .map(|said| serde_json::from_str(&said))
+                    .transpose()?,
+                ..written
+            });
         }
         Ok(found)
     }
+}
+
+/// Adds what the secretary says to reports that were written without it.
+fn add_words(connection: &Connection) -> Result<()> {
+    let is_there = |connection: &Connection| -> Result<bool> {
+        let sql = "SELECT count(*) FROM pragma_table_info('reports') WHERE name='passages'";
+        Ok(connection.query_row(sql, [], |row| row.get::<_, i64>(0))? > 0)
+    };
+    if is_there(connection)? {
+        return Ok(());
+    }
+    // Another process can be about to add it too.
+    let alone = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    if !is_there(&alone)? {
+        alone.execute_batch(
+            "ALTER TABLE reports ADD COLUMN passages TEXT;
+             ALTER TABLE reports ADD COLUMN unwritten TEXT;
+             UPDATE reports SET unwritten='';",
+        )?;
+    }
+    Ok(alone.commit()?)
 }
 
 fn time(row: &Row, at: usize) -> rusqlite::Result<Timestamp> {
