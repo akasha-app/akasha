@@ -1,0 +1,26 @@
+/* The sky of the hour a page was opened at, as it looks through a window: never
+   the blue of a paint box. */
+[data-sky="dawn"] {
+  --sky-1: light-dark(#4a5671, #151b27);
+  --sky-2: light-dark(#6b7389, #262d3b);
+}
+[data-sky="morning"] {
+  --sky-1: light-dark(#446b84, #122431);
+  --sky-2: light-dark(#4f7389, #1b3340);
+}
+[data-sky="noon"] {
+  --sky-1: light-dark(#335a78, #10222f);
+  --sky-2: light-dark(#49728e, #193243);
+}
+[data-sky="afternoon"] {
+  --sky-1: light-dark(#466274, #17242c);
+  --sky-2: light-dark(#5a7385, #293941);
+}
+[data-sky="dusk"] {
+  --sky-1: light-dark(#36435c, #131926);
+  --sky-2: light-dark(#565f76, #252c3b);
+}
+[data-sky="night"] {
+  --sky-1: light-dark(#18212f, #090d13);
+  --sky-2: light-dark(#313e50, #141c27);
+}

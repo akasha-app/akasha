@@ -485,6 +485,9 @@ ones mixed, nor a page that is missing:
 - A frame tells its height only once it has drawn, and what stands below it
   moves then. For a moment after that, a press of the pointer there is dropped,
   as it may have been meant for another button. The keyboard is never held.
+- The links to the pages go along in a ribbon at the foot of the window, and what
+  keeps Akasha or a helper of it from its work stands above every page. The
+  login and where a key is typed stand alone, without either.
 
 ### Texts in Markdown
 

@@ -1,0 +1,190 @@
+:root {
+  --hover: var(--pressed);
+}
+
+/* ---- What leads on, acts beside the point, or opens. A sign, its words and
+   the room around them are one thing to press. That room is drawn only under a
+   pointer, so it hangs over the edge and the words stay on it. */
+:is(.goes, .ref, .out, .crumbs > a) {
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+}
+:is(.goes, .ref, .out) {
+  color: var(--link);
+}
+.goes {
+  display: inline-block;
+}
+.goes > .sign {
+  margin-right: 6px;
+}
+.ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.75;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+:is(.ref, .out) {
+  font-size: var(--size-small);
+}
+.goes::after {
+  content: " →" / "";
+}
+.goes[href^="#"]::after {
+  content: " ↑" / "";
+}
+.out::after {
+  content: " ↗" / "";
+}
+button.acts,
+.folds {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% + 16px);
+  min-height: 36px;
+  margin-inline: -8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+:is(.goes, .ref, .out, .crumbs > a, button.acts, .folds):hover {
+  background: var(--hover);
+}
+:is(button.acts, .folds):hover {
+  color: var(--ink);
+}
+
+/* ---- What opens in its place. Open, its head and what it holds are one box. */
+.folder {
+  margin-top: 10px;
+}
+.folder:is(.open, [open]) {
+  border-radius: var(--radius);
+  background: var(--inset);
+}
+.folds {
+  flex-wrap: wrap;
+  justify-content: start;
+  line-height: 1.5;
+  list-style: none;
+  text-align: start;
+  cursor: pointer;
+}
+.folds::-webkit-details-marker {
+  display: none;
+}
+.folds > .icon {
+  order: 9;
+  width: 14px;
+  height: 14px;
+  margin-left: -2px;
+  stroke-width: 2.25px;
+}
+:is([aria-expanded="true"], [open] > .folds) > .icon {
+  rotate: 90deg;
+}
+:is(.folder:is(.open, [open]), .folder.open > h3) > .folds {
+  display: flex;
+  width: 100%;
+  margin: 0;
+  padding: 12px 24px;
+}
+.opened {
+  padding: 8px 24px 24px;
+}
+.opened > :first-child {
+  margin-top: 0;
+}
+@media (max-width: 860px) {
+  /* A finger needs more room than the words take. */
+  :is(.goes, .ref, .out, .crumbs > a) {
+    margin-block: -11px;
+    padding-block: 11px;
+  }
+  button.acts,
+  .folds {
+    min-height: 44px;
+  }
+  .opened,
+  :is(.folder:is(.open, [open]), .folder.open > h3) > .folds {
+    padding-inline: 16px;
+  }
+}
+
+/* ---- What is typed into */
+input,
+textarea,
+select {
+  width: 100%;
+  min-height: var(--control);
+  padding: 8px 12px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  color: var(--ink);
+  font: 16px / 1.7 var(--told);
+}
+textarea {
+  display: block;
+  field-sizing: content;
+  min-height: 6.5em;
+  resize: vertical;
+}
+select {
+  width: auto;
+  max-width: 100%;
+}
+::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+.field {
+  display: grid;
+  gap: 6px;
+  margin-block: 16px;
+}
+.field label {
+  font-weight: 600;
+}
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+/* A code of eleven signs, and room to see that none was cut off. */
+.inline > input.mono {
+  width: calc(14ch + 26px);
+  max-width: 100%;
+}
+
+/* ---- What is told beside them */
+.hint {
+  max-width: var(--line-length);
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  line-height: 1.75;
+}
+.bad {
+  color: var(--red);
+}
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+}
+.state.bad {
+  color: var(--red);
+}
+/* It waits for the person, though not at once. */
+.state.you {
+  color: var(--ink);
+  font-weight: 600;
+}

@@ -1,13 +1,21 @@
-import "./app.css";
 import { render } from "@solidjs/web";
-import { Show } from "solid-js";
+import { createEffect, Match, Show, Switch } from "solid-js";
+import "./app.css";
 import { spoken, t } from "../src/language.ts";
 import { look, wear } from "../src/look.ts";
+import type { Now } from "../src/now.ts";
 import type { OneItem, OneRun, OneTask } from "../src/records.ts";
-import { one, page } from "../src/route.ts";
 import { createReading } from "../src/server.ts";
+import { FailedPage, KeysPage, onlyHere } from "./alone.tsx";
+import { LoginPage } from "./login.tsx";
+import { type Place, records, settings } from "./places.ts";
 import { Prose } from "./prose.tsx";
+import { Ribbon } from "./ribbon.tsx";
+import { follow, isToday, one, page } from "./route.ts";
+import { skyOf } from "./sky.ts";
 import { Transcript } from "./transcript.tsx";
+import { Sign } from "./ui.tsx";
+import { Unable } from "./unable.tsx";
 
 /** The one text of the address, where there is a page for none yet. */
 function Text() {
@@ -52,17 +60,78 @@ function Run() {
   );
 }
 
-document.documentElement.lang = spoken();
+const reading = createReading<Now>({
+  // Nobody is let in yet, or something else stands in place of the pages.
+  path: () =>
+    page() === "login" || onlyHere.failed || onlyHere.keys
+      ? undefined
+      : "/api/now",
+});
+
+const report: Place = { to: "/", icon: "report", name: t("Report", "報告") };
+const here = () =>
+  isToday()
+    ? report
+    : ([...records, ...settings].find(({ to }) => to === `/${page()}`) ?? {
+        to: location.pathname,
+        icon: "file",
+        name: "Akasha",
+      });
+
+function App() {
+  createEffect(
+    () => here().name,
+    (name) => {
+      document.title = name === "Akasha" ? name : `${name} · Akasha`;
+    },
+  );
+  return (
+    <>
+      <main>
+        <Unable now={reading.told()} lost={reading.lost()} />
+        <Show when={!isToday()}>
+          <nav class="crumbs" aria-label={t("Where you are", "いまの場所")}>
+            <a href="/">{report.name}</a>
+            <Show when={one()}>
+              <a href={here().to}>{here().name}</a>
+            </Show>
+          </nav>
+        </Show>
+        <section class="index" aria-label={here().name}>
+          <h1 class="title">
+            <Sign name={here().icon} />
+            {here().name}
+          </h1>
+          <Show when={page() === "journal" && one()} fallback={<Text />}>
+            <Run />
+          </Show>
+        </section>
+      </main>
+      <Ribbon now={reading.told()} />
+    </>
+  );
+}
+
+const { documentElement } = document;
+documentElement.lang = spoken();
 wear(look());
+documentElement.dataset.sky = skyOf(new Date());
+follow();
 const place = document.getElementById("app");
 if (place)
   render(
     () => (
-      <main>
-        <Show when={page() === "journal" && one()} fallback={<Text />}>
-          <Run />
-        </Show>
-      </main>
+      <Switch fallback={<App />}>
+        <Match when={onlyHere.failed}>
+          {(failed) => <FailedPage failed={failed()} />}
+        </Match>
+        <Match when={onlyHere.keys}>
+          {(keys) => <KeysPage keys={keys()} />}
+        </Match>
+        <Match when={page() === "login"}>
+          <LoginPage />
+        </Match>
+      </Switch>
     ),
     place,
   );

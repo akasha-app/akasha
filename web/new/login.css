@@ -1,0 +1,20 @@
+/* A page that stands alone, such as the login: without the ribbon, and with
+   all it has in the middle. */
+.alone {
+  display: grid;
+  place-content: center;
+  min-height: 100dvh;
+}
+.sheet {
+  display: grid;
+  gap: 18px;
+  width: min(460px, calc(100vw - 48px));
+}
+.sheet h1 {
+  font-size: 32px;
+  font-weight: 300;
+  line-height: 1.4;
+}
+.wide:is(button) {
+  width: 100%;
+}

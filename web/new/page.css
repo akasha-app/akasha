@@ -1,0 +1,169 @@
+/* ---- The window. It is laid out whole, so that a page long enough to scroll
+   stands where one that is not does, and the sky ends with neither. */
+:root {
+  --window: 100%;
+  /* How far the sky reaches below a name, and what is clear below that. */
+  --under: 48px;
+  --clear: 56px;
+}
+@media (min-width: 861px) {
+  :root {
+    --window: 100vw;
+  }
+}
+@media (max-width: 860px) {
+  :root {
+    --under: 32px;
+    --clear: 40px;
+  }
+}
+html {
+  overflow-x: clip;
+  scroll-padding: 28px 0 calc(var(--ribbon) + 28px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+body {
+  width: var(--window);
+}
+
+/* ---- The column. All that is read begins on one edge, the words on a sheet
+   too: it is the sheet that reaches out on both sides, by as much as it pads. */
+main {
+  width: min(var(--measure), calc(100% - 2 * var(--pad) - 40px));
+  margin-inline: auto;
+  padding-block: 72px 120px;
+}
+@media (max-width: 860px) {
+  main {
+    width: auto;
+    padding: 24px var(--pad) 120px;
+  }
+}
+main:has(.crumbs) {
+  padding-top: 32px;
+}
+:is(.index, .single) {
+  position: relative;
+}
+:is(.index, .single-body) > * + * {
+  margin-top: 20px;
+}
+.single-body {
+  margin-top: 24px;
+}
+
+/* ---- The head of a page, printed on a low piece of the sky: two colours that
+   are near to each other, and an edge. There is no room in it for a whole
+   evening, which came out as stripes, nor to fade out, which came out as a
+   blur. */
+.title {
+  position: relative;
+  color: #fff;
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.4;
+  word-break: auto-phrase;
+}
+.index > .title {
+  font-size: 26px;
+}
+.single .title {
+  font-size: 24px;
+  line-height: 1.5;
+}
+.title > .sign {
+  margin-right: 10px;
+  vertical-align: -0.08em;
+}
+.single > header:has(> .under) {
+  position: relative;
+}
+/* How a thing stands is told below its name, and has the sky behind it too. */
+.title:not(.single > header:has(> .under) > .title)::before,
+.single > header:has(> .under)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: calc(-1 * var(--under));
+  left: 50%;
+  width: 100vw;
+  height: 520px;
+  translate: -50% 0;
+  background: linear-gradient(
+    in oklab to top,
+    var(--sky-2),
+    var(--sky-1) 200px
+  );
+}
+.title + *,
+:is(.index, .single) > header + * {
+  margin-top: calc(var(--under) + var(--clear));
+}
+/* What it is, above its name. */
+.kind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: #fff;
+  font-size: var(--size-small);
+}
+.under {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+.single > header > .under {
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 8px;
+  color: #fff;
+}
+:is(.kind, .single > header > .under) > .state {
+  color: inherit;
+}
+.single > header > .under > .state {
+  font-weight: 600;
+}
+
+.crumbs {
+  display: flex;
+  gap: 32px;
+  margin-bottom: 40px;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+/* What is not there has no name, and so no sky to stand before. */
+main:has(.title) .crumbs {
+  --hover: rgb(0 0 0 / 0.16);
+  --focus: #fff;
+  color: #fff;
+}
+.crumbs > * {
+  position: relative;
+}
+.crumbs > a {
+  color: inherit;
+}
+/* It parts two links, so it is in neither. */
+.crumbs > * + *::before {
+  content: "／";
+  position: absolute;
+  right: calc(100% + 2px);
+  pointer-events: none;
+}
+@media (max-width: 860px) {
+  .title > .sign {
+    margin-right: 8px;
+  }
+  .crumbs {
+    margin-bottom: 24px;
+  }
+}
