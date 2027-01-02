@@ -1,4 +1,7 @@
 /* ---- What goes on now: the runs side by side, and below them what comes */
+.now {
+  --names: 104px;
+}
 .now-band {
   display: flex;
   flex-wrap: wrap;
@@ -32,6 +35,7 @@
 }
 .watched h3 {
   overflow: hidden;
+  font-size: var(--size);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -52,8 +56,14 @@
   margin: 12px calc(1px - var(--pad)) -12px;
   padding: 8px calc(var(--pad) - 1px);
   background: var(--tint);
+  color: var(--ink);
 }
+/* All of it is told where it is answered. */
 .watched-ask > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
 }
 .watched-ask > .button {
@@ -62,8 +72,13 @@
 .now-rest {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 48px;
-  margin-top: 48px;
+  gap: 32px 24px;
+  margin-top: 40px;
+}
+.now-rest > .beside {
+  display: grid;
+  align-content: start;
+  gap: 32px;
 }
 .gauge {
   margin-block: 14px;
@@ -90,6 +105,11 @@
   color: var(--ink-2);
   font-size: var(--size-small);
 }
+@media (min-width: 861px) {
+  .now-rest {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @media (max-width: 860px) {
   .now-runs {
     margin-inline: calc(8px - var(--pad));
@@ -103,5 +123,16 @@
   }
   .watched .run-in-place > .frame {
     padding-inline: 0;
+  }
+}
+@media (max-width: 480px) {
+  .now {
+    --names: 96px;
+  }
+  .watched-state > .of-whom {
+    display: none;
+  }
+  .watched-ask > span {
+    -webkit-line-clamp: 3;
   }
 }

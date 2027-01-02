@@ -44,14 +44,18 @@
 .grid tbody th {
   font-weight: 600;
 }
-.single-body > .grid ~ :is(.hint, p) {
-  margin-top: 16px;
+.grid .read {
+  color: var(--ink-2);
+  font-size: var(--size-small);
 }
 
 /* ---- The keys of the keyboard */
+.keys {
+  margin-top: 14px;
+}
 .keys > div {
   display: grid;
-  grid-template-columns: 110px 1fr;
+  grid-template-columns: 150px 1fr;
   gap: 0 20px;
   padding-block: 4px;
 }
@@ -64,7 +68,7 @@
   min-width: 26px;
   padding: 0 7px;
   border: 1px solid var(--edge);
-  border-radius: var(--radius-small);
+  border-radius: var(--radius);
   background: var(--sheet);
   font: 13px / 24px var(--told);
   text-align: center;
@@ -76,6 +80,9 @@
 /* ---- When the reports are written */
 .times {
   margin-top: 10px;
+}
+.times > .none {
+  margin-bottom: 12px;
 }
 .times > ul {
   display: flex;
@@ -92,13 +99,19 @@
   width: 9em;
 }
 .to-keep {
+  /* Clear of the ribbon, which itself stands 12px above the edge. */
   position: sticky;
-  bottom: calc(var(--ribbon) + env(safe-area-inset-bottom) + 8px);
+  bottom: calc(var(--ribbon) + 20px + env(safe-area-inset-bottom));
   margin-top: 28px;
   padding: 14px 18px 16px;
   border: 1px solid var(--edge);
   border-radius: var(--radius-sheet);
   background: var(--sheet);
+  box-shadow: 0 8px 32px -8px light-dark(rgb(16 28 40 / 0.3), rgb(0 0 0 / 0.7));
+}
+/* What gets the focus must not lie behind it. */
+:root:has(.to-keep) {
+  scroll-padding-bottom: calc(var(--ribbon) + 240px);
 }
 .to-keep > .bar {
   margin-top: 10px;
@@ -110,15 +123,25 @@
 /* ---- A code that lets one more device in */
 .given {
   margin-block: 16px;
-  padding: 14px 24px;
-  border-radius: var(--radius);
-  background: var(--inset);
+  padding: 16px 24px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+}
+.given > p {
+  margin-top: 4px;
 }
 .code {
   font: 28px / 1.5 var(--typed);
 }
 @media (max-width: 860px) {
+  .sections {
+    gap: 0 4px;
+  }
   .sections > a {
     min-height: 44px;
+  }
+  .keys > div {
+    grid-template-columns: 110px 1fr;
   }
 }

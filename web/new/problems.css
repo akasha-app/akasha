@@ -19,3 +19,20 @@
 .problems strong {
   display: block;
 }
+/* Several are one piece of news, and stand closer than what is around them. */
+.problems > div:not(:last-child) {
+  margin-bottom: 0;
+}
+.problems > div + div {
+  margin-top: 8px;
+}
+/* The blue of a link is hard to read on the red. */
+.problems .goes {
+  color: inherit;
+  font-weight: 600;
+}
+@media (max-width: 480px) {
+  .problems > div {
+    padding-inline: 16px;
+  }
+}
