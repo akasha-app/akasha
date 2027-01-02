@@ -30,7 +30,9 @@ use axum::Router;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::Duration;
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::watch;
@@ -49,11 +51,17 @@ pub const PART: &str = "gate";
 
 /// While it starts, which can take until the person answered the system.
 pub const STARTING: &str = "starting";
+/// It has waited for its key so long that the system is probably asking the
+/// person about it.
+pub const ASKS: &str = "asks_for_key";
 /// Something in Gate ended that should not have.
 pub const PART_ENDED: &str = "part_ended";
 
 /// How often is looked whether Gate still runs, or was set up by now.
 const LOOK: Duration = Duration::from_secs(5);
+/// How long Gate starts before the person is told to answer the system. The
+/// keychain does not tell that it asks.
+const ASKED: Duration = Duration::from_secs(10);
 const SHORTEST: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(120);
 /// Gate lets what is being sent finish for ten seconds.
@@ -164,7 +172,13 @@ impl Outside {
                 continue;
             }
             tell(Some(STARTING.into()));
-            match start(places, events, key, services) {
+            let started = while_asking(
+                key,
+                ASKED,
+                || tell(Some(ASKS.into())),
+                || start(places, events, key, services),
+            );
+            match started {
                 Ok((runtime, up)) => {
                     pause = SHORTEST;
                     self.stand().up = Some(up.clone());
@@ -240,6 +254,30 @@ impl Outside {
     fn stand(&self) -> MutexGuard<'_, Stand> {
         self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Starts Gate, and tells once when that took longer than `after` with a key
+/// the system may ask the person about.
+fn while_asking<T>(
+    key: &Key,
+    after: Duration,
+    asks: impl FnOnce() + Send,
+    start: impl FnOnce() -> T,
+) -> T {
+    if !matches!(key, Key::Keychain) {
+        return start();
+    }
+    thread::scope(|scope| {
+        let (started, waits) = mpsc::channel::<()>();
+        scope.spawn(move || {
+            if waits.recv_timeout(after) == Err(RecvTimeoutError::Timeout) {
+                asks();
+            }
+        });
+        let done = start();
+        drop(started);
+        done
+    })
 }
 
 fn start(

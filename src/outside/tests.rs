@@ -184,6 +184,22 @@ fn a_key_that_cannot_be_had_is_asked_for_once() {
 }
 
 #[test]
+fn the_person_is_told_of_a_question_only_while_gate_waits_for_the_keychain() {
+    let told = |key: &Key, after, wait: Duration| {
+        let (tell, told) = std::sync::mpsc::channel();
+        let asks = || tell.send(()).unwrap();
+        // Answered once the person was told, or after `wait`.
+        let answer = while_asking(key, after, asks, || told.recv_timeout(wait).is_ok());
+        assert!(told.try_recv().is_err(), "told once at most");
+        answer
+    };
+    let (soon, late) = (Duration::from_millis(1), Duration::from_secs(60));
+    assert!(told(&Key::Keychain, soon, late));
+    assert!(!told(&Key::Keychain, late, soon));
+    assert!(!told(&key(), soon, Duration::from_millis(50)));
+}
+
+#[test]
 fn a_key_in_the_environment_counts_only_where_others_cannot_read_it() {
     let given = || Some(MasterKey::generate().into());
     assert!(matches!(Key::read(None, true), Key::Keychain));

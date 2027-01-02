@@ -35,6 +35,12 @@ key in the keychain, and the system may ask the person about it. That happens
 when they set Gate up on the Desk. On macOS Akasha takes no key for it from the
 environment, which every program of the account can read.
 
+**A question of the system holds Gate up, not the rest of Akasha.** It can also
+come at a later start, such as after an update, on a screen nobody looks at, and
+until it is answered nothing arrives. The keychain does not tell that it asks.
+So once Gate has waited for ten seconds to start, `akasha status` and a warning
+above every page tell the person to answer it.
+
 ## What Gate rests on
 
 Gate runs as the same user as the agent. Nothing on the machine separates

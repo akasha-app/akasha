@@ -2,7 +2,7 @@
 //! secretary calls. It is handed over in a file the secretary cannot read, and
 //! that is gone before the secretary is given anything to do.
 
-use super::{Outside, STARTING, connected};
+use super::{ASKS, Outside, STARTING, connected};
 use crate::error::Result;
 use crate::places::{Places, make_private, write_anew};
 use crate::records::{Job, Records};
@@ -83,7 +83,7 @@ impl Outside {
     pub fn is_starting(&self, places: &Places, problem: Option<&str>) -> bool {
         self.up().is_none()
             && places.component("gate").is_dir()
-            && problem.is_none_or(|problem| problem == STARTING)
+            && problem.is_none_or(|problem| [STARTING, ASKS].contains(&problem))
     }
 }
 
@@ -216,6 +216,7 @@ mod tests {
         let mut lab = Lab::set_up();
         let starts = |lab: &Lab, problem| lab.outside.is_starting(&lab.places, problem);
         assert!(starts(&lab, None) && starts(&lab, Some(STARTING)));
+        assert!(starts(&lab, Some(ASKS)));
         assert!(!starts(&lab, Some("master_key")));
         lab.start();
         lab.until(None);

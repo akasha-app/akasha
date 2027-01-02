@@ -270,6 +270,10 @@ pub(crate) fn trouble(what: &str, code: &str) -> String {
             return "Gate is starting. The system may be asking you whether Akasha may use its key."
                 .into();
         }
+        outside::ASKS => {
+            return "Your Mac is probably asking whether Akasha may use the key of Gate. Answer it on the screen of your Mac: until then nothing reaches you from outside and nothing goes out. With “Always Allow” it does not ask again before the next update."
+                .into();
+        }
         outside::PART_ENDED => {
             return "A part of Gate ended. Start `akasha serve` again.".into();
         }
@@ -678,6 +682,9 @@ mod tests {
         assert!(told("already_running").contains("Gate does not run, so nothing reaches you"));
         assert!(told("storage_error").contains("failed with storage_error"));
         assert!(told("starting").contains("Gate is starting"));
+        let asks = told("asks_for_key");
+        assert!(asks.contains("nothing reaches you") && asks.contains("Answer it"));
+        assert!(asks.contains("screen of your Mac"), "{asks}");
     }
 
     #[test]
