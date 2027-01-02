@@ -5,6 +5,7 @@ use super::{Asked, Caller, Consent, State, find, grounds, in_state, words};
 use crate::error::Result;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction, params};
+use std::collections::BTreeSet;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS notices(
@@ -131,12 +132,12 @@ impl Consent {
         Ok(())
     }
 
-    /// How many of the actions that wait the person learns of in the direct
+    /// Which of the actions that wait the person learns of in the direct
     /// conversation. One that could not be told there, and one of which nobody
     /// knows whether it was, is none of them.
-    pub fn told_in_private(&mut self) -> Result<usize> {
+    pub fn told_in_private(&mut self) -> Result<BTreeSet<String>> {
         let tx = self.begin()?;
-        let mut told = 0;
+        let mut told = BTreeSet::new();
         for asked in in_state(&tx, State::Waiting)? {
             let sql = "SELECT direct AND message IS NOT NULL FROM notices WHERE id=?";
             let noted = tx.query_row(sql, [&asked.action.id], |row| row.get(0));
@@ -148,7 +149,9 @@ impl Consent {
                         && asked_in(&tx, &asked)?.is_some_and(|(_, direct)| direct)
                 }
             };
-            told += usize::from(is_told);
+            if is_told {
+                told.insert(asked.action.id);
+            }
         }
         Ok(told)
     }
@@ -343,7 +346,7 @@ mod tests {
     fn who_asked_in_private_learns_of_it_there_unless_that_failed() {
         let direct = "conversation:studio/D1/1.1";
         let mut bench = Bench::new("");
-        let told = |bench: &mut Bench| bench.consent.told_in_private().unwrap();
+        let told = |bench: &mut Bench| bench.consent.told_in_private().unwrap().len();
         let heard = in_private("1", direct);
         bench.consent.hear(direct, &heard, bench.now).unwrap();
         for id in ["a", "b", "c"] {
@@ -397,7 +400,7 @@ mod tests {
         let heard = in_private("1", "conversation:studio/D1/1.1");
         bench.consent.hear("ai:ai1", &heard, bench.now).unwrap();
         bench.ask(&by_ai(post("a")));
-        assert_eq!(bench.consent.waiting(bench.now).unwrap(), 1);
+        assert_eq!(bench.consent.waiting(bench.now).unwrap().len(), 1);
         assert_eq!(bench.untold(), []);
     }
 
@@ -414,7 +417,7 @@ mod tests {
             bench.consent.refuse("a", 1, bench.now).unwrap();
         };
         let expire: Settles = |bench| {
-            bench.now += SignedDuration::from_hours(25);
+            bench.now += SignedDuration::from_hours(73);
             bench.consent.tidy(bench.now).unwrap();
         };
         let withdraw = |bench: &mut Bench, why| {

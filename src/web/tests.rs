@@ -1920,3 +1920,71 @@ fn a_task_on_the_board_is_shown_as_it_was_read_last_and_leads_there() {
     outside.set_board(None);
     assert_eq!(site.told(&token, "tasks")["tasks"], json!([]));
 }
+
+#[test]
+fn what_cannot_wait_is_named_with_its_reason_and_can_be_set_aside() {
+    let site = Site::new();
+    let token = site.enter();
+    for (n, until) in [(1, "+5h"), (2, "+2h"), (3, "+15m"), (4, "+3d")] {
+        let add = json!({ "title": "x", "why": "y", "next": "z" });
+        site.tasks("add", add);
+        let ask = json!({
+            "task": format!("{n}@1"), "question": "Matte?", "until": until,
+            "because": format!("Reason {n}"),
+        });
+        site.tasks("ask", ask);
+    }
+    let asked = |n: i64| {
+        let task = site.tasks("show", json!({ "task": n.to_string() }));
+        let id = task["task"]["asked"]["id"].as_str().unwrap();
+        format!("question:{id}")
+    };
+    let urgent = || -> Vec<Value> {
+        let told = site.told(&token, "briefs")["urgent"]["waits"].take();
+        serde_json::from_value(told).unwrap()
+    };
+    let waits = |all: &[Value]| -> Vec<String> {
+        let ids = all.iter().map(|one| one["wait"].as_str().unwrap().into());
+        ids.collect()
+    };
+    let told = urgent();
+    assert_eq!(
+        waits(&told),
+        [asked(3), asked(2), asked(1)],
+        "the first over"
+    );
+    assert_eq!(told[0]["why"], "Reason 3");
+    assert!(told[0]["due"].is_string() && told[0]["remind"].is_null());
+    assert!(told[1]["remind"].is_string() && told[1]["again"] == false);
+
+    let later = |ids: &[&str], why: &str| {
+        let ids: String = ids.iter().map(|id| format!("&wait={id}")).collect();
+        let form = format!("proof={}&why={why}{ids}", proof(&token));
+        site.ask(HERE, &token, "/later", Some(&form)).status
+    };
+    let refused = later(&[&asked(2), &asked(3)], "put_off");
+    assert!(!refused.is_success() && !refused.is_redirection());
+    assert_eq!(urgent().len(), 3, "none of them where one cannot be");
+    for (ids, why) in [(vec!["question:9.9"], "put_off"), (vec![], "can_wait")] {
+        assert!(later(&ids, why).is_client_error());
+    }
+    assert!(later(&[&asked(1)], "never").is_client_error());
+
+    assert!(later(&[&asked(2)], "put_off").is_redirection());
+    assert!(later(&[&asked(1), &asked(3)], "can_wait").is_redirection());
+    assert!(urgent().is_empty());
+    let set_aside = site.told(&token, "briefs")["later"].take();
+    let set_aside: Vec<Value> = serde_json::from_value(set_aside).unwrap();
+    let why: Vec<&Value> = set_aside.iter().map(|one| &one["why"]).collect();
+    assert_eq!(why, ["can_wait", "put_off", "can_wait"]);
+    assert!(set_aside[1]["again"].is_string() && set_aside[0]["again"].is_null());
+    let asking = site.desk(&token)["asking"].take();
+    assert_eq!(asking.as_array().unwrap().len(), 4, "all can be answered");
+
+    // Asked anew it is another question.
+    let ask = json!({
+        "task": "1@2", "question": "Gloss?", "until": "+5h", "because": "Reason 1",
+    });
+    site.tasks("ask", ask);
+    assert_eq!(waits(&urgent()), [asked(1)]);
+}

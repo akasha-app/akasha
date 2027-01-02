@@ -149,6 +149,7 @@ still started with its own instructions.
 | `akasha erase` asking Cortex, Archive and Gate | Built; tried with stand-ins for Cortex and Archive, and with Gate itself |
 | Gate inside `akasha serve`, asking Akasha as a hook; the way of a run to it; accounts on the Desk | Built. Claude Code and Codex listed and called its tools, unconfined and with a stand-in for the model. Whole calls were tried with a stand-in for the agent and one for the service, never with a real account |
 | Showing what a run does, and telling a conversation what waits | [Built](talking.md#what-it-does-at-the-moment). Tried with a stand-in for the service, never with a real one |
+| Interrupting the person for [what cannot wait](desk.md#what-cannot-wait) | Built; tried with a stand-in for the service, never with a real one. The page has no buttons yet to set something aside |
 | Letting other AIs in on the Desk | [Built](desk.md#other-ais); tried in a browser, and with calls to a stand-in for a service; never with a real AI |
 | The Gate model telling whether words that did not name the secretary are meant for it | Built |
 | The Gate model judging the level of what is told, going by earlier consent for a colleague, and refusing what is meant to harm | Not built |

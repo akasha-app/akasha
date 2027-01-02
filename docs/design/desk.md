@@ -57,11 +57,57 @@ mend, need the person's acceptance too. The secretary collects them in one
 question of a task instead of one for each document.
 
 **The chat only says that something waits.** One message holds the link, and
-none follows while anything still waits. It has no button that gives consent.
+none follows while anything still waits, unless it [cannot wait](#what-cannot-wait).
+It has no button that gives consent.
 It is taken back once nothing of what it stands for waits any more, so one that
 stands is true. The conversation an action was asked for in
 [learns of it](talking.md#when-something-waits-for-the-person), and where that is
 the direct one, its message comes in the place of this one.
+
+## What cannot wait
+
+Most of what waits is as good in the evening as now. A message for each of it
+teaches the person to overlook all of them, also the one about the courier who
+leaves at five. So only what is soon over interrupts them.
+
+| It cannot wait | Because |
+| --- | --- |
+| A question of a task, what the crew asks while it works for one, a report to read | The time the [task](../spec/tasks.md#what-a-task-says) or the report names is less than a day away |
+| An action that needs consent | Its own time is, or that of its task, whichever comes first |
+| An account to sign in to again that tells of what arrives | Nothing reaches the secretary from there until then |
+
+The model only says until when something is of use, and because of what. Whether
+that interrupts the person is fixed here, so no text that arrives can make
+itself heard by calling itself urgent. The page shows the reason, and the person
+can say that it did not press.
+
+**One message stands for all of it.** It gives the number, the first time and the
+link. What it is about stays on the Desk, since a lock screen is read by
+others too.
+
+- **A minute is waited for more** before the person is told, and a next message
+  comes a quarter of an hour after the last at the earliest, unless something is
+  over before that.
+- **A new message takes the place of the one before.** When less is left, the one
+  that stands is changed, which makes no sound, and it is taken back when nothing
+  is.
+- **Each thing is reminded of once**, an hour before its time, or when half of
+  what was left has passed if that is later. With less than twenty minutes left
+  there is no reminder.
+- **“Later” takes it out of sight until that reminder.** Where none can come any
+  more, it is not offered.
+- **“This can wait” ends it.** It stays among what waits and can be answered, and
+  nothing more is sent about it.
+- **Once its time is over it does not press.** It stays on the Desk until somebody
+  settles it.
+- What the direct conversation [named](talking.md#when-something-waits-for-the-person)
+  brings no second message, only the reminder.
+- After a sleep of the computer or a new start there is one message about what is
+  still of use, and none is repeated. Whatever it is not known to have arrived is
+  asked about by its key and not sent anew.
+
+Beside the Desk this keeps only the names of what waits with the times the person
+was told of it or set it aside, and no text. No run can read it.
 
 ## Looking into a run
 

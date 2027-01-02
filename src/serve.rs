@@ -6,6 +6,7 @@
 //! moment and started again, it goes on from there.
 
 use crate::alarm::{Alarm, after, next_reading};
+use crate::attention::{self, Attention, Found, Waits};
 use crate::components::{Components, Memory};
 use crate::config::{Config, Role, Runs};
 use crate::confine::temporary;
@@ -14,7 +15,7 @@ use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
 use crate::inbox::{Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
-use crate::outside::{self, Key, Outside, Posted, Posting, Settling, SignedOut, Tells};
+use crate::outside::{self, Changing, Key, Outside, Posted, Posting, Settling, SignedOut, Tells};
 use crate::places::Places;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
@@ -132,6 +133,8 @@ pub enum Event {
     Told(Posting),
     /// It was taken back.
     TakenBack,
+    /// What became of telling them what cannot wait.
+    Called(Called),
     /// What became of telling a conversation that the secretary cannot work.
     ToldUnable(String, Timestamp, Posting),
     /// What became of telling conversations about actions that wait or
@@ -139,6 +142,14 @@ pub enum Event {
     Noticed(Vec<(Notice, Noticed)>),
     /// The process of a run ended.
     Ended(i64),
+}
+
+#[derive(Debug)]
+pub enum Called {
+    Unsent,
+    Told(Posting),
+    Reworded(Changing, String),
+    TakenBack(Changing, String),
 }
 
 #[derive(Debug)]
@@ -156,6 +167,7 @@ struct Serve {
     tasks: Tasks,
     crew: Crew,
     consent: Consent,
+    attention: Attention,
     config: Config,
     events: Events,
     /// The items the model is asked about at the moment, by question. One of
@@ -180,6 +192,8 @@ struct Serve {
     tells: Arc<dyn Tells>,
     /// The person is being told that something waits.
     telling: bool,
+    /// The same for what cannot wait.
+    calling: bool,
     /// The same for the conversations actions were asked for in.
     noticing: bool,
     /// When each action is told of again that could not be.
@@ -217,6 +231,7 @@ pub fn serve(places: &Places, key: Key, services: Vec<Connector>) -> Result<()> 
         tasks: Tasks::open(&places.tasks())?,
         crew: Crew::open(places)?,
         consent: Consent::open(places, Limits::default())?,
+        attention: Attention::open(places)?,
         config,
         events: events.clone(),
         triaging: HashSet::new(),
@@ -231,6 +246,7 @@ pub fn serve(places: &Places, key: Key, services: Vec<Connector>) -> Result<()> 
         accounts_since: Timestamp::MIN,
         tells: Arc::new(outside.clone()),
         telling: false,
+        calling: false,
         noticing: false,
         notice_later: HashMap::new(),
         told_unable: HashMap::new(),
@@ -383,6 +399,26 @@ impl Serve {
                 let noted = self.consent.note_waiting(None);
                 self.note("consent", noted);
             }
+            Event::Called(called) => {
+                self.calling = false;
+                let attention = &mut self.attention;
+                let noted = match called {
+                    Called::Unsent => attention.note_unsent(),
+                    Called::Told(Posting::At(posted)) => {
+                        let mark = serde_json::to_string(&posted)?;
+                        attention.note_told(Some(mark), Timestamp::now())
+                    }
+                    Called::Told(Posting::Lost) => attention.note_told(None, Timestamp::now()),
+                    Called::Told(Posting::Later) => Ok(()),
+                    Called::Told(Posting::Not) => attention.note_untold(),
+                    Called::Reworded(Changing::Done, text) => attention.note_reworded(&text),
+                    Called::TakenBack(Changing::Done, mark) => attention.note_taken_back(&mark),
+                    Called::Reworded(failed, _) | Called::TakenBack(failed, _) => {
+                        attention.note_unchanged(failed == Changing::Failed, Timestamp::now())
+                    }
+                };
+                self.note("attention", noted);
+            }
             Event::Noticed(told) => {
                 self.noticing = false;
                 for (notice, noticed) in told {
@@ -520,7 +556,7 @@ impl Serve {
             started |= self.start_task(due, &limits)?;
         }
         started |= self.send_crew(&mut plan.waiting)?;
-        self.tell_waiting();
+        self.tell_waiting(now);
         alarm.ring_at(self.tell_conversations(now));
 
         alarm.ring_at(self.tell_unable(&plan.waiting)?);
@@ -1610,41 +1646,103 @@ impl Serve {
         ))
     }
 
-    /// Counts what waits for the person, and tells them once when something
-    /// begins to that they do not learn of where they asked for it.
-    fn tell_waiting(&mut self) {
-        let asking = self.ask_tasks("list", json!({ "unanswered": true }));
-        let asking = asking.map(|answer| answer["tasks"].as_array().map_or(0, Vec::len));
-        let Some(asking) = self.note("tasks", asking) else {
+    /// Counts what waits for the person, and tells them of what cannot wait,
+    /// and once when something else begins to that they do not learn of where
+    /// they asked for it.
+    fn tell_waiting(&mut self, now: Timestamp) {
+        let Some(waits) = self.waits(now) else {
             return;
         };
-        let crew = self.crew.asking();
-        let Some(crew) = self.note("crew_errands", crew) else {
-            return;
-        };
-        let actions = self.consent.waiting(Timestamp::now());
-        let Some(actions) = self.note("consent", actions) else {
-            return;
-        };
-        let signed_out = self.consent.signed_out();
-        let Some(signed_out) = self.note("consent", signed_out) else {
-            return;
-        };
-        let count = asking + actions + crew + signed_out.len();
-        self.report.questions = Some(count);
+        self.report.questions = Some(waits.iter().filter(|one| one.asks).count());
+        if !self.calling {
+            self.call(&waits, now);
+        }
         if self.telling {
             return;
         }
-        let known = self.consent.told_in_private();
-        let Some(known) = self.note("consent", known) else {
+        let view = self.attention.view(&waits, now);
+        let Some(view) = self.note("attention", view) else {
             return;
         };
         let told = self.consent.waiting_told();
-        match (self.note("consent", told), count.saturating_sub(known)) {
+        match (self.note("consent", told), view.rest) {
             (Some(None), 1..) => self.tell_that_it_waits(),
             (Some(Some(mark)), 0) => self.take_back(&mark),
             _ => (),
         }
+    }
+
+    fn waits(&mut self, now: Timestamp) -> Option<Vec<Waits>> {
+        let open = self.ask_tasks("list", json!({ "limit": u32::MAX }));
+        let open = self.note("tasks", open)?;
+        let reported = self.tasks.unread(now).map_err(Error::from);
+        let reported = self.note("tasks", reported)?;
+        let questions = self.crew.questions();
+        let questions = self.note("crew_errands", questions)?;
+        let errands = self.crew.open_ones();
+        let errands = self.note("crew_errands", errands)?;
+        let actions = self.consent.waiting(now);
+        let actions = self.note("consent", actions)?;
+        let heard = self.consent.told_in_private();
+        let heard = self.note("consent", heard)?;
+        let signed_out = self.consent.signed_out();
+        let signed_out = self.note("consent", signed_out)?;
+        let silent = self.consent.silent();
+        let silent = self.note("consent", silent)?;
+        let found = Found {
+            open: open["tasks"].as_array().cloned().unwrap_or_default(),
+            reported,
+            actions,
+            heard,
+            questions,
+            errands,
+            signed_out,
+            silent,
+        };
+        Some(found.waits())
+    }
+
+    /// Does one thing about the message that tells of what cannot wait. What
+    /// became of it is heard, and then the next is looked for.
+    fn call(&mut self, waits: &[Waits], now: Timestamp) {
+        let link = self.config.web.origin();
+        let here = now.to_zoned_datetime(TimeZone::system());
+        let words =
+            |count, first| outside::urgent((count, first), &here, &link, self.config.language());
+        let step = self.attention.step(waits, now, words);
+        let step = match self.note("attention", step) {
+            None | Some(attention::Step::Nothing) => return,
+            Some(step) => step,
+        };
+        self.calling = true;
+        let (events, tells) = (self.events.clone(), self.tells.clone());
+        std::thread::spawn(move || {
+            let called = match step {
+                attention::Step::Nothing => return,
+                attention::Step::Tell {
+                    key,
+                    text,
+                    may_be_out,
+                } => {
+                    let told = tells.interrupts(&text, &key, may_be_out);
+                    if matches!(told, None | Some(Posting::Later | Posting::Not)) {
+                        std::thread::sleep(AGAIN);
+                    }
+                    told.map_or(Called::Unsent, Called::Told)
+                }
+                attention::Step::Reword { mark, text } => {
+                    let posted = serde_json::from_str(&mark);
+                    let changing = posted.map(|posted| tells.rewords(&posted, &text));
+                    Called::Reworded(changing.unwrap_or(Changing::Done), text)
+                }
+                attention::Step::TakeBack { mark } => {
+                    let posted = serde_json::from_str(&mark);
+                    let changing = posted.map(|posted| tells.takes_back(&posted));
+                    Called::TakenBack(changing.unwrap_or(Changing::Done), mark)
+                }
+            };
+            let _ = events.blocking_send(Event::Called(called));
+        });
     }
 
     fn tell_that_it_waits(&mut self) {
@@ -1671,10 +1769,8 @@ impl Serve {
             // One that cannot be reached is left standing after a while: the
             // next thing that waits has to be told.
             for _ in 0..TRIES {
-                if posted
-                    .as_ref()
-                    .is_none_or(|posted| tells.takes_back(posted))
-                {
+                let posted = posted.as_ref();
+                if posted.is_none_or(|posted| tells.takes_back(posted) == Changing::Done) {
                     break;
                 }
                 std::thread::sleep(AGAIN);
@@ -2051,10 +2147,26 @@ mod tests {
             })
         }
 
-        fn takes_back(&self, posted: &Posted) -> bool {
+        fn interrupts(&self, text: &str, _: &str, _: bool) -> Option<Posting> {
+            let mut all = self.0.lock().unwrap();
+            all.push(format!("calls: {}", text.lines().next().unwrap()));
+            Some(Posting::At(Posted {
+                account: "studio".into(),
+                message: format!("D1/{}", all.len()),
+            }))
+        }
+
+        fn rewords(&self, posted: &Posted, text: &str) -> Changing {
+            let text = text.lines().next().unwrap();
+            let mut all = self.0.lock().unwrap();
+            all.push(format!("{} now says: {text}", posted.message));
+            Changing::Done
+        }
+
+        fn takes_back(&self, posted: &Posted) -> Changing {
             let mut all = self.0.lock().unwrap();
             all.push(format!("takes back {}", posted.message));
-            true
+            Changing::Done
         }
 
         fn asks(&self, notice: &Notice, _: &str, _: Option<&str>) -> Posting {
@@ -2168,8 +2280,12 @@ mod tests {
     impl Lab {
         /// Counts what waits, and has the person told where they are to be.
         fn count(&mut self) -> Option<usize> {
-            self.serve.tell_waiting();
-            if self.serve.telling {
+            self.count_at(Timestamp::now())
+        }
+
+        fn count_at(&mut self, now: Timestamp) -> Option<usize> {
+            self.serve.tell_waiting(now);
+            while self.serve.telling || self.serve.calling {
                 let told = self.events.blocking_recv().unwrap();
                 self.serve.take(told).unwrap();
             }
@@ -2222,6 +2338,7 @@ mod tests {
                 tasks: Tasks::open(&places.tasks()).unwrap(),
                 crew: Crew::open(&places).unwrap(),
                 consent: Consent::open(&places, Limits::default()).unwrap(),
+                attention: Attention::open(&places).unwrap(),
                 config: Config::parse(&config).unwrap(),
                 places,
                 events: sender,
@@ -2237,6 +2354,7 @@ mod tests {
                 accounts_since: Timestamp::MIN,
                 tells: told.clone(),
                 telling: false,
+                calling: false,
                 noticing: false,
                 notice_later: HashMap::new(),
                 told_unable: HashMap::new(),
@@ -2663,6 +2781,7 @@ mod tests {
             let signed_out = SignedOut {
                 ended: ids(ended),
                 in_doubt: ids(in_doubt),
+                ..SignedOut::default()
             };
             lab.serve.take(Event::SignedOut(signed_out)).unwrap();
             lab.count()
@@ -2712,6 +2831,53 @@ mod tests {
         lab.serve.ask_tasks("edit", comes_up).unwrap();
         assert_eq!(lab.count(), Some(1));
         assert_eq!(lab.told.all(), ["waits -"]);
+    }
+
+    #[test]
+    fn what_cannot_wait_is_told_by_itself_and_not_as_something_that_waits() {
+        let mut lab = Lab::new(false, "");
+        let now = Timestamp::now();
+        let after = |seconds| now + SignedDuration::from_secs(seconds);
+        for _ in 0..2 {
+            let add = json!({ "title": "x", "why": "x", "next": "y" });
+            lab.serve.ask_tasks("add", add).unwrap();
+        }
+        for n in 1..=2 {
+            let ask = json!({
+                "task": format!("{n}@1"), "question": "Which one?",
+                "until": format!("+{n}h"), "because": "The courier leaves",
+            });
+            lab.serve.ask_tasks("ask", ask).unwrap();
+        }
+        assert_eq!(lab.count_at(now), Some(2));
+        assert!(lab.told.all().is_empty(), "more may come in a moment");
+        lab.count_at(after(61));
+        let told = lab.told.all();
+        assert_eq!(told.len(), 1);
+        assert!(told[0].starts_with("calls: 2 things on the Desk cannot wait"));
+        lab.drops(1);
+        assert_eq!(lab.count_at(after(70)), Some(1));
+        assert!(lab.told.all()[1].starts_with("D1/1 now says: One thing"));
+        lab.drops(2);
+        assert_eq!(lab.count_at(after(80)), Some(0));
+        assert_eq!(lab.told.all()[2..], ["takes back D1/1"]);
+    }
+
+    #[test]
+    fn a_source_that_fell_silent_cannot_wait() {
+        let mut lab = Lab::new(false, "");
+        let now = Timestamp::now();
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
+        let signed_out = SignedOut {
+            ended: ids(&["hub"]),
+            silent: ids(&["hub"]),
+            in_doubt: ids(&[]),
+        };
+        lab.serve.take(Event::SignedOut(signed_out)).unwrap();
+        assert_eq!(lab.count_at(now), Some(1));
+        lab.count_at(now + SignedDuration::from_secs(61));
+        let told = ["calls: One thing on the Desk cannot wait."];
+        assert_eq!(lab.told.all(), told);
     }
 
     #[test]

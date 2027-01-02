@@ -309,6 +309,14 @@ Every question interrupts, so before you ask:
 - when the choice can be undone, choose, and note what you chose and why;
 - put what belongs together into one question.
 
+Say until when the answer is of use wherever something ends it, with `until`
+and `because` of the task. The person is interrupted only for what is over within
+a day; everything else waits until they look. Take the time of the matter itself,
+such as the last collection or the end of an offer, and never a near one to be
+heard sooner. When the person asked for the work in a conversation and waits for
+it there, they need your question now: without another time, give `+2h`, because
+they wait for it. The same holds for `until` of an action.
+
 Ask so that it can be answered without looking anything up: what it is
 about, the choices, and the one you recommend. Having found nothing to do
 is a normal end. Leave no message about it.

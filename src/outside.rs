@@ -364,6 +364,8 @@ fn connected(gate: &Gate) -> Vec<Account> {
 pub struct SignedOut {
     /// The person has to sign in to these again.
     pub ended: BTreeSet<String>,
+    /// Those of them from which nothing arrives until then.
+    pub silent: BTreeSet<String>,
     /// Since Gate started, it could not tell of these yet.
     pub in_doubt: BTreeSet<String>,
 }
@@ -379,6 +381,7 @@ impl SignedOut {
         let in_doubt = those(is_in_doubt);
         Self {
             ended: those(is_signed_out),
+            silent: those(|one| is_signed_out(one) && one.tells_news),
             in_doubt: in_doubt.difference(known).cloned().collect(),
         }
     }

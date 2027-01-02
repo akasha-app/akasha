@@ -155,3 +155,24 @@ fn a_question_of_a_dropped_task_waits_for_nobody() {
         assert_eq!(f.ok("list", request)["tasks"], json!([]));
     }
 }
+
+#[test]
+fn each_question_has_a_name_of_its_own_and_the_time_it_was_asked() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({}));
+    assert_eq!(task["asked"], Value::Null);
+    let first = f.change("ask", json!({ "task": task["ref"], "question": "Which?" }));
+    assert_eq!(first["asked"]["at"], first["updated"]);
+    let edited = f.change("edit", json!({ "task": first["ref"], "next": "Order" }));
+    assert_eq!(edited["asked"], first["asked"]);
+    let second = f.change(
+        "ask",
+        json!({ "task": edited["ref"], "question": "Which?" }),
+    );
+    assert_ne!(second["asked"]["id"], first["asked"]["id"]);
+    let done = f.change(
+        "done",
+        json!({ "task": second["ref"], "report": "Ordered." }),
+    );
+    assert_eq!(done["asked"], Value::Null);
+}

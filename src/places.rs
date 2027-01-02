@@ -92,6 +92,11 @@ impl Places {
         self.root.join("data/consent.sqlite3")
     }
 
+    /// What the person was told of, and what they set aside.
+    pub fn attention(&self) -> PathBuf {
+        self.root.join("data/attention.sqlite3")
+    }
+
     /// The variables the person sets for the agents, with their tokens.
     pub fn variables(&self) -> PathBuf {
         self.root.join(".env")

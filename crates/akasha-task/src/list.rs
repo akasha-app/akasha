@@ -694,8 +694,7 @@ impl<'a> Change<'a> {
     fn ask(&self, task: &mut Task) -> Result<()> {
         self.word(task)?;
         task.hold = None;
-        task.question = self.owned("question");
-        task.answer = None;
+        task.ask(self.owned("question"), self.now);
         if !self.look_at(task)? {
             task.look_at(None);
         }
@@ -722,6 +721,7 @@ impl<'a> Change<'a> {
         task.moved();
         task.question = None;
         task.answer = None;
+        task.asked = None;
         task.until = None;
         let until = self.deadline(None)?;
         match self.owned("report") {
