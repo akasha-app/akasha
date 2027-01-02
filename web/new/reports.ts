@@ -188,3 +188,12 @@ export const failedIn = (runs: Run[], until: Date) =>
 /** The last one written of a kind, however the server told them. */
 export const latestOf = (briefs: Brief[], kind: Brief["kind"]) =>
   inOrder(briefs.filter((one) => one.kind === kind)).at(-1);
+
+/** What waits, together with what waits as long for the same reason. */
+export const byReason = <T extends { why: string | null; until?: string }>(
+  waiting: T[],
+): T[][] => [
+  ...Map.groupBy(waiting, ({ why, until }) =>
+    JSON.stringify([why, until]),
+  ).values(),
+];

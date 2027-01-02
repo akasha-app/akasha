@@ -13,6 +13,7 @@ import {
   type Now,
   runTitle,
   today,
+  type Waiting,
   waitPlace,
   waitTitle,
   who,
@@ -52,6 +53,7 @@ import {
   type Briefs,
   briefName,
   briefPlace,
+  byReason,
   dailyOf,
   inOrder,
   isReport,
@@ -440,6 +442,24 @@ const NextTime = (props: {
 };
 
 /** Whether the person can close the page is theirs to know at its end. */
+/** How many of a line are named. The tasks among them all
+ * stand with what goes on. */
+const NAMED = 3;
+
+const Why = (props: { of?: Waiting }) => (
+  <Show when={props.of}>
+    {(one) => (
+      <>
+        {t(`, ${whyWords(one().why)}`, `。${whyWords(one().why)}`)}
+        <Show when={one().until}>
+          {(until) => t(` from ${time(until())}`, `（${time(until())} から）`)}
+        </Show>
+        {t(".", "。")}
+      </>
+    )}
+  </Show>
+);
+
 const Close = (props: {
   urgent: number;
   rest: number;
@@ -471,20 +491,27 @@ const Close = (props: {
     <Show when={props.now}>
       {(now) => (
         <>
-          <For each={now().waiting} keyed={false}>
-            {(one) => (
+          <For each={byReason(now().waiting)} keyed={false}>
+            {(line) => (
               <p>
                 {t("Comes next: ", "このあと：")}
-                <a class="goes" href={waitPlace(now(), one())}>
-                  {waitTitle(now(), one())}
-                </a>
-                {t(`, ${whyWords(one().why)}`, `。${whyWords(one().why)}`)}
-                <Show when={one().until}>
-                  {(until) =>
-                    t(` from ${time(until())}`, `（${time(until())} から）`)
-                  }
+                <For each={line().slice(0, NAMED)} keyed={false}>
+                  {(one, n) => (
+                    <>
+                      {n ? list : ""}
+                      <a class="goes" href={waitPlace(now(), one())}>
+                        {waitTitle(now(), one())}
+                      </a>
+                    </>
+                  )}
+                </For>
+                <Show when={line().length > NAMED}>
+                  {t(
+                    ` and ${line().length - NAMED} more`,
+                    ` ほか${line().length - NAMED}件`,
+                  )}
                 </Show>
-                {t(".", "。")}
+                <Why of={line()[0]} />
               </p>
             )}
           </For>
