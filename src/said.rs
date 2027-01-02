@@ -202,25 +202,34 @@ fn line(said: &Said) -> Value {
     })
 }
 
-/// Why each of the items that ask something of the secretary does. What the
-/// answer leaves out or says wrongly does not.
-pub fn asking_the_secretary(answer: &str) -> HashMap<i64, String> {
+/// What the answer says of each item: why it asks something of the secretary,
+/// or nothing when it does not. An item the answer leaves out or says something
+/// else about is not in it, since that is no answer about it.
+pub fn answers(answer: &str) -> HashMap<i64, Option<String>> {
     let told = object(answer).map(|mut answer| answer["messages"].take());
     let told = match told {
         Some(Value::Array(told)) => told,
         _ => Vec::new(),
     };
-    told.into_iter()
-        .filter(|one| one["asks_the_secretary"] == true)
-        .filter_map(|one| {
+    let mut found = HashMap::new();
+    for one in told {
+        let (Some(n), Some(asks)) = (one["item"].as_i64(), one["asks_the_secretary"].as_bool())
+        else {
+            continue;
+        };
+        let why = asks.then(|| {
             let why = one["why"].as_str().unwrap_or_default().trim();
             let why = match why {
                 "" => "It goes on with a conversation",
                 why => why,
             };
-            Some((one["item"].as_i64()?, why.chars().take(EXCERPT).collect()))
-        })
-        .collect()
+            why.chars().take(EXCERPT).collect()
+        });
+        // Said both of one item, it is asked something.
+        let kept = found.entry(n).or_insert(None);
+        *kept = why.or(kept.take());
+    }
+    found
 }
 
 #[cfg(test)]
@@ -411,16 +420,19 @@ mod tests {
     }
 
     #[test]
-    fn what_the_model_does_not_clearly_say_does_not_ask_anything_of_the_secretary() {
+    fn what_the_model_does_not_clearly_say_is_no_answer() {
         let answer = r#"{"messages":[
             {"item":1,"asks_the_secretary":true,"why":"It asks on."},
             {"item":2,"asks_the_secretary":false,"why":"Lunch."},
             {"item":3,"asks_the_secretary":"true"},
-            {"item":4,"asks_the_secretary":true}]}"#;
-        let mut found: Vec<_> = asking_the_secretary(answer).into_iter().collect();
+            {"item":4,"asks_the_secretary":true},
+            {"item":4,"asks_the_secretary":false},
+            {"item":5}]}"#;
+        let mut found: Vec<_> = answers(answer).into_iter().collect();
         found.sort();
-        assert_eq!(found[0], (1, "It asks on.".into()));
-        assert_eq!((found.len(), found[1].0), (2, 4));
-        assert!(asking_the_secretary("yes").is_empty());
+        let asks: Vec<_> = found.iter().map(|(n, why)| (*n, why.is_some())).collect();
+        assert_eq!(asks, [(1, true), (2, false), (4, true)]);
+        assert_eq!(found[0].1.as_deref(), Some("It asks on."));
+        assert!(answers("yes").is_empty());
     }
 }

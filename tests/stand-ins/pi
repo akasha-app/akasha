@@ -3,7 +3,8 @@
 # for the task it is given and finishes the task once the errand is over. The crew leaves a
 # file where it works; asked to "wait" it goes on until it is stopped, and
 # asked to "ask" it wants a permission first. Asked who is meant in a channel
-# it says that the first message is for the secretary. The secretary begins once no
+# it says that the first message is for the secretary and the others are not,
+# and leaves out what says "NO WORD ON THIS". The secretary begins once no
 # file "wait" lies beside the tasks. Of each message in a conversation it
 # writes down who took it, what was new and where its way to Gate led, and it
 # ends at once when that is "break". It leaves a link to the settings where
@@ -141,8 +142,15 @@ while (my $line = <STDIN>) {
                 : "{\"item\":$n,\"planted\":false}";
         }
         reply('{"items":[' . join(',', @judged) . ']}');
-    } elsif ($line =~ /<channels>.*?\\"item\\":(\d+)/) {
-        reply("{\"messages\":[{\"item\":$1,\"asks_the_secretary\":true,\"why\":\"It asks on\"}]}");
+    } elsif (my ($channels) = $line =~ m{<channels>(.*?)</channels>}) {
+        my ($asks, @judged) = 'true';
+        while ($channels =~ /(\{[^{}]*\\"item\\":(\d+)[^{}]*\})/g) {
+            my ($said, $n) = ($1, $2);
+            push @judged, "{\"item\":$n,\"asks_the_secretary\":$asks,\"why\":\"It asks on\"}"
+                if $said !~ /NO WORD ON THIS/;
+            $asks = 'false';
+        }
+        reply('{"messages":[' . join(',', @judged) . ']}');
     } elsif ($line !~ /"message":"wait"/) {
         reply(carry_out());
     }

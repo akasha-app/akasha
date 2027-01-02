@@ -942,6 +942,40 @@ fn what_cannot_be_checked_still_arrives_and_is_told_of_once() {
 
 #[test]
 #[ignore = "needs a machine outside any sandbox"]
+fn a_message_the_answer_leaves_out_is_asked_about_once_more_by_itself() {
+    let models = format!(
+        r#"
+        secretary = {{ kind = "pi", program = "/usr/bin/false" }}
+        triage = {{ kind = "pi", program = {STAND_IN:?} }}
+        "#
+    );
+    let lab = Lab::with(&std::env::temp_dir(), &models);
+    let prefilter = prefilter_finding_all_said_to_the_secretary(&lab.path("d.sock"));
+    let config = std::fs::read_to_string(lab.path("data/config.toml")).unwrap();
+    std::fs::write(
+        lab.path("data/config.toml"),
+        format!("{prefilter}\n{config}"),
+    )
+    .unwrap();
+    // The person's own words are not checked for being meant to mislead, which
+    // would ask the model too.
+    for (n, text) in ["And PX-18?", "NO WORD ON THIS", "Lunch?"]
+        .into_iter()
+        .enumerate()
+    {
+        let said = json!({ "person": true, "by": "person", "text": text });
+        lab.receive_in_channel(n as u32, said);
+    }
+    let lab = lab.start();
+    let log = || std::fs::read_to_string(lab.path("serve.log")).unwrap();
+    lab.until(|_| log().contains("judged with the rest: item 2\n"));
+    let item = |n: i64| lab.inbox().item(n).unwrap().unwrap();
+    assert_eq!(item(1).why.as_deref(), Some("It asks on"));
+    assert!(!log().contains("NO WORD"), "{}", log());
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
 fn what_follows_a_mention_reaches_the_secretary_at_once() {
     let models = format!(
         r#"
