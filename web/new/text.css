@@ -1,0 +1,305 @@
+/* ---- A text others wrote: drawn, or as it was written. The height of what is
+   drawn comes from its frame. */
+.prose {
+  position: relative;
+}
+.drawn {
+  height: 60px;
+}
+.frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.as-typed {
+  max-width: var(--line-length);
+  white-space: pre-wrap;
+}
+/* What the secretary wrote to be read through. */
+.as-typed.lead {
+  color: var(--ink);
+  font: var(--size-lead) / var(--lead-line) var(--prose);
+}
+/* What goes out is quoted whole: lighter than what is asked and told. */
+.sheet-of > .as-typed {
+  color: var(--quoted);
+  overflow-wrap: anywhere;
+}
+.typed {
+  max-width: var(--line-length);
+  color: var(--quoted);
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+.typed mark {
+  margin-inline: -0.1em;
+  padding: 0.12em 0.2em;
+  border-radius: 2px;
+  background: var(--heed-ground);
+  box-shadow: 0 0 0 2px var(--heed-ground);
+  color: var(--ink);
+  font-weight: 600;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.typed mark:focus {
+  outline: 2px solid var(--heed-edge);
+  outline-offset: 2px;
+}
+.shapeless {
+  padding-inline: 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 0.85em;
+}
+
+/* ---- The choice between the two stands beside the text, or on the line of its
+   name, and takes no line of its own where there is room. */
+.views {
+  --tap: 32px;
+  --pill: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  margin-bottom: 4px;
+  font-size: var(--size-small);
+}
+@media (pointer: coarse) {
+  .views {
+    --tap: 44px;
+  }
+}
+.views > button {
+  position: relative;
+  isolation: isolate;
+  min-width: 50px;
+  min-height: var(--tap);
+  padding: 0 8px;
+  border: 0;
+  color: var(--ink-2);
+  font: inherit;
+  font-weight: 500;
+}
+.views > button::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: calc((var(--tap) - var(--pill)) / 2) 0;
+  border-radius: var(--radius-small);
+}
+.views > button:hover {
+  background: none;
+  color: var(--ink);
+}
+.views > button[aria-pressed="true"] {
+  color: var(--ink);
+}
+.views > button[aria-pressed="true"]::before {
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+/* What was done is told in the place of the button, which keeps its room and
+   the focus. */
+.views > [role="status"] {
+  width: 0;
+  margin: 0 8px 0 -8px;
+  color: var(--ink);
+  direction: rtl;
+  white-space: nowrap;
+}
+.views > button:has(+ [role="status"]:not(:empty)) {
+  color: transparent;
+}
+.single-body > .views {
+  margin: -24px 0 8px;
+}
+.text > .prose > .views {
+  margin-top: -12px;
+}
+.sheet-of > .prose {
+  position: static;
+}
+.sheet-of > .prose > .views {
+  position: absolute;
+  top: calc(28px - var(--tap) / 2);
+  right: 16px;
+  margin: 0;
+}
+:is(.part > h3 + blockquote, .margin + .line-text) > .prose > .views {
+  position: absolute;
+  right: 0;
+  margin: 0;
+}
+.part > h3 + blockquote > .prose > .views {
+  top: calc(-21px - var(--tap) / 2);
+}
+.margin + .line-text > .prose > .views {
+  top: calc(-13px - var(--tap) / 2);
+}
+@media (min-width: 1000px) {
+  :is(.text, .opened, section) > .prose > .views {
+    position: absolute;
+    top: -2px;
+    right: 0;
+    width: 112px;
+    margin: 0;
+  }
+  /* The copying goes below the two, which stay where they were. */
+  :is(.text, .opened, section)
+    > .prose
+    > .views
+    > :is(button:not([aria-pressed]), [role="status"]) {
+    order: 1;
+  }
+  :is(.text, .opened, section) > .prose:has(.typed) {
+    min-height: 64px;
+  }
+}
+
+/* ---- What the page tells of what a text keeps out of sight */
+.caution {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  max-width: var(--line-length);
+  margin-bottom: 16px;
+  padding: 8px 8px 8px 16px;
+  border-radius: var(--radius);
+  background: var(--inset);
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  line-height: 1.6;
+}
+.sheet-of .caution {
+  background: var(--sheet);
+}
+.caution.strong {
+  background: var(--heed-ground);
+  box-shadow: inset 0 0 0 1px var(--heed-edge);
+  color: var(--ink);
+  font-weight: 600;
+}
+.caution > p {
+  display: flex;
+  flex: 1 1 20em;
+  gap: 10px;
+}
+.caution > p > .icon {
+  margin-top: 2px;
+}
+:is(.caution.strong > p > .icon, .suspect) {
+  color: var(--heed);
+}
+.caution > button {
+  min-height: 36px;
+  background: var(--sheet);
+  font-size: inherit;
+  font-weight: 500;
+}
+@media (pointer: coarse) {
+  .caution > button {
+    min-height: 44px;
+  }
+}
+/* All of it is told before anybody lets the text go out. */
+.caution > dl {
+  flex: 1 0 100%;
+  padding: 8px 8px 4px 0;
+  border-top: 1px solid var(--heed-edge);
+  color: var(--ink);
+  font-weight: 400;
+}
+.caution dt {
+  color: var(--ink-2);
+}
+.caution dd {
+  margin-bottom: 8px;
+  font-family: var(--typed);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Beside the name of such a text in a list. */
+.suspect {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 8px;
+  font-size: var(--size-small);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.suspect > .icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* ---- What opens over the page */
+.veil {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: var(--veil);
+}
+.modal-place {
+  position: fixed;
+  inset: 0;
+  z-index: 21;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+.modal {
+  display: grid;
+  gap: 14px;
+  width: min(540px, 100%);
+  padding: 28px 32px 30px;
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+}
+.modal:focus {
+  outline: 0;
+}
+.modal-title {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.modal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+@media (max-width: 860px) {
+  .modal {
+    padding: 24px 20px;
+  }
+}
+/* A figure on a sheet of its own, with the way back beside its name. */
+.modal:has(> .enlarged) {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  width: min(1400px, 100%);
+  padding: 16px 24px 24px;
+}
+@media (max-width: 760px) {
+  .modal:has(> .enlarged) {
+    padding: 12px 16px 16px;
+  }
+}
+.modal:has(> .enlarged) > .caution {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.enlarged {
+  grid-column: 1 / -1;
+  height: 60vh;
+  max-height: calc(100dvh - 140px);
+}
+.enlarged ~ .modal-bar {
+  grid-area: 1 / 2;
+}
