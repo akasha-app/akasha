@@ -41,6 +41,8 @@
   font-size: 18px;
   font-weight: 600;
   line-height: 1;
+  /* Each part is a box of its own, which would lose the blank at its end. */
+  white-space: pre;
 }
 .day-head .figure {
   margin-right: 3px;
@@ -157,6 +159,13 @@
 /* The signs that tell whose words these are. */
 .made-of .sign {
   margin-right: 4px;
+}
+/* That one has read it stands clear of the sheet above. */
+.read-it {
+  margin-top: 32px;
+}
+.read-it > [role="alert"] {
+  color: var(--red);
 }
 /* The words of each record stand beside the way to it. */
 .sources {

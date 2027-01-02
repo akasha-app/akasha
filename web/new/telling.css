@@ -29,7 +29,10 @@
   letter-spacing: 0.01em;
 }
 
-/* In a box they stand closer. */
+/* In a box they stand closer, and a sheet is as wide as the box. */
+.folder .chapter {
+  --pad: 24px;
+}
 .folder .chapter:not(.besides) {
   margin-top: 28px;
 }
@@ -333,9 +336,11 @@
   padding: 0 8px;
   white-space: nowrap;
 }
+/* As tall as a finger needs, and the line of the name no taller for it. */
 .chapter > .matter:not(.form) .folds {
-  grid-row: 1 / span 2;
+  grid-row: 1;
   grid-column: 2;
+  margin-block: -10px;
 }
 .chapter:not(.folder *) > .line .folds {
   grid-row: 1;
@@ -355,6 +360,9 @@
   padding: 16px 20px;
   border-radius: var(--radius);
   background: var(--inset);
+}
+.chapter > .matter:not(.form) > .folder > .opened {
+  margin-top: 12px;
 }
 @media (max-width: 860px) {
   /* A hand's breadth of the ground shows beside it, so that it stays a sheet. */
@@ -381,9 +389,6 @@
     display: none;
   }
   /* What is said has the whole width, below the name and what opens it. */
-  .chapter > .matter:not(.form) .folds {
-    grid-row: 1;
-  }
   .chapter > .matter:not(.form) > p,
   .chapter > .matter:not(.form) > .line > .line-text > p {
     grid-column: 1 / -1;
@@ -404,4 +409,12 @@
     grid-column: 2;
     justify-self: end;
   }
+}
+/* In a box there is no sheet below the lines, so that what parts two of them
+   begins where their text does. */
+.folder .chapter > .line + .line {
+  padding-top: 14px;
+}
+.folder .chapter > .line + .line::before {
+  inset-inline: 0;
 }
