@@ -504,6 +504,14 @@ impl Records {
         self.runs("WHERE created >= ?1 ORDER BY id", [since.as_millisecond()])
     }
 
+    /// The runs that were under way between the two times, the oldest first.
+    pub fn between(&self, from: Timestamp, to: Timestamp) -> Result<Vec<Run>> {
+        self.runs(
+            "WHERE created<?2 AND (ended_at IS NULL OR ended_at>=?1) ORDER BY id",
+            [from.as_millisecond(), to.as_millisecond()],
+        )
+    }
+
     /// When the latest run of the task that ended did so.
     pub fn ended_last(&self, task: i64) -> Result<Option<Timestamp>> {
         let sql = "SELECT max(ended_at) FROM runs WHERE subject = ?1 AND ended IS NOT NULL";

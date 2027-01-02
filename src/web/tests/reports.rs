@@ -1,4 +1,5 @@
 use super::*;
+use crate::records::{Ended, Outcome};
 use crate::reports::{Kind, Reports};
 use jiff::SignedDuration;
 use jiff::tz::TimeZone;
@@ -185,12 +186,80 @@ fn a_day_shows_its_reports_and_what_was_done() {
     assert_eq!(day["tasks"]["1"], "Count");
 
     let before = site.told(&token, "day/2026-12-24");
-    for of in ["briefs", "done", "runs", "sent"] {
+    for of in ["briefs", "done", "arrived", "runs", "sent"] {
         assert_eq!(before[of], json!([]), "{of}");
     }
     for wrong in ["day", "day/x", "day/2026-13-01", "day/1"] {
         let reply = site.get(&token, &format!("/api/{wrong}"));
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{wrong}");
+    }
+}
+
+#[test]
+fn a_report_comes_with_what_was_recorded_in_its_time() {
+    let site = Site::new();
+    let token = site.enter();
+    // A report tells the time in whole seconds.
+    let now = Timestamp::from_second(Timestamp::now().as_second()).unwrap();
+    let ago = |minutes: i64| now - SignedDuration::from_mins(minutes);
+    let run = |at: Timestamp| {
+        let records = Records::open(&site.page.places).unwrap();
+        let job = Job::Conversation {
+            conversation: "studio/C1/1.5".into(),
+            items: Vec::new(),
+            person: false,
+            reports: Vec::new(),
+        };
+        let id = records.create(&job, at).unwrap();
+        let ended = Ended::with(Outcome::Finished);
+        records.end(id, &ended, at).unwrap();
+        id
+    };
+    let (early, late) = (run(ago(60)), run(ago(30)));
+    let facts = crate::reports::Facts {
+        waits: vec!["question:1".into()],
+        ..Default::default()
+    };
+    let mut reports = Reports::open(&site.page.places).unwrap();
+    let mut write = |at: Timestamp, facts: &crate::reports::Facts| {
+        let written = reports.write(Kind::Report, at, facts, at, &TimeZone::UTC);
+        written.unwrap().expect("worth it")
+    };
+    let first = write(ago(60), &facts);
+    site.done("Dust", "Done.");
+    let second = site.reports(Kind::Report, &[]);
+    let rests_on = crate::words::Record {
+        kind: "task".into(),
+        id: 1,
+    };
+    let said = crate::words::Passage {
+        text: "All is well.".into(),
+        from: vec![rests_on],
+    };
+    reports.word(first, Ok(&[said])).unwrap();
+
+    let told = |id: i64| site.told(&token, &format!("briefs/{id}"));
+    let titles = |told: &Value| {
+        let done = told["done"].as_array().unwrap().iter();
+        done.map(|one| one["task"].clone()).collect::<Vec<_>>()
+    };
+    let (one, other) = (told(first), told(second));
+    assert_eq!(one["briefs"][0]["id"], first);
+    assert_eq!((titles(&one), titles(&other)), (vec![], vec![json!(1)]));
+    assert_eq!(
+        (&one["runs"][0]["run"], &other["runs"][0]["run"]),
+        (&json!(early), &json!(late))
+    );
+    assert_eq!(other["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        one["tasks"]["1"], "Dust",
+        "a word of the secretary rests on it"
+    );
+    assert_eq!(other["tasks"]["1"], "Dust");
+    assert_eq!(other["arrived"], json!([]));
+    for gone in ["briefs/99", "briefs/x"] {
+        let reply = site.get(&token, &format!("/api/{gone}"));
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{gone}");
     }
 }
 
@@ -319,4 +388,20 @@ fn the_diary_of_a_day_names_what_each_thought_came_from() {
     assert_eq!(site.told(&token, "diary/2026-12-25"), empty);
     let wrong = site.ask(HERE, &token, "/api/diary/soon", None).status;
     assert!(wrong.is_client_error());
+}
+
+#[test]
+fn a_task_is_told_of_as_it_was_when_the_report_was_written() {
+    let site = Site::new();
+    let token = site.enter();
+    site.done("Dust", "Done.");
+    let hour = SignedDuration::from_hours(1);
+    let told = |until: Timestamp| site.told(&token, &format!("tasks/1?until={until}"));
+    let (before, after) = (told(Timestamp::now() - hour), told(Timestamp::now() + hour));
+    assert_eq!(
+        (&before["report"], &before["log"]),
+        (&Value::Null, &json!([]))
+    );
+    assert_eq!(after["report"]["text"], "Done.");
+    assert_eq!(after["log"].as_array().unwrap().len(), 2);
 }

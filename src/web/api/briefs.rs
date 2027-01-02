@@ -1,6 +1,7 @@
 //! What cannot wait, what the person set aside, and the reports.
 
 use super::Names;
+use super::records::listed;
 use crate::attention::{Aside, Attention, Corrected, Correction, Found, Waits};
 use crate::crew::Crew;
 use crate::diary::Diary;
@@ -12,9 +13,9 @@ use crate::status::Shown;
 use crate::tasks::Tasks;
 use crate::web::{Reply, Visit};
 use crate::words::Passage;
-use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value, json};
 
 /// How many of the reports a page is told of besides those nobody read.
@@ -52,6 +53,10 @@ impl Visit<'_> {
             let body = &one.body;
             let steps = body.done.iter().chain(&body.tomorrow).chain(&body.ahead);
             names.tasks.extend(steps.map(|step| step.task));
+            let said = one.passages.iter().flatten();
+            let rests_on = said.flat_map(|passage| &passage.from);
+            let tasks = rests_on.filter(|record| record.kind == "task");
+            names.tasks.extend(tasks.map(|record| record.id));
         }
         self.tell_names(names, told)?;
         let titles = told["tasks"].as_object().cloned().unwrap_or_default();
@@ -67,8 +72,23 @@ impl Visit<'_> {
         Ok(json!({ "passages": passages(&said), "mood": mood }))
     }
 
-    /// What was on a day: its reports, the tasks that were done, what left and
-    /// the runs.
+    /// One report, with what was recorded in the time it tells of.
+    pub(super) fn one_brief(&self, id: i64) -> Result<Value> {
+        let report = self.written()?.one(id)?.ok_or(Error::Unknown("report"))?;
+        // It tells of what came after the one before it, up to itself.
+        let just_after = |at: Timestamp| at + SignedDuration::from_millis(1);
+        let (from, to) = (just_after(report.since), just_after(report.at));
+        let (mut told, names) = self.recorded(from, to)?;
+        // What was done in the second of the one before it is in only one of them.
+        let done = report.body.done.iter();
+        told["done"] = done
+            .map(|step| json!({ "task": step.task, "at": step.at }))
+            .collect();
+        self.tell_reports(&[report], names, &mut told)?;
+        Ok(told)
+    }
+
+    /// What was on a day: its reports and what was recorded.
     pub(super) fn day(&self, day: &str) -> Result<Value> {
         let unknown = |_| Error::Unknown("page");
         let date: Date = day.parse().map_err(unknown)?;
@@ -77,14 +97,23 @@ impl Visit<'_> {
             midnight.map(|at| at.timestamp()).map_err(unknown)
         };
         let (from, to) = (begins(date)?, begins(date.tomorrow().map_err(unknown)?)?);
+        let (mut told, names) = self.recorded(from, to)?;
+        told["date"] = json!(date);
+        let reports = self.written()?.planned_within(from, to)?;
+        self.tell_reports(&reports, names, &mut told)?;
+        Ok(told)
+    }
+
+    /// The tasks that were done from `from` on and before `to`, what arrived and
+    /// left then, and the runs under way.
+    fn recorded(&self, from: Timestamp, to: Timestamp) -> Result<(Value, Names)> {
         let is_within = |at: Timestamp| from <= at && at < to;
         let places = &self.page.places;
         let records = Records::open(places)?;
         let dream = records.dreams()?;
         let mut done = Tasks::open(&places.tasks())?.done_since(from)?;
         done.retain(|(task, at)| is_within(*at) && Some(*task) != dream);
-        let mut runs = records.since(from)?;
-        runs.retain(|run| is_within(run.created));
+        let runs = records.between(from, to)?;
         let runs: Vec<Shown> = runs.into_iter().map(Into::into).collect();
         let mut names = Names::default();
         runs.iter().for_each(|run| names.add(&run.job));
@@ -95,15 +124,17 @@ impl Visit<'_> {
         };
         let sent = sent.iter().filter(|view| is_within(view.updated));
         let done = done.iter();
-        let mut told = json!({
-            "date": date,
+        let arrived = self.inbox()?.arrived(from, to)?;
+        names
+            .tasks
+            .extend(arrived.iter().filter_map(|item| item.task));
+        let told = json!({
             "done": done.map(|(task, at)| json!({ "task": task, "at": at })).collect::<Vec<_>>(),
+            "arrived": arrived.iter().map(listed).collect::<Vec<_>>(),
             "sent": self.told_calls(sent)?,
             "runs": runs,
         });
-        let reports = self.written()?.planned_within(from, to)?;
-        self.tell_reports(&reports, names, &mut told)?;
-        Ok(told)
+        Ok((told, names))
     }
 
     /// The person read a report, and with it those of the tasks it tells of.
@@ -255,7 +286,6 @@ fn brief(of: &Written, titles: &Map<String, Value>) -> Value {
     };
     json!({
         "id": of.id,
-
         "kind": of.kind,
         "planned": of.planned,
         "since": of.since,

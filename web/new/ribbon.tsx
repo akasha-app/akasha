@@ -2,7 +2,7 @@ import { For } from "solid-js";
 import { t } from "../src/language.ts";
 import type { Now } from "../src/now.ts";
 import { records, settings } from "./places.ts";
-import { isToday, one, page } from "./route.ts";
+import { isToday, isWritten, one, page } from "./route.ts";
 import { Icon, Sign } from "./ui.tsx";
 
 /** Whether a link leads to the page one is at, or to the one that is part of. */
@@ -14,7 +14,10 @@ const isAt = (to: string) => {
 /** The links of the ribbon lead to pages, each of its own. */
 const Pages = (props: { running: number }) => (
   <nav class="ribbon-pages" aria-label={t("Pages", "ページ")}>
-    <a href="/" aria-current={isToday() ? "page" : undefined}>
+    <a
+      href="/"
+      aria-current={isToday() ? "page" : isWritten() ? "true" : undefined}
+    >
       <Sign name="report" />
       {t("Report", "報告")}
     </a>

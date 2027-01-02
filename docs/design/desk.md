@@ -488,6 +488,11 @@ ones mixed, nor a page that is missing:
 - The links to the pages go along in a ribbon at the foot of the window, and what
   keeps Akasha or a helper of it from its work stands above every page. The
   login and where a key is typed stand alone, without either.
+- What was written at a set time has a page of its own, and so has a day. The words
+  of the secretary stand first and below them the records, put together by the
+  page, so that the two are never taken for each other. Where the secretary
+  wrote nothing, the page says why, or that it is still to write. A report is read
+  once the person says so, and not because it lay open.
 
 ### Texts in Markdown
 

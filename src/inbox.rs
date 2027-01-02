@@ -483,6 +483,15 @@ impl Inbox {
         self.items(&format!("{which}ORDER BY n DESC LIMIT ?"), [limit])
     }
 
+    /// What arrived from `from` on and before `to`, the oldest first. An item
+    /// is as old as the beginning of its second.
+    pub fn arrived(&self, from: Timestamp, to: Timestamp) -> Result<Vec<Item>> {
+        self.items(
+            "WHERE observed*1000>=? AND observed*1000<? ORDER BY n",
+            [from.as_millisecond(), to.as_millisecond()],
+        )
+    }
+
     pub fn item(&self, n: i64) -> Result<Option<Item>> {
         Ok(self.items("WHERE n=?", [n])?.pop())
     }
@@ -1287,6 +1296,18 @@ mod tests {
         assert_eq!(inbox.waiting().unwrap()[0].flow, "notes:px17.md");
         drop(inbox);
         Inbox::open(&path).unwrap();
+    }
+
+    #[test]
+    fn what_arrived_is_in_one_of_two_stretches_that_meet() {
+        let (_dir, inbox) = inbox();
+        arrived(&inbox, "a", None, json!({ "text": "Hello" }));
+        let many = |from: i64, to: i64| {
+            let at = |ms| Timestamp::from_millisecond(ms).unwrap();
+            inbox.arrived(at(from), at(to)).unwrap().len()
+        };
+        assert_eq!((many(0, 1000), many(1000, 2000)), (0, 1));
+        assert_eq!((many(0, 1001), many(1001, 2000)), (1, 0));
     }
 
     #[test]

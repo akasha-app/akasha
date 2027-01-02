@@ -83,11 +83,17 @@ const OURS: [&str; 13] = [
     "", "wait", "now", "more", "tasks", "inbox", "journal", "sent", "ledger", "accounts", "rules",
     "ais", "settings",
 ];
+/// Those that only the new pages have.
+const NEW: &[&str] = if cfg!(feature = "new-pages") {
+    &["day", "report"]
+} else {
+    &[]
+};
 
 pub fn draws(path: &str) -> bool {
     path.split('/')
         .nth(1)
-        .is_some_and(|page| OURS.contains(&page))
+        .is_some_and(|page| OURS.iter().chain(NEW).any(|one| *one == page))
 }
 
 /// Names what this program serves, so that a page that an older one served
