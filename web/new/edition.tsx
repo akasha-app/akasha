@@ -118,10 +118,17 @@ const Written = (props: {
   );
 };
 
-/** What was written on a day and what is still to come, in their order. */
+/** It is written in the night. So on the day itself the latest is at hand. */
+const diaryOn = (day: Date, days: string[]) => {
+  if (days.includes(dayName(day))) return `/diary/${dayName(day)}`;
+  return isOfToday(day) && days.length ? "/diary" : undefined;
+};
+
+/** What was written on a day and what is still to come, in their order, and
+ * beside it what the secretary wrote for itself. */
 export const Sheets = (props: {
   day: Date;
-  of: Pick<Briefs, "briefs" | "next">;
+  of: Pick<Briefs, "briefs" | "next" | "diary">;
   open?: number;
 }) => (
   <nav
@@ -144,11 +151,21 @@ export const Sheets = (props: {
         open={props.open}
       />
     </div>
+    <div>
+      <Show when={diaryOn(props.day, props.of.diary)}>
+        {(to) => (
+          <a class="booklet" href={to()}>
+            <Sign name="diary" />
+            {t("Diary", "日記")}
+          </a>
+        )}
+      </Show>
+    </div>
   </nav>
 );
 
 /** The page a record is shown on, by the kind a passage names it with. */
-const pages: Record<string, string> = {
+export const pages: Record<string, string> = {
   task: "tasks",
   item: "inbox",
   run: "journal",

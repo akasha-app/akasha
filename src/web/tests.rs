@@ -410,6 +410,24 @@ fn the_frame_of_a_text_shares_nothing_and_reaches_nothing() {
 }
 
 #[test]
+fn a_page_that_only_the_new_ones_have_is_none_of_the_others() {
+    let site = Site::new();
+    let token = site.enter();
+    let expected = match cfg!(feature = "new-pages") {
+        true => StatusCode::OK,
+        false => StatusCode::NOT_FOUND,
+    };
+    for page in [
+        "/day/2027-01-02",
+        "/report/1",
+        "/diary",
+        "/diary/2027-01-02",
+    ] {
+        assert_eq!(site.get(&token, page).status, expected, "{page}");
+    }
+}
+
+#[test]
 fn a_browser_keeps_the_files_of_a_page_and_nothing_of_the_person() {
     let site = Site::new();
     let token = site.enter();

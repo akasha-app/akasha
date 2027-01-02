@@ -30,6 +30,12 @@ import { DayOfReport, Opens, Told } from "./ui.tsx";
 // here.
 
 const createBriefs = () => createReading<Briefs>({ path: () => "/api/briefs" });
+/** What stands beside the reports of a day. */
+type Beside = Pick<Briefs, "next" | "diary">;
+const besideOf = (told: Briefs | undefined): Beside => ({
+  next: told?.next ?? [],
+  diary: told?.diary ?? [],
+});
 const dayOfBrief = ({ planned }: Brief) => new Date(planned);
 
 const Daily = (props: { brief: Brief; all: Brief[]; of: Stretch }) => {
@@ -95,7 +101,7 @@ const dayAfter = (day: Date) => {
 const Page = (props: {
   day: Date;
   all: Brief[];
-  next: Briefs["next"];
+  beside: Beside;
   brief?: Brief;
   children: JSX.Element;
 }) => (
@@ -103,7 +109,7 @@ const Page = (props: {
     <DayHead day={props.day} at={props.brief?.planned}>
       <Sheets
         day={props.day}
-        of={{ briefs: props.all, next: props.next }}
+        of={{ ...props.beside, briefs: props.all }}
         open={props.brief?.id}
       />
     </DayHead>
@@ -111,14 +117,14 @@ const Page = (props: {
   </article>
 );
 
-const Day = (props: { day: Date; of: Stretch; next: Briefs["next"] }) => {
+const Day = (props: { day: Date; of: Stretch; beside: Beside }) => {
   const brief = () => dailyOf(props.of.briefs, props.day);
   const Whole = () => <Recorded of={props.of} until={props.day} />;
   return (
     <Page
       day={props.day}
       all={props.of.briefs}
-      next={props.next}
+      beside={props.beside}
       brief={brief()}
     >
       <Show
@@ -180,7 +186,7 @@ export const DayPage = () => {
         <DayOfReport value={day()}>
           <Told from={reading}>
             {(of) => (
-              <Day day={day()} of={of()} next={briefs.told()?.next ?? []} />
+              <Day day={day()} of={of()} beside={besideOf(briefs.told())} />
             )}
           </Told>
         </DayOfReport>
@@ -236,7 +242,7 @@ const Written = (props: { brief: Brief; of: Stretch }) => {
     <Page
       day={day()}
       all={all()}
-      next={briefs.told()?.next ?? []}
+      beside={besideOf(briefs.told())}
       brief={props.brief}
     >
       <Show

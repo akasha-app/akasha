@@ -15,6 +15,7 @@ const OURS = [
   "settings",
   "day",
   "report",
+  "diary",
 ];
 
 /** Pages that are gone. Notices and bookmarks still lead there. */

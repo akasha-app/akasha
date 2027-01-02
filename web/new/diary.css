@@ -1,0 +1,43 @@
+/* ---- What the secretary writes for itself */
+
+.diary > * {
+  max-width: 600px;
+}
+/* A booklet sewn along its spine. */
+.leaf {
+  --thread: light-dark(#5f7488, #8299ad);
+
+  position: relative;
+  margin-top: 12px;
+  padding: 40px 44px 48px 76px;
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+}
+.leaf::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 28px;
+  border-right: 2px solid var(--thread);
+  background: repeating-linear-gradient(
+    transparent 0 34px,
+    var(--thread) 34px 36px,
+    transparent 36px 68px
+  );
+}
+.leaf h1 {
+  font: 400 24px / 1.5 var(--told);
+}
+.leaf h1 small {
+  margin-left: 0.8em;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+.mood {
+  margin-block: 4px 26px;
+  color: var(--ink-2);
+  font-family: var(--told);
+}
+.diary .turns {
+  margin-top: 24px;
+}
