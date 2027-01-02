@@ -1,0 +1,107 @@
+/* ---- What goes on now: the runs side by side, and below them what comes */
+.now-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 24px;
+}
+.now-runs {
+  display: grid;
+  grid-template-columns: repeat(
+      auto-fit,
+      minmax(min(100%, max(420px, (100% - 24px) / 2)), 1fr)
+    );
+  align-items: start;
+  gap: 24px;
+  margin: 16px calc(-1 * var(--pad)) 0;
+}
+.watched {
+  min-width: 0;
+}
+.watched > .run-in-place {
+  margin: 0;
+  background: var(--sheet);
+}
+.watched .run-in-place > header {
+  padding: 14px calc(var(--pad) - 1px) 12px;
+}
+.watched .run-in-place > .frame {
+  height: min(var(--told-height, 240px), max(320px, 100svh - 400px));
+  padding-inline: calc(var(--pad) - 16px);
+  background: var(--inset);
+}
+.watched h3 {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.watched-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 16px;
+  margin-top: 4px;
+  color: var(--ink-2);
+}
+.watched-ask {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 12px calc(1px - var(--pad)) -12px;
+  padding: 8px calc(var(--pad) - 1px);
+  background: var(--tint);
+}
+.watched-ask > span {
+  overflow-wrap: anywhere;
+}
+.watched-ask > .button {
+  flex: none;
+}
+.now-rest {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 48px;
+  margin-top: 48px;
+}
+.gauge {
+  margin-block: 14px;
+}
+.gauge p {
+  display: flex;
+  justify-content: space-between;
+}
+.gauge svg {
+  display: block;
+  width: 100%;
+  height: 6px;
+}
+.gauge .track {
+  fill: var(--rule);
+}
+.gauge .used {
+  fill: var(--ink-2);
+}
+:is(.gauge .hold, .gauge.full .used) {
+  fill: var(--red);
+}
+.gauge small {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+@media (max-width: 860px) {
+  .now-runs {
+    margin-inline: calc(8px - var(--pad));
+  }
+  .watched .run-in-place > header,
+  .watched-ask {
+    padding-inline: 15px;
+  }
+  .watched-ask {
+    margin-inline: -15px;
+  }
+  .watched .run-in-place > .frame {
+    padding-inline: 0;
+  }
+}

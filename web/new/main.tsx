@@ -1,27 +1,30 @@
 import { render } from "@solidjs/web";
-import { createEffect, Match, Show, Switch } from "solid-js";
+import { createEffect, Match, Switch } from "solid-js";
 import "./app.css";
 import { spoken, t } from "../src/language.ts";
 import { look, wear } from "../src/look.ts";
 import type { Now } from "../src/now.ts";
 import { createReading, notice } from "../src/server.ts";
 import { FailedPage, KeysPage, onlyHere } from "./alone.tsx";
-import { EraseView } from "./erase.tsx";
 import type { Thing } from "./finder.ts";
 import { Finder } from "./finder.tsx";
 import { InboxPage } from "./inbox.tsx";
 import { Index, opened } from "./index.tsx";
 import { LoginPage } from "./login.tsx";
+import { NowPage } from "./now.tsx";
 import { DayPage, ReportPage } from "./past.tsx";
-import { erasing, ledger, type Place, records, settings } from "./places.ts";
+import { files, ledger, type Place, records, settings } from "./places.ts";
 import { Ribbon } from "./ribbon.tsx";
 import { follow, isToday, isWritten, one, page } from "./route.ts";
+import { RulesPage } from "./rules.tsx";
 import { RunsPage } from "./runs.tsx";
+import { inSettings } from "./sections.tsx";
 import { LedgerPage, SentPage } from "./sent.tsx";
+import { SettingsPage } from "./settings.tsx";
 import { skyOf } from "./sky.ts";
 import { TasksPage } from "./tasks.tsx";
 import { TodayPage } from "./today.tsx";
-import { Sign } from "./ui.tsx";
+import { Told } from "./ui.tsx";
 import { Unable } from "./unable.tsx";
 
 const reading = createReading<Now>({
@@ -34,30 +37,19 @@ const reading = createReading<Now>({
 
 /** What the finder can go to beside the things. */
 const findable = (): Thing[] =>
-  [report, ...records, ledger, ...settings, erasing].map((place) => ({
+  [report, ...records, ledger, ...settings, files].map((place) => ({
     ...place,
     kind: t("Page", "画面"),
   }));
 
-/** Those that say by themselves where one is. */
-const own = () =>
-  ["tasks", "inbox", "journal", "sent", "ledger"].includes(page()) ||
-  isErasing();
-const isErasing = () => `/${page()}/${one()}` === erasing.to;
-
 const report: Place = { to: "/", icon: "report", name: t("Report", "報告") };
-const here = () =>
-  isToday() || isWritten()
+const here = (): Place =>
+  (isToday() || isWritten()
     ? report
-    : isErasing()
-      ? erasing
-      : ([...records, ledger, ...settings].find(
-          ({ to }) => to === `/${page()}`,
-        ) ?? {
-          to: location.pathname,
-          icon: "file",
-          name: "Akasha",
-        });
+    : ([...settings, files].find(({ to }) => to === location.pathname) ??
+      [...records, ledger, ...settings].find(
+        ({ to }) => to === `/${page()}`,
+      ))) ?? { to: location.pathname, icon: "file", name: "Akasha" };
 
 function App() {
   createEffect(
@@ -74,14 +66,6 @@ function App() {
         <div hidden={!isToday()}>
           <TodayPage now={reading.told()} />
         </div>
-        <Show when={!isToday() && !isWritten() && !own()}>
-          <nav class="crumbs" aria-label={t("Where you are", "いまの場所")}>
-            <a href="/">{report.name}</a>
-            <Show when={one()}>
-              <a href={here().to}>{here().name}</a>
-            </Show>
-          </nav>
-        </Show>
         <Switch>
           <Match when={page() === "day"}>
             <DayPage />
@@ -104,28 +88,31 @@ function App() {
           <Match when={page() === "ledger"}>
             <LedgerPage />
           </Match>
-          <Match when={isErasing()}>
-            <Index
-              title={erasing.name}
-              sign={erasing.icon}
-              to={erasing.to}
-              isOpen={false}
-              list={<EraseView />}
-            />
+          <Match when={page() === "now"}>
+            <Told from={reading}>{(now) => <NowPage now={now()} />}</Told>
+          </Match>
+          <Match when={page() === "rules"}>
+            <RulesPage />
+          </Match>
+          <Match when={page() === "settings" && one()}>
+            <SettingsPage />
           </Match>
           <Match when={!isToday()}>
-            <section class="index" aria-label={here().name}>
-              <h1 class="title">
-                <Sign name={here().icon} />
-                {here().name}
-              </h1>
-              <p>
-                {t(
-                  "This page is not there yet.",
-                  "このページはまだありません。",
-                )}
-              </p>
-            </section>
+            <Index
+              title={inSettings.title}
+              sign={inSettings.sign}
+              to={inSettings.to}
+              within={inSettings}
+              isOpen={false}
+              list={
+                <p>
+                  {t(
+                    "This page is not there yet.",
+                    "このページはまだありません。",
+                  )}
+                </p>
+              }
+            />
           </Match>
         </Switch>
       </main>

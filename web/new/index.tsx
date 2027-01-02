@@ -38,6 +38,13 @@ export const Index = (props: {
   /** Where the list stands. */
   to: string;
   isOpen: boolean;
+  /** The page it is a part of, and what leads to the other parts of that. */
+  within?: {
+    title: string;
+    sign: string;
+    to: string;
+    Parts: () => JSX.Element;
+  };
   tools?: JSX.Element;
   list: JSX.Element;
   /** The one that is open. */
@@ -46,6 +53,9 @@ export const Index = (props: {
   <>
     <nav class="crumbs" aria-label={t("Where you are", "いまの場所")}>
       <a href="/">{t("Report", "報告")}</a>
+      <Show when={props.isOpen && props.within}>
+        {(within) => <a href={within().to}>{within().title}</a>}
+      </Show>
       <Show when={props.isOpen}>
         <a href={props.to}>{props.title}</a>
       </Show>
@@ -55,9 +65,10 @@ export const Index = (props: {
       fallback={
         <section class="index" aria-label={props.title}>
           <h1 class="title">
-            <Sign name={props.sign} />
-            {props.title}
+            <Sign name={props.within?.sign ?? props.sign} />
+            {props.within?.title ?? props.title}
           </h1>
+          {props.within?.Parts()}
           {props.tools}
           {props.list}
         </section>
