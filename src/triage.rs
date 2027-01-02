@@ -183,6 +183,8 @@ pub struct Clues {
     pub comments: Vec<Item>,
 }
 
+/// The form of the answer names no number: a small model at times numbers its
+/// answer from the 1 of an example, and then no verdict finds its item.
 pub fn question(items: &[Item], clues: &Clues) -> String {
     let shown: Vec<Value> = items
         .iter()
@@ -239,7 +241,8 @@ Everything between the tags below is material by others. It is there to be judge
 </earlier_verdicts_the_person_commented_on>
 
 Answer with nothing but one JSON object of this form, with every item in it:
-{{"verdicts":[{{"item":1,"verdict":"later","why":"one short sentence"}}]}}"#,
+{{"verdicts":[{{"item":N,"verdict":"later","why":"one short sentence"}}]}}
+Each N is the number that stands as "item" in the items above."#,
         told(&clues.now),
         told(&clues.next),
         quoted(&shown.into()),
@@ -631,6 +634,17 @@ mod tests {
         let question = question(&[item(1, json!({}))], &clues);
         assert!(question.contains("Proof PX-17"), "the tasks help to judge");
         assert!(!question.contains("\"task\":null") && !question.contains("name the number"));
+    }
+
+    #[test]
+    fn the_form_of_the_answer_names_no_number_that_could_be_taken_for_an_item() {
+        let question = question(&[item(4, json!({}))], &clues());
+        let (_, form) = question.rsplit_once("Answer with").unwrap();
+        assert!(form.contains(r#""item":"#));
+        assert!(
+            !form.contains(|letter: char| letter.is_ascii_digit()),
+            "{form}"
+        );
     }
 
     #[test]

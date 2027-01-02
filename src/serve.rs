@@ -148,7 +148,8 @@ pub enum Event {
     },
     /// Which of the items that were asked about ask something of the
     /// secretary, and why.
-    Meant(Vec<i64>, HashMap<i64, String>),
+    /// The items asked about and what the answer says of them, if one came.
+    Meant(Vec<i64>, Option<HashMap<i64, Option<String>>>),
     /// What became of telling the person that something waits.
     Told(Posting),
     /// It was taken back.
@@ -199,6 +200,8 @@ struct Serve {
     /// and the first of two answers would win.
     triaging: HashSet<i64>,
     meant: HashSet<i64>,
+    /// What the last answer left out, which is asked about once more.
+    unanswered: HashSet<i64>,
     prefiltering: HashSet<i64>,
     /// The items the check before the secretary looks at.
     screening: HashSet<i64>,
@@ -268,6 +271,7 @@ pub fn serve(places: &Places, key: Key, services: Vec<Connector>) -> Result<()> 
         events: events.clone(),
         triaging: HashSet::new(),
         meant: HashSet::new(),
+        unanswered: HashSet::new(),
         prefiltering: HashSet::new(),
         screening: HashSet::new(),
         tries: HashMap::new(),
@@ -397,15 +401,7 @@ impl Serve {
                     }
                 }
             }
-            Event::Meant(asked, meant) => {
-                self.meant.clear();
-                for n in asked {
-                    let why = meant.get(&n).map(String::as_str);
-                    if let Some(verdict) = said::answered(&self.inbox, n, why)? {
-                        self.decide(n, verdict, Timestamp::now())?;
-                    }
-                }
-            }
+            Event::Meant(asked, answers) => self.take_meant(&asked, answers)?,
             Event::Screened {
                 asked,
                 found,
@@ -641,6 +637,7 @@ impl Serve {
         let open_tasks = self.open_among(unread.iter().filter_map(triage::outcome_task));
         let unread_numbers: HashSet<i64> = unread.iter().map(|item| item.n).collect();
         self.ways.retain(|n, _| unread_numbers.contains(n));
+        self.unanswered.retain(|n| unread_numbers.contains(n));
         // What others wrote is looked at before anything else is decided of
         // it, so that the secretary never gets it unmarked.
         let (to_screen, unread): (Vec<Item>, Vec<Item>) =
@@ -887,13 +884,46 @@ impl Serve {
         std::thread::spawn(move || {
             let answer = ask::ask(&places, &config, Role::Triage, &question);
             let failed = answer.as_ref().err().map(code);
-            // Nobody said that it is meant, so it goes the ordinary way.
-            let meant = said::asking_the_secretary(&answer.unwrap_or_default());
+            let answers = answer.ok().map(|answer| said::answers(&answer));
             let _ =
                 events.blocking_send(Event::Works("triage", failed.filter(|code| is_ours(code))));
-            let _ = events.blocking_send(Event::Meant(asked, meant));
+            let _ = events.blocking_send(Event::Meant(asked, answers));
         });
         Ok(None)
+    }
+
+    /// Takes in which messages ask something of the secretary. What the answer
+    /// leaves out stays open and is asked about once more. Without an answer
+    /// then, or when the question failed, it goes the ordinary way: to hold it
+    /// longer could keep it from everybody.
+    fn take_meant(
+        &mut self,
+        asked: &[i64],
+        answers: Option<HashMap<i64, Option<String>>>,
+    ) -> Result<()> {
+        self.meant.clear();
+        let mut left_out = Vec::new();
+        for &n in asked {
+            let answer = answers.as_ref().map(|answers| answers.get(&n));
+            if answer == Some(None) {
+                if self.unanswered.insert(n) {
+                    continue;
+                }
+                left_out.push(n.to_string());
+            }
+            self.unanswered.remove(&n);
+            let why = answer.flatten().and_then(Option::as_deref);
+            if let Some(verdict) = said::answered(&self.inbox, n, why)? {
+                self.decide(n, verdict, Timestamp::now())?;
+            }
+        }
+        if !left_out.is_empty() {
+            eprintln!(
+                "akasha: no answer whether it asks something of the secretary, so it is judged with the rest: item {}",
+                left_out.join(", ")
+            );
+        }
+        Ok(())
     }
 
     /// Writes a verdict down.
@@ -2766,6 +2796,7 @@ mod tests {
                 events: sender,
                 triaging: HashSet::new(),
                 meant: HashSet::new(),
+                unanswered: HashSet::new(),
                 prefiltering: HashSet::new(),
                 screening: HashSet::new(),
                 tries: HashMap::new(),
@@ -3327,6 +3358,34 @@ mod tests {
         assert_eq!(lab.triage(n), Some(SECONDS(60)));
         assert_eq!(lab.item(n).state, State::Unread);
         assert!(lab.serve.inbox.is_overheard(n).unwrap());
+    }
+
+    #[test]
+    fn a_message_the_answer_leaves_out_twice_goes_the_ordinary_way() {
+        let mut lab = Lab::new(true, "");
+        let lunch = lab.says("Lunch?", json!({}));
+        let asks_on = lab.says("And PX-18?", json!({}));
+        let open = |lab: &Lab, n| !lab.serve.inbox.is_overheard(n).unwrap();
+        let first = HashMap::from([(lunch, None)]);
+        let asked = vec![lunch, asks_on];
+        lab.serve.take(Event::Meant(asked, Some(first))).unwrap();
+        assert!(!open(&lab, lunch) && open(&lab, asks_on));
+        let none = Some(HashMap::new());
+        lab.serve.take(Event::Meant(vec![asks_on], none)).unwrap();
+        assert!(!open(&lab, asks_on));
+        assert_eq!(lab.item(asks_on).state, State::Unread);
+    }
+
+    #[test]
+    fn a_message_the_answer_left_out_can_still_reach_the_secretary() {
+        let mut lab = Lab::new(true, "");
+        let n = lab.says("And PX-18?", json!({}));
+        let none = Some(HashMap::new());
+        lab.serve.take(Event::Meant(vec![n], none)).unwrap();
+        assert_eq!(lab.item(n).state, State::Unread);
+        let asks = HashMap::from([(n, Some("It asks on".into()))]);
+        lab.serve.take(Event::Meant(vec![n], Some(asks))).unwrap();
+        assert_eq!(lab.item(n).state, State::Now);
     }
 
     #[test]

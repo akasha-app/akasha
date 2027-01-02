@@ -262,7 +262,9 @@ it arrives, and the Triage model gets what it left.
   The Triage model is asked of both whether they ask something of the
   secretary, since a small model misses somebody who speaks to it without
   naming it, or asks it of everybody, such as "if you see this, react". Only
-  what it finds does not goes on to be judged with the rest.
+  what it finds does not goes on to be judged with the rest. A message its
+  answer leaves out is no such finding: it is asked about once more, and only
+  without an answer then does it go the same way, which the log tells.
 - **It sees the message as a member of the channel would:** the channel's
   name, the four messages before it there, or in its thread when it replies
   in one, what the secretary is called, and who the person is when one of the
