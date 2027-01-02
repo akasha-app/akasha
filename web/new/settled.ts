@@ -48,7 +48,11 @@ export function returning(ask: string, to = () => goTo(ask)) {
 export const returnTo = (ask: string) => requestAnimationFrame(() => goTo(ask));
 
 function goTo(ask: string) {
-  const place = document.getElementById(askPlace(ask));
+  // The report of today stays in the page while another shows the same.
+  const all = document.querySelectorAll<HTMLElement>(
+    `[data-ask="${CSS.escape(ask)}"]`,
+  );
+  const place = [...all].find((one) => one.checkVisibility());
   place?.focus({ preventScroll: true });
   place?.scrollIntoView({ block: "nearest" });
 }

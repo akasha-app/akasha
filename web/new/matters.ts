@@ -85,7 +85,7 @@ export function carries({ carried }: Pick<Brief, "carried">, wait: Wait) {
   return names.length > 0 && names.every((name) => carried.includes(name));
 }
 
-function taskOf(wait: Wait): number | null {
+export function taskOf(wait: Wait): number | null {
   switch (wait.kind) {
     case "act":
       return wait.actions[0]?.task ?? null;
