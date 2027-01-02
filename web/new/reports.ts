@@ -33,10 +33,15 @@ export interface Briefs extends Names {
   briefs: Brief[];
   /** What is still to be written, the soonest first. */
   next: Pick<Brief, "planned" | "kind">[];
+  urgent: { waits: { wait: string }[] };
 }
 
 /** What was recorded in a stretch of time, with what was written of it. */
 export interface Stretch extends Names {
+  /** Of a day, its name. */
+  date?: string;
+  /** Of the latest report, how much the next one has to tell of so far. */
+  after?: { done: number; arrived: number } | null;
   briefs: Brief[];
   done: { task: number; at: string }[];
   arrived: Item[];
@@ -164,3 +169,7 @@ export const failedIn = (runs: Run[], since: Date, until: Date) =>
     const ended = Date.parse(run.ended ?? "");
     return !wentWell(run) && ended > +since && ended <= +until;
   });
+
+/** The last one written of a kind, however the server told them. */
+export const latestOf = (briefs: Brief[], kind: Brief["kind"]) =>
+  inOrder(briefs.filter((one) => one.kind === kind)).at(-1);

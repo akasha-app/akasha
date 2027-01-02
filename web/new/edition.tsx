@@ -175,9 +175,14 @@ const Sources = (props: { brief: Brief; names: Names }) => (
   </Show>
 );
 
-export const Lead = (props: { brief: Brief; names: Names }) => (
+export const Lead = (props: {
+  /** What it is gone to by, where there is but one. */
+  id?: string;
+  brief: Brief;
+  names: Names;
+}) => (
   <header class="edition">
-    <h2 id="edition" tabindex="-1">
+    <h2 id={props.id} tabindex="-1">
       <Sign name={props.brief.kind} />
       {briefName(props.brief)}
     </h2>
@@ -266,13 +271,13 @@ const StepLines = (props: {
 );
 
 const Steps = (props: {
-  id: string;
+  kind: string;
   name: string;
   steps: Step[];
   records: Stretch;
 }) => (
   <Show when={props.steps.length}>
-    <Chapter id={props.id} name={props.name}>
+    <Chapter kind={props.kind} name={props.name}>
       <StepLines steps={props.steps} records={props.records} />
     </Chapter>
   </Show>
@@ -290,7 +295,7 @@ const DoneThen = (props: {
   return (
     <Show when={props.done.length}>
       <Chapter
-        id="did"
+        kind="did"
         name={
           isOfToday(props.day)
             ? t("Done today", "今日やったこと")
@@ -348,7 +353,7 @@ export const Plan = (props: {
       records={props.records}
     />
     <Steps
-      id="tomorrow"
+      kind="tomorrow"
       name={
         isOfToday(props.day)
           ? t("Tomorrow", "明日やること")
@@ -358,7 +363,7 @@ export const Plan = (props: {
       records={props.records}
     />
     <Steps
-      id="ahead"
+      kind="ahead"
       name={t("Ahead", "今後やること")}
       steps={props.plan.ahead}
       records={props.records}
@@ -374,6 +379,8 @@ export const Recorded = (props: {
   /** Since when, where that is not a whole day. Then only the runs that went
    * wrong are told of. */
   since?: Date;
+  /** All tasks that are open, in place of those that something happened to. */
+  open?: { tasks: number[]; Shown: () => JSX.Element };
 }) => {
   /** What was erased has no title any more. */
   const titleOf = (task: number) => props.of.tasks[task];
@@ -403,9 +410,12 @@ export const Recorded = (props: {
     const { done, runs, arrived, sent } = props.of;
     return !(done.length + runs.length + arrived.length + sent.length);
   };
-  /** What belongs to no task, or to one that was erased. */
+  /** What no task above tells of. */
   const isBeside = ({ task }: { task: number | null }) =>
-    task === null || !titleOf(task);
+    task === null ||
+    !(
+      closed().includes(task) || (props.open?.tasks ?? touched()).includes(task)
+    );
   return (
     <>
       <Show when={isNothing()}>
@@ -414,7 +424,7 @@ export const Recorded = (props: {
         </p>
       </Show>
       <Show when={closed().length}>
-        <Chapter id="done" name={t("Finished", "終えたこと")}>
+        <Chapter kind="done" name={t("Finished", "終えたこと")}>
           <For each={closed()}>
             {(task) => (
               <Matter sign="done" task={task} title={titleOf(task) ?? ""}>
@@ -430,25 +440,32 @@ export const Recorded = (props: {
           </For>
         </Chapter>
       </Show>
-      <Show when={touched().length}>
-        <Chapter id="going" name={t("Went on", "進めたこと")}>
-          <For each={touched()}>
-            {(task) => (
-              <Matter sign="going" task={task} title={titleOf(task) ?? ""}>
-                <Story
-                  task={task}
-                  until={props.until}
-                  since={props.since}
-                  records={props.of}
-                />
-              </Matter>
-            )}
-          </For>
-        </Chapter>
+      <Show
+        when={props.open}
+        fallback={
+          <Show when={touched().length}>
+            <Chapter kind="going" name={t("Went on", "進めたこと")}>
+              <For each={touched()}>
+                {(task) => (
+                  <Matter sign="going" task={task} title={titleOf(task) ?? ""}>
+                    <Story
+                      task={task}
+                      until={props.until}
+                      since={props.since}
+                      records={props.of}
+                    />
+                  </Matter>
+                )}
+              </For>
+            </Chapter>
+          </Show>
+        }
+      >
+        {(open) => open().Shown()}
       </Show>
       <Show when={runs().length}>
         <Chapter
-          id="runs"
+          kind="runs"
           name={
             !props.since
               ? t("The runs", "この日の実行")
@@ -486,7 +503,7 @@ const Besides = (props: {
           <>
             <Show when={props.items.length}>
               <Chapter
-                id="arrived"
+                kind="arrived"
                 name={t(
                   "Seen, and not made a task",
                   "気づいたが、仕事にしなかったこと",
@@ -499,7 +516,7 @@ const Besides = (props: {
             </Show>
             <Show when={props.calls.length}>
               <Chapter
-                id="out"
+                kind="out"
                 name={t("Other traffic", "ほかに外とやりとりしたこと")}
               >
                 <For each={props.calls} keyed={(one) => one.call}>

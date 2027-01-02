@@ -493,6 +493,9 @@ ones mixed, nor a page that is missing:
   page, so that the two are never taken for each other. Where the secretary
   wrote nothing, the page says why, or that it is still to write. A report is read
   once the person says so, and not because it lay open.
+- The latest report lies open at the address one comes to first. It stays as it is
+  while it is read: one that is written meanwhile is told of in the ribbon and
+  takes its place only when the person asks for it.
 
 ### Texts in Markdown
 

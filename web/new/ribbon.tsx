@@ -3,6 +3,7 @@ import { t } from "../src/language.ts";
 import type { Now } from "../src/now.ts";
 import { records, settings } from "./places.ts";
 import { isToday, isWritten, one, page } from "./route.ts";
+import { Slips } from "./today.tsx";
 import { Icon, Sign } from "./ui.tsx";
 
 /** Whether a link leads to the page one is at, or to the one that is part of. */
@@ -56,6 +57,7 @@ export const Ribbon = (props: { now?: Now }) => {
   const running = () => props.now?.running.length ?? 0;
   return (
     <div class="ribbon">
+      <Slips />
       <div class="ribbon-row">
         <Pages running={running()} />
         <a

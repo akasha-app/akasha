@@ -84,8 +84,26 @@ impl Visit<'_> {
         told["done"] = done
             .map(|step| json!({ "task": step.task, "at": step.at }))
             .collect();
+        if self
+            .written()?
+            .last(Kind::Report)?
+            .is_some_and(|last| last.id == id)
+        {
+            told["after"] = self.came_since(report.at)?;
+        }
         self.tell_reports(&[report], names, &mut told)?;
         Ok(told)
+    }
+
+    /// How much the next report has to tell of so far.
+    fn came_since(&self, at: Timestamp) -> Result<Value> {
+        let places = &self.page.places;
+        let dream = Records::open(places)?.dreams()?;
+        let mut done = Tasks::open(&places.tasks())?.done_since(at)?;
+        done.retain(|(task, then)| *then > at && Some(*task) != dream);
+        let from = at + SignedDuration::from_millis(1);
+        let arrived = self.inbox()?.arrived(from, Timestamp::MAX)?;
+        Ok(json!({ "done": done.len(), "arrived": arrived.len() }))
     }
 
     /// What was on a day: its reports and what was recorded.

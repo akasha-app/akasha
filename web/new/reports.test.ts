@@ -5,6 +5,7 @@ import {
   dailyOf,
   failedIn,
   hourWords,
+  latestOf,
   neighbours,
   sourcesOf,
   whyNoWords,
@@ -101,4 +102,11 @@ test("a run that failed is told of in the report of the time it ended in", () =>
   const runs = [ended(8), ended(12), ended(13), ended(10, "finished"), under];
   const told = failedIn(runs, new Date(at(8)), new Date(at(12)));
   expect(told.map(({ run }) => run)).toEqual([12]);
+});
+
+test("the latest of a kind is the last one written", () => {
+  const noon = brief({ id: 1 });
+  const evening = brief({ id: 2, at: at(18) });
+  expect(latestOf([noon, evening], "report")?.id).toBe(2);
+  expect(latestOf([noon], "daily")).toBeUndefined();
 });

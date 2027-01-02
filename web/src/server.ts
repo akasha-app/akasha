@@ -1,4 +1,10 @@
-import { createEffect, createSignal, createStore, reconcile } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createStore,
+  reconcile,
+} from "solid-js";
 import { t } from "./language.ts";
 import { name } from "./name.ts";
 import { poll } from "./poll.ts";
@@ -74,7 +80,10 @@ export function createReading<T extends object>(of: {
       else all.here = here;
     });
   };
-  createEffect(of.path, (path) => {
+  // What it is made from may change and say the same. Asking again for that would
+  // never end where the answer itself is what changed it.
+  const asked = createMemo(() => of.path());
+  createEffect(asked, (path) => {
     // What was there stays while more of the same is read.
     if (path?.split("?")[0] !== thing) keep(undefined);
     thing = path?.split("?")[0];

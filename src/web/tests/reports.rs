@@ -257,6 +257,8 @@ fn a_report_comes_with_what_was_recorded_in_its_time() {
     );
     assert_eq!(other["tasks"]["1"], "Dust");
     assert_eq!(other["arrived"], json!([]));
+    assert_eq!(one["after"], Value::Null, "there is a later one");
+    assert_eq!(other["after"], json!({ "done": 0, "arrived": 0 }));
     for gone in ["briefs/99", "briefs/x"] {
         let reply = site.get(&token, &format!("/api/{gone}"));
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{gone}");
