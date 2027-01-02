@@ -409,6 +409,32 @@ fn the_frame_of_a_text_shares_nothing_and_reaches_nothing() {
     assert!(page.contains("frame-ancestors 'none'"), "{page}");
 }
 
+#[test]
+fn a_browser_keeps_the_files_of_a_page_and_nothing_of_the_person() {
+    let site = Site::new();
+    let token = site.enter();
+    let ask = |path: &str, tag: &str| {
+        let request = http::Request::builder()
+            .uri(path)
+            .header(header::HOST, "localhost:4173")
+            .header(header::COOKIE, format!("{COOKIE}={token}"))
+            .header(header::IF_NONE_MATCH, tag);
+        let (parts, ()) = request.body(()).unwrap().into_parts();
+        site.page.answer(&parts, b"").into_response()
+    };
+    let first = ask("/app.js", "\"another\"");
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(first.headers()[header::CACHE_CONTROL], "no-cache");
+    let tag = first.headers()[header::ETAG].to_str().unwrap();
+    assert_eq!(ask("/app.js", tag).status(), StatusCode::NOT_MODIFIED);
+    for page in ["/now", "/api/now"] {
+        let told = ask(page, tag);
+        assert_eq!(told.status(), StatusCode::OK, "{page}");
+        assert_eq!(told.headers()[header::CACHE_CONTROL], "no-store", "{page}");
+        assert!(!told.headers().contains_key(header::ETAG), "{page}");
+    }
+}
+
 #[cfg(not(feature = "new-pages"))]
 #[test]
 fn a_page_holds_no_frame() {

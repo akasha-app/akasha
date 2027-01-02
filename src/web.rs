@@ -192,6 +192,9 @@ struct Reply {
     /// For what stands in a page and shows what others wrote: what its scripts
     /// may do beside running.
     framed: Option<&'static str>,
+    /// What names its content, for a browser that keeps it. All that is the
+    /// person's has none, and is never kept.
+    tag: Option<String>,
 }
 
 /// A frame shares nothing with the page it stands in, loads nothing of others
@@ -212,6 +215,7 @@ impl Reply {
             cookie: None,
             leads_to: None,
             framed: None,
+            tag: None,
         }
     }
 
@@ -267,8 +271,13 @@ impl Reply {
             .header(header::CONTENT_TYPE, self.kind)
             .header(header::CONTENT_SECURITY_POLICY, policy)
             .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-            .header(header::REFERRER_POLICY, "same-origin")
-            .header(header::CACHE_CONTROL, "no-store");
+            .header(header::REFERRER_POLICY, "same-origin");
+        response = match self.tag {
+            Some(tag) => response
+                .header(header::CACHE_CONTROL, "no-cache")
+                .header(header::ETAG, tag),
+            None => response.header(header::CACHE_CONTROL, "no-store"),
+        };
         if let Some(to) = self.to {
             response = response.header(header::LOCATION, to);
         }
@@ -410,7 +419,17 @@ impl Page {
         if parts.method == http::Method::GET
             && let Some(file) = front::file(path)
         {
-            return Ok(file);
+            let kept = parts.headers.get(header::IF_NONE_MATCH);
+            let kept = kept.and_then(|tag| tag.to_str().ok());
+            let is_same = kept.is_some() && kept == file.tag.as_deref();
+            return Ok(match is_same {
+                true => Reply {
+                    status: StatusCode::NOT_MODIFIED,
+                    body: String::new(),
+                    ..file
+                },
+                false => file,
+            });
         }
         let config = Config::read(&self.places.config())?;
         let Some(address) = Address::of(&parts.headers, &config) else {

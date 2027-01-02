@@ -106,14 +106,19 @@ pub static VERSION: LazyLock<String> = LazyLock::new(|| {
 
 /// What needs no login, since it holds nothing of the person's.
 pub fn file(path: &str) -> Option<Reply> {
+    let tag = Some(format!("\"{}\"", *VERSION));
     if let Some((_, may, body)) = FRAMES.iter().find(|(at, ..)| *at == path) {
         return Some(Reply {
             framed: Some(may),
+            tag,
             ..Reply::new(StatusCode::OK, HTML, *body)
         });
     }
     let (_, kind, body) = FILES.iter().find(|(at, ..)| *at == path)?;
-    Some(Reply::new(StatusCode::OK, kind, *body))
+    Some(Reply {
+        tag,
+        ..Reply::new(StatusCode::OK, kind, *body)
+    })
 }
 
 /// The one document behind every address that is drawn in the browser. It
