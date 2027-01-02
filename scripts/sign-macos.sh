@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Run after packaging so the build never receives signing credentials.
 #
-# macOS keeps what the person allowed the binary (a keychain item it may read
-# without asking, a folder) only while every build is signed by the same
-# certificate, so each release is signed by the one Akasha's components share
-# rather than ad hoc by the linker.
+# macOS keeps what the person allowed the binary, such as a folder, only while
+# every build is signed by the same certificate, so each release is signed by
+# the one Akasha's components share rather than ad hoc by the linker. The
+# keychain asks again after an update all the same: for a certificate that is
+# not Apple's it remembers the one build.
 set -euo pipefail
 umask 077
 archive=${1:?expected one macOS archive}
@@ -34,9 +35,11 @@ fi
 name=$(basename "$archive" .tar.gz)
 tar -xzf "$archive" -C "$work"
 binary=$work/$name/akasha
-codesign --force --timestamp=none --identifier app.akasha.akasha --sign "$identity" "$binary"
+codesign --force --timestamp=none --options runtime --identifier app.akasha.akasha --sign "$identity" "$binary"
 COPYFILE_DISABLE=1 tar -czf "$work/signed.tar.gz" -C "$work" "$name"
 mkdir "$work/check"
 tar -xzf "$work/signed.tar.gz" -C "$work/check"
 codesign --verify --strict -R="identifier \"app.akasha.akasha\" and certificate leaf = H\"$identity\"" "$work/check/$name/akasha"
+signature=$(codesign --display --verbose=2 "$work/check/$name/akasha" 2>&1)
+[[ $signature =~ flags=0x[0-9a-f]+\([^\)]*runtime ]] || { echo "Expected the hardened runtime" >&2; exit 1; }
 mv "$work/signed.tar.gz" "$archive"

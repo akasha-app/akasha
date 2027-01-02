@@ -82,7 +82,8 @@ used when their commands are installed. Gate is a part of Akasha.
 
    The macOS build is signed with the self-signed certificate its components
    use too, so what macOS lets it do stays allowed from one release to the
-   next. See [releasing](docs/design/releasing.md).
+   next, except that the keychain asks again after an update. See
+   [releasing](docs/design/releasing.md).
 
    Or build it from a copy of this repository, with Nix or with a current
    stable Rust and [Bun](https://bun.sh/):

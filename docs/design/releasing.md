@@ -37,11 +37,17 @@ reaches the person with a release of `akasha` that takes the new revision.
 
 ## macOS signing
 
-macOS keeps what the person allowed a program, such as a keychain item it may
-read without asking, only while every build is signed by the same
-certificate. All four are signed by one self-signed certificate, `akasha` as
-`app.akasha.akasha`. It gives a program a lasting identity. It does not give
-Apple's notarization.
+macOS keeps what the person allowed a program, such as a folder, only while
+every build is signed by the same certificate. All four are signed by one
+self-signed certificate, `akasha` as `app.akasha.akasha`. It gives a program a
+lasting identity. It does not give Apple's notarization.
+
+The keychain is the exception. For a certificate that is not Apple's it
+remembers the one build, so macOS asks again after each update whether `akasha`
+may use the key of Gate, also where the person chose "Always Allow".
+
+`akasha` is signed with the hardened runtime and without an entitlement, as it
+needs none.
 
 The certificate and its password are the organization secrets
 `MACOS_SIGNING_P12` and `MACOS_SIGNING_PASSWORD`. Only the signing step, which
