@@ -2450,3 +2450,33 @@ fn a_newer_gate_without_rules_needs_no_names() {
         assert_eq!(bench.ask(&post("a")), Answer::Waiting, "{rules:?}");
     }
 }
+
+/// Gate is asked by the resident program while the person signs in on the page.
+#[test]
+fn a_sign_in_loses_nothing_of_what_is_noted_at_the_same_time() {
+    let mut bench = Bench::new("");
+    let ended = |all: &[&str]| all.iter().map(|one| (*one).to_owned()).collect();
+    let known = SignedOut {
+        ended: ended(&["a1"]),
+        ..SignedOut::default()
+    };
+    bench.consent.note_signed_out(known).unwrap();
+    let mut other = Connection::open(bench.places.consent()).unwrap();
+    let noting = other
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    std::thread::scope(|scope| {
+        let signing_in = scope.spawn(|| bench.consent.note_signed_in("a1").unwrap());
+        // Long enough for it to come as far as it can.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        noting
+            .execute(
+                r#"UPDATE seen SET mark='["a1","a2"]' WHERE what='signed_out'"#,
+                [],
+            )
+            .unwrap();
+        noting.commit().unwrap();
+        signing_in.join().unwrap();
+    });
+    assert_eq!(bench.consent.signed_out().unwrap(), ended(&["a2"]));
+}

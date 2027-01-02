@@ -80,7 +80,15 @@ impl Visit<'_> {
         };
         // On to an address without the code, which the browser keeps.
         Ok(match self.page.outside.finish_sign_in(state, answer) {
-            Ok(Some(account)) => Reply::go(&format!("{BACK}?connected={}", account.as_str())),
+            Ok(Some(account)) => {
+                let noted = self.consent();
+                let noted = noted.and_then(|mut one| one.note_signed_in(account.as_str()));
+                // The sign-in is done all the same, and its code works only once.
+                if let Err(error) = noted {
+                    eprintln!("akasha: {error}");
+                }
+                Reply::go(&format!("{BACK}?connected={}", account.as_str()))
+            }
             Ok(None) => Reply::go(&format!("{BACK}?refused")),
             Err(error) => failed(error)?,
         })

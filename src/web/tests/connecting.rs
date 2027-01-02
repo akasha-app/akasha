@@ -4,6 +4,7 @@
 use super::*;
 use crate::outside::{Connecting, SignedOut};
 use akasha_gate::{Claimed, SignedInAs};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Default)]
 pub(super) struct Linking {
@@ -640,6 +641,45 @@ fn new_keys_are_asked_for_only_where_the_service_hands_some_out() {
     let all = told(&site, &token, "/api/accounts");
     let takes = |n: usize| all["accounts"][n]["takes_keys"].clone();
     assert_eq!([takes(0), takes(1)], [json!(true), json!(false)]);
+}
+
+/// Gate can be unable to tell of it for long after that, such as where it cannot
+/// read what the service lists.
+#[test]
+fn who_signed_in_again_is_asked_no_more() {
+    let (site, _gate, token, _) = linked();
+    let known = SignedOut {
+        ended: ["a1".to_owned(), "a2".to_owned()].into(),
+        silent: ["a1".to_owned()].into(),
+        in_doubt: BTreeSet::new(),
+    };
+    site.consent().note_signed_out(known.clone()).unwrap();
+    let back = |query: &str| {
+        let path = format!("/accounts/connect?state=s1&{query}");
+        site.ask(PUBLISHED, &token, &path, None);
+    };
+    back("error=access_denied");
+    assert_eq!(site.consent().signed_out().unwrap(), known.ended);
+    back("code=x");
+    let others = ["a2".to_owned()].into();
+    assert_eq!(site.consent().signed_out().unwrap(), others);
+    assert_eq!(site.consent().silent().unwrap(), BTreeSet::new());
+}
+
+#[test]
+fn a_sign_in_that_is_done_does_not_fail_where_it_cannot_be_noted() {
+    let (site, _gate, token, _) = linked();
+    site.consent()
+        .note_signed_out(SignedOut::default())
+        .unwrap();
+    let database = rusqlite::Connection::open(site.page.places.consent()).unwrap();
+    database
+        .execute("UPDATE seen SET mark='nonsense'", [])
+        .unwrap();
+    assert!(site.consent().note_signed_in("a1").is_err());
+    let path = "/accounts/connect?state=s1&code=x";
+    let reply = site.ask(PUBLISHED, &token, path, None);
+    assert!(reply.status.is_redirection(), "{}", reply.status);
 }
 
 #[test]
