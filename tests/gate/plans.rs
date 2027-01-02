@@ -135,7 +135,8 @@ fn id(desk: &Browser) -> String {
 fn say_the_team(desk: &Browser) {
     let (id, target) = (id(desk), "save_issue team");
     let fields = [("account", id.as_str()), ("target", target)];
-    let said = desk.step("/accounts/describe", &fields, &format!("{id} {target}"));
+    let signed = format!("{id} {}", json!([target]));
+    let said = desk.step("/accounts/describe", &fields, &signed);
     assert_eq!(said.status, 303, "{}", said.body);
 }
 

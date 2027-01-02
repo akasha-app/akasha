@@ -161,7 +161,8 @@ impl Visit<'_> {
     pub(super) fn describe_account(&self, doors: &Doors) -> Result<Reply> {
         let account = self.form.get("account").unwrap_or_default();
         let said = self.form.all("target");
-        let signed = format!("{account} {}", said.join(" "));
+        // Joined by spaces, one list could be told as another.
+        let signed = format!("{account} {}", json!(said));
         if !self.is_signed(doors, "/accounts/describe", &signed)? {
             return Ok(not_accepted());
         }
