@@ -1,0 +1,17 @@
+/* That something does not work, above every page. */
+.problems > div {
+  display: flex;
+  gap: 12px;
+  margin-block: 16px;
+  padding: 12px 24px;
+  border-radius: var(--radius);
+  background: var(--red-ground);
+  color: var(--red);
+  line-height: 1.65;
+}
+.problems .icon {
+  margin-top: 3px;
+}
+.problems strong {
+  display: block;
+}
