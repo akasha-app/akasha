@@ -728,6 +728,15 @@ impl Visit<'_> {
                 Ok(Reply::go("/"))
             }
             LATER => self.set_aside(field("why")?, now),
+            "/reports" => match field("do")? {
+                "read" => {
+                    let id = field("report")?.parse().map_err(|_| wrong())?;
+                    self.read_report(id, now)
+                }
+                _ => Err(wrong()),
+            },
+            // They let nothing pass, so the login is enough.
+            "/settings/times" => self.set_times(field("version")?),
             "/rules" => self.drop_rule(field("at")?, field("rule")?, doors),
             // To be asked more often takes nothing but the login.
             "/rules/granted" => {
@@ -740,12 +749,7 @@ impl Visit<'_> {
             "/tasks" => {
                 let by = "person";
                 if field("do")? == "read" {
-                    let request = json!({ "report": field("report")?, "by": by });
-                    match self.task("read", request) {
-                        // It was read in another browser.
-                        Err(Error::Component { code, .. }) if code == "unknown_report" => {}
-                        other => drop(other?),
-                    }
+                    self.read_outcome(&field("report")?.into())?;
                     return Ok(Reply::go("/"));
                 }
                 let task = field("task")?;

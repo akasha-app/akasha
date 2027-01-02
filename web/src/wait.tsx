@@ -13,6 +13,8 @@ import {
   type Action,
   actionTitle,
   askedWhy,
+  type Brief,
+  type Briefs,
   type CrewQuestion,
   type Desk,
   heldWords,
@@ -20,9 +22,12 @@ import {
   likes,
   lostWords,
   type News,
+  outcomes,
   type Report,
   reachWords,
   type SignedOut,
+  type Step,
+  stillWaits,
   targets,
   unknownWords,
   type Wait,
@@ -45,6 +50,7 @@ import {
   Facts,
   Fold,
   Group,
+  Part,
   Problems,
   Prose,
   Ref,
@@ -626,6 +632,127 @@ const ReportView = (props: Settles & { report: Report }) => (
   </Detail>
 );
 
+const Waits = (props: { desk: Desk; name: string; of: string[] }) => (
+  <Show when={stillWaits(props.desk, props.of).length}>
+    <Part name={props.name}>
+      <ul>
+        <For each={stillWaits(props.desk, props.of)}>
+          {(wait) => (
+            <li>
+              <a class="link" href={`/wait/${wait.id}`}>
+                {waitTitle(props.desk, wait)}
+              </a>
+            </li>
+          )}
+        </For>
+      </ul>
+    </Part>
+  </Show>
+);
+
+const Steps = (props: { name: string; of: Step[] }) => (
+  <Show when={props.of.length}>
+    <Part name={props.name}>
+      <ul>
+        <For each={props.of}>
+          {(step) => (
+            <li>
+              {time(step.at)}{" "}
+              <a class="link" href={`/tasks/${step.task}`}>
+                {step.words}
+              </a>
+            </li>
+          )}
+        </For>
+      </ul>
+    </Part>
+  </Show>
+);
+
+const BriefView = (
+  props: Settles & { desk: Desk; brief: Brief; titles: Briefs["tasks"] },
+) => (
+  <Detail
+    kind={
+      props.brief.kind === "daily"
+        ? t("Daily report", "日報")
+        : t("Report", "報告")
+    }
+    mark="news"
+    state={t("To read", "まだ読んでいない")}
+    title={time(props.brief.planned)}
+    bar={
+      <button
+        type="button"
+        class="go"
+        onClick={async () => {
+          const fields = { do: "read", report: String(props.brief.id) };
+          if (await send("/reports", fields, t("Read", "読みました")))
+            props.done();
+        }}
+      >
+        {t("I have read it", "読んだ")}
+      </button>
+    }
+  >
+    <Waits
+      desk={props.desk}
+      name={t("Needs your answer", "返事がいる")}
+      of={props.brief.waits}
+    />
+    <Waits
+      desk={props.desk}
+      name={t("Still needs your answer", "前から返事がいる")}
+      of={props.brief.carried}
+    />
+    <Show
+      when={props.brief.plan}
+      fallback={
+        <Show when={props.brief.ended.some((task) => props.titles[task])}>
+          <Part name={t("Done", "終わった仕事")}>
+            <ul>
+              <For
+                each={props.brief.ended.filter((task) => props.titles[task])}
+              >
+                {(task) => (
+                  <li>
+                    <a class="link" href={`/tasks/${task}`}>
+                      {props.titles[task]}
+                    </a>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Part>
+        </Show>
+      }
+    >
+      {(plan) => (
+        <>
+          <Steps
+            name={t("Done", "終わった仕事")}
+            of={plan().done.filter((step) => !step.seen)}
+          />
+          <Steps
+            name={t("Done, as told before", "前の日報で伝えた仕事")}
+            of={plan().done.filter((step) => step.seen)}
+          />
+          <Steps name={t("Tomorrow", "明日")} of={plan().tomorrow} />
+          <Steps name={t("Later on", "その先")} of={plan().ahead} />
+        </>
+      )}
+    </Show>
+    {/* Reading this reads them as well. */}
+    <For each={outcomes(props.desk, props.brief)}>
+      {(report) => (
+        <Part name={report.title}>
+          <Prose text={report.text} html={report.html} />
+        </Part>
+      )}
+    </For>
+  </Detail>
+);
+
 const SignInView = (props: { account: SignedOut }) => (
   <Detail
     kind={t("Account", "アカウント")}
@@ -742,6 +869,7 @@ const marks = {
   crew: "you",
   signin: "you",
   report: "news",
+  brief: "news",
   news: "news",
 } as const;
 
@@ -749,7 +877,9 @@ const marks = {
  * what came in its place. */
 const PAUSE = 500;
 
-function WaitView(props: Settles & { desk: Desk; wait: Wait }) {
+function WaitView(
+  props: Settles & { desk: Desk; wait: Wait; titles: Briefs["tasks"] },
+) {
   const [isFresh, setFresh] = createSignal(true);
   const timer = setTimeout(() => setFresh(false), PAUSE);
   onCleanup(() => clearTimeout(timer));
@@ -787,6 +917,16 @@ function WaitView(props: Settles & { desk: Desk; wait: Wait }) {
         </Match>
         <Match when={as("report")}>
           {(wait) => <ReportView report={wait().report} done={props.done} />}
+        </Match>
+        <Match when={as("brief")}>
+          {(wait) => (
+            <BriefView
+              desk={props.desk}
+              brief={wait().brief}
+              titles={props.titles}
+              done={props.done}
+            />
+          )}
         </Match>
         <Match when={as("news")}>
           {(wait) => <NewsView news={wait().news} done={props.done} />}
@@ -829,9 +969,12 @@ const Trouble = (props: { desk: Desk }) => (
 
 export function WaitPage() {
   const reading = createReading<Desk>({ path: () => "/api/desk" });
+  const written = createReading<Briefs>({ path: () => "/api/briefs" });
   const all = createMemo(() => {
     const desk = reading.told();
-    return desk ? waiting(desk) : { asks: [], reads: [] };
+    return desk
+      ? waiting(desk, written.told()?.briefs)
+      : { asks: [], reads: [] };
   });
   const list = () => [...all().asks, ...all().reads];
   // Without an address the first is open, and stays so when more comes. What
@@ -973,7 +1116,14 @@ export function WaitPage() {
           >
             {(_id) => (
               <Show when={shown()}>
-                {(wait) => <WaitView desk={desk()} wait={wait()} done={done} />}
+                {(wait) => (
+                  <WaitView
+                    desk={desk()}
+                    wait={wait()}
+                    titles={written.told()?.tasks ?? {}}
+                    done={done}
+                  />
+                )}
               </Show>
             )}
           </Show>

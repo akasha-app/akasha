@@ -107,7 +107,10 @@ impl Lab {
             free.local_addr().unwrap().port()
         };
         std::fs::create_dir_all(places.config().parent().unwrap()).unwrap();
-        let config = format!("models.secretary.kind = \"claude\"\nweb.port = {port}\n{settings}");
+        // A report would come at some time of the day, whenever the tests run.
+        let config = format!(
+            "models.secretary.kind = \"claude\"\nreports = {{ at = [], daily = [] }}\nweb.port = {port}\n{settings}"
+        );
         std::fs::write(places.config(), config).unwrap();
 
         let (board, key) = (Board::new(), MasterKey::generate());

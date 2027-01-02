@@ -650,7 +650,7 @@ fn an_account_whose_sign_in_ended_waits_on_the_desk_until_the_person_signs_in_ag
         all["accounts"][1]["signed_out"].clone()
     };
     let waits = || site.desk(&token)["signed_out"].take();
-    let hub = json!([{ "id": "a2", "name": "hub", "service": "github", "tells_news": true }]);
+    let hub = json!([{ "id": "a2", "wait": "account:a2", "name": "hub", "service": "github", "tells_news": true }]);
     assert_eq!(waits(), json!([]));
     gate.ended.store(true, Ordering::Relaxed);
     // Gate, started again, cannot tell before it reached the service.

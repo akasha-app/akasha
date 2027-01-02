@@ -11,6 +11,7 @@ look when they wonder what it is doing.
 | A question about work | Tasks | Answer, or drop the task. A question nobody answers stays, also once the time came at which the task is looked at again without an answer |
 | What the crew asks while it works | Crew | Choose one of its options, or stop the errand |
 | The report of work that has ended and that no conversation told | Tasks | Say that they read it |
+| A [report or a daily report](#reports-and-daily-reports) | The records | Say that they read it |
 
 A task whose item lives on a board is shown with the title that was read last
 and a link to it. Its item is changed there and not on the Desk.
@@ -56,7 +57,9 @@ Proposals from Archive, such as a better place for a document or a link to
 mend, need the person's acceptance too. The secretary collects them in one
 question of a task instead of one for each document.
 
-**The chat only says that something waits.** One message holds the link, and
+**The chat only says that something waits**, and where there are
+[reports](#reports-and-daily-reports) they are what says it. Without any, one
+message holds the link, and
 none follows while anything still waits, unless it [cannot wait](#what-cannot-wait).
 It has no button that gives consent.
 It is taken back once nothing of what it stands for waits any more, so one that
@@ -66,13 +69,13 @@ the direct one, its message comes in the place of this one.
 
 ## What cannot wait
 
-Most of what waits is as good in the evening as now. A message for each of it
+Most of what waits is as good in the next report as now. A message for each of it
 teaches the person to overlook all of them, also the one about the courier who
 leaves at five. So only what is soon over interrupts them.
 
 | It cannot wait | Because |
 | --- | --- |
-| A question of a task, what the crew asks while it works for one, a report to read | The time the [task](../spec/tasks.md#what-a-task-says) or the report names is less than a day away |
+| A question of a task, what the crew asks while it works for one, a report to read | The time the [task](../spec/tasks.md#what-a-task-says) or the report names is over within an hour after the next [report](#reports-and-daily-reports), which would leave too little to act on it. Where there is no report, it is less than a day away |
 | An action that needs consent | Its own time is, or that of its task, whichever comes first |
 | An account to sign in to again that tells of what arrives | Nothing reaches the secretary from there until then |
 
@@ -96,18 +99,58 @@ others too.
   there is no reminder.
 - **“Later” takes it out of sight until that reminder.** Where none can come any
   more, it is not offered.
-- **“This can wait” ends it.** It stays among what waits and can be answered, and
-  nothing more is sent about it.
+- **“This can wait” ends it.** It is no more than the rest of what waits, which
+  the next [report](#reports-and-daily-reports) asks about, and it does not press
+  again.
 - **Once its time is over it does not press.** It stays on the Desk until somebody
   settles it.
 - What the direct conversation [named](talking.md#when-something-waits-for-the-person)
-  brings no second message, only the reminder.
+  brings no second message, only the reminder. So does what a report asked about.
 - After a sleep of the computer or a new start there is one message about what is
   still of use, and none is repeated. Whatever it is not known to have arrived is
   asked about by its key and not sent anew.
 
 Beside the Desk this keeps only the names of what waits with the times the person
 was told of it or set it aside, and no text. No run can read it.
+
+## Reports and daily reports
+
+A person who is asked one thing at a time is interrupted as often as there are
+things. So what can wait is asked about together, at times the person sets.
+
+| | Report | Daily report |
+| --- | --- | --- |
+| For | Asking, and telling what came of the work | Telling what was done on the day and what comes |
+| Holds | What waits for an answer, apart what an earlier one already asked about, and the tasks done since the last | The tasks done on the day, and the open ones that come up tomorrow and later |
+| Comes | At half past eight, half past twelve and six unless set otherwise | At nine in the evening unless set otherwise |
+
+The two are kept apart. A daily report asks nothing, so it does not count
+where the next report decides what cannot wait. Each has as many times as the
+person likes, also [none](../spec/akasha.md#reports-and-daily-reports).
+
+- **Nothing new, no report.** One that would only repeat what the last one said
+  is not written. What still waits is on the Desk all the same.
+- **One message tells of it**, with a link and nothing of what it holds. Those
+  planned within half an hour of each other are told of together. A next one
+  takes the place of the message before, and it is taken back once the person
+  read those it tells of. An older one they never read stays on the Desk.
+- **Whatever number was missed, one is written.** After a sleep of the computer
+  it is written at once, unless the next comes within the hour.
+- **Other times hold from the moment they are set.** One whose time was over by
+  then is not made up for.
+- A second daily report on one day tells the whole day again and marks what the
+  first told. What was done after the last one of a day is in the next.
+- What Akasha does for itself, such as the [dream](starting-and-finishing.md#dreaming),
+  is in neither.
+- **Without any report nothing sleeps.** The one message that something waits
+  then comes as before.
+- **Reading a report reads what it shows**: how each of its tasks ended counts as
+  read too.
+
+They are made from the records, without asking a model. Only the numbers and the
+names of what they tell of are kept, and the titles are looked up when they are
+shown. So what the person erases from the Tasks is gone from the reports too. No
+run can read where they are kept.
 
 ## Looking into a run
 
@@ -214,6 +257,9 @@ it lasts.
 
 Settings that widen what the secretary may do show the difference and ask for
 the passkey again. They come last; until then they are written in the files.
+The times of the reports widen nothing, so the login is enough to change them.
+They are written into `config.toml`, with everything else in it left as the
+person wrote it, and not at all where the file changed since they saw it.
 
 **Not to be asked about the like again takes the passkey once in ten minutes.**
 A rule is for one tool and one place, so a small piece of work can need several,

@@ -161,9 +161,17 @@ impl Visit<'_> {
         let mut calls = self.page.outside.calls(limit.saturating_add(1))?;
         let more = calls.len() > limit;
         calls.truncate(limit);
+        let told = self.told_calls(calls.iter())?;
+        Ok(json!({ "gate": true, "calls": told, "more": more }))
+    }
+
+    pub(super) fn told_calls<'a>(
+        &self,
+        calls: impl Iterator<Item = &'a CallView>,
+    ) -> Result<Vec<Value>> {
         let mut consent = self.consent()?;
         let mut told = Vec::new();
-        for view in &calls {
+        for view in calls {
             // What was decided before Akasha judged is not known here.
             let asked = consent.asked(view.call.id.as_str())?;
             let decided = asked.and_then(|asked| asked.decided);
@@ -171,7 +179,7 @@ impl Visit<'_> {
             one["decided"] = json!(decided);
             told.push(one);
         }
-        Ok(json!({ "gate": true, "calls": told, "more": more }))
+        Ok(told)
     }
 
     pub(super) fn entries(&self) -> Result<Value> {

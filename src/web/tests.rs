@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 
 mod ais;
 mod connecting;
+mod reports;
 
 struct Site {
     _dir: tempfile::TempDir,
@@ -264,6 +265,12 @@ impl Site {
         let code = login(&self.page.places).unwrap();
         let form = format!("code={}", code["code"].as_str().unwrap());
         token(&self.ask(HERE, "", "/login", Some(&form)))
+    }
+
+    fn sets(&self, line: &str) {
+        let config = self.page.places.config();
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(config, format!("{text}\n{line}\n")).unwrap();
     }
 
     fn tasks(&self, op: &str, request: Value) -> Value {
@@ -1924,6 +1931,7 @@ fn a_task_on_the_board_is_shown_as_it_was_read_last_and_leads_there() {
 #[test]
 fn what_cannot_wait_is_named_with_its_reason_and_can_be_set_aside() {
     let site = Site::new();
+    site.sets("reports.at = []");
     let token = site.enter();
     for (n, until) in [(1, "+5h"), (2, "+2h"), (3, "+15m"), (4, "+3d")] {
         let add = json!({ "title": "x", "why": "y", "next": "z" });

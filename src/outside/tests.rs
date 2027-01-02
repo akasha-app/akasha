@@ -129,6 +129,8 @@ fn a_gate_that_cannot_start_is_told_of_and_starts_once_it_can() {
     lab.start();
     lab.until(Some("already_running"));
     assert!(lab.outside.up().is_none());
+    let meanwhile = lab.until(Some("already_running"));
+    assert!(meanwhile.is_empty(), "why it does not run stays known");
     drop(lock);
     lab.until(None);
     assert!(lab.outside.up().is_some());

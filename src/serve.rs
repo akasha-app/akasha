@@ -6,7 +6,7 @@
 //! moment and started again, it goes on from there.
 
 use crate::alarm::{Alarm, after, next_reading};
-use crate::attention::{self, Attention, Found, Waits};
+use crate::attention::{self, Attention, Found, Topic, Waits};
 use crate::components::{Components, Memory};
 use crate::config::{Config, Role, Runs};
 use crate::confine::temporary;
@@ -21,6 +21,7 @@ use crate::prefilter::{self, Server};
 use crate::process::Process;
 use crate::progress::{self, Doing, Line};
 use crate::records::{Clerk, Ended, Job, Outcome, Records, Run, Whose};
+use crate::reports::{self, Facts, Reports};
 use crate::senses::{self, Engine, Watch};
 use crate::shown::Shown;
 use crate::standing::{self, Unable};
@@ -70,6 +71,9 @@ const GATE_START: SignedDuration = SignedDuration::from_secs(20);
 /// How many messages the local model reads in one batch. At tens of
 /// milliseconds a question, a batch takes about a second.
 const PREFILTERED_AT_ONCE: usize = 16;
+/// Among how many of the latest reports one is looked for that the person was
+/// not told of.
+const LATEST_REPORTS: u32 = 50;
 /// How much of a task's history tells whose words are behind it.
 const LOG: u32 = 1000;
 
@@ -133,8 +137,8 @@ pub enum Event {
     Told(Posting),
     /// It was taken back.
     TakenBack,
-    /// What became of telling them what cannot wait.
-    Called(Called),
+    /// What became of telling them what cannot wait, or of reports.
+    Called(Topic, Called),
     /// What became of telling a conversation that the secretary cannot work.
     ToldUnable(String, Timestamp, Posting),
     /// What became of telling conversations about actions that wait or
@@ -168,6 +172,7 @@ struct Serve {
     crew: Crew,
     consent: Consent,
     attention: Attention,
+    reports: Reports,
     config: Config,
     events: Events,
     /// The items the model is asked about at the moment, by question. One of
@@ -192,7 +197,7 @@ struct Serve {
     tells: Arc<dyn Tells>,
     /// The person is being told that something waits.
     telling: bool,
-    /// The same for what cannot wait.
+    /// The same for what cannot wait, and for reports.
     calling: bool,
     /// The same for the conversations actions were asked for in.
     noticing: bool,
@@ -232,6 +237,7 @@ pub fn serve(places: &Places, key: Key, services: Vec<Connector>) -> Result<()> 
         crew: Crew::open(places)?,
         consent: Consent::open(places, Limits::default())?,
         attention: Attention::open(places)?,
+        reports: Reports::open(places)?,
         config,
         events: events.clone(),
         triaging: HashSet::new(),
@@ -399,22 +405,22 @@ impl Serve {
                 let noted = self.consent.note_waiting(None);
                 self.note("consent", noted);
             }
-            Event::Called(called) => {
+            Event::Called(of, called) => {
                 self.calling = false;
                 let attention = &mut self.attention;
                 let noted = match called {
-                    Called::Unsent => attention.note_unsent(),
+                    Called::Unsent => attention.note_unsent(of),
                     Called::Told(Posting::At(posted)) => {
                         let mark = serde_json::to_string(&posted)?;
-                        attention.note_told(Some(mark), Timestamp::now())
+                        attention.note_told(of, Some(mark), Timestamp::now())
                     }
-                    Called::Told(Posting::Lost) => attention.note_told(None, Timestamp::now()),
+                    Called::Told(Posting::Lost) => attention.note_told(of, None, Timestamp::now()),
                     Called::Told(Posting::Later) => Ok(()),
-                    Called::Told(Posting::Not) => attention.note_untold(),
-                    Called::Reworded(Changing::Done, text) => attention.note_reworded(&text),
-                    Called::TakenBack(Changing::Done, mark) => attention.note_taken_back(&mark),
+                    Called::Told(Posting::Not) => attention.note_untold(of),
+                    Called::Reworded(Changing::Done, text) => attention.note_reworded(of, &text),
+                    Called::TakenBack(Changing::Done, mark) => attention.note_taken_back(of, &mark),
                     Called::Reworded(failed, _) | Called::TakenBack(failed, _) => {
-                        attention.note_unchanged(failed == Changing::Failed, Timestamp::now())
+                        attention.note_unchanged(of, failed == Changing::Failed, Timestamp::now())
                     }
                 };
                 self.note("attention", noted);
@@ -556,6 +562,7 @@ impl Serve {
             started |= self.start_task(due, &limits)?;
         }
         started |= self.send_crew(&mut plan.waiting)?;
+        alarm.ring_at(self.write_reports(now));
         self.tell_waiting(now);
         alarm.ring_at(self.tell_conversations(now));
 
@@ -1653,6 +1660,9 @@ impl Serve {
         let Some(waits) = self.waits(now) else {
             return;
         };
+        let names: Vec<String> = waits.iter().map(|one| one.id.clone()).collect();
+        let kept = self.reports.keep_asked(&names);
+        self.note("reports", kept);
         self.report.questions = Some(waits.iter().filter(|one| one.asks).count());
         if !self.calling {
             self.call(&waits, now);
@@ -1660,12 +1670,20 @@ impl Serve {
         if self.telling {
             return;
         }
-        let view = self.attention.view(&waits, now);
-        let Some(view) = self.note("attention", view) else {
-            return;
+        // A report asks about the rest.
+        let rest = match self.config.reports.at.is_empty() {
+            true => {
+                let soon = self.cannot_wait_until(now);
+                let view = self.attention.view(&waits, now, soon);
+                match self.note("attention", view) {
+                    Some(view) => view.rest,
+                    None => return,
+                }
+            }
+            false => 0,
         };
         let told = self.consent.waiting_told();
-        match (self.note("consent", told), view.rest) {
+        match (self.note("consent", told), rest) {
             (Some(None), 1..) => self.tell_that_it_waits(),
             (Some(Some(mark)), 0) => self.take_back(&mark),
             _ => (),
@@ -1689,7 +1707,10 @@ impl Serve {
         let signed_out = self.note("consent", signed_out)?;
         let silent = self.consent.silent();
         let silent = self.note("consent", silent)?;
+        let report = self.reports.last(reports::Kind::Report);
+        let report = self.note("reports", report)?;
         let found = Found {
+            report,
             open: open["tasks"].as_array().cloned().unwrap_or_default(),
             reported,
             actions,
@@ -1702,17 +1723,93 @@ impl Serve {
         Some(found.waits())
     }
 
-    /// Does one thing about the message that tells of what cannot wait. What
-    /// became of it is heard, and then the next is looked for.
+    fn cannot_wait_until(&self, now: Timestamp) -> Timestamp {
+        reports::cannot_wait_until(&self.config.reports, now, &TimeZone::system())
+    }
+
+    /// Writes what is due of the reports and daily reports. Returns when the
+    /// next is.
+    fn write_reports(&mut self, now: Timestamp) -> Option<Timestamp> {
+        let (times, zone) = (self.config.reports.clone(), TimeZone::system());
+        for kind in reports::Kind::ALL {
+            let due = self.reports.due(kind, &times, now, &zone);
+            if let Some(Some(planned)) = self.note("reports", due) {
+                let written = self.write_report(kind, planned, now, &zone);
+                self.note("reports", written);
+            }
+        }
+        let next = reports::upcoming(&times, now, &zone);
+        next.first().map(|(_, at)| *at)
+    }
+
+    fn write_report(
+        &mut self,
+        kind: reports::Kind,
+        planned: Timestamp,
+        now: Timestamp,
+        zone: &TimeZone,
+    ) -> Result<()> {
+        // What stands in the way is noted there.
+        let Some(waits) = self.waits(now) else {
+            return Ok(());
+        };
+        let since = self.reports.since(kind, planned, zone)?;
+        // Nobody asked for what Akasha does for itself.
+        let dream = self.records.dreams()?;
+        let mut done = self.tasks.done_since(since)?;
+        done.retain(|(task, _)| Some(*task) != dream);
+        let open = self.ask_tasks("list", json!({ "limit": u32::MAX }))?;
+        let open = open["tasks"].as_array().into_iter().flatten();
+        let planned_then = open.filter_map(|task| {
+            let at = task["at"].as_str()?.parse().ok()?;
+            Some((task["id"].as_i64()?, at))
+        });
+        let facts = Facts {
+            done,
+            planned: planned_then
+                .filter(|(task, _)| Some(*task) != dream)
+                .collect(),
+            waits: waits
+                .into_iter()
+                .filter(|one| one.asks)
+                .map(|one| one.id)
+                .collect(),
+        };
+        self.reports.write(kind, planned, &facts, now, zone)?;
+        Ok(())
+    }
+
+    /// What is to be done next about the message that tells of reports.
+    fn step_reports(&mut self, now: Timestamp) -> Result<attention::Step> {
+        let written = self.reports.latest(LATEST_REPORTS)?;
+        let link = self.config.web.origin();
+        let words =
+            |kinds: &[reports::Kind]| outside::written(kinds, &link, self.config.language());
+        let (times, zone) = (&self.config.reports, TimeZone::system());
+        let is_to_come = |after| self.reports.is_more_to_come(after, times, &zone);
+        self.attention
+            .step_reports(&written, is_to_come, now, words)
+    }
+
+    /// Does one thing about the messages that tell of what cannot wait and of
+    /// reports. What became of it is heard, and then the next is looked for.
     fn call(&mut self, waits: &[Waits], now: Timestamp) {
         let link = self.config.web.origin();
         let here = now.to_zoned_datetime(TimeZone::system());
         let words =
             |count, first| outside::urgent((count, first), &here, &link, self.config.language());
-        let step = self.attention.step(waits, now, words);
-        let step = match self.note("attention", step) {
-            None | Some(attention::Step::Nothing) => return,
-            Some(step) => step,
+        let soon = self.cannot_wait_until(now);
+        let step = self.attention.step(waits, now, soon, words);
+        let (of, step) = match self.note("attention", step) {
+            None => return,
+            Some(attention::Step::Nothing) => {
+                let step = self.step_reports(now);
+                match self.note("attention", step) {
+                    None | Some(attention::Step::Nothing) => return,
+                    Some(step) => (Topic::Reports, step),
+                }
+            }
+            Some(step) => (Topic::Pressing, step),
         };
         self.calling = true;
         let (events, tells) = (self.events.clone(), self.tells.clone());
@@ -1741,7 +1838,7 @@ impl Serve {
                     Called::TakenBack(changing.unwrap_or(Changing::Done), mark)
                 }
             };
-            let _ = events.blocking_send(Event::Called(called));
+            let _ = events.blocking_send(Event::Called(of, called));
         });
     }
 
@@ -2320,7 +2417,7 @@ mod tests {
             let places = Places::at(dir.path().join("data")).unwrap();
             let socket = dir.path().join("d.sock");
             let mut config = format!(
-                "models.secretary.kind = \"claude\"\nmodels.triage = {{ kind = \"pi\", program = \"/usr/bin/false\", per_day = 0 }}\n[triage]\n{triage}\n"
+                "models.secretary.kind = \"claude\"\nreports = {{ at = [], daily = [] }}\nmodels.triage = {{ kind = \"pi\", program = \"/usr/bin/false\", per_day = 0 }}\n[triage]\n{triage}\n"
             );
             if prefilter {
                 fake_prefilter(UnixListener::bind(&socket).unwrap());
@@ -2339,6 +2436,7 @@ mod tests {
                 crew: Crew::open(&places).unwrap(),
                 consent: Consent::open(&places, Limits::default()).unwrap(),
                 attention: Attention::open(&places).unwrap(),
+                reports: Reports::open(&places).unwrap(),
                 config: Config::parse(&config).unwrap(),
                 places,
                 events: sender,
@@ -2801,7 +2899,7 @@ mod tests {
     #[test]
     fn the_person_is_told_once_each_time_something_begins_to_wait_until_nothing_does() {
         let mut lab = Lab::new(false, "");
-        let config = "language = \"ja\"\nmodels.secretary.kind = \"claude\"";
+        let config = "language = \"ja\"\nreports.at = []\nmodels.secretary.kind = \"claude\"";
         lab.serve.config = Config::parse(config).unwrap();
         assert_eq!(lab.count(), Some(0));
         assert!(lab.told.all().is_empty());
@@ -2861,6 +2959,134 @@ mod tests {
         lab.drops(2);
         assert_eq!(lab.count_at(after(80)), Some(0));
         assert_eq!(lab.told.all()[2..], ["takes back D1/1"]);
+    }
+
+    /// That time of tomorrow, here.
+    fn tomorrow(hour: i8, minute: i8) -> Timestamp {
+        let day = Timestamp::now()
+            .to_zoned_datetime(TimeZone::system())
+            .date()
+            .tomorrow()
+            .unwrap();
+        let at = day.at(hour, minute, 0, 0);
+        at.to_zoned_datetime(TimeZone::system())
+            .unwrap()
+            .timestamp()
+    }
+
+    fn times(at: &[&str], daily: &[&str]) -> crate::config::Times {
+        let of = |times: &[&str]| crate::config::times_of(times.iter().copied()).unwrap();
+        crate::config::Times {
+            at: of(at),
+            daily: of(daily),
+        }
+    }
+
+    impl Lab {
+        /// What a look at the work does about reports and the messages.
+        fn looks_at(&mut self, now: Timestamp) {
+            self.serve.write_reports(now);
+            self.count_at(now);
+        }
+
+        /// As after a restart.
+        fn opens_again(&mut self) {
+            self.serve.reports = Reports::open(&self.serve.places).unwrap();
+            self.serve.attention = Attention::open(&self.serve.places).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_report_asks_about_what_waits_and_is_told_of_once() {
+        let mut lab = Lab::new(false, "");
+        lab.serve.config.reports = times(&["08:30", "12:30", "18:00"], &[]);
+        lab.looks_at(Timestamp::now());
+        lab.asks(1);
+        lab.looks_at(tomorrow(8, 0));
+        // One of the times today may be over by then, but that is one report.
+        let before = lab.told.all().len();
+        assert!(before <= 1);
+        assert!(
+            lab.told
+                .all()
+                .iter()
+                .all(|one| one.starts_with("calls: Your report"))
+        );
+        lab.asks(2);
+        for minute in [30, 31, 59] {
+            lab.looks_at(tomorrow(8, minute));
+            lab.opens_again();
+        }
+        // The next has nothing new to ask, and nothing else rings for it.
+        lab.looks_at(tomorrow(12, 30));
+        lab.looks_at(tomorrow(13, 0));
+        let told = lab.told.all().split_off(before);
+        assert_eq!(told[0], "calls: Your report is ready.");
+        assert_eq!(
+            told.len(),
+            1 + before,
+            "the one before is taken back: {told:?}"
+        );
+        lab.asks(3);
+        lab.looks_at(tomorrow(18, 1));
+        let told = lab.told.all().split_off(before + told.len());
+        assert_eq!(told[0], "calls: Your report is ready.");
+    }
+
+    #[test]
+    fn reports_that_come_close_to_each_other_are_told_of_together_once() {
+        let mut lab = Lab::new(false, "");
+        lab.serve.config.reports = times(&["20:45"], &["21:00"]);
+        lab.looks_at(Timestamp::now() - SignedDuration::from_mins(1));
+        lab.asks(1);
+        lab.reported("studio/C1");
+        let written = |lab: &Lab| lab.serve.reports.latest(9).unwrap().len();
+        // Akasha slept through those of today, if there were any.
+        lab.looks_at(tomorrow(20, 45));
+        assert_eq!(written(&lab), 1);
+        assert!(lab.told.all().is_empty(), "the other comes in a moment");
+        lab.opens_again();
+        for minute in [0, 1, 20] {
+            lab.looks_at(tomorrow(21, minute));
+        }
+        assert_eq!(written(&lab), 2);
+        let told = ["calls: Your report and your daily report are ready."];
+        assert_eq!(lab.told.all(), told);
+    }
+
+    #[test]
+    fn a_sign_in_that_ended_once_more_is_asked_about_once_more() {
+        let mut lab = Lab::new(false, "");
+        lab.serve.config.reports = times(&["08:30", "12:30"], &[]);
+        lab.looks_at(Timestamp::now());
+        let stands = |lab: &mut Lab, ended: &[&str]| {
+            let signed_out = SignedOut {
+                ended: ended.iter().map(|id| (*id).to_owned()).collect(),
+                ..SignedOut::default()
+            };
+            lab.serve.take(Event::SignedOut(signed_out)).unwrap();
+        };
+        stands(&mut lab, &["hub"]);
+        lab.looks_at(tomorrow(8, 30));
+        let before = lab.serve.reports.latest(9).unwrap().len();
+        stands(&mut lab, &[]);
+        lab.looks_at(tomorrow(9, 0));
+        stands(&mut lab, &["hub"]);
+        lab.looks_at(tomorrow(12, 30));
+        let last = lab.serve.reports.latest(9).unwrap();
+        assert_eq!(last.len(), before + 1);
+        assert_eq!(last[0].body.waits, ["account:hub"]);
+    }
+
+    #[test]
+    fn a_report_does_not_tell_of_the_dream() {
+        let mut lab = Lab::new(false, "");
+        lab.serve.config.reports = times(&["18:00"], &["18:00"]);
+        lab.looks_at(Timestamp::now() - SignedDuration::from_mins(1));
+        lab.reported("studio/C1");
+        lab.serve.records.dream_in(1).unwrap();
+        lab.looks_at(tomorrow(18, 0));
+        assert_eq!(lab.serve.reports.latest(9).unwrap(), []);
     }
 
     #[test]

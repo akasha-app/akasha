@@ -1,4 +1,4 @@
-import { t } from "./language.ts";
+import { t, time } from "./language.ts";
 import { type Names, type Problem, whyWords } from "./now.ts";
 import { callTitle, type Prose, type Task } from "./records.ts";
 
@@ -21,6 +21,8 @@ export interface Action {
   id: string;
   /** Names the action as the person saw it. */
   ref: string;
+  /** Names it among all that waits, as a report does. */
+  wait: string;
   caller: { is: "secretary" | "akasha" | "ai"; id?: string; name?: string };
   /** The piece of work it is for. */
   subject: string;
@@ -54,6 +56,7 @@ export interface Action {
 
 export interface CrewQuestion {
   id: number;
+  wait: string;
   errand: number;
   run: number | null;
   task: number;
@@ -77,10 +80,39 @@ export interface Report extends Prose {
 
 export interface SignedOut {
   id: string;
+  wait: string;
   name: string;
   service: string;
   /** Whether anything ever arrives from there. */
   tells_news: boolean;
+}
+
+/** Something that was or will be done. */
+export interface Step {
+  words: string;
+  task: number;
+  at: string;
+  /** Whether the one before told of it already. */
+  seen: boolean;
+}
+
+/** What is written at the times the person set. A daily report asks nothing. */
+export interface Brief {
+  id: number;
+  kind: "report" | "daily";
+  planned: string;
+  at: string;
+  plan: { done: Step[]; tomorrow: Step[]; ahead: Step[] } | null;
+  /** The tasks that were done. */
+  ended: number[];
+  /** What it asks about for the first time, and what one before did. */
+  waits: string[];
+  carried: string[];
+  read: boolean;
+}
+
+export interface Briefs extends Names {
+  briefs: Brief[];
 }
 
 export interface News {
@@ -111,7 +143,7 @@ export interface Desk extends Names {
   news: News;
   signed_out: SignedOut[];
   actions: Action[];
-  asking: Task[];
+  asking: (Task & { wait: string })[];
   crew: CrewQuestion[];
   reports: Report[];
   held: Held[];
@@ -124,6 +156,7 @@ export type Wait = { id: string; at: string } & (
   | { kind: "crew"; question: CrewQuestion }
   | { kind: "signin"; account: SignedOut }
   | { kind: "report"; report: Report }
+  | { kind: "brief"; brief: Brief }
   | { kind: "news"; news: News }
 );
 
@@ -147,7 +180,10 @@ function groupActions(actions: Action[]): Wait[] {
 }
 
 /** Everything that waits, what stops the work first. */
-export function waiting(desk: Desk): { asks: Wait[]; reads: Wait[] } {
+export function waiting(
+  desk: Desk,
+  briefs: Brief[] = [],
+): { asks: Wait[]; reads: Wait[] } {
   const { news } = desk;
   const isNews = !!(news.rules || news.policy || news.forgotten);
   return {
@@ -179,6 +215,16 @@ export function waiting(desk: Desk): { asks: Wait[]; reads: Wait[] } {
       ),
     ],
     reads: [
+      ...briefs
+        .filter((brief) => !brief.read)
+        .map(
+          (brief): Wait => ({
+            kind: "brief",
+            id: `brief-${brief.id}`,
+            at: brief.planned,
+            brief,
+          }),
+        ),
       ...(isNews
         ? [
             {
@@ -200,6 +246,37 @@ export function waiting(desk: Desk): { asks: Wait[]; reads: Wait[] } {
     ],
   };
 }
+
+/** What of it a report asks about still waits. */
+export function stillWaits(desk: Desk, named: string[]): Wait[] {
+  const names = (wait: Wait) => {
+    switch (wait.kind) {
+      case "act":
+        return wait.actions.map((action) => action.wait);
+      case "crew":
+        return [wait.question.wait];
+      case "signin":
+        return [wait.account.wait];
+      case "question":
+        return desk.asking
+          .filter((task) => task.id === wait.task.id)
+          .map((task) => task.wait);
+      default:
+        return [];
+    }
+  };
+  return waiting(desk).asks.filter((wait) =>
+    names(wait).some((name) => named.includes(name)),
+  );
+}
+
+/** How the tasks a report tells of ended, as far as nobody read it. */
+export const outcomes = (desk: Desk, brief: Brief): Report[] =>
+  desk.reports.filter(
+    (report) =>
+      brief.ended.includes(report.task) &&
+      new Date(report.at) <= new Date(brief.at),
+  );
 
 /** The one an address names. Any of its actions names a group, which so keeps
  * its address when one of them is settled. */
@@ -249,6 +326,16 @@ export function waitTitle(names: Names, wait: Wait): string {
       );
     case "report":
       return wait.report.title;
+    case "brief":
+      return wait.brief.kind === "daily"
+        ? t(
+            `Daily report of ${time(wait.brief.planned)}`,
+            `${time(wait.brief.planned)} の日報`,
+          )
+        : t(
+            `Report of ${time(wait.brief.planned)}`,
+            `${time(wait.brief.planned)} の報告`,
+          );
     case "news":
       return wait.news.forgotten
         ? t("All passkeys were removed", "パスキーがすべて消されました")
@@ -278,6 +365,17 @@ export function waitLine(names: Names, wait: Wait): string {
       );
     case "report":
       return unmarked(firstLine(wait.report.text));
+    case "brief": {
+      const { ended, waits, carried } = wait.brief;
+      const asked = waits.length + carried.length;
+      return [
+        ended.length &&
+          t(`${ended.length} done`, `終わった仕事 ${ended.length}つ`),
+        asked && t(`${asked} to answer`, `返事がいるもの ${asked}つ`),
+      ]
+        .filter(Boolean)
+        .join(t(", ", "、"));
+    }
     case "news":
       return t("To read", "確かめてください");
   }

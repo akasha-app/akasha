@@ -1,0 +1,193 @@
+use super::*;
+use crate::reports::{Kind, Reports};
+use jiff::SignedDuration;
+use jiff::tz::TimeZone;
+
+impl Site {
+    /// Writes one that is planned for now from the tasks that were done and the
+    /// things that wait. Returns its number.
+    fn reports(&self, kind: Kind, waits: &[&str]) -> i64 {
+        let now = Timestamp::now();
+        let mut tasks = Tasks::open(&self.page.places.tasks()).unwrap();
+        let planned = [(2, now + SignedDuration::from_hours(24 * 9))];
+        let facts = crate::reports::Facts {
+            done: tasks.done_since(Timestamp::UNIX_EPOCH).unwrap(),
+            waits: waits.iter().map(|one| (*one).to_owned()).collect(),
+            planned: planned.into(),
+        };
+        let mut reports = Reports::open(&self.page.places).unwrap();
+        let written = reports.write(kind, now, &facts, now, &TimeZone::system());
+        written.unwrap().expect("worth it")
+    }
+
+    fn done(&self, title: &str, report: &str) {
+        let added = self.tasks("add", json!({ "title": title, "brief": true }));
+        let done = json!({ "task": added["task"]["ref"], "report": report });
+        self.tasks("done", done);
+    }
+
+    fn sends(&self, token: &str, path: &str, fields: &str) -> Reply {
+        let form = format!("proof={}&{fields}", proof(token));
+        self.ask(HERE, token, path, Some(&form))
+    }
+}
+
+fn today() -> String {
+    let now = Timestamp::now().to_zoned_datetime(TimeZone::system());
+    now.date().to_string()
+}
+
+#[test]
+fn a_report_and_a_daily_report_name_what_they_tell_of() {
+    let site = Site::new();
+    let token = site.enter();
+    site.done("Count <b>", "Two crates.");
+    let add = json!({ "title": "Order paper", "why": "x", "next": "y" });
+    site.tasks("add", add);
+    let ask = json!({ "task": "2@1", "question": "Blue?" });
+    site.tasks("ask", ask);
+    let question = site.desk(&token)["asking"][0]["wait"].clone();
+    let report = site.reports(Kind::Report, &[question.as_str().unwrap()]);
+    let daily = site.reports(Kind::Daily, &[]);
+
+    let told = site.told(&token, "briefs");
+    let briefs = told["briefs"].as_array().unwrap();
+    let ids: Vec<&Value> = briefs.iter().map(|one| &one["id"]).collect();
+    assert_eq!(ids, [daily, report], "the newest first");
+    let [daily, report] = &briefs[..] else {
+        unreachable!()
+    };
+    assert_eq!(
+        (&daily["kind"], &report["kind"]),
+        (&json!("daily"), &json!("report"))
+    );
+    assert_eq!(report["ended"], json!([1]));
+    assert_eq!(report["waits"], json!([question]));
+    assert_eq!(
+        (&report["carried"], &report["plan"]),
+        (&json!([]), &Value::Null)
+    );
+    assert_eq!(
+        (&report["by"], &report["read"]),
+        (&json!("records"), &json!(false))
+    );
+    assert_eq!(told["tasks"]["1"], "Count <b>");
+    let plan = &daily["plan"];
+    assert_eq!(plan["done"][0]["words"], "Count <b>");
+    assert_eq!(plan["done"][0]["seen"], false);
+    assert_eq!(plan["ahead"][0]["words"], "Order paper");
+    assert_eq!(plan["ahead"][0]["task"], 2);
+    assert_eq!(daily["waits"], json!([]));
+}
+
+#[test]
+fn what_was_erased_is_gone_from_the_reports() {
+    let site = Site::new();
+    let token = site.enter();
+    site.done("A secret", "Two crates.");
+    site.done("Count", "Three.");
+    site.reports(Kind::Daily, &[]);
+    let mut tasks = Tasks::open(&site.page.places.tasks()).unwrap();
+    assert!(tasks.erase(1).unwrap());
+    let reply = site.get(&token, "/api/briefs").body;
+    assert!(reply.contains("Count") && !reply.contains("A secret"));
+    let plan = site.told(&token, "briefs")["briefs"][0]["plan"].take();
+    assert_eq!(plan["done"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn who_read_a_report_read_what_it_tells_of() {
+    let site = Site::new();
+    let token = site.enter();
+    site.done("Count", "Two crates.");
+    let id = site.reports(Kind::Report, &[]);
+    site.done("Dust", "Done.");
+    assert_eq!(site.desk(&token)["reports"].as_array().unwrap().len(), 2);
+    for _ in 0..2 {
+        let reply = site.sends(&token, "/reports", &format!("do=read&report={id}"));
+        assert_eq!(reply.to.as_deref(), Some("/"));
+    }
+    assert_eq!(site.told(&token, "briefs")["briefs"][0]["read"], true);
+    let left = site.desk(&token)["reports"].take();
+    assert_eq!(left.as_array().unwrap().len(), 1);
+    assert_eq!(left[0]["title"], "Dust", "it came later");
+    for wrong in ["do=read&report=99", "do=read&report=x", "do=burn&report=1"] {
+        assert!(
+            site.sends(&token, "/reports", wrong)
+                .status
+                .is_client_error()
+        );
+    }
+}
+
+#[test]
+fn a_day_shows_its_reports_and_what_was_done() {
+    let site = Site::new();
+    let token = site.enter();
+    site.done("Count", "Two crates.");
+    site.reports(Kind::Report, &[]);
+    let job = Job::Conversation {
+        conversation: "studio/C1/1.5".into(),
+        items: Vec::new(),
+        person: false,
+        reports: Vec::new(),
+    };
+    let records = Records::open(&site.page.places).unwrap();
+    let run = records.create(&job, Timestamp::now()).unwrap();
+    let day = site.told(&token, &format!("day/{}", today()));
+    assert_eq!(day["briefs"].as_array().unwrap().len(), 1);
+    assert_eq!(day["done"][0]["task"], 1);
+    assert_eq!(day["runs"][0]["run"], run);
+    assert_eq!(day["sent"], json!([]));
+    assert_eq!(day["tasks"]["1"], "Count");
+
+    let before = site.told(&token, "day/2026-12-24");
+    for of in ["briefs", "done", "runs", "sent"] {
+        assert_eq!(before[of], json!([]), "{of}");
+    }
+    for wrong in ["day", "day/x", "day/2026-13-01", "day/1"] {
+        let reply = site.get(&token, &format!("/api/{wrong}"));
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{wrong}");
+    }
+}
+
+#[test]
+fn the_times_of_the_reports_are_changed_on_the_page() {
+    let site = Site::new();
+    let token = site.enter();
+    let times = || site.told(&token, "settings")["times"].take();
+    let before = times();
+    assert_eq!(before["report"], json!(["08:30", "12:30", "18:00"]));
+    assert_eq!(before["daily"], json!(["21:00"]));
+    assert_eq!(before["writable"], true);
+    let version = before["version"].as_str().unwrap();
+    let set = |fields: &str| {
+        let fields = format!("{fields}&version={version}");
+        site.sends(&token, "/settings/times", &fields)
+    };
+    for wrong in ["report=25:00", "report=8:00", "daily="] {
+        assert_eq!(set(wrong).status, StatusCode::BAD_REQUEST, "{wrong}");
+    }
+    assert_eq!(times(), before);
+    let reply = set("daily=22:00&daily=12:00&daily=22:00");
+    assert_eq!(reply.to.as_deref(), Some("/settings"));
+    let after = times();
+    assert_eq!(after["report"], json!([]), "none was sent");
+    assert_eq!(after["daily"], json!(["12:00", "22:00"]));
+    // It is not that version any more.
+    assert_eq!(set("report=07:00").status, StatusCode::NOT_FOUND);
+    assert_eq!(times(), after);
+    let next = site.told(&token, "briefs")["next"].take();
+    let next = next.as_array().unwrap();
+    assert!(!next.is_empty() && next.iter().all(|one| one["kind"] == "daily"));
+}
+
+#[test]
+fn all_that_waits_on_the_desk_goes_by_the_name_it_is_set_aside_by() {
+    let site = Site::new();
+    let token = site.enter();
+    site.done("Count", "Two crates.");
+    let desk = site.desk(&token);
+    let report = desk["reports"][0]["id"].as_str().unwrap();
+    assert_eq!(desk["reports"][0]["wait"], format!("report:{report}"));
+}

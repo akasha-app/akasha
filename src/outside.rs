@@ -166,18 +166,23 @@ impl Outside {
             let _ = events.blocking_send(Event::Works(PART, problem));
         };
         let mut pause = SHORTEST;
+        let mut has_failed = false;
         while !self.stand().over {
             if !places.component("gate").is_dir() {
                 self.pause(LOOK);
                 continue;
             }
-            tell(Some(STARTING.into()));
+            // Each new attempt would hide why the last one failed.
+            if !has_failed {
+                tell(Some(STARTING.into()));
+            }
             let started = while_asking(
                 key,
                 ASKED,
                 || tell(Some(ASKS.into())),
                 || start(places, events, key, services),
             );
+            has_failed = started.is_err();
             match started {
                 Ok((runtime, up)) => {
                     pause = SHORTEST;

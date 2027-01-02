@@ -1,6 +1,7 @@
 //! What waits for the person.
 
 use super::Names;
+use crate::attention;
 use crate::consent::{self, Consent, State};
 use crate::crew::{Asked, Crew, Errand, Stage};
 use crate::error::Result;
@@ -28,7 +29,10 @@ impl Visit<'_> {
             names.tasks.extend(task);
             actions.push(told(action, task, &mut consent)?);
         }
-        let asking = self.task("list", json!({ "unanswered": true }))?["tasks"].take();
+        let mut asking = self.task("list", json!({ "unanswered": true }))?["tasks"].take();
+        for task in asking.as_array_mut().into_iter().flatten() {
+            task["wait"] = attention::question(task).into();
+        }
         let crew = Crew::open(&self.page.places)?;
         let errands = crew.open_ones()?;
         let mut questions = Vec::new();
@@ -52,7 +56,7 @@ impl Visit<'_> {
         let signed_out = self.signed_out(&consent.signed_out()?);
         let signed_out = signed_out
             .iter()
-            .map(|one| json!({ "id": one.id, "name": one.name, "service": one.service, "tells_news": one.tells_news }));
+            .map(|one| json!({ "id": one.id, "wait": format!("account:{}", one.id), "name": one.name, "service": one.service, "tells_news": one.tells_news }));
         let mut told = json!({
             "passkey": self.has_passkey(doors)?,
             "holds": doors.holds(&self.token, now)?,
@@ -82,6 +86,7 @@ impl Visit<'_> {
                 let text = report["text"].as_str().unwrap_or_default();
                 told.push(json!({
                     "id": report["id"],
+                    "wait": format!("report:{}", report["id"].as_str().unwrap_or_default()),
                     "task": task["id"],
                     "title": task["title"],
                     "at": report["at"],
@@ -127,7 +132,9 @@ fn told(mut action: Value, task: Option<i64>, consent: &mut Consent) -> Result<V
         handed.as_deref(),
     ];
     let all: String = all.into_iter().flatten().collect();
-    action["ref"] = format!("{id}@{}", action["round"]).into();
+    let reference = format!("{id}@{}", action["round"]);
+    action["wait"] = format!("action:{reference}").into();
+    action["ref"] = reference.into();
     action["until_done"] = action["task"].take();
     action["task"] = json!(task);
     action["unseen"] = json!(unseen(&all));
@@ -139,6 +146,7 @@ fn question(errand: &Errand, asked: &Asked) -> Value {
     let question = &asked.question;
     json!({
         "id": asked.id,
+        "wait": format!("crew:{}", asked.id),
         "errand": errand.id,
         "run": errand.run,
         "task": errand.wish.task,

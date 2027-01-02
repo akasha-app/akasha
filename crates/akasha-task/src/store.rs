@@ -4,6 +4,7 @@ use super::task::Task;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -198,6 +199,28 @@ impl Session<'_> {
         entries.truncate(limit);
         entries.reverse();
         Ok((entries, more))
+    }
+
+    pub fn done_since(&self, from: Timestamp) -> Result<Vec<(i64, Timestamp)>> {
+        let mut statement = self.tx.prepare(
+            "SELECT task, json_extract(entry, '$.event') = 'done', json_extract(entry, '$.at')
+             FROM log WHERE json_extract(entry, '$.event') IN ('done', 'reopen')
+             ORDER BY n DESC",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let (mut found, mut reopened) = (Vec::new(), HashSet::new());
+        for row in rows {
+            let (task, is_done, at): (i64, bool, String) = row?;
+            if !is_done {
+                reopened.insert(task);
+            } else if !reopened.contains(&task) {
+                let wrong = |_| TaskError::Storage("unreadable record".into());
+                found.push((task, at.parse().map_err(wrong)?));
+            }
+        }
+        found.retain(|(_, at)| *at >= from);
+        found.reverse();
+        Ok(found)
     }
 
     /// The answer an earlier request got under this key. `requests` are the ways

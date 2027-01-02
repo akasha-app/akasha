@@ -199,3 +199,37 @@ fn telling_a_task_with_nothing_untold_is_refused() {
         "unknown_report"
     );
 }
+
+#[test]
+fn what_was_done_since_a_time_is_told_with_each_time_of_what_repeats() {
+    let mut f = Fixture::new();
+    let early = f.add(json!({}));
+    f.change("done", json!({ "task": early["ref"] }));
+    f.clock("2026-12-21T12:30+09:00");
+    let daily = f.add(json!({ "at": "2026-12-21T09:00", "every": "day" }));
+    let daily = f.change("done", json!({ "task": daily["ref"] }));
+    let dropped = f.add(json!({}));
+    f.change("drop", json!({ "task": dropped["ref"] }));
+    let again = f.add(json!({}));
+    let again = f.change("done", json!({ "task": again["ref"] }));
+    f.clock("2026-12-22T10:00+09:00");
+    f.change("done", json!({ "task": daily["ref"] }));
+    f.change("reopen", json!({ "task": again["ref"] }));
+
+    let done = f
+        .tasks
+        .done_since("2026-12-21T12:30+09:00".parse().unwrap());
+    let done: Vec<(i64, String)> = done
+        .unwrap()
+        .iter()
+        .map(|(task, at)| (*task, at.to_string()))
+        .collect();
+    let daily = daily["id"].as_i64().unwrap();
+    assert_eq!(
+        done,
+        [
+            (daily, "2026-12-21T03:30:00Z".into()),
+            (daily, "2026-12-22T01:00:00Z".into()),
+        ]
+    );
+}

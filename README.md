@@ -242,6 +242,10 @@ retry = "5m"
 limit = "1h"
 share = 0.5
 
+[reports]
+at = ["08:30", "12:30", "18:00"]
+daily = ["21:00"]
+
 [clerks]
 min = 2
 max = 5
@@ -281,6 +285,8 @@ link = "https://desk.example.ts.net"
 | `clerks.min`, `clerks.max` | How many clerks wait for what arrives, and how many work at once. They take your messages and everything else that arrives, beside the tasks. One that waits uses no model, only memory |
 | `clerks.idle` | How long a clerk above `clerks.min` waits before it leaves |
 | `clerks.limit` | How long one turn of a clerk may take. What is left then becomes a task |
+| `reports.at` | When you get a report that asks about all that can wait and tells what was done, as many times a day as you like. With `[]` there is none, and you are told once when something begins to wait |
+| `reports.daily` | When you get a daily report, which tells what was done on the day and what comes, and asks nothing. `[]` for none |
 | `tasks.tracker` | A board of GitHub Projects or a team in Linear where open work lives, reached with an account of Gate. [What it takes and does](docs/spec/tasks.md#where-its-item-lives). None without it, and tasks live on this computer |
 | `web.link` | The address the page is published under, which a passkey belongs to |
 
