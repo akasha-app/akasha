@@ -7,11 +7,13 @@
   content: "";
   position: absolute;
   z-index: -1;
-  top: -72px;
+  top: -472px;
   bottom: 0;
   left: 50%;
   width: 100vw;
   translate: -50% 0;
+  /* Sky as well behind what pushes the head down, such as a warning. */
+  border-top: 400px solid var(--sky-1);
   background: linear-gradient(in oklab, var(--sky-1), var(--sky-2));
 }
 /* Behind what is urgent there is room for a whole evening. */
@@ -193,10 +195,21 @@
 
 /* ---- What comes after it, and the end */
 .carried {
-  margin-top: 16px;
+  margin-top: 48px;
+}
+.carried > h3 {
+  color: var(--ink);
+  font-size: var(--size);
+  font-weight: 600;
+}
+.calm + .quiet {
+  margin-top: 48px;
 }
 .next-time {
   margin-top: 28px;
+}
+:is(.carried > h3, .next-time > p) + .form {
+  margin-top: 16px;
 }
 .close {
   margin-top: 64px;
@@ -231,7 +244,7 @@
 
 @media (max-width: 860px) {
   :is(.above, .past > .day-head)::before {
-    top: -32px;
+    top: -432px;
   }
   .day-head h1 {
     font-size: 16px;
