@@ -13,6 +13,8 @@ test("an address of before leads to the page of today", () => {
   expect(movedTo("/more/")).toBe("/settings");
   expect(movedTo("/ledger", "?call=a%2Fb")).toBe("/sent/a%2Fb");
   expect(movedTo("/ledger")).toBeUndefined();
+  expect(movedTo("/wait/brief-5")).toBe("/report/5");
+  expect(movedTo("/wait/act-a1")).toBeUndefined();
   expect(movedTo("/tasks")).toBeUndefined();
 });
 

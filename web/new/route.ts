@@ -69,6 +69,12 @@ export function go(to: string) {
   arrive();
 }
 
+/** The same, where the address that led here is of no use any more. */
+export function goInstead(to: string) {
+  history.replaceState(null, "", to);
+  arrive();
+}
+
 /** Turns the links between our pages into steps without a new page. */
 export function follow() {
   history.scrollRestoration = "manual";

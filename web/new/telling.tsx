@@ -135,7 +135,7 @@ const CallInPlace = (props: { call: Call }) => (
 );
 
 /** The whole of a run, which goes on while it is looked at. */
-const RunInPlace = (props: { run: number }) => {
+export const RunInPlace = (props: { run: number }) => {
   const reading = createReading<OneRun>({
     path: () => `/api/journal/${props.run}`,
   });

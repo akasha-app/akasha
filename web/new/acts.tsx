@@ -1,11 +1,5 @@
-import {
-  createEffect,
-  createSignal,
-  createStore,
-  For,
-  Show,
-  snapshot,
-} from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSignal, createStore, For, Show, snapshot } from "solid-js";
 import {
   type Action,
   actionTitle,
@@ -26,11 +20,11 @@ import { answer, OnePart, ownOf, reply, replyOf, write } from "./choices.tsx";
 import { actStep, partOf } from "./picks.ts";
 import { Prose } from "./prose.tsx";
 import { returnTo } from "./settled.ts";
-import { pause } from "./still.ts";
 import {
   Icon,
   Line,
   Opens,
+  Question,
   Said,
   Sheet,
   Sign,
@@ -79,7 +73,7 @@ const ActText = (props: { action: Action }) => {
   const isEdited = () => !!edited[props.action.id];
   // What the person wrote, here or when they agreed to it before.
   const own = () =>
-    ownOf(props.action) ??
+    ownOf(props.action.id) ??
     (props.action.changed ? (props.action.text ?? undefined) : undefined);
   const isWhole = () =>
     !props.action.changed && props.action.shows === props.action.text;
@@ -452,10 +446,10 @@ const PassOn = (props: { desk: Desk; action: Action; ask: string }) => {
 
 // ---- The question
 
-const Question = (props: { actions: Action[] }) => {
+const MayThey = (props: { actions: Action[] }) => {
   const title = () => props.actions[0] && actionTitle(props.actions[0]);
   return (
-    <h4 class="asked">
+    <Question>
       {props.actions.length === 1
         ? t(
             `May this go out: ${title()}?`,
@@ -465,7 +459,7 @@ const Question = (props: { actions: Action[] }) => {
             `May these ${props.actions.length} go out?`,
             `次の${props.actions.length}つを進めてよいですか？`,
           )}
-    </h4>
+    </Question>
   );
 };
 
@@ -475,19 +469,13 @@ export const Acts = (props: {
   desk: Desk;
   ask: string;
   wait: Wait & { kind: "act" };
+  /** Why it cannot wait. */
+  because?: () => JSX.Element;
+  /** It is answered together with others, below all of them. */
+  isAmongMore?: boolean;
 }) => {
   const actions = () => props.wait.actions;
   const atFirst = new Set(actions().map(({ ref }) => ref));
-  // A press that was meant for what stood there before answers nothing.
-  createEffect(
-    () =>
-      actions()
-        .map(({ ref }) => ref)
-        .join(" "),
-    (refs) => {
-      if (refs !== [...atFirst].join(" ")) pause();
-    },
-  );
   const first = () => actions()[0];
   const isOne = () => actions().length === 1;
   const settle = (what: "send" | "drop", action: Action) =>
@@ -503,7 +491,8 @@ export const Acts = (props: {
     replyOf(props.wait)?.steps.flatMap(({ keys }) => keys).length ?? 0;
   return (
     <>
-      <Question actions={actions()} />
+      <MayThey actions={actions()} />
+      {props.because?.()}
       <Show when={first()?.caller.is === "ai"}>
         <Warn>
           {t(
@@ -540,7 +529,7 @@ export const Acts = (props: {
             </Show>
             <ActFacts action={action()} />
             <Show
-              when={isOne()}
+              when={isOne() && !props.isAmongMore}
               fallback={
                 <OnePart
                   part={partOf(action())}
@@ -569,7 +558,7 @@ export const Acts = (props: {
           </section>
         )}
       </For>
-      <Show when={!isOne()}>
+      <Show when={!isOne() && !props.isAmongMore}>
         <div class={["bar for-all", { held: !!many() }]}>
           <button
             type="button"

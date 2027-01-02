@@ -28,12 +28,24 @@ export interface Brief {
   read: boolean;
 }
 
+/** One thing that cannot wait for a report. */
+export interface Pressing {
+  wait: string;
+  /** Why it cannot, in the words of the secretary. */
+  why: string | null;
+  due: string | null;
+  /** When the person is told once more if they put it off now. */
+  remind: string | null;
+  /** They had put it off, and this is that once more. */
+  again: boolean;
+}
+
 export interface Briefs extends Names {
   /** The latest first. */
   briefs: Brief[];
   /** What is still to be written, the soonest first. */
   next: Pick<Brief, "planned" | "kind">[];
-  urgent: { waits: { wait: string }[] };
+  urgent: { waits: Pressing[] };
   /** What the person set aside. */
   later: { wait: string }[];
 }
@@ -176,3 +188,12 @@ export const failedIn = (runs: Run[], until: Date) =>
 /** The last one written of a kind, however the server told them. */
 export const latestOf = (briefs: Brief[], kind: Brief["kind"]) =>
   inOrder(briefs.filter((one) => one.kind === kind)).at(-1);
+
+/** What waits, together with what waits as long for the same reason. */
+export const byReason = <T extends { why: string | null; until?: string }>(
+  waiting: T[],
+): T[][] => [
+  ...Map.groupBy(waiting, ({ why, until }) =>
+    JSON.stringify([why, until]),
+  ).values(),
+];

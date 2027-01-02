@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   type Brief,
   briefName,
+  byReason,
   dailyOf,
   failedIn,
   hourWords,
@@ -109,4 +110,23 @@ test("the latest of a kind is the last one written", () => {
   const evening = brief({ id: 2, at: at(18) });
   expect(latestOf([noon, evening], "report")?.id).toBe(2);
   expect(latestOf([noon], "daily")).toBeUndefined();
+});
+
+test("what waits for the same reason is told of in one line", () => {
+  const one = (task: number, why: string, until?: string) => ({
+    task,
+    why,
+    until,
+  });
+  const lines = byReason([
+    one(1, "per_day", at(20)),
+    one(2, "running"),
+    one(3, "per_day", at(20)),
+    one(4, "per_day", at(21)),
+  ]);
+  expect(lines.map((line) => line.map(({ task }) => task))).toEqual([
+    [1, 3],
+    [2],
+    [4],
+  ]);
 });

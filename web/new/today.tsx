@@ -1,3 +1,4 @@
+import type { JSX } from "@solidjs/web";
 import {
   createEffect,
   createMemo,
@@ -12,6 +13,7 @@ import {
   type Now,
   runTitle,
   today,
+  type Waiting,
   waitPlace,
   waitTitle,
   who,
@@ -19,7 +21,8 @@ import {
 } from "../src/now.ts";
 import { type Task, taskLine } from "../src/records.ts";
 import { clock, createReading } from "../src/server.ts";
-import { AskedMatter, answerByKeys } from "./asked.tsx";
+import { Ask, AskedMatter, answerByKeys } from "./asked.tsx";
+import { reply } from "./choices.tsx";
 import { beside, dayName, dayOf } from "./days.ts";
 import {
   DayHead,
@@ -32,19 +35,25 @@ import {
 } from "./edition.tsx";
 import {
   type Matter as AskedOf,
+  apart,
   askKey,
   asksOf,
+  byUrgency,
   carries,
   gather,
   hold,
+  nameIn,
+  newsOf,
   type Place,
   placeOf,
 } from "./matters.ts";
+import type { Step } from "./picks.ts";
 import {
   type Brief,
   type Briefs,
   briefName,
   briefPlace,
+  byReason,
   dailyOf,
   inOrder,
   isReport,
@@ -52,11 +61,12 @@ import {
   neighbours,
   type Stretch,
 } from "./reports.ts";
-import { go, one, page } from "./route.ts";
-import { askPlace } from "./settled.ts";
+import { go, goInstead, one, page } from "./route.ts";
+import { askPlace, returning, tracesOf } from "./settled.ts";
 import { onDay } from "./story.ts";
 import { Chapter, Matter, type Records, Story } from "./telling.tsx";
 import { Line, Opens, Sign, Told } from "./ui.tsx";
+import { Urgent } from "./urgent.tsx";
 
 // The sheet that lies open: the latest report. It stays as it is while it is
 // read, and what came meanwhile is told of at the foot of the window.
@@ -158,6 +168,7 @@ const OneAsked = (props: {
   until: Date;
   since?: Date;
   records: Records;
+  after?: (wait: Wait) => JSX.Element;
 }) => (
   <AskedMatter
     matter={props.matter}
@@ -166,30 +177,63 @@ const OneAsked = (props: {
     until={props.until}
     since={props.since}
     records={props.records}
+    after={props.after}
   />
 );
 
-const Urgent = (props: {
-  of: Asked;
-  desk: Desk;
-  until: Date;
-  records: Records;
-}) => (
-  <Show when={props.of.matters.length}>
-    <section class="chapter urgent" aria-labelledby="urgent">
-      <h2 id="urgent">
-        <Sign name="flag" />
-        {t("Urgent", "急ぎの確認")}
-      </h2>
-      <For each={props.of.matters} keyed={(one) => one.key}>
-        {(matter) => <OneAsked {...props} matter={matter()} />}
-      </For>
+/** That somebody may have changed what the secretary may do. */
+const ToKnow = (props: { wait?: Wait; desk: Desk }) => (
+  <Show when={props.wait || tracesOf("news").length}>
+    <section class="to-know form">
+      <Ask ask="news" desk={props.desk} wait={props.wait} />
     </section>
   </Show>
 );
 
+const [tooLate, setTooLate] = createSignal<string[]>([]);
+
+/** That a report came too late to ask about it, from which the secretary
+ * learns. */
+const TooLate = (props: { brief: Brief; wait: Wait }) => {
+  const name = () =>
+    nameIn(props.wait, [...props.brief.waits, ...props.brief.carried]) ?? "";
+  return (
+    <Show when={name() && !tooLate().includes(name())}>
+      <button
+        type="button"
+        class="acts"
+        onClick={async () => {
+          const wait = name();
+          const step: Step = {
+            path: "/reports",
+            fields: [
+              ["do", "sooner"],
+              ["report", String(props.brief.id)],
+              ["wait", wait],
+            ],
+            words: t(
+              "You would have been asked sooner",
+              "もっと早く聞いてほしかったと伝えた",
+            ),
+            keys: [],
+          };
+          const ask = askKey(props.wait);
+          const back = returning(ask);
+          if (await reply({ ask, steps: [step] }))
+            setTooLate((all) => [...all, wait]);
+          back();
+        }}
+      >
+        <Sign name="clock" />
+        {t("This came too late", "もっと早く聞いてほしかった")}
+      </button>
+    </Show>
+  );
+};
+
 /** What the report asks, and what it asks again. */
 const Calm = (props: {
+  brief: Brief;
   of: Asked;
   carried: string[];
   desk: Desk;
@@ -201,6 +245,7 @@ const Calm = (props: {
     asks.every((ask) => props.carried.includes(ask));
   const fresh = () => props.of.matters.filter((one) => !isCarried(one));
   const carried = () => props.of.matters.filter(isCarried);
+  const after = (wait: Wait) => <TooLate brief={props.brief} wait={wait} />;
   return (
     <Show when={props.of.matters.length}>
       <section class="chapter calm" aria-labelledby="calm">
@@ -215,13 +260,15 @@ const Calm = (props: {
           )}
         </p>
         <For each={fresh()} keyed={(one) => one.key}>
-          {(matter) => <OneAsked {...props} matter={matter()} />}
+          {(matter) => <OneAsked {...props} after={after} matter={matter()} />}
         </For>
         <Show when={carried().length}>
           <div class="carried">
             <h3>{t("Still waiting from before", "前から待っているもの")}</h3>
             <For each={carried()} keyed={(one) => one.key}>
-              {(matter) => <OneAsked {...props} matter={matter()} />}
+              {(matter) => (
+                <OneAsked {...props} after={after} matter={matter()} />
+              )}
             </For>
           </div>
         </Show>
@@ -230,16 +277,25 @@ const Calm = (props: {
   );
 };
 
-const Gist = (props: { of: Briefs; now?: Now }) => (
-  <div class="gist">
-    <p class="none">
-      {props.of.urgent.waits.length
+const Gist = (props: {
+  /** Its own chapter tells of what is urgent. */
+  isCalm: boolean;
+  /** The address led to something that does not wait any more. */
+  isGone: boolean;
+  now?: Now;
+}) => (
+  <div class={["gist", { beside: !props.isCalm }]}>
+    <p class="none" role="status">
+      {props.isGone
         ? t(
-            `${props.of.urgent.waits.length} urgent`,
-            `急ぎの確認が${props.of.urgent.waits.length}件あります。`,
+            "What you came for does not wait for you any more.",
+            "お探しの確認は、もうあなたを待っていません。",
           )
-        : t("Nothing is urgent.", "急ぎの用はありません。")}
+        : ""}
     </p>
+    <Show when={props.isCalm}>
+      <p class="none">{t("Nothing is urgent.", "急ぎの用はありません。")}</p>
+    </Show>
     <Show when={props.now?.running.length ? props.now : undefined}>
       {(now) => (
         <p class="working">
@@ -385,26 +441,77 @@ const NextTime = (props: {
   );
 };
 
-const Close = (props: { now?: Now }) => (
+/** Whether the person can close the page is theirs to know at its end. */
+/** How many of a line are named. The tasks among them all
+ * stand with what goes on. */
+const NAMED = 3;
+
+const Why = (props: { of?: Waiting }) => (
+  <Show when={props.of}>
+    {(one) => (
+      <>
+        {t(`, ${whyWords(one().why)}`, `。${whyWords(one().why)}`)}
+        <Show when={one().until}>
+          {(until) => t(` from ${time(until())}`, `（${time(until())} から）`)}
+        </Show>
+        {t(".", "。")}
+      </>
+    )}
+  </Show>
+);
+
+const Close = (props: {
+  urgent: number;
+  rest: number;
+  isNews: boolean;
+  now?: Now;
+}) => (
   <footer class="close">
-    <p class="over">{t("That is all.", "以上です。")}</p>
+    <p class="over">
+      {props.urgent
+        ? t(
+            `That is all. ${props.urgent} urgent still wait for your answer.`,
+            `以上です。急ぎの確認が、あと${props.urgent}件あります。`,
+          )
+        : props.isNews
+          ? t(
+              "That is all. Look at the first lines of this page before you close it.",
+              "以上です。閉じる前に、いちばん上の知らせを確かめてください。",
+            )
+          : props.rest
+            ? t(
+                "That is all. What is open can wait, so you can close this.",
+                "以上です。残りは急ぎではないので、閉じて大丈夫です。",
+              )
+            : t(
+                "That is all. Nothing here needs you, so you can close this.",
+                "以上です。あなたがすることはないので、閉じて大丈夫です。",
+              )}
+    </p>
     <Show when={props.now}>
       {(now) => (
         <>
-          <For each={now().waiting} keyed={false}>
-            {(one) => (
+          <For each={byReason(now().waiting)} keyed={false}>
+            {(line) => (
               <p>
                 {t("Comes next: ", "このあと：")}
-                <a class="goes" href={waitPlace(now(), one())}>
-                  {waitTitle(now(), one())}
-                </a>
-                {t(`, ${whyWords(one().why)}`, `。${whyWords(one().why)}`)}
-                <Show when={one().until}>
-                  {(until) =>
-                    t(` from ${time(until())}`, `（${time(until())} から）`)
-                  }
+                <For each={line().slice(0, NAMED)} keyed={false}>
+                  {(one, n) => (
+                    <>
+                      {n ? list : ""}
+                      <a class="goes" href={waitPlace(now(), one())}>
+                        {waitTitle(now(), one())}
+                      </a>
+                    </>
+                  )}
+                </For>
+                <Show when={line().length > NAMED}>
+                  {t(
+                    ` and ${line().length - NAMED} more`,
+                    ` ほか${line().length - NAMED}件`,
+                  )}
                 </Show>
-                {t(".", "。")}
+                <Why of={line()[0]} />
               </p>
             )}
           </For>
@@ -435,6 +542,7 @@ const Report = (props: {
       <Lead id="edition" brief={props.brief} names={props.of} />
       <MadeOf brief={props.brief} />
       <Calm
+        brief={props.brief}
         of={props.asks.brief}
         carried={props.asks.carried}
         desk={props.desk}
@@ -536,7 +644,9 @@ function askedNow(
 ): Asks {
   const brief = of.briefs.find((one) => one.id === id);
   const before = had?.id === id ? had : undefined;
-  const placed = asksOf(desk).map((wait) => ({
+  const { waits: pressing } = of.urgent;
+  const waiting = byUrgency(asksOf(desk, pressing), pressing);
+  const placed = waiting.map((wait) => ({
     wait,
     place: placeOf(wait, of, brief),
   }));
@@ -548,7 +658,7 @@ function askedNow(
       waits,
       matters: hold(
         before?.[place].matters ?? [],
-        gather(desk, waits),
+        place === "urgent" ? apart(desk, waits) : gather(desk, waits),
         elsewhere.map(({ wait }) => askKey(wait)),
       ),
     };
@@ -611,8 +721,32 @@ export const TodayPage = (props: { now?: Now }) => {
     if (page() !== "wait" || (held() && !reading.told())) return undefined;
     const waiting = desk.told();
     const wait =
-      asks() && waiting && asksOf(waiting).find((wait) => isNamed(wait, one()));
+      asks() &&
+      waiting &&
+      [
+        ...newsOf(waiting),
+        ...asksOf(waiting, briefs.told()?.urgent.waits),
+      ].find((wait) => isNamed(wait, one()));
     return wait && askPlace(askKey(wait));
+  });
+  /** What the address led to, once that is known. What is answered here was
+   * there when the person came. */
+  const come = createMemo((had?: { to?: string; isFound: boolean }) => {
+    const to = page() === "wait" ? one() : undefined;
+    return had && had.to === to && had.isFound
+      ? had
+      : { to, isFound: !!target() };
+  });
+  const isGone = () =>
+    !!come().to && !come().isFound && !!asks() && (!held() || !!reading.told());
+  // How a task ended is told of with the task.
+  const ended = createMemo(() =>
+    isGone()
+      ? desk.told()?.reports.find(({ id }) => `report-${id}` === one())?.task
+      : undefined,
+  );
+  createEffect(ended, (task) => {
+    if (task !== undefined) goInstead(`/tasks/${task}`);
   });
   const arrival = createMemo(() => target() && one());
   createEffect(arrival, (arrival) => {
@@ -656,13 +790,22 @@ export const TodayPage = (props: { now?: Now }) => {
                     <DayHead day={clock()} at={brief()?.planned}>
                       <Sheets day={clock()} of={of()} open={brief()?.id} />
                     </DayHead>
-                    <Gist of={of()} now={props.now} />
-                    <Urgent
-                      of={asks().urgent}
-                      desk={desk()}
-                      until={dayEnd()}
-                      records={day.told() ?? NO_RECORDS}
+                    <Gist
+                      isCalm={!asks().urgent.waits.length}
+                      isGone={isGone()}
+                      now={props.now}
                     />
+                    <ToKnow wait={newsOf(desk())[0]} desk={desk()} />
+                    <Show when={asks().urgent.matters.length}>
+                      <Urgent
+                        matters={asks().urgent.matters}
+                        waits={asks().urgent.waits}
+                        of={of().urgent}
+                        desk={desk()}
+                        until={dayEnd()}
+                        records={day.told() ?? NO_RECORDS}
+                      />
+                    </Show>
                   </div>
                   <Show
                     when={held()}
@@ -691,7 +834,12 @@ export const TodayPage = (props: { now?: Now }) => {
                                 desk={desk()}
                                 asks={asks()}
                               />
-                              <Close now={props.now} />
+                              <Close
+                                urgent={asks().urgent.waits.length}
+                                rest={asks().brief.waits.length}
+                                isNews={!!newsOf(desk())[0]}
+                                now={props.now}
+                              />
                             </>
                           )}
                         </Show>

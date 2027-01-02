@@ -500,6 +500,13 @@ ones mixed, nor a page that is missing:
   decides by open beside the question. Nothing is chosen at first, and a choice
   holds only for the words it was made for. An answer leaves its trace where the
   question stood, so that nothing moves away while the person reads on.
+- What cannot wait is asked on one sheet above the report, what is over first at
+  its head. Each thing has an answer of its own, and one press sends those the
+  person decided on. No press takes the advice of the secretary for all of them.
+- A question that changes while the person answers it gets no answer until they
+  changed theirs. What they wrote stays.
+- An address of something that waits leads to where it is asked. Where it does not
+  wait any more, the page says so instead of showing another thing.
 - Of almost all that goes out it is true that it cannot be undone. It is said
   quietly there, and loudly where something may be lost for good: with an action
   not known to be an everyday one, and wherever nobody knows whether it can be

@@ -34,6 +34,8 @@ export function movedTo(path: string, search = ""): string | undefined {
   // An entry of the ledger is shown with the call it is about.
   const call = new URLSearchParams(search).get("call");
   if (path === "/ledger" && call) return `/sent/${encodeURIComponent(call)}`;
+  const brief = /^\/wait\/brief-(\d+)$/.exec(path);
+  if (brief) return `/report/${brief[1]}`;
   return MOVED[path.replace(/\/$/, "")];
 }
 
