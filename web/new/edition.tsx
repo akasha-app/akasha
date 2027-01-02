@@ -160,6 +160,10 @@ export const Sheets = (props: {
           </a>
         )}
       </Show>
+      <a class="booklet" href="/archive">
+        <Sign name="archive" />
+        {t("Documents", "文書")}
+      </a>
     </div>
   </nav>
 );

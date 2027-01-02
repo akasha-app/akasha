@@ -38,3 +38,18 @@ test("a failure is told, but not one of a page that was left", async () => {
   await second;
   expect(told).toEqual(["lost"]);
 });
+
+test("what seldom changes is asked for again as seldom as it was said", async () => {
+  let many = 0;
+  const reading = poll<string>({
+    read: async () => `${++many}`,
+    heard: () => {},
+    lost: () => {},
+    isSeen: () => true,
+    every: 1,
+  });
+  await reading.look();
+  while (many < 3) await Bun.sleep(1);
+  reading.stop();
+  expect(many).toBeGreaterThan(2);
+});

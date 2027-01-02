@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
 mod ais;
+#[cfg(feature = "new-pages")]
+mod archive;
 mod connecting;
 mod reports;
 
@@ -217,6 +219,7 @@ impl Site {
             outside: Box::new(outside),
             challenges: Mutex::default(),
             checked: Mutex::default(),
+            archive: "no such program".into(),
         };
         Self {
             _dir: dir,
@@ -422,6 +425,9 @@ fn a_page_that_only_the_new_ones_have_is_none_of_the_others() {
         "/report/1",
         "/diary",
         "/diary/2027-01-02",
+        "/archive",
+        "/archive/0a1b",
+        "/api/archive",
     ] {
         assert_eq!(site.get(&token, page).status, expected, "{page}");
     }

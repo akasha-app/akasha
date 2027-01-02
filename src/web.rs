@@ -21,7 +21,7 @@ use crate::outside::{self, Beyond, Outside};
 use crate::places::Places;
 use crate::serve::{Event, Events};
 use crate::tasks::{Moment, Tasks};
-use crate::{erase, serve};
+use crate::{erase, library, serve};
 use axum::Router;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::http::{self, HeaderMap, StatusCode, header};
@@ -32,6 +32,7 @@ use request::Form;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -375,6 +376,8 @@ struct Page {
     /// What the passkeys were asked to sign, each for one answer.
     challenges: Mutex<Vec<Challenge>>,
     checked: Mutex<Option<Checked>>,
+    /// The program of Archive.
+    archive: PathBuf,
 }
 
 /// What came of looking whether the names in the rules are known.
@@ -413,6 +416,7 @@ impl Page {
             outside: Box::new(outside.clone()),
             challenges: Mutex::default(),
             checked: Mutex::default(),
+            archive: library::PROGRAM.into(),
         }
     }
 

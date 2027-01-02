@@ -7,10 +7,18 @@ interface Hears<T> {
   lost: (error: unknown) => void;
   /** Whether anybody looks at the page. Nothing is read again until then. */
   isSeen: () => boolean;
+  /** How long what it tells may be out of date. */
+  every?: number;
 }
 
 /** Reads again and again. Only the answer to the last question counts. */
-export function poll<T>({ read, heard, lost, isSeen }: Hears<T>) {
+export function poll<T>({
+  read,
+  heard,
+  lost,
+  isSeen,
+  every = AGAIN,
+}: Hears<T>) {
   let last = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const look = async () => {
@@ -23,7 +31,7 @@ export function poll<T>({ read, heard, lost, isSeen }: Hears<T>) {
     );
     if (mine !== last) return;
     said();
-    if (isSeen()) timer = setTimeout(look, AGAIN);
+    if (isSeen()) timer = setTimeout(look, every);
   };
   const stop = () => {
     last += 1;

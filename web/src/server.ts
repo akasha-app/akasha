@@ -67,6 +67,9 @@ export const lookAgain = () => {
 export function createReading<T extends object>(of: {
   /** What the server is asked for, or nothing. */
   path: () => string | undefined;
+  /** How long what it tells may be out of date, where that is no matter of
+   * seconds. */
+  every?: number;
 }) {
   const [told, setTold] = createStore<{ here?: T }>({});
   const [lost, setLost] = createSignal(false);
@@ -107,6 +110,7 @@ export function createReading<T extends object>(of: {
         setLost(!refused);
       },
       isSeen: () => !document.hidden,
+      every: of.every,
     });
     const seen = () => {
       if (!document.hidden) void reading.look();

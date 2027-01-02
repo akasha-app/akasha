@@ -3,6 +3,6 @@
  * a task at its last run, is not named by it: that changes. */
 export function name(one: Record<string, unknown>) {
   if (one.started !== undefined) return one.run as number;
-  const own = one.id ?? one.n ?? one.call ?? one.errand;
+  const own = one.id ?? one.n ?? one.call ?? one.errand ?? one.reference;
   return typeof own === "number" || typeof own === "string" ? own : undefined;
 }

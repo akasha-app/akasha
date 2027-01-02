@@ -24,6 +24,13 @@ export const diary: Place = {
   name: t("The secretary's diary", "秘書の日記"),
 };
 
+/** What the secretary and the person keep to read again. */
+export const archive: Place = {
+  to: "/archive",
+  icon: "archive",
+  name: t("Documents", "文書"),
+};
+
 /** What Gate wrote down is another way to look at what was sent. */
 export const ledger: Place = {
   to: "/ledger",

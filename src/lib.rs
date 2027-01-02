@@ -25,6 +25,7 @@ pub mod inbox;
 pub mod install;
 pub mod journal;
 pub mod judge;
+pub mod library;
 mod markdown;
 mod order;
 pub mod outside;

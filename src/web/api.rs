@@ -1,6 +1,7 @@
 //! What the pages that are drawn in the browser read.
 
 mod ais;
+mod archive;
 mod briefs;
 mod desk;
 mod devices;
@@ -59,6 +60,9 @@ impl Visit<'_> {
         }
         if let ("diary", Some(day)) = (page, one) {
             return self.diary(day).map(|told| Reply::json(&told));
+        }
+        if cfg!(feature = "new-pages") && page == "archive" {
+            return self.archive(one).map(|told| Reply::json(&told));
         }
         let one = one.map(|n| n.parse::<i64>().map_err(|_| Error::Unknown("page")));
         let told = match (page, one.transpose()?) {
