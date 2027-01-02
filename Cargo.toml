@@ -54,6 +54,7 @@ toml_edit = "0.25.22"
 tokio = { version = "1.54.2", features = ["io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
+url = "2.5.9"
 
 [dev-dependencies]
 # A Gate built with `testing` never opens the keychain. `just package` and

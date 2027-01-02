@@ -9,6 +9,7 @@ use crate::outside::Connecting;
 use crate::places::make_private;
 use akasha_gate::{Account, AccountId, By, Confirmed, Connector, NewAccount, SignInAnswer, Way};
 use serde_json::{Value, json};
+use url::Url;
 
 /// Where the browser comes back to, from Gate and from a service.
 pub(super) const BACK: &str = "/accounts/connect";
@@ -227,14 +228,11 @@ impl Visit<'_> {
             Connecting::Keys(_) | Connecting::NewKeys(_) => None,
         };
         let address = description.as_ref().and_then(|one| one["address"].as_str());
-        // Gate takes no address that begins with http but those of this computer.
-        match address {
-            // The policy of a page cannot name this host.
-            Some(address) if address.starts_with("http://[::1]") => "https: http:",
-            Some(address) if address.starts_with("http:") => {
-                "https: http://localhost:* http://127.0.0.1:*"
-            }
-            _ => "https:",
+        match address.is_some_and(is_here) {
+            // No policy can name `[::1]`, and one for every http site would let the
+            // form go to any of them.
+            true => "https: http://localhost:* http://127.0.0.1:*",
+            false => "https:",
         }
     }
 
@@ -277,6 +275,14 @@ impl Visit<'_> {
             }
         }
     }
+}
+
+/// Whether a service is on this computer, by the names Gate knows for it. Gate
+/// reads the address in this way as well, and takes some that are no strict URI.
+fn is_here(address: &str) -> bool {
+    let address = Url::parse(address).ok();
+    let host = address.as_ref().and_then(Url::host_str);
+    host.is_some_and(|host| ["localhost", "127.0.0.1", "[::1]"].contains(&host))
 }
 
 fn failed(error: Error) -> Result<Reply> {

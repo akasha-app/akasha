@@ -253,7 +253,9 @@ has the words for it. A way it has no words for is offered all the same.
 - Only the page with the form of a sign-in lets the browser go on to another
   site from a form, and to a page without encryption only for a service on this
   computer. Browsers hold the answer to a form to the same limit as the
-  form, and which sites a service leads through is its own.
+  form, and which sites a service leads through is its own. No such limit can
+  name `[::1]`, so a service whose sign-in lies there has to be connected as
+  `localhost`.
 - Disconnecting removes the account and its keys. The app stays at the service,
   since nothing Gate keeps could delete it, and the page says so. A rule that
   names the account waits for the next one of this name, and the page says that

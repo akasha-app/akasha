@@ -101,6 +101,7 @@ test("a name is suggested that nobody has yet and that Gate takes", () => {
 test("keys go to no address in the open but to one on the computer", () => {
   for (const fine of ["https://a.example/mcp", "http://localhost:4000/mcp"])
     expect(addressFlaw(fine)).toBe("");
+  expect(addressFlaw("HTTP://LOCALHOST:4000/mcp")).toBe("");
   for (const bad of ["http://a.example", "http://localhost.evil.example", "x"])
     expect(addressFlaw(bad)).not.toBe("");
 });
