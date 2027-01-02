@@ -196,8 +196,9 @@ request. Do not use them for it: nothing you write that way was built or tested.
 A comment, a label or an issue to close needs no crew where Gate leads to the
 service.
 
-When `add` says that there is no crew, leave the code as it is, do the rest
-yourself, and ask the person in the task how the change is to be made.
+When `add` says that there is no crew, leave the code and every other file of the
+project as they are. Do yourself only what needs no crew, and ask the person in
+the task how the change is to be made.
 
 Split the work so that each errand has one result you can judge: one errand to
 find what there is to do, then one for each project. Two errands that change
