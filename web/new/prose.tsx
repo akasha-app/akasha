@@ -10,6 +10,7 @@ import {
 import { Modal } from "../src/dialog.tsx";
 import { t } from "../src/language.ts";
 import { look } from "../src/look.ts";
+import { withoutTitle } from "./archive.ts";
 import { isMarked } from "./body.ts";
 import { Caution, Original } from "./caution.tsx";
 import type { ReaderShows } from "./frame/protocol.ts";
@@ -135,6 +136,8 @@ interface Written {
   /** Whether the secretary, the crew or the person wrote it. They may well
    * speak to an AI in plain sight. */
   isOurs?: boolean;
+  /** What the page calls it already. */
+  titled?: string;
 }
 
 const Drawn = (props: Written & { found: Found; plain: () => JSX.Element }) => {
@@ -161,7 +164,7 @@ const Drawn = (props: Written & { found: Found; plain: () => JSX.Element }) => {
     show: "text",
     look: look(),
     text: props.text,
-    html: props.html ?? "",
+    html: withoutTitle(props.html ?? "", props.titled ?? ""),
     isLead: props.lead,
     isOwn: props.own,
     keepsLines: props.keepsLines,

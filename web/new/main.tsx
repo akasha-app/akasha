@@ -13,10 +13,12 @@ import type { Thing } from "./finder.ts";
 import { Finder } from "./finder.tsx";
 import { InboxPage } from "./inbox.tsx";
 import { opened } from "./index.tsx";
+import { ArchivePage } from "./library.tsx";
 import { LoginPage } from "./login.tsx";
 import { NowPage } from "./now.tsx";
 import { DayPage, ReportPage } from "./past.tsx";
 import {
+  archive,
   diary,
   files,
   ledger,
@@ -46,17 +48,19 @@ const reading = createReading<Now>({
 
 /** What the finder can go to beside the things. */
 const findable = (): Thing[] =>
-  [report, ...records, diary, ledger, ...settings, files].map((place) => ({
-    ...place,
-    kind: t("Page", "画面"),
-  }));
+  [report, ...records, diary, archive, ledger, ...settings, files].map(
+    (place) => ({
+      ...place,
+      kind: t("Page", "画面"),
+    }),
+  );
 
 const report: Place = { to: "/", icon: "report", name: t("Report", "報告") };
 const here = (): Place =>
   (isToday() || isWritten()
     ? report
     : ([...settings, files].find(({ to }) => to === location.pathname) ??
-      [...records, diary, ledger, ...settings].find(
+      [...records, diary, archive, ledger, ...settings].find(
         ({ to }) => to === `/${page()}`,
       ))) ?? { to: location.pathname, icon: "file", name: "Akasha" };
 
@@ -84,6 +88,9 @@ function App() {
           </Match>
           <Match when={page() === "diary"}>
             <DiaryPage />
+          </Match>
+          <Match when={page() === "archive"}>
+            <ArchivePage />
           </Match>
           <Match when={page() === "tasks"}>
             <TasksPage />

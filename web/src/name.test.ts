@@ -10,3 +10,7 @@ test("a thing keeps its name when it is taken up by another run", () => {
     expect(name({ n: 88, run, task: 1 })).toBe(88);
   }
 });
+
+test("a document is named by its reference", () => {
+  expect(name({ reference: "0a1b", title: "Kiln" })).toBe("0a1b");
+});

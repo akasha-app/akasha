@@ -1,0 +1,121 @@
+/* The documents of Archive: what the list is narrowed by, and what stands in
+   connection with one of them. */
+.seek {
+  display: grid;
+  gap: 12px;
+}
+.seek > form {
+  display: flex;
+  gap: 8px;
+}
+.seek input {
+  flex: 1;
+  min-width: 0;
+}
+.seek button[type="submit"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.index > .seek + * {
+  margin-top: 48px;
+}
+/* It is told in the space above the list, which stays where it is. */
+.found {
+  position: relative;
+}
+.found > .hint[role="status"] {
+  position: absolute;
+  bottom: calc(100% + 12px);
+}
+/* One without a day stands in line with those that have one. */
+@media (min-width: 861px) {
+  .found .row > a:has(> .row-at:empty) {
+    padding-left: 132px;
+  }
+}
+.narrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.narrow > select {
+  max-width: 14em;
+  font-size: var(--size-small);
+}
+.narrow > select.chosen {
+  border-color: var(--act);
+  color: var(--act);
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .narrow {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .narrow > select {
+    width: 100%;
+    max-width: none;
+  }
+  .narrow > .acts {
+    justify-self: start;
+    margin-left: -8px;
+    padding-inline: 8px;
+  }
+  .seek button[type="submit"] > span {
+    display: none;
+  }
+}
+.found-by {
+  margin-inline-start: 10px;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  font-weight: 400;
+}
+.hint + .changed,
+.full-record .facts + pre {
+  margin-top: 16px;
+}
+.changed > p {
+  display: grid;
+  grid-template-columns: 1.5em minmax(0, 1fr);
+  /* An empty line of the text is a line too. */
+  min-height: 1lh;
+  padding-inline: 8px;
+}
+.changed > .gone {
+  color: var(--ink-2);
+  text-decoration: line-through;
+}
+.changed > .come {
+  background: var(--tint);
+}
+.changed > .skip {
+  color: var(--ink-2);
+}
+.tied + .tied,
+.part > .hint + .tied,
+.tied + .hint {
+  margin-top: 20px;
+}
+.tied ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tied li {
+  padding-block: 6px;
+}
+.tied small {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+@media (pointer: coarse) {
+  .tied li > a {
+    display: inline-block;
+    padding-block: 10px;
+  }
+}

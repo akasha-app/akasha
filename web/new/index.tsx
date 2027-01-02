@@ -118,7 +118,7 @@ export const Group = (props: {
 
 export const Row = (props: {
   to: string;
-  mark: Mark;
+  mark?: Mark;
   title: string;
   line: string;
   at: string;
@@ -128,7 +128,7 @@ export const Row = (props: {
 }) => (
   <li class={["row", { quiet: !!props.quiet }]}>
     <a href={props.to} data-step>
-      <State mark={props.mark} />
+      <Show when={props.mark}>{(mark) => <State mark={mark()} />}</Show>
       <span class="row-title">
         {props.title}
         {props.beside}
@@ -154,14 +154,14 @@ export const More = (props: { when: boolean; more: () => void }) => (
 export const Single = (props: {
   kind: string;
   sign: string;
-  mark: Mark;
-  state: string;
+  mark?: Mark;
+  state?: string;
   title: string;
   /** What one wants to know first, in the line below its name. */
   under?: JSX.Element;
   bar?: JSX.Element;
   /** What nobody needs to read to understand it or to act. It comes last. */
-  record: JSX.Element;
+  record?: JSX.Element;
   children: JSX.Element;
 }) => {
   createEffect(
@@ -180,7 +180,9 @@ export const Single = (props: {
         </p>
         <h1 class="title">{props.title}</h1>
         <p class="under">
-          <State mark={props.mark} words={props.state} />
+          <Show when={props.mark}>
+            {(mark) => <State mark={mark()} words={props.state} />}
+          </Show>
           {props.under}
         </p>
       </header>

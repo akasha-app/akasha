@@ -196,7 +196,7 @@ pub(crate) fn answer(mut child: Child, stdin: &str, patience: Duration) -> Optio
 }
 
 /// Whether the text is a code and cannot carry a message.
-fn plain(text: &str) -> bool {
+pub(crate) fn plain(text: &str) -> bool {
     let allowed = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
     (1..=64).contains(&text.len()) && text.bytes().all(allowed)
 }
