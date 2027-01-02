@@ -7,6 +7,7 @@ use crate::ask::{object, quoted};
 use crate::changed::Changed;
 use crate::inbox::Item;
 use crate::triage::cue;
+use crate::tries::Tries;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -126,44 +127,12 @@ const PAUSES_AT_ONCE: [SignedDuration; 1] = [SignedDuration::from_secs(5)];
 /// again.
 const PATIENCE: SignedDuration = SignedDuration::from_secs(30);
 
-/// How often it was tried to look at an item.
-#[derive(Debug)]
-pub struct Tries {
-    at_once: bool,
-    began: Timestamp,
-    failed: usize,
-    /// When it is to be looked at.
-    pub next: Timestamp,
-}
-
-impl Tries {
-    /// `at_once` is an item the secretary gets as soon as it was looked at.
-    pub fn begin(at_once: bool, now: Timestamp) -> Self {
-        Self {
-            at_once,
-            began: now,
-            failed: 0,
-            next: now,
-        }
-    }
-
-    pub fn is_again(&self) -> bool {
-        self.failed > 0
-    }
-
-    /// Notes a failure. Returns whether the item is to be looked at again.
-    pub fn again(&mut self, now: Timestamp) -> bool {
-        let pauses: &[_] = match self.at_once {
-            true if now.duration_since(self.began) > PATIENCE => &[],
-            true => &PAUSES_AT_ONCE,
-            false => &PAUSES,
-        };
-        let pause = pauses.get(self.failed);
-        self.failed += 1;
-        if let Some(pause) = pause {
-            self.next = now + *pause;
-        }
-        pause.is_some()
+/// The tries of an item. `at_once` is one the secretary gets as soon as it was
+/// looked at.
+pub fn tries(at_once: bool, now: Timestamp) -> Tries {
+    match at_once {
+        true => Tries::new(&PAUSES_AT_ONCE, PATIENCE, now),
+        false => Tries::new(&PAUSES, SignedDuration::MAX, now),
     }
 }
 
@@ -290,7 +259,7 @@ mod tests {
 
     #[test]
     fn a_check_that_failed_is_tried_three_times_in_a_few_minutes() {
-        let mut tries = Tries::begin(false, after(0));
+        let mut tries = tries(false, after(0));
         assert!(!tries.is_again() && tries.next <= after(0));
         assert!(tries.again(after(140)));
         assert!(tries.is_again());
@@ -302,11 +271,12 @@ mod tests {
 
     #[test]
     fn what_cannot_wait_is_tried_once_more_and_only_after_a_quick_failure() {
-        let mut tries = Tries::begin(true, after(0));
+        let late = tries(true, after(0)).again(after(140));
+        let mut tries = tries(true, after(0));
         assert!(tries.again(after(10)));
         assert_eq!(tries.next, after(15));
         assert!(!tries.again(after(20)));
-        assert!(!Tries::begin(true, after(0)).again(after(140)));
+        assert!(!late);
     }
 
     #[test]

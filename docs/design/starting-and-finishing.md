@@ -226,10 +226,22 @@ in the question as quoted data.
 - **It only answers.** It starts nothing, writes no memory and no task, and
   says nothing of who is to deal with an item: everything it lets through goes
   to a clerk.
-- **In doubt, later.** So does an answer that cannot be read, and an item
-  the answer left out.
-- **Without a model nothing is lost.** When it cannot be reached or its
-  number of calls for the day is used up, items become “later”.
+- **In doubt, later.**
+- **What was not judged stays unread and is asked about again**, after one, five
+  and fifteen minutes more: when the model cannot be reached or takes too long,
+  when its answer cannot be read, and when the answer left the item out. “Later”
+  would be a verdict nobody gave, and would hold back until the next day what
+  cannot wait. Such items are asked about apart from what is new, a few at a
+  time, as in the check above, and by turns with it, so that neither holds the
+  other up. After 25 minutes no further question begins, while one under way
+  is waited for. A restart begins anew.
+- **Without a verdict in the end, what somebody said goes to the secretary**,
+  with the reason that nothing could judge it. The person's own files, and what a
+  service tells by itself, become “later”. So it is at once after a failure that
+  only the person or a long time can change, such as a missing login.
+- **The number of calls for the day is a choice of the person.** Once it is used
+  up, items become “later”, and no turn of the secretary takes the place of the
+  model.
 - **Later** means that the items are read at a time that the person sets, or
   with the next turn of their flow, whichever comes first.
 

@@ -160,6 +160,11 @@ everybody there all do:
   time `triage.gather_channels` sets, five minutes unless it is set. Without a
   model of the role `triage`,
   only mentions wake the secretary.
+- What the Triage model gives no verdict on stays `unread` and is asked about
+  again for about twenty minutes. What somebody typed then wakes the secretary,
+  with a `why` that says that nothing could judge it, and everything else waits
+  for the next reading. Once `models.triage.per_day` is used up, all of it waits
+  for that.
 
 What the person typed in a conversation counts as their words, marked whether
 it mentioned the secretary. Their words in the direct conversation, or that

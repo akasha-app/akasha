@@ -800,7 +800,7 @@ fn without_a_model_only_the_name_wakes_the_secretary_in_a_channel() {
 fn without_a_local_model_nothing_but_a_mention_reaches_the_secretary_at_once() {
     let models = r#"
         secretary = { kind = "pi", program = "/usr/bin/false" }
-        triage = { kind = "pi", program = "/nowhere/pi" }
+        triage = { kind = "pi", program = "/nowhere/pi", per_day = 0 }
         "#;
     let lab = Lab::with(&std::env::temp_dir(), models);
     let named = json!({
@@ -821,8 +821,8 @@ fn without_a_local_model_nothing_but_a_mention_reaches_the_secretary_at_once() {
     let lab = lab.start();
     let item = |n: i64| lab.inbox().item(n).unwrap().unwrap();
     lab.until(|_| [3, 4].iter().all(|&n| item(n).state != State::Unread));
-    // They arrived long ago, so the gathering is over, and the model that
-    // reads what can wait fails for good, so that nothing is tried again.
+    // They arrived long ago, so the gathering is over, and no question is left
+    // for the model that reads what can wait.
     for n in [3, 4] {
         let why = item(n).why.unwrap();
         assert_eq!(item(n).state, State::Later, "{why}");
@@ -1239,6 +1239,30 @@ fn a_triage_model_that_keeps_failing_is_told_of() {
     });
     lab.receive_in_channel(2, json!({ "text": "SECRET" }));
     lab.until(|status| status["problems"]["triage"] == "no_program");
+}
+
+#[test]
+fn what_no_model_judges_stays_unread_while_it_can_still_be_judged() {
+    let models = r#"
+        secretary = { kind = "pi", program = "/usr/bin/false" }
+        triage = { kind = "pi", program = "/usr/bin/false" }
+        [triage]
+        gather = "0s"
+        "#;
+    let lab = Lab::with(&std::env::temp_dir(), models);
+    lab.receive(false);
+    let lab = lab.start();
+    lab.until(|status| status["today"]["triage"]["used"] == 1);
+    let failed = || lab.records().standings().unwrap();
+    lab.until(|_| failed().iter().any(|one| one.failure.is_some()));
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(lab.item(), State::Unread);
+
+    // A program that is gone does not come back by waiting.
+    let triage = |program: &str| format!(r#"triage = {{ kind = "pi", program = "{program}""#);
+    lab.change_config(&triage("/usr/bin/false"), &triage("/nowhere/pi"));
+    lab.receive_as("a2", false, None);
+    lab.until(|_| lab.item_is(2, State::Later));
 }
 
 #[test]
