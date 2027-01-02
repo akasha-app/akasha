@@ -3,6 +3,7 @@
 use super::Names;
 use crate::attention::{Aside, Attention, Corrected, Correction, Found, Waits};
 use crate::crew::Crew;
+use crate::diary::Diary;
 use crate::error::{Error, Result};
 use crate::markdown;
 use crate::records::Records;
@@ -10,6 +11,7 @@ use crate::reports::{self, Kind, Reports, Step, Written};
 use crate::status::Shown;
 use crate::tasks::Tasks;
 use crate::web::{Reply, Visit};
+use crate::words::Passage;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -34,6 +36,7 @@ impl Visit<'_> {
             "urgent": { "at": now, "waits": view.urgent },
             "later": view.later,
             "next": next.collect::<Vec<_>>(),
+            "diary": Diary::open(&self.page.places)?.days()?,
         });
         self.tell_reports(
             &self.written()?.listed(LATEST)?,
@@ -54,6 +57,14 @@ impl Visit<'_> {
         let titles = told["tasks"].as_object().cloned().unwrap_or_default();
         told["briefs"] = of.iter().map(|one| brief(one, &titles)).collect();
         Ok(())
+    }
+
+    /// What the secretary wrote for itself of a day, which can be nothing.
+    pub(super) fn diary(&self, day: &str) -> Result<Value> {
+        let day: Date = day.parse().map_err(|_| Error::Unknown("page"))?;
+        let entry = Diary::open(&self.page.places)?.of(day)?;
+        let (said, mood) = entry.map_or_else(Default::default, |one| (one.passages, one.mood));
+        Ok(json!({ "passages": passages(&said), "mood": mood }))
     }
 
     /// What was on a day: its reports, the tasks that were done, what left and
@@ -215,6 +226,14 @@ impl Visit<'_> {
     }
 }
 
+fn passages(said: &[Passage]) -> Vec<Value> {
+    let said = said.iter();
+    let said = said.map(
+        |one| json!({ "text": one.text, "html": markdown::html(&one.text), "from": one.from }),
+    );
+    said.collect()
+}
+
 fn brief(of: &Written, titles: &Map<String, Value>) -> Value {
     let body = &of.body;
     // One that was erased has no title any more.
@@ -234,10 +253,6 @@ fn brief(of: &Written, titles: &Map<String, Value>) -> Value {
         true => Some("to_come"),
         false => of.unwritten.as_deref().filter(|code| !code.is_empty()),
     };
-    let passages = of.passages.iter().flatten();
-    let passages = passages.map(
-        |one| json!({ "text": one.text, "html": markdown::html(&one.text), "from": one.from }),
-    );
     json!({
         "id": of.id,
 
@@ -247,7 +262,7 @@ fn brief(of: &Written, titles: &Map<String, Value>) -> Value {
         "at": of.at,
         "by": if of.passages.is_some() { "secretary" } else { "records" },
         "unwritten": unwritten,
-        "passages": passages.collect::<Vec<_>>(),
+        "passages": passages(of.passages.as_deref().unwrap_or_default()),
         "plan": plan,
         "ended": body.done.iter().map(|step| step.task).collect::<Vec<_>>(),
         "waits": body.waits,

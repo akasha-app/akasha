@@ -25,14 +25,14 @@ pub struct Record {
 }
 
 impl Record {
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         format!("{}:{}", self.kind, self.id)
     }
 }
 
 /// A record with what the model is shown of it. The same one can be shown for
 /// more than one reason.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Source {
     pub record: Record,
     pub shown: Value,
@@ -108,43 +108,79 @@ Answer with nothing but one JSON object of this form:
     )
 }
 
-/// The passages of the answer, or nothing where one of them does not hold:
-/// who made one thing up is not to be trusted with the rest.
+/// The passages of the answer, or nothing where one of them does not hold.
 pub fn read(answer: &str, sources: &[Source]) -> Option<Vec<Passage>> {
-    let answer = object(answer)?;
-    let mut passages: Vec<Passage> = Vec::new();
-    for one in answer["passages"].as_array()? {
-        let text = one["text"].as_str()?.trim();
-        let (mut from, mut numbers) = (Vec::new(), BTreeSet::new());
-        for named in one["from"].as_array()? {
-            let (name, words) = (named["source"].as_str()?, named["words"].as_str()?);
-            let of_it: Vec<&Source> = sources.iter().filter(|s| s.record.name() == name).collect();
-            let holds = of_it.iter().any(|source| says(&source.shown, words));
-            let record = of_it.first().filter(|_| holds)?.record.clone();
-            for source in of_it {
-                let fields = texts(&source.shown);
-                numbers.extend(fields.flat_map(numbers_in));
-            }
-            if !from.contains(&record) {
-                from.push(record);
-            }
+    check(&object(answer)?["passages"], sources).ok()
+}
+
+/// Why no passage is taken. It quotes none of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub why: &'static str,
+    /// Which one does not hold, counted from 1.
+    pub passage: Option<usize>,
+}
+
+/// The passages, unless one of them does not hold: who made one thing up is not
+/// to be trusted with the rest.
+pub fn check(passages: &Value, sources: &[Source]) -> Result<Vec<Passage>, Refused> {
+    let whole = |why| Refused { why, passage: None };
+    let all = passages.as_array().ok_or(whole("malformed"))?;
+    let read = all.iter().zip(1..).map(|(one, n)| {
+        let passage = Some(n);
+        passage_of(one, sources).map_err(|why| Refused { why, passage })
+    });
+    let passages = read.collect::<Result<Vec<_>, _>>()?;
+    let length: usize = passages.iter().map(|one| one.text.chars().count()).sum();
+    match length <= LENGTH {
+        true => Ok(passages),
+        false => Err(whole("too_long")),
+    }
+}
+
+fn passage_of(one: &Value, sources: &[Source]) -> Result<Passage, &'static str> {
+    let text = one["text"].as_str().ok_or("malformed")?.trim();
+    let (mut from, mut numbers) = (Vec::new(), BTreeSet::new());
+    for named in one["from"].as_array().ok_or("malformed")? {
+        let (name, words) = (named["source"].as_str(), named["words"].as_str());
+        let (name, words) = name.zip(words).ok_or("malformed")?;
+        let of_it: Vec<&Source> = sources.iter().filter(|s| s.record.name() == name).collect();
+        let record = of_it.first().ok_or("unknown_source")?.record.clone();
+        if !of_it.iter().any(|source| says(&source.shown, words)) {
+            return Err("words_not_in_source");
         }
-        // Others wrote some of the records, and the person trusts these words.
-        let holds = !from.is_empty()
-            && [numbers_in(text), numbers_in(&drawn(text))]
-                .iter()
-                .flatten()
-                .all(|number| numbers.iter().any(|known| is_in(number, known)));
-        if text.is_empty() || leads_away(text) || !holds {
-            return None;
+        for source in of_it {
+            let fields = texts(&source.shown);
+            numbers.extend(fields.flat_map(numbers_in));
         }
-        passages.push(Passage {
+        if !from.contains(&record) {
+            from.push(record);
+        }
+    }
+    if text.is_empty() {
+        return Err("malformed");
+    }
+    if from.is_empty() {
+        return Err("no_source");
+    }
+    // Others wrote some of the records, and the person trusts these words.
+    if leads_away(text) {
+        return Err("leads_away");
+    }
+    let said = [numbers_in(text), numbers_in(&drawn(text))];
+    let mut said = said.iter().flatten();
+    match said.all(|number| numbers.iter().any(|known| is_in(number, known))) {
+        true => Ok(Passage {
             text: text.into(),
             from,
-        });
+        }),
+        false => Err("number_not_in_source"),
     }
-    let length: usize = passages.iter().map(|one| one.text.chars().count()).sum();
-    (length <= LENGTH).then_some(passages)
+}
+
+/// Whether it is one line that holds no number and leads nowhere.
+pub fn is_plain(text: &str) -> bool {
+    !text.contains(char::is_control) && numbers_in(text).is_empty() && !leads_away(text)
 }
 
 /// What the person reads of the text once it is drawn.

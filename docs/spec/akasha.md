@@ -19,6 +19,7 @@ message holds text of a person.
 | `akasha errand` | [Work handed to the crew](#errands) |
 | `akasha inbox` | What arrived |
 | `akasha log` | What one run thought, did and was refused. [The run that dreams](#dreaming) reads its copy with it, and any other run of the secretary is refused |
+| `akasha diary` | The days of which the secretary [wrote in its diary](#the-diary), and with a day what it wrote. In the run that dreams, what it can write of. Any other run is refused |
 | `akasha web login` | A code that opens the Web page once. With `--forget-passkeys` it first removes every passkey and ends every login, for a person who lost them all |
 | `akasha erase` | Removing a text for good |
 | `akasha agent` | Signing the agent of a role in |
@@ -384,6 +385,57 @@ it did.
   `akasha log` lists them, and `akasha log <run>` prints one. What the crew did
   and earlier dreams are not in it. The copy goes when the run ends, and
   the next dream begins a new session.
+- Above them stands, as one JSON object per line, what the person said in the
+  same time about when they were asked: `corrected` is `can_wait` where
+  something did not press, or `sooner` where a report asked too late. `task`
+  gives the title, the question, `until` and `because` as they were when the
+  person saw them, or null where the task was erased, and `action` the tool and
+  where it leads.
+
+### The diary
+
+Before it reviews anything, the dream can write what the secretary thought of
+the day before. The diary is the secretary's own, and no report: nobody is told
+of it, and a day without an entry means nothing.
+
+In that run `akasha diary` gives the `day` and its `sources`, each with its
+name and what it is `about`. `akasha diary <source>` prints what one says.
+
+| Source | Is |
+| --- | --- |
+| `run:88` | A run of the secretary that began on the day, without the prompt |
+| `task:12` | A task that changed on the day, with what was written into it then |
+| `report:31` | The secretary's words in a report of the day |
+| `item:40` | An item that one of those runs took, unless it was erased |
+
+`akasha diary write` reads the entry from stdin:
+
+```json
+{ "passages": [{ "text": "I have come to like the green.",
+                 "from": [{ "source": "task:12", "words": "Printed them in green" }] }],
+  "mood": "amused" }
+```
+
+- Each passage names at least one source of that day, with words that stand in
+  it. Each number in the passage has to stand in one of its sources. An address
+  or a link is refused. All passages have at most 800 characters, and `mood`,
+  which can be left out, at most 20 without a number.
+- One passage that does not hold has the whole entry refused, with
+  `{"error": {"code": "refused", "why": "...", "passage": 1}}`. It can be
+  written anew. `why` is `no_source`, `unknown_source`, `words_not_in_source`,
+  `number_not_in_source`, `leads_away`, `too_long`, `malformed`,
+  `mood_is_no_word_or_two`, `written_before` where a passage stood in an entry
+  of the seven days before, or `the_day_is_over`.
+- What is kept are the passages with the names of their sources, and the mood.
+  The words that were compared are not.
+- An entry without passages declines the day, and nothing is kept.
+- Once the day is written or declined, `akasha diary` gives the entries of the
+  seven days before under `earlier`, and no sources. Until then the run cannot
+  open them.
+- A day on which no run but the dream began and no task was done is not asked
+  about, and neither is one that has an entry. A day on which no dream ran is
+  not written of later.
+- An entry stays until it is [erased](#erase).
 
 ## Usage share
 
@@ -439,6 +491,7 @@ their own `erase` and Gate within Akasha.
 | `errand:4` | An errand with what was asked about it |
 | `run:31` | What was recorded of a run |
 | `report:9` | The sentences the secretary added to a report or a daily report. What it lists stays |
+| `diary:2026-12-21` | What the secretary wrote of a day in its [diary](#the-diary). It also goes with any task, run, report or item that it names as a source |
 | `action:12` | The texts of an action that was asked about. One that waits, or was agreed to and has not begun, does not happen |
 | `said:...` | What somebody said, as it was kept to decide on actions |
 | `granted:3` | What passes unasked until a task ends, with the names of its places. The person is asked again |

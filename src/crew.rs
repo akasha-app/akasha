@@ -475,21 +475,20 @@ fn add_about(connection: &Connection) -> Result<()> {
     Ok(alone.commit()?)
 }
 
-/// What a run left in the file. The agent could write it itself, so it is
-/// opened as what a stranger prepared.
-pub(crate) fn read_orders(path: &Path) -> Vec<Order> {
+/// What a run left in the file, if it left one. The agent could write it itself,
+/// so it is opened as what a stranger prepared.
+pub(crate) fn read_left(path: &Path) -> Option<Vec<u8>> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    let Ok(file) = options.open(path) else {
-        return Vec::new();
-    };
+    let file = options.open(path).ok()?;
     let mut text = Vec::new();
-    if !file.metadata().is_ok_and(|meta| meta.is_file())
-        || file.take(LONGEST).read_to_end(&mut text).is_err()
-    {
-        return Vec::new();
-    }
+    let is_file = file.metadata().is_ok_and(|meta| meta.is_file());
+    (is_file && file.take(LONGEST).read_to_end(&mut text).is_ok()).then_some(text)
+}
+
+pub(crate) fn read_orders(path: &Path) -> Vec<Order> {
+    let text = read_left(path).unwrap_or_default();
     let lines = text.split(|byte| *byte == b'\n');
     lines
         .filter_map(|line| serde_json::from_slice(line).ok())

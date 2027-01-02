@@ -82,6 +82,12 @@ impl Tasks {
         self.store.read(|session| session.done_since(from))
     }
 
+    /// The tasks into which something was written from `from` on and before `to`,
+    /// each once.
+    pub fn changed_within(&mut self, from: Timestamp, to: Timestamp) -> Result<Vec<i64>> {
+        self.store.read(|session| session.changed_within(from, to))
+    }
+
     /// Every task with a report the person has not read, however many.
     pub fn unread(&mut self, now: Timestamp) -> Result<Vec<Value>> {
         self.store.read(|session| {

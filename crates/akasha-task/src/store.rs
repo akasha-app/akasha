@@ -223,6 +223,23 @@ impl Session<'_> {
         Ok(found)
     }
 
+    pub fn changed_within(&self, from: Timestamp, to: Timestamp) -> Result<Vec<i64>> {
+        let mut statement = self
+            .tx
+            .prepare("SELECT task, json_extract(entry, '$.at') FROM log ORDER BY n")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (task, at): (i64, String) = row?;
+            let wrong = |_| TaskError::Storage("unreadable record".into());
+            let at: Timestamp = at.parse().map_err(wrong)?;
+            if from <= at && at < to && !found.contains(&task) {
+                found.push(task);
+            }
+        }
+        Ok(found)
+    }
+
     /// The answer an earlier request got under this key. `requests` are the ways
     /// this one can have been written down.
     pub fn receipt(&self, key: &str, requests: &[String], now: Timestamp) -> Result<Option<Value>> {

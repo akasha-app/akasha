@@ -26,11 +26,12 @@ const READERS: [&str; 14] = [
 ];
 
 /// What every run works with.
-const OWN: [&str; 6] = [
+const OWN: [&str; 7] = [
     "akasha task",
     "akasha errand",
     "akasha inbox",
     "akasha log",
+    "akasha diary",
     "akasha-cortex",
     "akasha-archive",
 ];
@@ -386,6 +387,20 @@ mod tests {
         ] {
             assert!(runs(&rules, command), "{command}");
         }
+    }
+
+    /// Else the secretary is told to do what it is then refused.
+    #[test]
+    fn what_the_skill_shows_may_be_run() {
+        let skill = include_str!("../skills/akasha/SKILL.md");
+        let blocks = skill.split("```sh\n").skip(1);
+        let blocks = blocks.filter_map(|rest| Some(rest.split_once("```")?.0));
+        let named = skill.split('`').skip(1).step_by(2);
+        let named = named.filter(|text| text.starts_with("akasha ") && !text.contains('<'));
+        let shown: Vec<&str> = blocks.chain(named).collect();
+        assert!(shown.iter().any(|text| text.contains("akasha diary write")));
+        let refused = shown.iter().filter(|text| !runs(&Rules::default(), text));
+        assert_eq!(refused.collect::<Vec<_>>(), Vec::<&&str>::new());
     }
 
     #[test]

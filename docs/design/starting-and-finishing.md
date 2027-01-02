@@ -687,9 +687,54 @@ allows.
 - **Clerks wake to it.** A clerk begins its new session of the day after the
   dream ended, so that it starts from the memories and skills the dream left.
 
+- **It learns when to ask.** What the person [set aside as not
+  pressing](desk.md#what-cannot-wait), or would have been asked sooner, stands
+  above the runs in the copy. Kept is only the name of what it was about, and the
+  rest is read from the task when the dream begins, as it stood when the person
+  saw it. So a text that was erased is not left there.
+
 A dream at a set hour rather than one after every turn: a turn that reorganized
 memories would make the person wait for it, and links between memories are
 seen better across a day than within one turn.
+
+### The diary
+
+The dream begins with the secretary's [diary](../spec/akasha.md#the-diary): what
+it thought of the day before. It is play more than work, and for the person
+something to look into now and then. So it starts no agent of its own, sends no
+message and is counted nowhere.
+
+What an AI writes freely about its day is soon made up, or says nothing. Against
+that:
+
+- **Each passage names what it came from**, and the words copied from there are
+  compared with the record. What names nothing, or something of another day, is
+  not kept, and the person can follow each thought to where it came from.
+- **One that does not hold takes the others with it**, as in the [words of a
+  report](desk.md#the-words-of-the-secretary), and by the same comparison.
+- **A day on which nothing was done is not asked about**, and declining is as
+  good an answer as writing.
+- **Earlier entries stay closed until the day is written or declined**, so that a
+  thought of yesterday cannot be taken for something that happened today. Then
+  the last week opens: to see that it wavered at the same place three days in a
+  row is worth something to the secretary.
+
+The diary is closed to every run, as the reports are. The run that dreams leaves
+its entry in its temporary folder. The process that confines it compares and
+keeps it, and answers beside that folder, where the run can read and not write.
+It reads the records anew for that, and the run could not change what they say by
+changing its copy.
+
+This does not make an entry true. Words can be copied from a record and its
+meaning still be missed or blown up, a guess can read as a fact, and an empty
+phrase can be put in other words each night. Only the skill speaks against
+those, and a second model that judges each entry would cost a start every night
+and be wrong at times too. That an earlier entry is no ground to change a memory
+is likewise only said, and not enforced. Like the rest of what the dream did, an
+entry also stands in the transcript of its run and for 30 days in the Journal.
+
+It is not kept in Cortex, where a passing doubt would be recalled as if it were a
+fact, nor in Archive, where it would turn up among the person's own documents.
 
 ## The prompt
 

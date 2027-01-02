@@ -12,8 +12,8 @@ use akasha::records::{Clerk, Ended, Job, Limit, Outcome, Records, Usage, Whose};
 use akasha::reports::{Facts, Kind as Brief, Reports};
 use akasha::senses::{Change, ChangeKind, Engine, Kind, RawText};
 use akasha::tasks::{Moment, Tasks};
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::symlink;
@@ -175,6 +175,22 @@ impl Lab {
 
     fn task(&self, id: &str) -> Value {
         self.answer(&["task", "show", id])
+    }
+
+    fn did_yesterday(&self, title: &str, report: &str) {
+        let places = Places::at(self.path("data")).unwrap();
+        let mut tasks = Tasks::open(&places.tasks()).unwrap();
+        let moment = || Moment {
+            now: Timestamp::now() - SignedDuration::from_hours(24),
+            zone: TimeZone::system(),
+        };
+        let mut handle = |op: &str, request: Value| {
+            let request = request.as_object().unwrap().clone();
+            tasks.handle(op, request, moment).unwrap()
+        };
+        let added = handle("add", json!({ "title": title, "brief": true }));
+        let task = added["task"]["ref"].clone();
+        handle("done", json!({ "task": task, "report": report }));
     }
 
     fn dreams(&self) -> Vec<Value> {
@@ -1028,6 +1044,7 @@ fn a_dream_alone_reads_the_journal_and_cannot_change_it() {
     lab.until(|_| !lab.dreams().is_empty());
     lab.add_task();
     lab.until(|_| lab.task("2")["task"]["state"] == "done");
+    lab.did_yesterday("Print the flyers", "Printed them in green");
     let dream = lab.dreams().remove(0);
     let dream = dream["ref"].as_str().unwrap();
     lab.answer(&["task", "edit", dream, "--at", "now"]);
@@ -1040,15 +1057,23 @@ fn a_dream_alone_reads_the_journal_and_cannot_change_it() {
     lab.until(|_| days().iter().any(|day| day["task"] == "1"));
     for day in days() {
         let (listed, read) = (day["day"].as_str().unwrap(), day["read"].as_str().unwrap());
+        let diary = day["diary"].as_str().unwrap();
         if day["task"] != "1" {
             assert!(listed.contains("only the run that dreams"), "{day}");
+            assert!(diary.contains("only the run that dreams"), "{day}");
             continue;
         }
         assert!(listed.contains("  task 2"), "{day}");
         assert!(!listed.contains("errand"), "{day}");
         assert!(read.contains("Task 2 is due"), "{day}");
+        assert!(diary.contains("words_not_in_source"), "{day}");
+        assert!(diary.contains(r#""written":true"#), "{day}");
         assert_eq!(day["changed"], 0, "{day}");
     }
+    let written = lab.answer(&["diary"]);
+    let day = written["days"][0].as_str().unwrap();
+    let entry = lab.answer(&["diary", day]);
+    assert_eq!(entry["passages"][0]["text"], "I like the green.");
     let status = lab.until(|status| status["running"] == json!([]));
     let records = Records::open(&Places::at(lab.path("data")).unwrap()).unwrap();
     let session = |task| records.session(task, AgentKind::Pi).unwrap();

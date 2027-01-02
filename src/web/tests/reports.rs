@@ -292,3 +292,31 @@ fn a_question_of_the_crew_that_came_too_late_is_kept_with_its_task() {
     let kept: Vec<_> = kept.iter().map(|one| one.task).collect();
     assert_eq!(kept, [Some(1), None]);
 }
+
+#[test]
+fn the_diary_of_a_day_names_what_each_thought_came_from() {
+    let site = Site::new();
+    let token = site.enter();
+    assert_eq!(site.told(&token, "briefs")["diary"], json!([]));
+    let from = json!([{ "kind": "run", "id": 3 }]);
+    let entry = json!({
+        "day": "2026-12-26", "at": Timestamp::UNIX_EPOCH, "mood": "amused",
+        "passages": [{ "text": "So *green*.", "from": from }],
+    });
+    let entry = serde_json::from_value(entry).unwrap();
+    let diary = crate::diary::Diary::open(&site.page.places).unwrap();
+    assert!(diary.write(&entry).unwrap());
+    assert_eq!(site.told(&token, "briefs")["diary"], json!(["2026-12-26"]));
+    let told = site.told(&token, "diary/2026-12-26");
+    assert_eq!(told["mood"], "amused");
+    let passage = &told["passages"][0];
+    assert_eq!(
+        (&passage["text"], &passage["from"]),
+        (&json!("So *green*."), &from)
+    );
+    assert!(passage["html"].as_str().unwrap().contains("<em>green</em>"));
+    let empty = json!({ "passages": [], "mood": null });
+    assert_eq!(site.told(&token, "diary/2026-12-25"), empty);
+    let wrong = site.ask(HERE, &token, "/api/diary/soon", None).status;
+    assert!(wrong.is_client_error());
+}

@@ -7,8 +7,8 @@ use akasha::permission::BY_RULE;
 use akasha::places::Places;
 use akasha::records::Records;
 use akasha::{
-    ask, check, confine, crew, dream, erase, install, run, serve, service, skills, status, tasks,
-    web,
+    ask, check, confine, crew, diary, dream, erase, install, run, serve, service, skills, status,
+    tasks, web,
 };
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -32,6 +32,8 @@ usage: akasha <command>
                            latest that arrived
   log [<run>] [--follow]   what a run thought, did and was refused; in the run
                            that dreams, the runs of the day or one of them
+  diary [<day>]            what the secretary wrote for itself of a day, or of
+                           which days it did
   web login [--forget-passkeys]
                            a code that opens the page once; with the option,
                            where every passkey is lost, it first removes them
@@ -81,6 +83,7 @@ fn main() -> ExitCode {
     let answer = match args.as_slice() {
         ["--help" | "-h" | "help"] => return print(HELP),
         ["errand", "--help" | "-h" | "help"] => return print(crew::HELP),
+        ["diary", "--help" | "-h" | "help"] => return print(diary::HELP),
         ["--version" | "-V"] => return print(concat!("akasha ", env!("CARGO_PKG_VERSION"))),
         ["status", "--text"] => {
             let status = Places::from_env().and_then(|places| status::status(&places));
@@ -221,6 +224,7 @@ fn answer(args: &[&str], key: Key) -> Result<Value> {
             serve::serve(&Places::from_env()?, key, akasha_gate::connectors())?;
             Ok(json!({}))
         }
+        ["diary", rest @ ..] => diary::command(&Places::from_env()?, rest),
         ["errand", rest @ ..] => crew::command(&Places::from_env()?, rest),
         ["inbox"] => inbox(&Places::from_env()?),
         ["web", "login"] => web::login(&Places::from_env()?),
