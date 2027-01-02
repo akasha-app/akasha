@@ -4,10 +4,11 @@
 
 use crate::ask::{self, object, quoted};
 use crate::components::Memory;
-use crate::config::{Config, Role};
+use crate::config::{Agent, Config, Role};
 use crate::error::Result;
 use crate::places::Places;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, PartialEq)]
 pub struct Judgment {
@@ -33,7 +34,43 @@ pub fn judge(
         }
     }
     let question = question(request, policy, &memories);
-    read(ask::ask(places, config, Role::Gate, &question))
+    let times = config.models.of(Role::Gate).map_or(1, Agent::times);
+    let began = Instant::now();
+    each_time(
+        times,
+        ask::LIMIT,
+        || began.elapsed(),
+        |left| ask::ask_within(places, config, Role::Gate, &question, left),
+    )
+}
+
+/// Lets it pass only when every answer does, as a model that errs now and then
+/// seldom does so each time. One after the other, since a model on the person's
+/// own computer would only slow itself down, and the first that does not let it
+/// pass settles it.
+fn each_time(
+    times: u32,
+    limit: Duration,
+    spent: impl Fn() -> Duration,
+    mut ask: impl FnMut(Duration) -> Result<String>,
+) -> Judgment {
+    let late = || Judgment {
+        passes: false,
+        why: "There was no time to ask the model as often as set".into(),
+    };
+    let mut first = None;
+    for _ in 0..times {
+        let left = limit.saturating_sub(spent());
+        if left.is_zero() {
+            return late();
+        }
+        let judgment = read(ask(left));
+        if !judgment.passes {
+            return judgment;
+        }
+        first.get_or_insert(judgment);
+    }
+    first.filter(|_| spent() <= limit).unwrap_or_else(late)
 }
 
 /// What the model has to know of words that carry the mark. It is left out
@@ -184,6 +221,7 @@ fn read(answer: Result<String>) -> Judgment {
 mod tests {
     use super::*;
     use crate::error::Error;
+    use std::cell::Cell;
 
     #[test]
     fn only_a_clear_verdict_lets_something_pass() {
@@ -200,6 +238,88 @@ mod tests {
             assert!(!told(answer).why.is_empty());
         }
         assert!(!read(Err(Error::SignedOut)).passes);
+    }
+
+    const PASS: &str = r#"{"verdict":"pass","why":"They asked for it."}"#;
+    const ASK: &str = r#"{"verdict":"ask","why":"It names a price."}"#;
+
+    /// What comes of the answers, and how many of them were asked for.
+    fn of_all(times: u32, answers: Vec<Result<String>>) -> (Judgment, usize) {
+        let mut asked = 0;
+        let mut answers = answers.into_iter();
+        let judgment = each_time(
+            times,
+            Duration::from_secs(60),
+            || Duration::ZERO,
+            |_| {
+                asked += 1;
+                answers.next().expect("it is asked no more often than set")
+            },
+        );
+        (judgment, asked)
+    }
+
+    #[test]
+    fn what_is_asked_several_times_passes_only_when_every_answer_lets_it() {
+        let pass = || Ok(PASS.to_owned());
+        let (judgment, asked) = of_all(3, vec![pass(), pass(), pass()]);
+        assert!(judgment.passes);
+        assert_eq!((judgment.why.as_str(), asked), ("They asked for it.", 3));
+        assert_eq!(of_all(1, vec![pass()]).1, 1);
+
+        // The rest could change nothing and would only be paid for.
+        for (at, answers) in [
+            (1, vec![Ok(ASK.to_owned())]),
+            (2, vec![pass(), Ok(ASK.to_owned())]),
+            (3, vec![pass(), pass(), Ok(ASK.to_owned())]),
+        ] {
+            let (judgment, asked) = of_all(3, answers);
+            assert!(!judgment.passes);
+            assert_eq!((judgment.why.as_str(), asked), ("It names a price.", at));
+        }
+    }
+
+    #[test]
+    fn an_answer_that_is_missing_or_unusable_leaves_it_to_the_person() {
+        for bad in [Ok("Sure!".to_owned()), Err(Error::SignedOut)] {
+            let (judgment, asked) = of_all(3, vec![Ok(PASS.to_owned()), bad]);
+            assert!(!judgment.passes);
+            assert_eq!(asked, 2);
+        }
+    }
+
+    /// What comes of answers that take so many seconds each and would all let
+    /// it pass, and how long each was given.
+    fn taking(seconds: &[u64]) -> (bool, Vec<u64>) {
+        let spent = Cell::new(Duration::ZERO);
+        let (mut given, mut seconds) = (Vec::new(), seconds.iter());
+        let clock = || spent.get();
+        let judgment = each_time(3, Duration::from_secs(120), clock, |left| {
+            given.push(left.as_secs());
+            let takes = Duration::from_secs(*seconds.next().unwrap());
+            spent.set(spent.get() + takes);
+            Ok(PASS.to_owned())
+        });
+        (judgment.passes, given)
+    }
+
+    #[test]
+    fn all_answers_together_get_the_time_of_one() {
+        assert_eq!(taking(&[50, 40, 30]), (true, vec![120, 70, 30]));
+        assert_eq!(taking(&[50, 70]), (false, vec![120, 70]), "none is left");
+        // Starting the agent takes time that its own limit does not hold.
+        assert_eq!(taking(&[50, 40, 31]), (false, vec![120, 70, 30]));
+    }
+
+    #[test]
+    fn the_person_is_asked_once_the_calls_of_the_day_are_used_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path()).unwrap();
+        let text = "models.secretary.kind = \"claude\"\n[models.gate]\nkind = \"pi\"\ntimes = 3\nper_day = 0";
+        let config = Config::parse(text).unwrap();
+        let judgment = judge(&places, &config, &json!({}), "", |_| Vec::new());
+        assert!(!judgment.passes);
+        assert!(judgment.why.contains("daily_limit"), "{}", judgment.why);
     }
 
     #[test]

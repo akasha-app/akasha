@@ -146,9 +146,17 @@ pub struct Agent {
     /// it besides the share of the usage limits.
     #[serde(default)]
     pub per_day: Option<u32>,
+    /// How often the Gate model is asked about one action. No other role has
+    /// it.
+    #[serde(default)]
+    times: Option<u32>,
 }
 
 impl Agent {
+    pub fn times(&self) -> u32 {
+        self.times.unwrap_or(1)
+    }
+
     pub fn program(&self) -> PathBuf {
         self.program
             .clone()
@@ -492,6 +500,14 @@ impl Config {
             if !(prefilter.said > 0.0 && prefilter.said < 1.0) {
                 return wrong("triage.prefilter.said must lie between 0 and 1");
             }
+        }
+        let has_times = |role| self.models.of(role).is_some_and(|one| one.times.is_some());
+        if has_times(Role::Secretary) || has_times(Role::Triage) {
+            return wrong("times belongs to models.gate alone");
+        }
+        let gate = self.models.gate.as_ref();
+        if gate.is_some_and(|gate| !(1..=5).contains(&gate.times())) {
+            return wrong("models.gate.times must be between 1 and 5");
         }
         let crew = self.models.crew.as_ref();
         if crew.is_some_and(|crew| crew.parallel == 0 || crew.limit < Duration::from_secs(1)) {
@@ -866,6 +882,27 @@ mod tests {
         assert_eq!((triage.kind, triage.per_day), (AgentKind::Codex, Some(7)));
         let gate = models.of(Role::Gate).unwrap();
         assert_eq!((gate.kind, gate.per_day), (AgentKind::Pi, None));
+    }
+
+    #[test]
+    fn only_the_gate_model_is_asked_more_than_once_and_within_reason() {
+        let gate = |times: &str| {
+            let config = with(&format!("models.gate = {{ kind = \"pi\"{times} }}"))?;
+            Ok::<_, Error>(config.models.of(Role::Gate).unwrap().times())
+        };
+        assert_eq!(gate("").unwrap(), 1);
+        for (times, asked) in [(", times = 1", 1), (", times = 5", 5)] {
+            assert_eq!(gate(times).unwrap(), asked);
+        }
+        for wrong in [", times = 0", ", times = 6", ", times = -1"] {
+            assert!(gate(wrong).is_err(), "{wrong}");
+        }
+        for other in ["triage", "crew"] {
+            let text = format!("models.{other} = {{ kind = \"pi\", times = 1 }}");
+            assert!(with(&text).is_err(), "{other}");
+        }
+        let secretary = "models.secretary = { kind = \"claude\", times = 2 }";
+        assert!(Config::parse(secretary).is_err());
     }
 
     #[test]
