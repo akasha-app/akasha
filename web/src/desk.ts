@@ -454,7 +454,18 @@ const whys: Record<string, () => string> = {
       "It changed since it was agreed to, or more people would see it now.",
       "前に決めた時から中身が変わったか、見える人が増えています。",
     ),
+  beyond_consent: () =>
+    t(
+      "You let the like of this pass until this work is over. By now it is public, more people from outside see it, others are told, it goes out in another name, or nobody knows that any more. To let it go out settles this one alone.",
+      "この仕事が終わるまで聞かないと決めた時から、公開になった、外部の人が増えた、通知先が増えた、名義が変わった、のどれかか、それがわからなくなりました。進めても、この1件だけです。",
+    ),
 };
+/** What ends the silence before the task does. */
+export const stillAsked = () =>
+  t(
+    "You are still asked where it becomes public, more people from outside see it, others are told, it goes out in another name, or nobody knows that any more.",
+    "公開になる、外部の人が増える、通知先が増える、名義が変わる、のどれかか、それがわからなくなった時は、また聞きます。",
+  );
 const lostUndo = (action: Action) =>
   isFinal(action)
     ? t(

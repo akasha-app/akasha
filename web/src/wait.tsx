@@ -28,6 +28,7 @@ import {
   reachWords,
   type SignedOut,
   type Step,
+  stillAsked,
   stillWaits,
   targets,
   unknownWords,
@@ -319,6 +320,9 @@ function LetPass(props: {
             )}
           </For>
         </fieldset>
+        <Show when={until() === "task"}>
+          <p>{stillAsked()}</p>
+        </Show>
       </Show>
     </Confirm>
   );

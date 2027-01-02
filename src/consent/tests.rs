@@ -2169,8 +2169,8 @@ fn what_it_does_more_is_told_from_what_the_person_last_agreed_to() {
     assert_eq!(bench.state("a"), State::Judging);
 }
 
-/// A rule and consent for a task name an account, an action and targets. Who
-/// sees it there is not theirs to say.
+/// A rule names an account, an action and targets, and who sees it there is not
+/// its to say. Consent for a task goes as far as the person saw.
 #[test]
 fn what_is_allowed_beforehand_holds_as_far_as_it_was_given() {
     let wider: Change = |it| {
@@ -2194,9 +2194,9 @@ fn what_is_allowed_beforehand_holds_as_far_as_it_was_given() {
         given.unwrap();
         bench
     };
-    for mut bench in [by_rule(), for_a_task()] {
+    for (mut bench, answer) in [(by_rule(), Answer::Pass), (for_a_task(), Answer::Waiting)] {
         let wider = in_round(2, with(wider, for_task(4, post("a"))));
-        assert_eq!(bench.ask(&wider), Answer::Pass);
+        assert_eq!(bench.ask(&wider), answer);
     }
     // The yes to this very question was given for less.
     for mut bench in [by_rule(), for_a_task()] {
@@ -2207,6 +2207,273 @@ fn what_is_allowed_beforehand_holds_as_far_as_it_was_given() {
         bench.ask(&in_round(2, with(elsewhere, for_task(4, post("a")))));
         assert_eq!(bench.state("a"), State::Waiting);
     }
+}
+
+/// What takes the like of an action further than the person saw.
+const BEYOND: [(&str, Change, Change); 9] = [
+    ("public", |_| {}, |it| reach(it).public = true),
+    ("from outside", |_| {}, |it| reach(it).outside = 1),
+    ("nobody knows who sees it", |_| {}, |it| it.reach = None),
+    ("told", |_| {}, |it| it.notifies = Some(vec!["U4".into()])),
+    ("nobody knows who is told", |_| {}, |it| it.notifies = None),
+    (
+        "in another name",
+        |_| {},
+        |it| it.acts_as = Some(ActsAs::Person),
+    ),
+    ("nobody knows in whose name", |_| {}, |it| it.acts_as = None),
+    (
+        "public after all",
+        |it| it.reach = None,
+        |it| {
+            it.reach = Some(Reach {
+                public: true,
+                ..Reach::default()
+            });
+        },
+    ),
+    (
+        "told after all",
+        |it| it.notifies = None,
+        |it| {
+            it.notifies = Some(vec!["U4".into()]);
+        },
+    ),
+];
+
+/// With the like of it let pass until task 4 ends.
+fn granted_as(then: Change) -> Bench {
+    let mut bench = Bench::new("");
+    bench.ask(&with(then, for_task(4, post("a"))));
+    let now = bench.now;
+    let given = (bench.consent).allow_for_task("a", 9, &bench.studio, now);
+    given.unwrap();
+    bench.agree("a", None);
+    bench
+}
+
+fn like(id: &str, then: Change, now: Change) -> Action {
+    with(now, with(then, for_task(4, saying(id, id))))
+}
+
+#[test]
+fn what_passes_for_a_task_is_asked_about_where_it_goes_further_than_the_person_saw() {
+    for (case, then, now) in BEYOND {
+        let mut bench = granted_as(then);
+        assert_eq!(bench.ask(&like("b", then, now)), Answer::Waiting, "{case}");
+        let shown = bench.consent.pending(State::Waiting).unwrap();
+        assert_eq!(shown.len(), 1, "no model is asked: {case}");
+        assert_eq!(shown[0]["why"], "beyond_consent", "{case}");
+        assert_eq!(bench.ask(&like("c", then, |_| {})), Answer::Pass, "{case}");
+    }
+}
+
+#[test]
+fn who_else_of_their_own_sees_it_is_no_reason_to_ask_about_what_passes_for_a_task() {
+    let harmless: [(&str, Change, Change); 5] = [
+        (
+            "one more",
+            |_| {},
+            |it| {
+                reach(it).members.push("U3".into());
+                reach(it).people += 1;
+            },
+        ),
+        (
+            "one less from outside",
+            |it| reach(it).outside = 2,
+            |it| {
+                reach(it).outside = 1;
+            },
+        ),
+        (
+            "not public any more",
+            |it| reach(it).public = true,
+            |it| {
+                reach(it).public = false;
+                reach(it).outside = 1;
+            },
+        ),
+        (
+            "fewer are told",
+            |it| it.notifies = Some(vec!["U4".into(), "U5".into()]),
+            |it| it.notifies = Some(vec!["U5".into()]),
+        ),
+        (
+            "known after all",
+            |it| it.reach = None,
+            |it| {
+                it.reach = post("a").reach;
+            },
+        ),
+    ];
+    for (case, then, now) in harmless {
+        let mut bench = granted_as(then);
+        assert_eq!(bench.ask(&like("b", then, now)), Answer::Pass, "{case}");
+    }
+}
+
+#[test]
+fn an_answer_to_what_goes_further_settles_that_one_until_it_is_let_pass_as_well() {
+    let wider: Change = |it| it.notifies = Some(vec!["U4".into()]);
+    let other: Change = |it| reach(it).public = true;
+    let both: Change = |it| {
+        it.notifies = Some(vec!["U4".into()]);
+        reach(it).public = true;
+    };
+    let mut bench = granted_as(|_| {});
+    bench.ask(&like("b", |_| {}, wider));
+    bench.agree("b", None);
+    assert_eq!(bench.ask(&like("b", |_| {}, wider)), Answer::Pass);
+    assert_eq!(bench.ask(&like("c", |_| {}, wider)), Answer::Waiting);
+    let now = bench.now;
+    bench.consent.refuse("c", 1, now).unwrap();
+    assert_eq!(bench.ask(&like("d", |_| {}, |_| {})), Answer::Pass);
+
+    bench.ask(&like("e", |_| {}, wider));
+    let given = (bench.consent).allow_for_task("e", 9, &bench.studio, now);
+    assert_eq!(given.unwrap().id, 1, "it is the same consent");
+    assert_eq!(bench.consent.granted().unwrap().len(), 1);
+    bench.restart();
+    assert_eq!(bench.ask(&like("f", |_| {}, wider)), Answer::Pass);
+    assert_eq!(bench.ask(&like("g", |_| {}, |_| {})), Answer::Pass);
+
+    // Each of two was seen, and never both at once.
+    bench.ask(&like("h", |_| {}, other));
+    let given = (bench.consent).allow_for_task("h", 9, &bench.studio, now);
+    given.unwrap();
+    assert_eq!(bench.ask(&like("i", |_| {}, other)), Answer::Pass);
+    assert_eq!(bench.ask(&like("j", |_| {}, both)), Answer::Waiting);
+
+    assert!(bench.consent.take_back(1).unwrap());
+    bench.ask(&like("k", |_| {}, |_| {}));
+    assert_eq!(bench.state("k"), State::Judging, "nothing of it is left");
+}
+
+/// As versions wrote consent down that kept nothing of what the person saw.
+fn as_before(bench: &mut Bench) {
+    let sql = "UPDATE granted SET body=json_remove(body,'$.seen')";
+    let tx = bench.consent.begin().unwrap();
+    assert_eq!(tx.execute(sql, []).unwrap(), 1);
+    tx.commit().unwrap();
+    bench.restart();
+}
+
+#[test]
+fn consent_of_an_earlier_version_goes_as_far_as_what_was_asked_about() {
+    for (case, then, now) in BEYOND {
+        let mut bench = granted_as(then);
+        as_before(&mut bench);
+        assert_eq!(bench.ask(&like("c", then, |_| {})), Answer::Pass, "{case}");
+        assert_eq!(bench.ask(&like("d", then, now)), Answer::Waiting, "{case}");
+        // What they agree to from now on settles that one alone.
+        bench.agree("d", None);
+        bench.restart();
+        assert_eq!(bench.ask(&like("e", then, now)), Answer::Waiting, "{case}");
+    }
+}
+
+#[test]
+fn consent_of_an_earlier_version_goes_no_further_than_any_of_its_like() {
+    for (case, then, now) in BEYOND {
+        // Which of them it was given with was not written down. An answer that
+        // came later, or a failure told later, says nothing of it.
+        let mut bench = Bench::new("");
+        bench.ask(&like("z", then, now));
+        bench.ask(&like("a", then, |_| {}));
+        let at = bench.now;
+        let given = (bench.consent).allow_for_task("a", 9, &bench.studio, at);
+        given.unwrap();
+        bench.agree("a", None);
+        bench.later(60);
+        bench.agree("z", None);
+        as_before(&mut bench);
+        bench.ask(&like("c", then, now));
+        assert_ne!(bench.state("c"), State::Passed, "{case}");
+    }
+}
+
+#[test]
+fn consent_of_an_earlier_version_grows_no_further_where_its_action_came_to_nothing() {
+    let wider: Change = |it| reach(it).public = true;
+    let ends: [fn(&mut Bench); 3] = [
+        |bench| {
+            let now = bench.now;
+            bench.consent.ended("a", false, now).unwrap();
+        },
+        |bench| {
+            bench.later(60 * 24 * 30);
+            let now = bench.now;
+            bench.consent.tidy(now).unwrap();
+        },
+        // What the person had said is written over.
+        |bench| {
+            bench.write(&rule("never", "message.post", "#proofs"));
+            bench.ask(&like("a", |_| {}, |_| {}));
+            bench.write("");
+        },
+    ];
+    for (end, state) in ends
+        .into_iter()
+        .zip([State::Withdrawn, State::Expired, State::Refused])
+    {
+        let mut bench = Bench::new("");
+        bench.ask(&like("z", wider, |_| {}));
+        bench.agree("z", None);
+        bench.ask(&like("z", wider, |_| {}));
+        bench.ask(&like("a", |_| {}, |_| {}));
+        let now = bench.now;
+        let given = (bench.consent).allow_for_task("a", 9, &bench.studio, now);
+        given.unwrap();
+        bench.agree("a", None);
+        end(&mut bench);
+        assert_eq!(bench.state("a"), state);
+        as_before(&mut bench);
+        assert_eq!(bench.ask(&like("b", |_| {}, |_| {})), Answer::Pass);
+        assert_eq!(bench.ask(&like("c", |_| {}, wider)), Answer::Waiting);
+    }
+}
+
+#[test]
+fn consent_of_an_earlier_version_ends_where_nobody_knows_what_was_seen() {
+    let erased: [Change; 2] = [|_| {}, |it| it.targets.clear()];
+    for then in erased {
+        let mut bench = granted_as(then);
+        let now = bench.now;
+        bench.consent.erase_action("a", now).unwrap();
+        as_before(&mut bench);
+        assert!(bench.consent.granted().unwrap().is_empty());
+        bench.ask(&like("b", then, |_| {}));
+        assert_ne!(bench.state("b"), State::Passed);
+    }
+
+    // Asked about again, the record holds what came later.
+    let mut bench = granted_as(|_| {});
+    let wider = like("a", |_| {}, |it| reach(it).public = true);
+    let wider = with(|it| it.arguments = post("a").arguments, wider);
+    assert_eq!(bench.ask(&wider), Answer::Waiting);
+    bench.agree("a", None);
+    as_before(&mut bench);
+    assert!(bench.consent.granted().unwrap().is_empty());
+
+    // Its texts go after a while, and what it was done to and for whom stays.
+    let mut bench = granted_as(|_| {});
+    bench.ask(&for_task(4, post("a")));
+    bench.later(60);
+    let now = bench.now;
+    bench.consent.forget(now).unwrap();
+    as_before(&mut bench);
+    assert_eq!(bench.ask(&like("b", |_| {}, |_| {})), Answer::Pass);
+}
+
+#[test]
+fn whom_it_told_is_found_in_consent_for_a_task_where_it_is_erased() {
+    let mut bench = granted_as(|it| it.notifies = Some(vec!["Mika (U4)".into()]));
+    let now = bench.now;
+    bench.consent.erase_action("a", now).unwrap();
+    assert_eq!(bench.consent.find("Mika").unwrap(), ["granted:1"]);
+    assert!(bench.consent.take_back(1).unwrap());
+    assert!(bench.consent.find("Mika").unwrap().is_empty());
 }
 
 #[test]
