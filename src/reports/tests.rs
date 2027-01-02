@@ -397,3 +397,127 @@ fn one_nobody_read_is_listed_however_many_came_after_it() {
     assert_eq!(listed(1), [3, 1]);
     assert_eq!(listed(9), [3, 2, 1]);
 }
+
+fn passage(text: &str) -> Passage {
+    let record = crate::words::Record {
+        kind: "task".into(),
+        id: 1,
+    };
+    Passage {
+        text: text.into(),
+        from: vec![record],
+    }
+}
+
+/// One report that was just written.
+fn written() -> Bench {
+    let mut bench = Bench::new(&["08:30"], &[]);
+    bench.does(1);
+    bench.until("08:30");
+    bench
+}
+
+#[test]
+fn the_first_that_is_said_to_a_report_stands() {
+    let mut bench = written();
+    let id = bench.last(Kind::Report).id;
+    assert_eq!(bench.reports.to_be_worded().unwrap().len(), 1);
+    let said = [passage("Chairs first.")];
+    bench.reports.word(id, Ok(&said)).unwrap();
+    bench.reports.word(id, Err("too_late")).unwrap();
+    bench.restarts();
+    assert_eq!(bench.reports.to_be_worded().unwrap(), []);
+    let last = bench.last(Kind::Report);
+    assert_eq!((last.passages, last.unwritten), (Some(said.into()), None));
+}
+
+#[test]
+fn what_the_person_was_told_within_a_week_is_not_said_again() {
+    let mut bench = written();
+    let (known, new) = (passage("Chairs  first."), passage("Then the hall."));
+    let first = bench.last(Kind::Report).id;
+    bench
+        .reports
+        .word(first, Ok(&[passage("Chairs first.")]))
+        .unwrap();
+    bench.does(2);
+    bench.until("22 08:30");
+    let second = bench.last(Kind::Report).id;
+    let said = [known.clone(), new.clone(), new.clone()];
+    bench.reports.word(second, Ok(&said)).unwrap();
+    assert_eq!(bench.last(Kind::Report).passages, Some(vec![new]));
+    bench.does(3);
+    bench.sleeps_until("30 08:31");
+    let third = bench.last(Kind::Report).id;
+    assert!(third > second);
+    bench
+        .reports
+        .word(third, Ok(std::slice::from_ref(&known)))
+        .unwrap();
+    assert_eq!(bench.last(Kind::Report).passages, Some(vec![known]));
+}
+
+#[test]
+fn a_report_that_stays_without_words_says_why() {
+    let bench = written();
+    let id = bench.last(Kind::Report).id;
+    bench.reports.word(id, Err("signed_out")).unwrap();
+    let last = bench.last(Kind::Report);
+    assert!(!last.is_to_be_worded() && last.passages.is_none());
+    assert_eq!(last.unwritten.as_deref(), Some("signed_out"));
+}
+
+/// Words that came afterwards would stand where nobody looks, and could not be
+/// said again for a week.
+#[test]
+fn what_was_read_already_gets_no_words() {
+    let mut bench = written();
+    let id = bench.last(Kind::Report).id;
+    let now = bench.last(Kind::Report).at;
+    bench.reports.read(id, now).unwrap();
+    bench
+        .reports
+        .word(id, Ok(&[passage("The chairs are here.")]))
+        .unwrap();
+    let last = bench.last(Kind::Report);
+    assert_eq!(last.passages, None);
+    assert_eq!(last.unwritten.as_deref(), Some("read_already"));
+}
+
+#[test]
+fn erased_words_are_gone_and_the_report_stays() {
+    let bench = written();
+    let id = bench.last(Kind::Report).id;
+    let said = [passage("The secret chairs.")];
+    bench.reports.word(id, Ok(&said)).unwrap();
+    assert_eq!(bench.reports.find_text("secret").unwrap(), [id]);
+    assert!(bench.reports.erase(id).unwrap());
+    assert!(!bench.reports.erase(id).unwrap());
+    assert!(bench.reports.find_text("secret").unwrap().is_empty());
+    assert_eq!(bench.last(Kind::Report).body.done.len(), 1);
+    assert_eq!(
+        bench.reports.to_be_worded().unwrap(),
+        [],
+        "nor asked for anew"
+    );
+    for file in std::fs::read_dir(bench.dir.path().join("data")).unwrap() {
+        let bytes = std::fs::read(file.unwrap().path()).unwrap_or_default();
+        assert!(!bytes.windows(6).any(|part| part == b"secret"));
+    }
+}
+
+#[test]
+fn reports_of_a_version_without_words_are_read_and_not_worded_afterwards() {
+    let mut bench = written();
+    let without = "ALTER TABLE reports DROP COLUMN passages;
+                   ALTER TABLE reports DROP COLUMN unwritten;";
+    bench.reports.0.execute_batch(without).unwrap();
+    for _ in 0..2 {
+        bench.restarts();
+        assert_eq!(bench.reports.to_be_worded().unwrap(), []);
+        assert_eq!(tasks(&bench.last(Kind::Report).body.done), [(1, false)]);
+    }
+    bench.does(2);
+    bench.until("22 08:30");
+    assert_eq!(bench.reports.to_be_worded().unwrap().len(), 1);
+}

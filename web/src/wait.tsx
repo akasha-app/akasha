@@ -695,6 +695,25 @@ const BriefView = (
       </button>
     }
   >
+    <For each={props.brief.passages}>
+      {(passage) => (
+        <>
+          <Prose text={passage.text} html={passage.html} />
+          <p class="hint">
+            {t("From", "元の記録")}:{" "}
+            <For each={passage.from}>
+              {(record) => (
+                <>
+                  <a class="link" href={`/tasks/${record.id}`}>
+                    {props.titles[record.id] ?? record.id}
+                  </a>{" "}
+                </>
+              )}
+            </For>
+          </p>
+        </>
+      )}
+    </For>
     <Waits
       desk={props.desk}
       name={t("Needs your answer", "返事がいる")}

@@ -9,9 +9,11 @@ use akasha::inbox::{Inbox, New, State};
 use akasha::places::Places;
 use akasha::process::Process;
 use akasha::records::{Clerk, Ended, Job, Limit, Outcome, Records, Usage, Whose};
+use akasha::reports::{Facts, Kind as Brief, Reports};
 use akasha::senses::{Change, ChangeKind, Engine, Kind, RawText};
 use akasha::tasks::{Moment, Tasks};
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::symlink;
@@ -1119,6 +1121,29 @@ fn a_triage_model_that_keeps_failing_is_told_of() {
     lab.until(|status| status["unable"].as_array().unwrap().is_empty());
     lab.receive_in_channel(2, json!({ "text": "SECRET" }));
     lab.until(|status| status["problems"]["triage"] == "no_program");
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn a_confined_secretary_puts_a_report_into_words() {
+    let lab = Lab::with_crew(STAND_IN);
+    lab.add_task_at("+1d");
+    let places = Places::at(lab.path("data")).unwrap();
+    let reports = || Reports::open(&places).unwrap();
+    let now = Timestamp::now();
+    let facts = Facts {
+        done: vec![(1, now - Duration::from_secs(60))],
+        ..Facts::default()
+    };
+    let written = reports().write(Brief::Report, now, &facts, now, &TimeZone::UTC);
+    assert!(written.unwrap().is_some());
+    let lab = lab.start();
+    lab.until(|_| reports().to_be_worded().unwrap().is_empty());
+    let worded = reports().latest(1).unwrap().remove(0);
+    assert_eq!(worded.unwritten, None);
+    let passages = worded.passages.unwrap();
+    assert_eq!(passages[0].text, "Look at it first.");
+    assert_eq!(passages[0].from[0].id, 1);
 }
 
 #[test]

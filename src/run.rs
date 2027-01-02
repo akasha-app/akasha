@@ -537,12 +537,7 @@ impl Talk for Work<'_> {
                 {
                     let (places, kind) = (self.places.clone(), self.kind);
                     async move |told: UsageLimitsChangedNotification, _cx| {
-                        // Wake holds turns back by it. A reading that cannot be
-                        // kept leaves the last one in force.
-                        if let Ok(records) = Records::open(&places) {
-                            let usage = usage(&told.usage, Timestamp::now());
-                            let _ = records.note_usage(Whose::Secretary, kind, &usage);
-                        }
+                        note_usage(&places, kind, &told);
                         Ok(())
                     }
                 },
@@ -901,6 +896,15 @@ fn for_tasks(items: &[Item]) -> String {
         .iter()
         .map(|task| format!(" What came of the action for task {task} belongs to it: write it into the task with `akasha task edit {task}@<ref> --note \"...\" --at now`, so that the work goes on from there."))
         .collect()
+}
+
+/// Keeps how much the secretary spent. Wake holds turns back by it. A reading
+/// that cannot be kept leaves the last one in force.
+pub(crate) fn note_usage(places: &Places, kind: AgentKind, told: &UsageLimitsChangedNotification) {
+    if let Ok(records) = Records::open(places) {
+        let usage = usage(&told.usage, Timestamp::now());
+        let _ = records.note_usage(Whose::Secretary, kind, &usage);
+    }
 }
 
 /// What Wake needs of the usage limits the agent told: how much of each

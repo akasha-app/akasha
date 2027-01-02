@@ -351,6 +351,13 @@ a time that was over by then is not made up for.
 
 - One is written only if it has something to say that the last one did not.
 - The person is told of it in their direct conversation, without what it says.
+- The secretary may add a few sentences of its own, which rest on the tasks the
+  report tells of and name them. The model of `secretary` is asked once for each
+  report, without tools. Sentences that name no record, or hold a number that is
+  in none they name, are refused. A report without them is complete.
+- No sentences are asked for while more than `runs.share` of a window of the
+  usage limits is spent or `models.secretary.per_day` is used up, which each
+  question counts towards, nor once a report is ten minutes old.
 - What is of use until later than an hour after the next report waits for that
   report. Where `reports.at` is `[]`, the person is told once when something
   begins to wait.
@@ -427,6 +434,7 @@ their own `erase` and Gate within Akasha.
 | `task:12` | A task with its history. An item on a board stays there, and comes up as a new task while it is open |
 | `errand:4` | An errand with what was asked about it |
 | `run:31` | What was recorded of a run |
+| `report:9` | The sentences the secretary added to a report or a daily report. What it lists stays |
 | `action:12` | The texts of an action that was asked about. One that waits, or was agreed to and has not begun, does not happen |
 | `said:...` | What somebody said, as it was kept to decide on actions |
 | `granted:3` | What passes unasked until a task ends, with the names of its places. The person is asked again |

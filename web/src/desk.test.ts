@@ -108,6 +108,7 @@ const brief = (with_: Partial<Brief>) =>
     ended: [],
     waits: [],
     carried: [],
+    passages: [],
     read: false,
     ...with_,
   }) as Brief;

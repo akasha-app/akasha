@@ -4,6 +4,7 @@ use super::Names;
 use crate::attention::{Aside, Attention, Found, Waits};
 use crate::crew::Crew;
 use crate::error::{Error, Result};
+use crate::markdown;
 use crate::records::Records;
 use crate::reports::{self, Kind, Reports, Step, Written};
 use crate::status::Shown;
@@ -197,16 +198,24 @@ fn brief(of: &Written, titles: &Map<String, Value>) -> Value {
             "ahead": steps(&body.ahead),
         })
     });
+    let unwritten = match of.is_to_be_worded() {
+        true => Some("to_come"),
+        false => of.unwritten.as_deref().filter(|code| !code.is_empty()),
+    };
+    let passages = of.passages.iter().flatten();
+    let passages = passages.map(
+        |one| json!({ "text": one.text, "html": markdown::html(&one.text), "from": one.from }),
+    );
     json!({
         "id": of.id,
+
         "kind": of.kind,
         "planned": of.planned,
         "since": of.since,
         "at": of.at,
-        "by": "records",
-        "unwritten": null,
-        "text": null,
-        "html": null,
+        "by": if of.passages.is_some() { "secretary" } else { "records" },
+        "unwritten": unwritten,
+        "passages": passages.collect::<Vec<_>>(),
         "plan": plan,
         "ended": body.done.iter().map(|step| step.task).collect::<Vec<_>>(),
         "waits": body.waits,

@@ -3,14 +3,14 @@
 
 use crate::agent::{Launch, Own, Talk};
 use crate::components::answer;
-use crate::config::{Agent, Config, Role};
+use crate::config::{Agent, AgentKind, Config, Role};
 use crate::confine::{self, Policy, prepare, temporary};
 use crate::error::{Error, Result};
 use crate::places::Places;
 use crate::program;
 use crate::proxy::{Desk, Hosts, Proxy};
 use crate::records::Records;
-use crate::run::{OPENED, environment, midnight, note_processes, serve_home};
+use crate::run::{OPENED, environment, midnight, note_processes, note_usage, serve_home};
 use crate::standing;
 use acp_adapter::acp::schema::ProtocolVersion;
 use acp_adapter::acp::v1::schema::{
@@ -19,6 +19,7 @@ use acp_adapter::acp::v1::schema::{
     SelectedPermissionOutcome, SessionNotification, SessionUpdate,
 };
 use acp_adapter::acp::{self, Client, ConnectTo};
+use acp_adapter::adapter::ext::UsageLimitsChangedNotification;
 use jiff::Timestamp;
 use serde_json::json;
 use std::io::{Read, Write};
@@ -47,12 +48,26 @@ pub fn ask(places: &Places, config: &Config, role: Role, question: &str) -> Resu
         .models
         .of(role)
         .ok_or_else(|| failed(role, "not_set"))?;
-    let records = Records::open(places)?;
-    let limit = agent.per_day.unwrap_or(u32::MAX);
-    let began = Timestamp::now();
-    if !records.call(role, limit, midnight(), began)? {
+    if !count(&Records::open(places)?, agent, role)? {
         return Err(failed(role, "daily_limit"));
     }
+    ask_counted(places, config, role, question)
+}
+
+/// Counts one call of the role, unless the day has none left.
+pub fn count(records: &Records, agent: &Agent, role: Role) -> Result<bool> {
+    let limit = agent.per_day.unwrap_or(u32::MAX);
+    records.call(role, limit, midnight(), Timestamp::now())
+}
+
+/// As `ask`, for a call that was counted already.
+pub fn ask_counted(places: &Places, config: &Config, role: Role, question: &str) -> Result<String> {
+    let agent = config
+        .models
+        .of(role)
+        .ok_or_else(|| failed(role, "not_set"))?;
+    let records = Records::open(places)?;
+    let began = Timestamp::now();
     let answer = put(places, agent, role, question);
     let now = Timestamp::now();
     match &answer {
@@ -136,6 +151,7 @@ fn carry_out(role: &str, outer: &Path) -> Result<String> {
     let question = Question {
         work: policy.work.clone(),
         question,
+        usage: (role == Role::Secretary).then(|| (places.clone(), agent.kind)),
     };
     let answered = runtime.block_on(async {
         tokio::spawn(note_processes(record));
@@ -151,6 +167,9 @@ fn carry_out(role: &str, outer: &Path) -> Result<String> {
 struct Question {
     work: PathBuf,
     question: String,
+    /// Where the usage limits it hears of are kept, which hold the runs of the
+    /// secretary back.
+    usage: Option<(Places, AgentKind)>,
 }
 
 impl Talk for Question {
@@ -174,6 +193,15 @@ impl Talk for Question {
                         && let ContentBlock::Text(text) = chunk.content
                     {
                         heard.lock().unwrap().push_str(&text.text);
+                    }
+                    Ok(())
+                },
+                acp::on_receive_notification!(),
+            )
+            .on_receive_notification(
+                async move |told: UsageLimitsChangedNotification, _cx| {
+                    if let Some((places, kind)) = &self.usage {
+                        note_usage(places, *kind, &told);
                     }
                     Ok(())
                 },
@@ -226,6 +254,12 @@ pub(crate) fn quoted(value: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::records::Whose;
+    use acp_adapter::acp::Agent;
+    use acp_adapter::acp::v1::ConnectionTo;
+    use acp_adapter::acp::v1::schema::{
+        InitializeResponse, NewSessionResponse, PromptResponse, StopReason,
+    };
 
     #[test]
     fn an_object_is_found_among_other_words() {
@@ -234,6 +268,53 @@ mod tests {
         for wrong in ["", "{", "} {", "no", "[1]", "{a}"] {
             assert!(object(wrong).is_none(), "{wrong}");
         }
+    }
+
+    /// Tells how much of a window is spent and answers.
+    fn agent() -> impl ConnectTo<Client> + 'static {
+        Agent
+            .v1()
+            .on_receive_request(
+                async move |_: InitializeRequest, responder, _cx| {
+                    responder.respond(InitializeResponse::new(ProtocolVersion::V1))
+                },
+                acp::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |_: NewSessionRequest, responder, _cx| {
+                    responder.respond(NewSessionResponse::new("s-1"))
+                },
+                acp::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |_: PromptRequest, responder, cx: ConnectionTo<Client>| {
+                    let usage = json!({
+                        "sessionId": "s-1", "agent": "codex",
+                        "limits": [{ "label": "5h", "window": { "type": "unknown" },
+                                     "percent": 60.0, "severity": "normal" }],
+                    });
+                    let usage: UsageLimitsChangedNotification =
+                        serde_json::from_value(usage).unwrap();
+                    cx.send_notification(usage)?;
+                    responder.respond(PromptResponse::new(StopReason::EndTurn))
+                },
+                acp::on_receive_request!(),
+            )
+    }
+
+    #[tokio::test]
+    async fn what_a_question_to_the_secretary_spends_holds_its_runs_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::at(dir.path()).unwrap();
+        let question = Question {
+            work: dir.path().into(),
+            question: "What matters?".into(),
+            usage: Some((places.clone(), AgentKind::Codex)),
+        };
+        question.with(agent()).await.unwrap();
+        let records = Records::open(&places).unwrap();
+        let kept = records.usage(Whose::Secretary, AgentKind::Codex).unwrap();
+        assert_eq!(kept.unwrap().limits[0].percent, 60.0);
     }
 
     #[test]

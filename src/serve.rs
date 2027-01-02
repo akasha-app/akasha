@@ -21,7 +21,7 @@ use crate::prefilter::{self, Server};
 use crate::process::Process;
 use crate::progress::{self, Doing, Line};
 use crate::records::{Clerk, Ended, Job, Outcome, Records, Run, Whose};
-use crate::reports::{self, Facts, Reports};
+use crate::reports::{self, Facts, Reports, Step, Written};
 use crate::senses::{self, Engine, Watch};
 use crate::shown::Shown;
 use crate::standing::{self, Unable};
@@ -31,6 +31,7 @@ use crate::variables;
 use crate::wake::{
     self, Due, KeptOut, Seat, Situation, Untold, Waiting, Why, plan_errands, spent_until,
 };
+use crate::words::{self, Passage, Record, Source};
 use crate::{ask, planted, run, said, triage, web};
 use akasha_gate::Connector;
 use jiff::tz::TimeZone;
@@ -74,6 +75,12 @@ const PREFILTERED_AT_ONCE: usize = 16;
 /// Among how many of the latest reports one is looked for that the person was
 /// not told of.
 const LATEST_REPORTS: u32 = 50;
+/// How long after a report was written the secretary is still asked for words
+/// to it, such as after a new start of this program.
+const TO_WORD: SignedDuration = SignedDuration::from_mins(10);
+/// The most records the secretary is shown for them, and how much of each text.
+const SOURCES: usize = 60;
+const EXCERPT: usize = 1_500;
 /// How much of a task's history tells whose words are behind it.
 const LOG: u32 = 1000;
 
@@ -125,6 +132,8 @@ pub enum Event {
     SignedOut(SignedOut),
     /// What the model judged, and when it was asked.
     Triaged(Vec<(i64, Verdict)>, Timestamp),
+    /// What the secretary says to a report, or the code of why nothing.
+    Worded(i64, Vec<Record>, std::result::Result<Vec<Passage>, String>),
     /// What the local model made of the messages it was asked about.
     Prefiltered(Vec<(i64, prefilter::Way)>),
     /// What the check before the secretary found among those it was asked
@@ -164,6 +173,9 @@ pub enum Noticed {
 
 pub type Events = mpsc::Sender<Event>;
 
+/// Puts a question to the secretary that it answers without tools.
+type Words = dyn Fn(&Places, &Config, &str) -> Result<String> + Send + Sync;
+
 struct Serve {
     places: Places,
     records: Records,
@@ -195,6 +207,10 @@ struct Serve {
     accounts: Option<Vec<(String, String)>>,
     accounts_since: Timestamp,
     tells: Arc<dyn Tells>,
+    /// Asks the secretary for words to a report, and the reports for which it
+    /// is being asked.
+    words: Arc<Words>,
+    wording: HashSet<i64>,
     /// The person is being told that something waits.
     telling: bool,
     /// The same for what cannot wait, and for reports.
@@ -251,6 +267,10 @@ pub fn serve(places: &Places, key: Key, services: Vec<Connector>) -> Result<()> 
         accounts: None,
         accounts_since: Timestamp::MIN,
         tells: Arc::new(outside.clone()),
+        words: Arc::new(|places, config, question| {
+            ask::ask_counted(places, config, Role::Secretary, question)
+        }),
+        wording: HashSet::new(),
         telling: false,
         calling: false,
         noticing: false,
@@ -331,8 +351,22 @@ impl Serve {
                 let noted = self.consent.note_signed_out(now);
                 self.note("consent", noted);
             }
+            Event::Worded(report, seen, said) => {
+                self.wording.remove(&report);
+                // What was erased meanwhile would come back with the words.
+                // The secretary is asked anew without it.
+                let gone = self.is_any_gone(&seen);
+                if self.note("tasks", gone) != Some(false) {
+                    return Ok(());
+                }
+                let said = said.as_deref().map_err(String::as_str);
+                let worded = self.reports.word(report, said);
+                let worded = worded.and_then(|()| self.take_back_words(report, &seen));
+                self.note("reports", worded);
+            }
             Event::Triaged(verdicts, asked) => {
                 self.triaging.clear();
+
                 for (n, verdict) in verdicts {
                     // Not the time of the answer: what can wait until the
                     // reading the model was told of must not miss it.
@@ -563,6 +597,8 @@ impl Serve {
         }
         started |= self.send_crew(&mut plan.waiting)?;
         alarm.ring_at(self.write_reports(now));
+        let worded = self.word_reports(now);
+        self.note("reports", worded);
         self.tell_waiting(now);
         alarm.ring_at(self.tell_conversations(now));
 
@@ -1779,6 +1815,154 @@ impl Serve {
         Ok(())
     }
 
+    /// Asks the secretary for words to what was just written. What keeps it
+    /// from answering is found out first, and then the report goes without.
+    fn word_reports(&mut self, now: Timestamp) -> Result<()> {
+        for one in self.reports.to_be_worded()? {
+            if self.wording.contains(&one.id) {
+                continue;
+            }
+            if let Some(code) = self.leaves_unworded(&one, now)? {
+                self.reports.word(one.id, Err(code))?;
+                continue;
+            }
+            let sources = self.sources_of_report(&one)?;
+            let seen = sources.iter().map(|source| source.record.clone()).collect();
+            if sources.is_empty() {
+                self.reports.word(one.id, Ok(&[]))?;
+                continue;
+            }
+            // Here and not in the thread, as runs are started by a count that
+            // was read a moment before.
+            let secretary = &self.config.models.secretary;
+            if !ask::count(&self.records, secretary, Role::Secretary)? {
+                self.reports.word(one.id, Err("daily_limit"))?;
+                continue;
+            }
+            let here = now.to_zoned_datetime(TimeZone::system());
+            let question = words::question(one.kind, &here, self.config.language(), &sources);
+            self.wording.insert(one.id);
+            let (places, config) = (self.places.clone(), self.config.clone());
+            let (events, ask) = (self.events.clone(), self.words.clone());
+            std::thread::spawn(move || {
+                let said = match ask(&places, &config, &question) {
+                    Ok(answer) => words::read(&answer, &sources)
+                        .ok_or_else(|| "not_by_the_records".to_owned()),
+                    Err(error) => Err(code(&error)),
+                };
+                let _ = events.blocking_send(Event::Worded(one.id, seen, said));
+            });
+        }
+        Ok(())
+    }
+
+    /// Why the secretary is not asked for words to it, if it is not.
+    fn leaves_unworded(&self, one: &Written, now: Timestamp) -> Result<Option<&'static str>> {
+        if one.is_read {
+            return Ok(Some(reports::READ_ALREADY));
+        }
+        if now.duration_since(one.at) > TO_WORD {
+            return Ok(Some("too_late"));
+        }
+        if let Some(out) = self.kept_out()?.filter(|out| out.until > now) {
+            return Ok(Some(match out.signed_out {
+                true => "signed_out",
+                false => "unable",
+            }));
+        }
+        let used = self.records.created_since(run::midnight())?;
+        let limit = self.config.models.secretary.per_day;
+        if limit.is_some_and(|limit| used >= limit) {
+            return Ok(Some("daily_limit"));
+        }
+        Ok(self.held_back(now)?.map(|_| "usage_share"))
+    }
+
+    /// The tasks it tells of, with what the secretary wrote into them.
+    fn sources_of_report(&mut self, one: &Written) -> Result<Vec<Source>> {
+        let body = &one.body;
+        let steps = |why: &'static str, of: &[Step]| {
+            let of = of
+                .iter()
+                .map(move |step| (why, step.task, Some(step.at), None));
+            of.collect::<Vec<_>>()
+        };
+        let asked = |why: &'static str, of: &[String]| {
+            let of = of.iter().filter_map(move |id| {
+                let asked = id.strip_prefix("question:")?;
+                let (task, _) = asked.split_once('.')?;
+                Some((why, task.parse().ok()?, None, Some(asked.to_owned())))
+            });
+            of.collect::<Vec<_>>()
+        };
+        let (told, done) = body.done.iter().partition::<Vec<Step>, _>(|step| step.seen);
+        let all = [
+            steps("done", &done),
+            asked("waits for an answer", &body.waits),
+            asked("still waits for an answer", &body.carried),
+            steps("comes tomorrow", &body.tomorrow),
+            steps("comes later", &body.ahead),
+            steps("done, as the last report told", &told),
+        ];
+        let there = self.outside.titles();
+        let mut sources = Vec::new();
+        for (why, task, at, asked) in all.into_iter().flatten().take(SOURCES) {
+            let Some(mut shown) = self.shown(task)? else {
+                continue;
+            };
+            // It was answered since, or asks something else.
+            if asked.is_some_and(|asked| shown["task"]["asked"]["id"] != asked) {
+                continue;
+            }
+            // The board keeps the title, and may not have been read yet.
+            if shown["task"]["title"].is_null() {
+                shown["task"]["title"] = json!(there.get(&task));
+            }
+            let shown = shown_to_word(&shown, why, at);
+            let says = ["title", "for", "report", "question"];
+            if says.iter().all(|field| shown[*field].is_null()) {
+                continue;
+            }
+            sources.push(Source {
+                record: Record {
+                    kind: "task".into(),
+                    id: task,
+                },
+                shown,
+            });
+        }
+        Ok(sources)
+    }
+
+    /// The task with its history, unless it was erased.
+    fn shown(&mut self, task: i64) -> Result<Option<Value>> {
+        let show = json!({ "task": task.to_string(), "log": LOG });
+        match self.ask_tasks("show", show) {
+            Ok(shown) => Ok(Some(shown)),
+            Err(Error::Component { code, .. }) if code == "unknown_task" => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Removes the words again if one of these tasks was erased while they were
+    /// written. Whoever erases one looks for words only after it is gone, so
+    /// that either of the two finds them.
+    fn take_back_words(&mut self, report: i64, seen: &[Record]) -> Result<()> {
+        if self.is_any_gone(seen)? {
+            self.reports.erase(report)?;
+        }
+        Ok(())
+    }
+
+    fn is_any_gone(&mut self, seen: &[Record]) -> Result<bool> {
+        for record in seen {
+            if self.shown(record.id)?.is_none() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// What is to be done next about the message that tells of reports.
     fn step_reports(&mut self, now: Timestamp) -> Result<attention::Step> {
         let written = self.reports.latest(LATEST_REPORTS)?;
@@ -1786,7 +1970,9 @@ impl Serve {
         let words =
             |kinds: &[reports::Kind]| outside::written(kinds, &link, self.config.language());
         let (times, zone) = (&self.config.reports, TimeZone::system());
-        let is_to_come = |after| self.reports.is_more_to_come(after, times, &zone);
+        let is_worded = !written.iter().any(Written::is_to_be_worded);
+        let is_to_come =
+            |after| Ok(!is_worded || self.reports.is_more_to_come(after, times, &zone)?);
         self.attention
             .step_reports(&written, is_to_come, now, words)
     }
@@ -1969,6 +2155,43 @@ fn reason(ended: &Ended) -> String {
         Some(error) => format!("{outcome} ({error})"),
         None => outcome.into(),
     }
+}
+
+/// What the model learns of a task when it words a report.
+fn shown_to_word(shown: &Value, why: &str, at: Option<Timestamp>) -> Value {
+    let (task, is_asked) = (&shown["task"], at.is_none());
+    let here = |at: Timestamp| {
+        let at = at.to_zoned_datetime(TimeZone::system());
+        at.strftime("%Y-%m-%d %H:%M").to_string()
+    };
+    let time = |value: &Value| value.as_str().and_then(|at| at.parse().ok()).map(here);
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map(|text| text.chars().take(EXCERPT).collect())
+    };
+    let mut log = shown["log"].as_array().into_iter().flatten();
+    let report = log.find(|entry| {
+        let is_then = entry["at"].as_str().and_then(|at| at.parse().ok()) == at;
+        entry["event"] == "done" && is_then && !is_asked
+    });
+    let asked = |name: &str| text(&task[name]).filter(|_| is_asked);
+    let fields: [(&str, Option<String>); 8] = [
+        ("why_it_is_listed", Some(why.into())),
+        ("title", text(&task["title"])),
+        ("for", text(&task["why"])),
+        ("at", at.map(here)),
+        ("report", report.and_then(|entry| text(&entry["text"]))),
+        ("question", asked("question")),
+        (
+            "answer_is_of_use_until",
+            time(&task["until"]).filter(|_| is_asked),
+        ),
+        ("because", asked("because")),
+    ];
+    let fields = fields.into_iter();
+    let fields = fields.filter_map(|(name, text)| Some((name.to_owned(), json!(text?))));
+    Value::Object(fields.collect())
 }
 
 /// What went wrong, in one word where the part that failed has one.
@@ -2382,7 +2605,7 @@ mod tests {
 
         fn count_at(&mut self, now: Timestamp) -> Option<usize> {
             self.serve.tell_waiting(now);
-            while self.serve.telling || self.serve.calling {
+            while self.serve.telling || self.serve.calling || !self.serve.wording.is_empty() {
                 let told = self.events.blocking_recv().unwrap();
                 self.serve.take(told).unwrap();
             }
@@ -2451,6 +2674,8 @@ mod tests {
                 accounts: None,
                 accounts_since: Timestamp::MIN,
                 tells: told.clone(),
+                words: Arc::new(|_, _, _| Ok(r#"{"passages":[]}"#.into())),
+                wording: HashSet::new(),
                 telling: false,
                 calling: false,
                 noticing: false,
@@ -2986,6 +3211,8 @@ mod tests {
         /// What a look at the work does about reports and the messages.
         fn looks_at(&mut self, now: Timestamp) {
             self.serve.write_reports(now);
+            self.serve.word_reports(now).unwrap();
+            self.count_at(now);
             self.count_at(now);
         }
 
@@ -3076,6 +3303,296 @@ mod tests {
         let last = lab.serve.reports.latest(9).unwrap();
         assert_eq!(last.len(), before + 1);
         assert_eq!(last[0].body.waits, ["account:hub"]);
+    }
+
+    /// What the secretary answers when it is asked for words, and the
+    /// questions put to it.
+    fn answers(lab: &mut Lab, answer: &str) -> Arc<std::sync::Mutex<Vec<String>>> {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (noted, answer) = (asked.clone(), answer.to_owned());
+        lab.serve.words = Arc::new(move |_, _, question| {
+            noted.lock().unwrap().push(question.into());
+            Ok(answer.clone())
+        });
+        asked
+    }
+
+    /// One task that is done and one that asks, with a report on both tomorrow.
+    fn to_report(answer: &str) -> (Lab, Arc<std::sync::Mutex<Vec<String>>>) {
+        let mut lab = Lab::new(false, "");
+        lab.serve.config.reports = times(&["18:00"], &[]);
+        let asked = answers(&mut lab, answer);
+        lab.looks_at(Timestamp::now() - SignedDuration::from_mins(1));
+        lab.reported("studio/C1");
+        lab.asks(2);
+        (lab, asked)
+    }
+
+    const PACKED: &str = r#"{"passages":[{"text":"The proofs can go out once you chose.",
+        "from":[{"source":"task:1","words":"Packed"},{"source":"task:2","words":"Which one?"}]}]}"#;
+
+    #[test]
+    fn the_secretary_puts_a_report_into_words_by_what_it_tells_of() {
+        let (mut lab, asked) = to_report(PACKED);
+        for minute in [0, 1, 5] {
+            lab.looks_at(tomorrow(18, minute));
+            lab.opens_again();
+        }
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 1, "once, whatever follows");
+        for part in ["Pack the proofs", "Packed", "Which one?"] {
+            assert!(asked[0].contains(part), "{part}");
+        }
+        let last = lab.serve.reports.latest(1).unwrap().remove(0);
+        let passages = last.passages.unwrap();
+        assert_eq!(passages[0].text, "The proofs can go out once you chose.");
+        assert_eq!(passages[0].from.len(), 2);
+        assert_eq!(lab.told.all(), ["calls: Your report is ready."]);
+    }
+
+    /// A tracker on which a new item can be made, and nothing else.
+    struct Made;
+
+    impl tasks::Tracker for Made {
+        fn create(&self, title: &str, _: &str, _: &str) -> tasks::Result<tasks::Item> {
+            Ok(tasks::Item {
+                id: title.into(),
+                url: None,
+                title: title.into(),
+                body: None,
+                stage: tasks::Stage::NotStarted,
+                takes_words: true,
+                comments: Vec::new(),
+                comments_more: false,
+            })
+        }
+
+        fn list_open(&self) -> tasks::Result<Vec<tasks::Item>> {
+            unreachable!()
+        }
+
+        fn read(&self, _: &str, _: bool) -> tasks::Result<tasks::Item> {
+            unreachable!()
+        }
+
+        fn once_there(&self, _: tasks::Edit) -> tasks::Edit {
+            unreachable!()
+        }
+
+        fn change(&self, _: &str, _: &tasks::Edit, _: &str) -> tasks::Result<()> {
+            unreachable!()
+        }
+
+        fn comment(&self, _: &str, _: &str, _: &str) -> tasks::Result<()> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn what_comes_of_the_tasks_on_a_board_is_reported_by_its_name_or_without_words() {
+        for tracker in [
+            "{ kind = \"github-project\", account = \"github\", board = \"Studio\" }",
+            "{ kind = \"linear\", account = \"linear\", team = \"Studio\" }",
+        ] {
+            let mut lab = Lab::new(false, "");
+            let asked = answers(&mut lab, r#"{"passages":[]}"#);
+            let config = format!("models.secretary.kind = \"claude\"\ntasks.tracker = {tracker}");
+            lab.serve.config = Config::parse(&config).unwrap();
+            lab.serve.config.reports = times(&[], &["18:00"]);
+            lab.looks_at(Timestamp::now() - SignedDuration::from_mins(1));
+            let board = lab.serve.config.tasks.board().unwrap().clone();
+            lab.serve.outside.set_board(Some(&board));
+            lab.serve.tasks.show_items_at(Some(board.place()));
+            let there = Tasks::open(&lab.serve.places.tasks()).unwrap();
+            let mut there = there.with_items_at(board.place(), Some(Box::new(Made)));
+            for (title, days) in [("Dry the proofs", 1), ("Pour the glaze", 3)] {
+                let at = tomorrow(9, 0) + SignedDuration::from_hours(24 * days);
+                let add = json!({ "title": title, "brief": true, "at": at.to_string() });
+                let Value::Object(add) = add else {
+                    unreachable!("an object");
+                };
+                there.handle("add", add, Moment::current).unwrap();
+            }
+
+            // Nothing but the times is known before the board was read.
+            lab.looks_at(tomorrow(18, 0));
+            let report = lab.serve.reports.latest(1).unwrap().remove(0);
+            let of = |steps: &[Step]| steps.iter().map(|step| step.task).collect::<Vec<_>>();
+            assert_eq!(of(&report.body.tomorrow), [1], "{tracker}");
+            assert_eq!(of(&report.body.ahead), [2], "{tracker}");
+            assert_eq!(report.passages, Some(Vec::new()));
+            assert!(asked.lock().unwrap().is_empty(), "{tracker}");
+
+            let titles = [(1, "Dry the proofs"), (2, "Pour the glaze")];
+            let titles = titles.map(|(id, title)| (id, title.to_owned()));
+            lab.serve.outside.note_read(&board, HashMap::from(titles));
+            let sources = lab.serve.sources_of_report(&report).unwrap();
+            let shown = sources.iter().map(|source| {
+                let shown = &source.shown;
+                (shown["title"].clone(), shown["why_it_is_listed"].clone())
+            });
+            let meant = [
+                (json!("Dry the proofs"), json!("comes tomorrow")),
+                (json!("Pour the glaze"), json!("comes later")),
+            ];
+            assert_eq!(shown.collect::<Vec<_>>(), meant, "{tracker}");
+        }
+    }
+
+    #[test]
+    fn a_report_is_told_of_only_once_its_words_are_there_or_cannot_come() {
+        let (mut lab, _) = to_report(PACKED);
+        let now = tomorrow(18, 0);
+        lab.serve.write_reports(now);
+        // As while the secretary thinks.
+        let id = lab.serve.reports.latest(1).unwrap()[0].id;
+        let waits = lab.serve.waits(now).unwrap();
+        lab.serve.wording.insert(id);
+        lab.serve.word_reports(now).unwrap();
+        lab.serve.call(&waits, now);
+        assert!(!lab.serve.calling);
+        // This program ended meanwhile, and nobody answers any more.
+        lab.serve.wording.clear();
+        lab.looks_at(tomorrow(18, 30));
+        let last = lab.serve.reports.latest(1).unwrap().remove(0);
+        assert_eq!(last.unwritten.as_deref(), Some("too_late"));
+        assert_eq!(lab.told.all(), ["calls: Your report is ready."]);
+    }
+
+    #[test]
+    fn what_was_erased_while_the_secretary_thought_does_not_come_back() {
+        let (mut lab, asked) = to_report(r#"{"passages":[]}"#);
+        let now = tomorrow(18, 0);
+        lab.serve.write_reports(now);
+        let id = lab.serve.reports.latest(1).unwrap()[0].id;
+        lab.serve.wording.insert(id);
+        let record = Record {
+            kind: "task".into(),
+            id: 1,
+        };
+        let said = Passage {
+            text: "Packed.".into(),
+            from: vec![record.clone()],
+        };
+        assert!(lab.serve.tasks.erase(1).unwrap());
+        let worded = Event::Worded(id, vec![record], Ok(vec![said]));
+        lab.serve.take(worded).unwrap();
+        assert_eq!(lab.serve.reports.latest(1).unwrap()[0].passages, None);
+        lab.looks_at(now);
+        let asked = asked.lock().unwrap();
+        assert!(asked.len() == 1 && !asked[0].contains("Packed"));
+    }
+
+    #[test]
+    fn nobody_is_asked_about_a_report_that_was_read_or_a_question_it_does_not_hold() {
+        let (mut lab, asked) = to_report(PACKED);
+        let now = tomorrow(18, 0);
+        lab.serve.write_reports(now);
+        let report = lab.serve.reports.latest(1).unwrap().remove(0);
+        let names = |lab: &mut Lab| {
+            let sources = lab.serve.sources_of_report(&report).unwrap();
+            let names = sources.iter().map(|source| source.record.id);
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(names(&mut lab), [1, 2]);
+        let shown = lab.serve.ask_tasks("show", json!({ "task": "2" })).unwrap();
+        let again = json!({ "task": shown["task"]["ref"], "question": "Which glaze?" });
+        lab.serve.ask_tasks("ask", again).unwrap();
+        assert_eq!(names(&mut lab), [1]);
+
+        lab.serve.reports.read(report.id, now).unwrap();
+        lab.serve.word_reports(now).unwrap();
+        assert!(asked.lock().unwrap().is_empty());
+        let last = lab.serve.reports.latest(1).unwrap().remove(0);
+        assert_eq!(last.unwritten.as_deref(), Some("read_already"));
+    }
+
+    /// The person can erase a task between the look at it and the writing.
+    #[test]
+    fn words_that_were_written_while_their_task_was_erased_go_as_well() {
+        let (mut lab, _) = to_report(PACKED);
+        lab.looks_at(tomorrow(18, 0));
+        let worded = lab.serve.reports.latest(1).unwrap().remove(0);
+        let from = worded.passages.unwrap().remove(0).from;
+        lab.serve.take_back_words(worded.id, &from).unwrap();
+        let words = |lab: &Lab| lab.serve.reports.latest(1).unwrap().remove(0).passages;
+        assert!(words(&lab).is_some(), "nothing is gone");
+        assert!(lab.serve.tasks.erase(1).unwrap());
+        lab.serve.take_back_words(worded.id, &from).unwrap();
+        assert_eq!(words(&lab), None);
+    }
+
+    #[test]
+    fn an_agent_that_could_not_work_a_while_ago_is_asked_again() {
+        let (mut lab, asked) = to_report(PACKED);
+        let now = Timestamp::now();
+        let code = Error::SignedOut.code();
+        let records = &lab.serve.records;
+        records
+            .note_failure(standing::SECRETARY, code, now, now)
+            .unwrap();
+        lab.serve.write_reports(tomorrow(18, 0));
+        let one = lab.serve.reports.latest(1).unwrap().remove(0);
+        let why = lab.serve.leaves_unworded(&one, one.at);
+        assert_eq!(why.unwrap(), None);
+        let soon = Written { at: now, ..one };
+        let why = lab.serve.leaves_unworded(&soon, now);
+        assert_eq!(why.unwrap(), Some("signed_out"));
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_report_goes_without_words_that_do_not_hold_or_did_not_come() {
+        let (mut lab, asked) = to_report(&PACKED.replace("Packed", "Lost"));
+        lab.looks_at(tomorrow(18, 0));
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        let (mut mute, _) = to_report("");
+        mute.serve.words = Arc::new(|_, _, _| Err(Error::SignedOut));
+        mute.looks_at(tomorrow(18, 0));
+        for (lab, why) in [(lab, "not_by_the_records"), (mute, "signed_out")] {
+            let last = lab.serve.reports.latest(1).unwrap().remove(0);
+            assert_eq!(last.passages, None);
+            assert_eq!(last.unwritten.as_deref(), Some(why));
+            assert_eq!(last.body.waits.len(), 1, "the report is there");
+            assert_eq!(lab.told.all(), ["calls: Your report is ready."]);
+        }
+    }
+
+    #[test]
+    fn the_secretary_is_not_asked_for_words_beyond_the_runs_of_a_day() {
+        let (mut lab, asked) = to_report(PACKED);
+        lab.serve.config.models.secretary.per_day = Some(1);
+        let now = Timestamp::now();
+        let call = lab
+            .serve
+            .records
+            .call(Role::Secretary, 9, run::midnight(), now);
+        assert!(call.unwrap());
+        lab.looks_at(tomorrow(18, 0));
+        assert!(asked.lock().unwrap().is_empty());
+        let last = lab.serve.reports.latest(1).unwrap().remove(0);
+        assert_eq!(last.unwritten.as_deref(), Some("daily_limit"));
+        // Nor does a task get a run that the words already took.
+        assert_eq!(lab.serve.situation(&[]).unwrap().today, 1);
+        assert!(lab.serve.held_back(now).unwrap().is_some());
+    }
+
+    /// A run is started by the count this loop read a moment before, so a
+    /// thread must not change it in between.
+    #[test]
+    fn words_are_counted_before_anybody_thinks_about_them() {
+        let (mut lab, _) = to_report(PACKED);
+        let now = tomorrow(18, 0);
+        lab.serve.write_reports(now);
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        lab.serve.words = Arc::new(move |_, _, _| {
+            let _ = wait.lock().unwrap().recv();
+            Err(Error::SignedOut)
+        });
+        lab.serve.word_reports(now).unwrap();
+        assert_eq!(lab.serve.situation(&[]).unwrap().today, 1);
+        drop(go);
     }
 
     #[test]

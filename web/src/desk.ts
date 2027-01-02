@@ -96,12 +96,21 @@ export interface Step {
   seen: boolean;
 }
 
+export interface Passage {
+  text: string;
+  html: string | null;
+  /** The records it rests on. */
+  from: { kind: string; id: number }[];
+}
+
 /** What is written at the times the person set. A daily report asks nothing. */
 export interface Brief {
   id: number;
   kind: "report" | "daily";
   planned: string;
   at: string;
+  /** What the secretary says to it, which can be nothing. */
+  passages: Passage[];
   plan: { done: Step[]; tomorrow: Step[]; ahead: Step[] } | null;
   /** The tasks that were done. */
   ended: number[];

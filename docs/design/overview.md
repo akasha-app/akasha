@@ -101,6 +101,7 @@ Pi serve every role.
 | Role | Sees | Can do |
 | --- | --- | --- |
 | `secretary` | What its work needs | Use tools, confined |
+| `secretary`, for the words of a [report](desk.md#the-words-of-the-secretary) | The tasks the report tells of | Answer |
 | `crew` | The errand, and what the person's own agent sees | What the person's own agent can |
 | `triage` | Items, and what memory and Tasks hold about them | Answer |
 | `gate` | One outgoing action, the person's words and policy, what memory holds about it | Answer |
@@ -150,7 +151,7 @@ still started with its own instructions.
 | Gate inside `akasha serve`, asking Akasha as a hook; the way of a run to it; accounts on the Desk | Built. Claude Code and Codex listed and called its tools, unconfined and with a stand-in for the model. Whole calls were tried with a stand-in for the agent and one for the service, never with a real account |
 | Showing what a run does, and telling a conversation what waits | [Built](talking.md#what-it-does-at-the-moment). Tried with a stand-in for the service, never with a real one |
 | Interrupting the person for [what cannot wait](desk.md#what-cannot-wait) | Built; tried with a stand-in for the service, never with a real one. The page has no buttons yet to set something aside |
-| [Reports and daily reports](desk.md#reports-and-daily-reports) at set times | Built from the records alone; the message tried with a stand-in for the service, never with a real one |
+| [Reports and daily reports](desk.md#reports-and-daily-reports) at set times | Built; the words of the secretary tried with Claude Code on made-up days only, the message tried with a stand-in for the service, never with a real one |
 | Letting other AIs in on the Desk | [Built](desk.md#other-ais); tried in a browser, and with calls to a stand-in for a service; never with a real AI |
 | The Gate model telling whether words that did not name the secretary are meant for it | Built |
 | The Gate model judging the level of what is told, going by earlier consent for a colleague, and refusing what is meant to harm | Not built |
