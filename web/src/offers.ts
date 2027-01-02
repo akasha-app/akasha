@@ -51,6 +51,7 @@ const arrives: Record<string, () => string> = {
       "What changes in the next seven days arrives",
       "7日先までの予定の変更が届きます",
     ),
+  linear: () => t("Notifications arrive", "通知が届きます"),
 };
 const silent = () =>
   t("It can be used. Nothing arrives", "使えます。届くものはありません");
@@ -298,9 +299,16 @@ export function notes(offer: Offer, way: Way): string[] {
           ),
     );
   }
+  if (service === "linear")
+    said.push(
+      t(
+        "Gate looks every few minutes at your inbox there. Of what is new its kind and its link arrive, without what anybody wrote.",
+        "数分おきに Linear の受信トレイを見て、新しい通知の種類とリンクを届けます。書かれた文は届きません。",
+      ),
+    );
   const isKnown = service === "slack" || service === "github";
   if (names[service] && !isKnown) {
-    if (!isOfGoogle(service))
+    if (!arrives[service])
       said.push(
         t(
           "Nothing that happens there arrives.",

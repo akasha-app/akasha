@@ -1160,30 +1160,36 @@ impl Consent {
 
     /// The accounts the person has to sign in to again, as was known last.
     pub fn signed_out(&mut self) -> Result<BTreeSet<String>> {
-        self.accounts_seen("signed_out")
+        accounts_seen(&self.connection, "signed_out")
     }
 
     /// Those of them that would tell of what arrives there.
     pub fn silent(&mut self) -> Result<BTreeSet<String>> {
-        self.accounts_seen("silent")
-    }
-
-    fn accounts_seen(&mut self, what: &str) -> Result<BTreeSet<String>> {
-        let sql = "SELECT mark FROM seen WHERE what=?";
-        let found = self.connection.query_row(sql, [what], |row| row.get(0));
-        let mark: Option<String> = found.optional()?;
-        Ok(mark.map_or_else(|| Ok(BTreeSet::new()), |mark| serde_json::from_str(&mark))?)
+        accounts_seen(&self.connection, "silent")
     }
 
     /// Of one in doubt, what was known before stands.
     pub fn note_signed_out(&mut self, now: SignedOut) -> Result<()> {
+        let tx = self.begin()?;
         for (what, ended) in [("signed_out", now.ended), ("silent", now.silent)] {
-            let before = self.accounts_seen(what)?;
+            let before = accounts_seen(&tx, what)?;
             let still = before.intersection(&now.in_doubt).cloned();
             let all: BTreeSet<String> = ended.into_iter().chain(still).collect();
-            self.note_seen(what, &serde_json::to_string(&all)?)?;
+            note_seen(&tx, what, &serde_json::to_string(&all)?)?;
         }
-        Ok(())
+        Ok(tx.commit()?)
+    }
+
+    /// The person signed in to it again. Gate may not be able to tell for long.
+    pub fn note_signed_in(&mut self, account: &str) -> Result<()> {
+        let tx = self.begin()?;
+        for what in ["signed_out", "silent"] {
+            let mut still = accounts_seen(&tx, what)?;
+            if still.remove(account) {
+                note_seen(&tx, what, &serde_json::to_string(&still)?)?;
+            }
+        }
+        Ok(tx.commit()?)
     }
 
     /// An empty file at the first look is no change.
@@ -1200,9 +1206,7 @@ impl Consent {
     }
 
     fn note_seen(&mut self, what: &str, mark: &str) -> Result<()> {
-        let sql = "INSERT OR REPLACE INTO seen VALUES(?,?)";
-        self.connection.execute(sql, [what, mark])?;
-        Ok(())
+        note_seen(&self.connection, what, mark)
     }
 
     /// The sentences the person wrote for the model.
@@ -1352,6 +1356,19 @@ type Pins = BTreeMap<(String, String), String>;
 /// Connections and the actions of rules that hold for them, and whether the
 /// action is gone there.
 type Had = BTreeMap<(String, String), bool>;
+
+fn note_seen(connection: &Connection, what: &str, mark: &str) -> Result<()> {
+    let sql = "INSERT OR REPLACE INTO seen VALUES(?,?)";
+    connection.execute(sql, [what, mark])?;
+    Ok(())
+}
+
+fn accounts_seen(connection: &Connection, what: &str) -> Result<BTreeSet<String>> {
+    let sql = "SELECT mark FROM seen WHERE what=?";
+    let found = connection.query_row(sql, [what], |row| row.get(0));
+    let mark: Option<String> = found.optional()?;
+    Ok(mark.map_or_else(|| Ok(BTreeSet::new()), |mark| serde_json::from_str(&mark))?)
+}
 
 fn had(tx: &Transaction) -> Result<Had> {
     let mut statement = tx.prepare("SELECT connection,action,lost FROM had")?;

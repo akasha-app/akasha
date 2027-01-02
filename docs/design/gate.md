@@ -320,6 +320,13 @@ look like one whose sign-in may have ended.
 
 - Of a mail only the beginning comes. It is marked as cut for the secretary and the
   models, and the Desk says so.
+- Of a notification in the inbox of Linear only its kind, such as `issueMention`, and
+  its link come, and nothing of what anybody wrote. The secretary can look up the rest
+  with the tools of the account.
+- Where Gate cannot read what the service answers, nothing arrives and Gate looks
+  again later. What came meanwhile arrives then, as long as the service still lists
+  it and an earlier look succeeded. What the first one finds is no news. Accounts says that nothing arrives now, and asks for no sign-in, since none
+  has ended.
 - A rule that forbids reading keeps it out only where it names the tool Gate looks
   with. One that forbids another tool, even one that reads, does not.
 - Who did it is never known. What the secretary did there itself comes back too, and
