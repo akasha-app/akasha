@@ -147,9 +147,11 @@ this text to that channel. Gate answers questions about it:
 | Reaching | Someone else sees it or is told | The model looks at it |
 | Final | It cannot be undone | The model looks at it |
 
-An action that is both reaching and final is shown as both. Deleting a
-message does not make it unsaid, so whatever reaches someone counts as
-final for the question too.
+An action that is both reaching and final is shown as both. It has one class,
+so the model and the person are told apart from it whether it can be undone,
+cannot, or nobody knows. That is a fact of Gate's. Deleting a message does not
+make it unsaid, so Gate says of one that reaches someone that it cannot be
+undone, while a field of a board can be set back whoever saw it.
 
 - **The class depends on the content, not only on the operation.** A
   calendar entry is private until it has a guest. A message is private in

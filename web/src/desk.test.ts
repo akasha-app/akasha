@@ -3,6 +3,7 @@ import {
   type Action,
   type Brief,
   type Desk,
+  isFinal,
   isNamed,
   likes,
   outcomes,
@@ -79,6 +80,14 @@ test("several go by the name of their work, and one by what it does", () => {
   const title = (of: Desk) => waiting(of).asks.map((one) => waitTitle(of, one));
   expect(title(told)).toEqual(["Dry the proofs"]);
   expect(title(desk({ actions: [action("1")] }))).toEqual(["Post to #proofs"]);
+});
+
+test("what cannot be undone is told of what others see as well", () => {
+  for (const kind of ["reaching", "final"] as const) {
+    const told = (can_be_undone: boolean | null) =>
+      isFinal(action("1", { class: kind, can_be_undone }));
+    expect([told(false), told(true), told(null)]).toEqual([true, false, false]);
+  }
 });
 
 test("a rule is named once for actions that are alike", () => {

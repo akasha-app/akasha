@@ -270,6 +270,7 @@ impl Action {
             })),
             "notifies": self.notifies,
             "class": self.class(),
+            "can_be_undone": self.facts.can_be_undone,
             "unknown": self.unknown(),
             "claims_to_read": self.is_claimed_to_read(),
             "shows": shows,
@@ -313,6 +314,24 @@ mod tests {
         assert_eq!(class(Some(false), Some(false), None), Class::Final);
         assert_eq!(class(Some(false), None, Some(true)), Class::Reaching);
         assert_eq!(class(None, None, None), Class::Reaching);
+    }
+
+    #[test]
+    fn whether_it_can_be_undone_is_shown_whoever_it_reaches() {
+        for reaches_others in [Some(true), Some(false), None] {
+            for can_be_undone in [Some(true), Some(false), None] {
+                let facts = Facts {
+                    only_reads: Some(false),
+                    reaches_others,
+                    can_be_undone,
+                };
+                let shown = Action { facts, ..post("a") }.shown();
+                assert_eq!(shown["can_be_undone"], json!(can_be_undone), "{facts:?}");
+                let unknown = shown["unknown"].as_array().unwrap();
+                let is_unknown = unknown.contains(&json!("can_be_undone"));
+                assert_eq!(is_unknown, can_be_undone.is_none(), "{facts:?}");
+            }
+        }
     }
 
     #[test]
