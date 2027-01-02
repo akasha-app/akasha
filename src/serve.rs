@@ -1511,7 +1511,9 @@ impl Serve {
             return self.put_question(reference, Some(hold), &refusal(id));
         }
         let note = format!("Run {id} ended without finishing: {}", reason(ended));
-        let request = json!({ "task": reference, "hold": hold, "by": "akasha", "note": note });
+        let request = json!({
+            "task": reference, "hold": hold, "again": true, "by": "akasha", "note": note,
+        });
         self.change_task("release", request).map(drop)
     }
 
@@ -2176,13 +2178,26 @@ fn shown_to_word(shown: &Value, why: &str, at: Option<Timestamp>) -> Value {
         entry["event"] == "done" && is_then && !is_asked
     });
     let asked = |name: &str| text(&task[name]).filter(|_| is_asked);
-    let fields: [(&str, Option<String>); 8] = [
+    let parts = task["parts"].as_array().filter(|parts| !parts.is_empty());
+    let parts = parts.map(|parts| {
+        let line = |part: &Value| {
+            let ask = part["ask"].as_str().unwrap_or_default();
+            match part["answer"].as_str() {
+                Some(answer) => format!("{ask}: {answer}"),
+                None => ask.to_owned(),
+            }
+        };
+        let lines: Vec<String> = parts.iter().map(line).collect();
+        lines.join("\n").chars().take(EXCERPT).collect()
+    });
+    let fields: [(&str, Option<String>); 9] = [
         ("why_it_is_listed", Some(why.into())),
         ("title", text(&task["title"])),
         ("for", text(&task["why"])),
         ("at", at.map(here)),
         ("report", report.and_then(|entry| text(&entry["text"]))),
         ("question", asked("question")),
+        ("what_it_asks_one_by_one", parts.filter(|_| is_asked)),
         (
             "answer_is_of_use_until",
             time(&task["until"]).filter(|_| is_asked),
@@ -3481,6 +3496,25 @@ mod tests {
         lab.looks_at(now);
         let asked = asked.lock().unwrap();
         assert!(asked.len() == 1 && !asked[0].contains("Packed"));
+    }
+
+    #[test]
+    fn a_run_that_failed_over_an_answer_to_one_part_is_tried_again() {
+        let mut lab = Lab::new(false, "");
+        let add = json!({ "title": "Away", "brief": true });
+        lab.serve.ask_tasks("add", add).unwrap();
+        let parts = json!([{ "ask": "Rin" }, { "ask": "Mika" }]);
+        let ask = json!({ "task": "1@1", "question": "What now?", "parts": parts });
+        lab.serve.ask_tasks("ask", ask).unwrap();
+        let answer = json!({ "task": "1@2", "part": "1", "answer": "Another day" });
+        lab.serve.ask_tasks("answer", answer).unwrap();
+        let hold = json!({ "task": "1@3", "until": "+30m" });
+        let held = lab.serve.ask_tasks("hold", hold).unwrap();
+        let hold = held["task"]["hold"]["id"].as_str().unwrap();
+        let failed = Ended::with(Outcome::Failed);
+        lab.serve.follow_task(1, hold, 1, &failed).unwrap();
+        let due = lab.serve.ask_tasks("due", json!({})).unwrap();
+        assert_eq!(due["due"][0]["reason"], "answered");
     }
 
     #[test]

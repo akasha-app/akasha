@@ -755,11 +755,22 @@ impl Visit<'_> {
                 let task = field("task")?;
                 match field("do")? {
                     "answer" => {
-                        let answer = field("answer")?;
-                        self.task(
-                            "answer",
-                            json!({ "task": task, "answer": answer, "by": by }),
-                        )?;
+                        let (parts, answers) = (self.form.all("part"), self.form.all("answer"));
+                        let answer = match parts.is_empty() {
+                            true => {
+                                json!({ "task": task, "answer": field("answer")?, "by": by })
+                            }
+                            false if parts.len() != answers.len() => return Err(wrong()),
+                            false => {
+                                let answers = parts.iter().zip(answers);
+                                let answers = answers.map(
+                                    |(part, answer)| json!({ "part": part, "answer": answer }),
+                                );
+                                let answers: Vec<Value> = answers.collect();
+                                json!({ "task": task, "answers": answers, "by": by })
+                            }
+                        };
+                        self.task("answer", answer)?;
                     }
                     "now" => {
                         self.task("edit", json!({ "task": task, "at": "now", "by": by }))?;

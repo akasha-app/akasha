@@ -4,7 +4,7 @@ use super::error::{Result, TaskError, Trouble};
 use super::request::{Request, check};
 use super::schedule::{Rule, read_time, read_zone, wall_clock};
 use super::store::{Session, Store};
-use super::task::{Closed, Deadline, Every, State, Task, told};
+use super::task::{Closed, Deadline, Every, Part, State, Task, told};
 use super::tracker::Place;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -689,18 +689,58 @@ impl<'a> Change<'a> {
         if self.text("hold").is_none() {
             return Err(TaskError::malformed("hold is missing"));
         }
+        let waits = task.waits_for_the_rest() && !self.flag("again");
         self.word(task)?;
         task.hold = None;
-        if !self.look_at(task)? {
-            task.look_at_again();
+        if self.look_at(task)? {
+            return Ok(());
+        }
+        match waits {
+            true => task.look_at(None),
+            false => task.look_at_again(),
         }
         Ok(())
+    }
+
+    /// The parts of the question.
+    fn parts(&self) -> Result<Vec<Part>> {
+        let Some(parts) = self.request.get("parts") else {
+            return Ok(Vec::new());
+        };
+        serde_json::from_value(parts.clone())
+            .ok()
+            .filter(|parts: &Vec<Part>| parts.iter().all(Part::is_well_formed))
+            .ok_or_else(|| {
+                TaskError::malformed(
+                    "each of parts is one line to ask, with choices that differ and one of them advised if any",
+                )
+            })
+    }
+
+    /// The parts the request answers, each with its answer.
+    fn answers(&self) -> Result<Vec<(String, String)>> {
+        let (part, answer) = (self.owned("part"), self.owned("answer"));
+        let Some(answers) = self.request.get("answers") else {
+            return Ok(part.zip(answer).into_iter().collect());
+        };
+        if part.is_some() || answer.is_some() {
+            return Err(TaskError::malformed("give either answer or answers"));
+        }
+        let text = |one: &Value, field: &str| {
+            let text = one.get(field)?.as_str()?;
+            (!text.trim().is_empty()).then(|| text.to_owned())
+        };
+        let read = |one: &Value| Some((text(one, "part")?, text(one, "answer")?));
+        let answers = answers.as_array().into_iter().flatten().map(read);
+        answers
+            .collect::<Option<_>>()
+            .ok_or_else(|| TaskError::malformed("each of answers needs a part and an answer"))
     }
 
     fn ask(&self, task: &mut Task) -> Result<()> {
         self.word(task)?;
         task.hold = None;
-        task.ask(self.owned("question"), self.now);
+        task.ask(self.owned("question"), self.parts()?, self.now);
         if !self.look_at(task)? {
             task.look_at(None);
         }
@@ -715,7 +755,15 @@ impl<'a> Change<'a> {
         if !task.held(self.now) {
             task.hold = None;
         }
-        task.answer = self.owned("answer");
+        let answers = self.answers()?;
+        if answers.is_empty() {
+            task.answer = self.owned("answer");
+        }
+        for (part, answer) in answers {
+            if !task.answer_part(&part, answer) {
+                return Err(TaskError::NoQuestion);
+            }
+        }
         task.look_at(Some(self.now));
         task.answered = true;
         task.moved();
@@ -727,6 +775,7 @@ impl<'a> Change<'a> {
         task.moved();
         task.question = None;
         task.answer = None;
+        task.parts = Vec::new();
         task.asked = None;
         task.until = None;
         let until = self.deadline(None)?;
@@ -787,9 +836,11 @@ impl<'a> Change<'a> {
             }
         }
         let text = match self.op {
-            "done" => self.text("report"),
-            "comment" => self.text("text").filter(|_| task.item.is_none()),
-            _ => self.text("question").or_else(|| self.text("answer")),
+            "done" => self.owned("report"),
+            "comment" => self.owned("text").filter(|_| task.item.is_none()),
+            "ask" => Some(asked(task)),
+            "answer" => before.map(|before| answered(before, task)),
+            _ => None,
         };
         // The report itself is gone once it was read.
         let of_report = match self.op {
@@ -808,6 +859,27 @@ impl<'a> Change<'a> {
             "note": self.text("note"),
             "before": replaced,
         })
+    }
+}
+
+/// The question with its parts, as the history keeps it.
+fn asked(task: &Task) -> String {
+    let parts = task.parts.iter().map(|part| match part.choices.len() {
+        0 => format!("- {}", part.ask),
+        _ => format!("- {} ({})", part.ask, part.choices.join(" / ")),
+    });
+    let question = task.question.clone().into_iter();
+    question.chain(parts).collect::<Vec<_>>().join("\n")
+}
+
+/// What the person just said: to some parts, or to the question as a whole.
+fn answered(before: &Task, task: &Task) -> String {
+    let parts = before.parts.iter().zip(&task.parts);
+    let new = parts.filter(|(before, _)| before.answer.is_none());
+    let new: Vec<String> = new.filter_map(|(_, part)| part.told()).collect();
+    match new.is_empty() {
+        true => task.answer.clone().unwrap_or_default(),
+        false => new.join("\n"),
     }
 }
 

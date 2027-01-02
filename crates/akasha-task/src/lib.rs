@@ -57,7 +57,8 @@ Work:
                            [--until TIME|never] [--because TEXT]
   ask TASK QUESTION        let it wait for the person [--hold HOLD] [--next TEXT] [--at TIME]
                            [--until TIME|never] [--because TEXT]
-  answer TASK ANSWER       answer its question
+                           parts to answer one by one are given as JSON
+  answer TASK ANSWER       answer its question [--part N] only that part of it
   done TASK                finish it, or this occurrence of it [--hold HOLD]
                            [--report TEXT] what came of it, for the person to read
                            [--until TIME --because TEXT] until when reading it is of use

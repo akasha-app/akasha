@@ -1,4 +1,5 @@
 use crate::fixture::Fixture;
+use akasha_task::{Moment, Tasks};
 use serde_json::{Value, json};
 
 #[test]
@@ -175,4 +176,233 @@ fn each_question_has_a_name_of_its_own_and_the_time_it_was_asked() {
         json!({ "task": second["ref"], "report": "Ordered." }),
     );
     assert_eq!(done["asked"], Value::Null);
+}
+
+/// A task that asks about two people at once.
+fn asking_in_parts(f: &mut Fixture) -> Value {
+    let task = f.add(json!({}));
+    f.change(
+        "ask",
+        json!({
+            "task": task["ref"], "question": "What about the two who were away?",
+            "until": "+1d", "because": "The hall is paid then",
+            "parts": [
+                { "ask": "Rin", "choices": ["Another day", "Money back"], "advised": "Another day" },
+                { "ask": "Mika" },
+            ],
+        }),
+    )
+}
+
+#[test]
+fn a_question_can_have_parts_with_choices() {
+    let mut f = Fixture::new();
+    let asking = asking_in_parts(&mut f);
+    assert_eq!(
+        asking["parts"],
+        json!([
+            { "id": "1", "ask": "Rin", "choices": ["Another day", "Money back"],
+              "advised": "Another day", "answer": null },
+            { "id": "2", "ask": "Mika", "choices": [], "advised": null, "answer": null },
+        ])
+    );
+    let text = f.log(&asking)[1]["text"].as_str().unwrap().to_owned();
+    for part in ["two who were away", "Rin", "Money back", "Mika"] {
+        assert!(text.contains(part), "{text}");
+    }
+    let again = f.change(
+        "ask",
+        json!({ "task": asking["ref"], "question": "Which day?" }),
+    );
+    assert_eq!(again["parts"], json!([]));
+}
+
+/// As an earlier version wrote it, and as it still reads it.
+#[test]
+fn a_question_without_parts_is_stored_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut tasks = Tasks::open(dir.path()).unwrap();
+    let mut call = |op: &'static str, request: Value| {
+        let request = request.as_object().unwrap().clone();
+        tasks.handle(op, request, Moment::current).unwrap()
+    };
+    call("add", json!({ "title": "Kiln", "brief": true }));
+    call("ask", json!({ "task": "1@1", "question": "Which day?" }));
+    let db = rusqlite::Connection::open(dir.path().join("task.sqlite3")).unwrap();
+    let stored: String = db
+        .query_row("SELECT body FROM tasks", [], |row| row.get(0))
+        .unwrap();
+    assert!(stored.contains("Which day?") && !stored.contains("parts"));
+    let shown = call("show", json!({ "task": "1" }));
+    assert_eq!(shown["task"]["parts"], json!([]));
+    let answered = call("answer", json!({ "task": "1@2", "answer": "Friday" }));
+    assert_eq!(answered["task"]["answer"], "Friday");
+}
+
+#[test]
+fn an_answer_to_one_part_sets_the_task_going_while_the_rest_waits() {
+    let mut f = Fixture::new();
+    let asking = asking_in_parts(&mut f);
+    let asked = asking["asked"].clone();
+    let some = f.change(
+        "answer",
+        json!({ "task": asking["ref"], "part": "1", "answer": "Money back" }),
+    );
+    assert_eq!(f.due()[0]["reason"], "answered");
+    assert_eq!(some["parts"][0]["answer"], "Money back");
+    assert_eq!((&some["answer"], &some["asked"]), (&Value::Null, &asked));
+    assert_eq!(some["because"], "The hall is paid then");
+    assert_eq!(
+        f.ok("list", json!({ "unanswered": true }))["tasks"][0]["id"],
+        some["id"]
+    );
+
+    // Whoever did what follows from it gives the task back, and it rests.
+    let held = f.hold(&some, "+30m");
+    let release = json!({ "task": held["ref"], "hold": held["hold"]["id"], "next": "Ask Mika" });
+    let rests = f.change("release", release);
+    assert_eq!(rests["state"], "asking");
+    assert!(f.due().is_empty());
+
+    let all = f.change(
+        "answer",
+        json!({ "task": rests["ref"], "part": "2", "answer": "Another day" }),
+    );
+    assert_eq!(all["answer"], "Rin: Money back\nMika: Another day");
+    assert_eq!(f.due()[0]["reason"], "answered");
+    assert_eq!(
+        f.ok("list", json!({ "unanswered": true }))["tasks"],
+        json!([])
+    );
+}
+
+/// Whoever held it did not get to what follows from the answer.
+#[test]
+fn work_on_some_answers_that_was_not_done_comes_up_again() {
+    let mut f = Fixture::new();
+    let asking = asking_in_parts(&mut f);
+    let part = json!({ "task": asking["ref"], "part": "1", "answer": "Money back" });
+    let mut some = f.change("answer", part);
+    for attempts in 1..=2 {
+        let held = f.hold(&some, "+30m");
+        let release = json!({ "task": held["ref"], "hold": held["hold"]["id"], "again": true });
+        some = f.change("release", release);
+        assert_eq!(f.due()[0]["reason"], "answered");
+        assert_eq!(some["attempts"], attempts);
+    }
+    let held = f.hold(&some, "+30m");
+    f.change(
+        "release",
+        json!({ "task": held["ref"], "hold": held["hold"]["id"] }),
+    );
+    assert!(f.due().is_empty());
+}
+
+#[test]
+fn an_answer_to_a_part_during_a_hold_makes_the_task_due_after_it() {
+    let mut f = Fixture::new();
+    let asking = asking_in_parts(&mut f);
+    let part =
+        |task: &Value, part: &str| json!({ "task": task["ref"], "part": part, "answer": "Yes" });
+    let some = f.change("answer", part(&asking, "1"));
+    let held = f.hold(&some, "+30m");
+    let all = f.change("answer", part(&held, "2"));
+    f.change(
+        "release",
+        json!({ "task": all["ref"], "hold": held["hold"]["id"] }),
+    );
+    assert_eq!(f.due()[0]["reason"], "answered");
+}
+
+#[test]
+fn several_parts_are_answered_at_once_or_the_question_as_a_whole() {
+    let mut f = Fixture::new();
+    let asking = asking_in_parts(&mut f);
+    let answers = json!([{ "part": "2", "answer": "Call her" }, { "part": "1", "answer": "No" }]);
+    let all = f.change(
+        "answer",
+        json!({ "task": asking["ref"], "answers": answers }),
+    );
+    assert_eq!(all["answer"], "Rin: No\nMika: Call her");
+    assert_eq!(f.log(&all)[2]["text"], "Rin: No\nMika: Call her");
+
+    let asking = asking_in_parts(&mut f);
+    let all = f.change(
+        "answer",
+        json!({ "task": asking["ref"], "answer": "Nothing for either" }),
+    );
+    assert_eq!(all["answer"], "Nothing for either");
+    assert_eq!(all["parts"][0]["answer"], Value::Null);
+}
+
+#[test]
+fn an_answer_names_parts_that_are_there_and_open() {
+    let mut f = Fixture::new();
+    let asking = asking_in_parts(&mut f);
+    let task = &asking["ref"];
+    for (wrong, code) in [
+        (
+            json!({ "task": task, "part": "3", "answer": "Yes" }),
+            "no_question",
+        ),
+        (json!({ "task": task, "part": "1" }), "malformed_request"),
+        (json!({ "task": task, "answers": [] }), "malformed_request"),
+        (
+            json!({ "task": task, "answers": [{ "part": "1" }] }),
+            "malformed_request",
+        ),
+        (
+            json!({ "task": task, "answers": [{ "part": "1", "answer": " " }] }),
+            "malformed_request",
+        ),
+        (
+            json!({ "task": task, "answer": "x", "answers": [{ "part": "1", "answer": "x" }] }),
+            "malformed_request",
+        ),
+        (
+            json!({ "task": task, "answers": [{ "part": "1", "answer": "x" }, { "part": "1", "answer": "y" }] }),
+            "no_question",
+        ),
+    ] {
+        assert_eq!(f.code("answer", wrong.clone()), code, "{wrong}");
+    }
+    assert_eq!(
+        f.show(&asking)["parts"],
+        asking["parts"],
+        "nothing was kept"
+    );
+    let some = f.change(
+        "answer",
+        json!({ "task": task, "part": "1", "answer": "Yes" }),
+    );
+    let twice = json!({ "task": some["ref"], "part": "1", "answer": "No" });
+    assert_eq!(f.code("answer", twice), "no_question");
+}
+
+#[test]
+fn parts_that_cannot_be_answered_are_refused() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({}));
+    for parts in [
+        json!([]),
+        json!("Rin"),
+        json!([{}]),
+        json!([{ "ask": " " }]),
+        json!([{ "ask": "Rin\nMika" }]),
+        json!([{ "ask": "Rin", "choices": ["Yes", "Yes"] }]),
+        json!([{ "ask": "Rin", "choices": [""] }]),
+        json!([{ "ask": "Rin", "choices": ["Yes"], "advised": "No" }]),
+        json!([{ "ask": "Rin", "advise": "No" }]),
+    ] {
+        let ask = json!({ "task": task["ref"], "question": "Now?", "parts": parts });
+        assert_eq!(f.code("ask", ask), "malformed_request", "{parts}");
+    }
+}
+
+#[test]
+fn what_is_done_has_no_parts_left() {
+    let mut f = Fixture::new();
+    let asking = asking_in_parts(&mut f);
+    let done = f.change("done", json!({ "task": asking["ref"] }));
+    assert_eq!(done["parts"], json!([]));
 }

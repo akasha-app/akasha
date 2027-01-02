@@ -100,6 +100,7 @@ const OPERATIONS: &[Operation] = &[
             "because",
             "at",
             "zone",
+            "again",
         ],
         changes: true,
     },
@@ -107,6 +108,7 @@ const OPERATIONS: &[Operation] = &[
         name: "ask",
         arguments: &["task", "question"],
         options: &[
+            "parts",
             "hold",
             "next",
             "waits_for",
@@ -120,7 +122,7 @@ const OPERATIONS: &[Operation] = &[
     Operation {
         name: "answer",
         arguments: &["task", "answer"],
-        options: &[],
+        options: &["part", "answers"],
         changes: true,
     },
     Operation {
@@ -160,12 +162,15 @@ enum Kind {
     Flag,
     Number,
     Text,
+    /// Objects, which only a request in JSON can hold.
+    List,
 }
 
 fn kind(field: &str) -> Kind {
     match field {
-        "brief" | "unread" | "untold" | "unanswered" | "unreached" => Kind::Flag,
+        "brief" | "unread" | "untold" | "unanswered" | "unreached" | "again" => Kind::Flag,
         "limit" | "log" => Kind::Number,
+        "parts" | "answers" => Kind::List,
         _ => Kind::Text,
     }
 }
@@ -278,6 +283,11 @@ pub fn parse(args: &[String]) -> Result<Call> {
                 .map_err(|_| TaskError::malformed(format!("{field} must be a number")))?
                 .into(),
             Kind::Text => value()?.into(),
+            Kind::List => {
+                return Err(TaskError::malformed(format!(
+                    "{field} takes a request as JSON on stdin"
+                )));
+            }
         };
         if request.insert(field.into(), value).is_some() {
             return Err(TaskError::malformed(format!("{field} is given twice")));
@@ -303,6 +313,11 @@ pub(crate) fn check(name: &str, request: &Request) -> Result<&'static str> {
                     "{field} must be a number above zero"
                 )));
             }
+            Kind::List if value.as_array().is_none_or(Vec::is_empty) => {
+                return Err(TaskError::malformed(format!(
+                    "{field} must be a list that is not empty"
+                )));
+            }
             Kind::Text => {
                 let text = value
                     .as_str()
@@ -316,7 +331,8 @@ pub(crate) fn check(name: &str, request: &Request) -> Result<&'static str> {
         }
     }
     for field in operation.arguments {
-        if !request.contains_key(*field) {
+        let is_told = *field == "answer" && request.contains_key("answers");
+        if !request.contains_key(*field) && !is_told {
             return Err(TaskError::malformed(format!("{field} is missing")));
         }
     }

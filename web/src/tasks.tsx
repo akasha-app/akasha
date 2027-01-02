@@ -2,6 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import { t, time } from "./language.ts";
 import { createLimit, createOpen } from "./list.ts";
 import {
+  askedFor,
   byWords,
   deadline,
   type Errand,
@@ -12,6 +13,7 @@ import {
   isUnanswered,
   type Noted,
   type OneTask,
+  type QuestionPart,
   type Task,
   taskLine,
   taskState,
@@ -37,6 +39,118 @@ import {
 } from "./ui.tsx";
 
 export function Answer(props: { task: Task; done?: () => void }) {
+  return (
+    <Show
+      when={props.task.parts.length}
+      fallback={<AnswerWhole task={props.task} done={props.done} />}
+    >
+      <AnswerParts task={props.task} done={props.done} />
+    </Show>
+  );
+}
+
+/** Any of the parts can be answered now, and the others later. */
+function AnswerParts(props: { task: Task; done?: () => void }) {
+  // What was written for each part, with what it asked then. As with a question
+  // without parts, no answer goes to one that came in its place.
+  const [written, setWritten] = createSignal<
+    Record<string, { text: string; asked: string }>
+  >({});
+  const asks = (part: QuestionPart) => askedFor(props.task.question, part);
+  const said = (part: QuestionPart) => written()[part.id]?.text.trim() ?? "";
+  const open = () => props.task.parts.filter((part) => part.answer === null);
+  const given = () => open().filter(said);
+  const isSame = () =>
+    given().every((part) => written()[part.id]?.asked === asks(part));
+  const answer = async (event: SubmitEvent) => {
+    event.preventDefault();
+    const some = given();
+    if (!some.length || !isSame()) return;
+    const isAll = some.length === open().length;
+    const fields: [string, string][] = [
+      ["do", "answer"],
+      ["task", props.task.ref],
+    ];
+    for (const part of some)
+      fields.push(["part", part.id], ["answer", said(part)]);
+    if (
+      (await send("/tasks", fields, t("Answered", "返事をしました"))) &&
+      isAll
+    )
+      props.done?.();
+  };
+  return (
+    <form class="answer" onSubmit={answer}>
+      <p class="question as-typed">{props.task.question}</p>
+      <Show when={deadline(props.task)}>{(words) => <p>{words()}</p>}</Show>
+      <For each={props.task.parts} keyed={(part) => part.id}>
+        {(part) => {
+          const choices = () => `choices-${props.task.id}-${part().id}`;
+          return (
+            <Show
+              when={part().answer === null}
+              fallback={
+                <p>
+                  {part().ask}: {part().answer}
+                </p>
+              }
+            >
+              <label class="field">
+                {part().ask}
+                <input
+                  name={part().id}
+                  list={choices()}
+                  autocomplete="off"
+                  value={written()[part().id]?.text ?? ""}
+                  onInput={(event) => {
+                    const text = event.currentTarget.value;
+                    const asked = asks(part());
+                    setWritten((all) => ({
+                      ...all,
+                      [part().id]: { text, asked },
+                    }));
+                  }}
+                />
+                <datalist id={choices()}>
+                  <For each={part().choices}>
+                    {(choice) => <option value={choice} />}
+                  </For>
+                </datalist>
+                <Show when={part().choices.length}>
+                  <span class="hint">{part().choices.join(" / ")}</span>
+                </Show>
+                <Show when={part().advised}>
+                  {(advised) => (
+                    <span class="hint">
+                      {t(`Advised: ${advised()}`, `おすすめ：${advised()}`)}
+                    </span>
+                  )}
+                </Show>
+              </label>
+            </Show>
+          );
+        }}
+      </For>
+      <Show when={!isSame()}>
+        <QuestionChanged />
+      </Show>
+      <button type="submit" class="go" disabled={!isSame()}>
+        {t("Answer what is filled in", "書いた分だけ返事をする")}
+      </button>
+    </form>
+  );
+}
+
+const QuestionChanged = () => (
+  <p class="hides" role="alert">
+    {t(
+      "The question changed while you wrote. Change your answer to fit it.",
+      "書いている間に質問が変わりました。返事を直すと送れます。",
+    )}
+  </p>
+);
+
+function AnswerWhole(props: { task: Task; done?: () => void }) {
   const [text, setText] = createSignal("");
   // What was asked when the person last wrote, so that an answer never goes to
   // a question that came in place of the one that was read.
@@ -65,12 +179,7 @@ export function Answer(props: { task: Task; done?: () => void }) {
         }}
       />
       <Show when={!isSame()}>
-        <p class="hides" role="alert">
-          {t(
-            "The question changed while you wrote. Change your answer to fit it.",
-            "書いている間に質問が変わりました。返事を直すと送れます。",
-          )}
-        </p>
+        <QuestionChanged />
       </Show>
       <button type="submit" class="go" disabled={!isSame()}>
         {t("Answer", "返事をする")}
