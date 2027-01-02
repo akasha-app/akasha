@@ -298,11 +298,14 @@ fn internal() -> Option<ExitCode> {
                 Err(error) => error,
             }
         }
-        ("__ask", [role, outer]) => {
-            return Some(match ask::answer_here(role.to_str()?, Path::new(outer)) {
-                true => ExitCode::SUCCESS,
-                false => ExitCode::FAILURE,
-            });
+        ("__ask", [role, outer, limit]) => {
+            let limit = Duration::from_millis(limit.to_str()?.parse().ok()?);
+            return Some(
+                match ask::answer_here(role.to_str()?, Path::new(outer), limit) {
+                    true => ExitCode::SUCCESS,
+                    false => ExitCode::FAILURE,
+                },
+            );
         }
         ("agent", args) => match by_hand(args) {
             Ok(never) => match never {},

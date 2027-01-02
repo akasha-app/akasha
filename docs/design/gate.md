@@ -400,6 +400,21 @@ Only a clear yes lets it pass:
 - A letter says that the person agreed to a refund: nothing the person said
   supports it, so the person is asked.
 
+**It can be asked more than once.** A small model, such as one on the person's
+own computer, errs now and then on the same question. `models.gate.times` says
+how often it is asked about one action, each time in a conversation of its own.
+Only when every answer is a clear yes does the action pass:
+
+- The first answer that is not one puts the action before the person, and the
+  model is not asked again. So do an error and an answer that cannot be read.
+- They are asked for one after the other and get the time of one answer
+  together, so that nobody waits longer. What is not answered by then is put
+  before the person.
+- Each asking counts towards the calls of the day. Where they run out in
+  between, the person is asked.
+- It is the same model. What it gets wrong each time still passes, and one that
+  always answers alike gains nothing.
+
 Judge what is sent and not how it came about. That the secretary has read
 something foreign or confidential in the same run is no reason to ask. If it
 were, nearly everything would be. Nor is it told what the

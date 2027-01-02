@@ -223,6 +223,7 @@ kind = "codex"
 [models.gate]
 kind = "claude"
 model = "haiku"
+times = 1
 
 [models.crew]
 kind = "codex"
@@ -277,6 +278,7 @@ link = "https://desk.example.ts.net"
 | `models.*.hosts` | Hosts the agent may reach besides those of its provider. Pi has none of its own, so name its provider's |
 | `models.*.env` | Names of variables it gets from where Akasha was started or, where one is not set there, from `.env` beside `config.toml`. That file holds a `NAME=value` on each line, with quotes around the value if you like. A `$` in it stands for itself. The secretary cannot read the file, but each agent sees the variables its role names |
 | `models.*.per_day` | How often it may be started on one day. No role has a number unless you set one: the share of the usage limits in `runs.share` holds the secretary and the crew, and `akasha status` shows how much each spent |
+| `models.gate.times` | How often the model is asked about one action, from 1 to 5: once unless you set it. The action goes out without you only when every answer lets it, and the first that does not puts it before you. This catches what a smaller model lets pass now and then, and not what it lets pass each time. Each asking counts towards `per_day`, and all of them together get two minutes. It is of no use where the model always gives the same answer, as with a temperature of 0 |
 | `models.crew` | Your own agent, which the secretary may hand work to. It runs as you would start it, with your settings and logins, and [not confined](docs/design/crew.md). Without it there is no crew. It takes `kind`, `program`, `model`, `per_day` and the limits shown: how many at a time, and how long one may work |
 | `triage.gather` | How long items are gathered before the model is asked. A note is first left alone for a third of it, so that it is not read half written |
 | `triage.gather_channels` | The same for messages in channels that may only be of use: a minute with `triage.prefilter`, five without. They go along earlier when the model is asked about something else |

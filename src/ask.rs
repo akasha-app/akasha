@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How long an answer may take.
-const LIMIT: Duration = Duration::from_secs(120);
+pub const LIMIT: Duration = Duration::from_secs(120);
 /// How much longer the process around it may take to end.
 const MARGIN: Duration = Duration::from_secs(20);
 
@@ -44,6 +44,17 @@ fn failed(role: Role, code: &str) -> Error {
 /// the role, whatever comes of it, and the records tell whether the model can
 /// be asked at all.
 pub fn ask(places: &Places, config: &Config, role: Role, question: &str) -> Result<String> {
+    ask_within(places, config, role, question, LIMIT)
+}
+
+/// As `ask`, for an answer that may take no longer than `limit`.
+pub fn ask_within(
+    places: &Places,
+    config: &Config,
+    role: Role,
+    question: &str,
+    limit: Duration,
+) -> Result<String> {
     let agent = config
         .models
         .of(role)
@@ -51,7 +62,7 @@ pub fn ask(places: &Places, config: &Config, role: Role, question: &str) -> Resu
     if !count(&Records::open(places)?, agent, role)? {
         return Err(failed(role, "daily_limit"));
     }
-    ask_counted(places, config, role, question)
+    put_and_note(places, config, role, question, limit)
 }
 
 /// Counts one call of the role, unless the day has none left.
@@ -62,13 +73,23 @@ pub fn count(records: &Records, agent: &Agent, role: Role) -> Result<bool> {
 
 /// As `ask`, for a call that was counted already.
 pub fn ask_counted(places: &Places, config: &Config, role: Role, question: &str) -> Result<String> {
+    put_and_note(places, config, role, question, LIMIT)
+}
+
+fn put_and_note(
+    places: &Places,
+    config: &Config,
+    role: Role,
+    question: &str,
+    limit: Duration,
+) -> Result<String> {
     let agent = config
         .models
         .of(role)
         .ok_or_else(|| failed(role, "not_set"))?;
     let records = Records::open(places)?;
     let began = Timestamp::now();
-    let answer = put(places, agent, role, question);
+    let answer = put(places, agent, role, question, limit);
     let now = Timestamp::now();
     match &answer {
         Ok(_) => records.note_works(role.name(), began, now)?,
@@ -79,7 +100,13 @@ pub fn ask_counted(places: &Places, config: &Config, role: Role, question: &str)
     answer
 }
 
-fn put(places: &Places, agent: &Agent, role: Role, question: &str) -> Result<String> {
+fn put(
+    places: &Places,
+    agent: &Agent,
+    role: Role,
+    question: &str,
+    limit: Duration,
+) -> Result<String> {
     let outer = temporary()?;
     std::fs::create_dir(outer.path().join(OPENED))?;
     let mut command = Command::new(std::env::current_exe()?);
@@ -87,6 +114,7 @@ fn put(places: &Places, agent: &Agent, role: Role, question: &str) -> Result<Str
         .arg("__ask")
         .arg(role.name())
         .arg(outer.path())
+        .arg(limit.as_millis().to_string())
         .env_clear()
         .envs(environment(places, agent)?)
         .env("AKASHA_DIR", places.root())
@@ -94,7 +122,7 @@ fn put(places: &Places, agent: &Agent, role: Role, question: &str) -> Result<Str
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let done = answer(command.spawn()?, question, LIMIT + MARGIN);
+    let done = answer(command.spawn()?, question, limit + MARGIN);
     crate::process::end(&confine::recorded(&outer.path().join(PROCESSES)));
     let (well, out) = done.ok_or_else(|| failed(role, "no_answer"))?;
     let out = String::from_utf8(out).map_err(|_| failed(role, "unreadable"))?;
@@ -109,8 +137,8 @@ const PROCESSES: &str = "processes";
 
 /// Answers the question on stdin, in the process made for it. A failure
 /// leaves its code where the answer would be.
-pub fn answer_here(role: &str, outer: &Path) -> bool {
-    let (well, text) = match carry_out(role, outer) {
+pub fn answer_here(role: &str, outer: &Path, limit: Duration) -> bool {
+    let (well, text) = match carry_out(role, outer, limit) {
         Ok(text) => (true, text),
         Err(error) => (false, error.code().into()),
     };
@@ -119,7 +147,7 @@ pub fn answer_here(role: &str, outer: &Path) -> bool {
     well && written.is_ok()
 }
 
-fn carry_out(role: &str, outer: &Path) -> Result<String> {
+fn carry_out(role: &str, outer: &Path, limit: Duration) -> Result<String> {
     let places = Places::from_env()?;
     let config = Config::read(&places.config())?;
     let role = Role::parse(role).ok_or_else(|| Error::Malformed("no such role".into()))?;
@@ -151,6 +179,7 @@ fn carry_out(role: &str, outer: &Path) -> Result<String> {
     let question = Question {
         work: policy.work.clone(),
         question,
+        limit,
         usage: (role == Role::Secretary).then(|| (places.clone(), agent.kind)),
     };
     let answered = runtime.block_on(async {
@@ -167,6 +196,7 @@ fn carry_out(role: &str, outer: &Path) -> Result<String> {
 struct Question {
     work: PathBuf,
     question: String,
+    limit: Duration,
     /// Where the usage limits it hears of are kept, which hold the runs of the
     /// secretary back.
     usage: Option<(Places, AgentKind)>,
@@ -219,7 +249,7 @@ impl Talk for Question {
                 let prompt = PromptRequest::new(session, vec![self.question.into()]);
                 cx.send_request(prompt).block_task().await
             });
-        match tokio::time::timeout(LIMIT, talk).await {
+        match tokio::time::timeout(self.limit, talk).await {
             Ok(done) => done.map(|_| Some(std::mem::take(&mut *said.lock().unwrap()))),
             Err(_) => Ok(None),
         }
@@ -309,12 +339,31 @@ mod tests {
         let question = Question {
             work: dir.path().into(),
             question: "What matters?".into(),
+            limit: LIMIT,
             usage: Some((places.clone(), AgentKind::Codex)),
         };
         question.with(agent()).await.unwrap();
         let records = Records::open(&places).unwrap();
         let kept = records.usage(Whose::Secretary, AgentKind::Codex).unwrap();
         assert_eq!(kept.unwrap().limits[0].percent, 60.0);
+    }
+
+    #[tokio::test]
+    async fn an_answer_gets_no_longer_than_it_is_given() {
+        let silent = Agent.v1().on_receive_request(
+            async move |_: InitializeRequest, responder, _cx| {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                responder.respond(InitializeResponse::new(ProtocolVersion::V1))
+            },
+            acp::on_receive_request!(),
+        );
+        let question = Question {
+            work: std::env::temp_dir(),
+            question: "May it go out?".into(),
+            limit: Duration::from_millis(20),
+            usage: None,
+        };
+        assert_eq!(question.with(silent).await.unwrap(), None);
     }
 
     #[test]
