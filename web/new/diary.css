@@ -1,43 +1,107 @@
-/* ---- What the secretary writes for itself */
-
-.diary > * {
-  max-width: 600px;
-}
-/* A booklet sewn along its spine. */
-.leaf {
-  --thread: light-dark(#5f7488, #8299ad);
-
+/* ---- What the secretary writes for itself: one sheet, before a low sky. What
+   is not written yet has no sheet, and so no sky to stand before. */
+.diary {
   position: relative;
-  margin-top: 12px;
-  padding: 40px 44px 48px 76px;
-  border: 1px solid var(--rule);
-  background: var(--sheet);
 }
+/* It hangs from the sheet, which a warning above it pushes down. */
+.diary:has(.leaf)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: -504px;
+  left: 50%;
+  width: 100vw;
+  height: 600px;
+  translate: -50% 0;
+  background: linear-gradient(
+    in oklab to top,
+    var(--sky-2),
+    var(--sky-1) 200px
+  );
+}
+main:has(.leaf) {
+  padding-top: 32px;
+}
+.leaf {
+  position: relative;
+  overflow: hidden;
+  margin: 112px calc(-1 * var(--pad)) 0;
+  padding: 64px var(--pad) 72px;
+  border-radius: var(--radius-small) var(--radius-sheet) var(--radius-sheet)
+    var(--radius-small);
+  background: var(--sheet);
+  box-shadow:
+    0 0 0 1px light-dark(transparent, rgb(255 255 255 / 0.08)),
+    var(--lift);
+}
+/* Its spine is a whole day of the sky, from night to night. */
 .leaf::before {
   content: "";
   position: absolute;
   inset: 0 auto 0 0;
-  width: 28px;
-  border-right: 2px solid var(--thread);
-  background: repeating-linear-gradient(
-    transparent 0 34px,
-    var(--thread) 34px 36px,
-    transparent 36px 68px
+  width: 16px;
+  background: linear-gradient(
+    in oklab,
+    #18212f,
+    #1f2b3c 8%,
+    #2f4258 18%,
+    #466880 30%,
+    #6d93aa 41%,
+    #86a9bc 50%,
+    #6d93aa 59%,
+    #466880 70%,
+    #2f4258 82%,
+    #1f2b3c 92%,
+    #18212f
   );
 }
 .leaf h1 {
-  font: 400 24px / 1.5 var(--told);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.4;
 }
 .leaf h1 small {
   margin-left: 0.8em;
   color: var(--ink-2);
-  font-size: 15px;
+  font-size: var(--size);
 }
 .mood {
   margin-block: 4px 26px;
   color: var(--ink-2);
-  font-family: var(--told);
 }
-.diary .turns {
+.leaf section + section {
+  margin-top: 32px;
+}
+.leaf .hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+.diary > :is(.turns, .made-of) {
+  max-width: 600px;
+}
+.diary > .turns {
   margin-top: 24px;
+}
+
+@media (max-width: 860px) {
+  .leaf {
+    margin-top: 72px;
+  }
+}
+@media (max-width: 480px) {
+  .leaf {
+    margin-inline: calc(8px - var(--pad));
+    padding: 32px 16px 40px;
+  }
+  .leaf::before {
+    width: 6px;
+  }
 }
