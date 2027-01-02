@@ -100,6 +100,66 @@ pub struct Facts {
     pub can_be_undone: Option<bool>,
 }
 
+impl Facts {
+    fn class(self) -> Class {
+        match self {
+            Self {
+                only_reads: Some(true),
+                ..
+            } => Class::Read,
+            Self {
+                reaches_others: Some(false),
+                can_be_undone: Some(true),
+                ..
+            } => Class::Private,
+            Self {
+                reaches_others: Some(false),
+                ..
+            } => Class::Final,
+            _ => Class::Reaching,
+        }
+    }
+
+    /// Whether nobody can say what it does.
+    fn are_unknown(self) -> bool {
+        self.only_reads.is_none() && self.reaches_others.is_none()
+    }
+}
+
+/// How far an action went when it was agreed to. Its text is left out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Agreed {
+    #[serde(flatten)]
+    pub facts: Facts,
+    /// Earlier versions wrote down the facts alone.
+    extent: Option<Extent>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Extent {
+    targets: Vec<String>,
+    reach: Option<Reach>,
+    notifies: Option<Vec<String>>,
+    acts_as: Option<ActsAs>,
+}
+
+impl Agreed {
+    /// Takes the rest from the round it was asked about in since, where only the
+    /// facts were written down.
+    pub fn completed_by(self, since: &Action) -> Self {
+        Self {
+            extent: self.extent.or_else(|| since.agreed().extent),
+            ..self
+        }
+    }
+
+    /// Whom it reached, by name, as far as that is somebody's text.
+    pub fn texts(&self) -> Value {
+        let extent = self.extent.as_ref();
+        json!(extent.map(|it| (&it.reach, &it.notifies)))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActsAs {
@@ -124,6 +184,11 @@ pub struct Reach {
 }
 
 impl Reach {
+    /// Whether anybody but the person can see it.
+    fn is_seen(&self) -> bool {
+        self.public || self.people > 0 || self.apps > 0 || !self.members.is_empty()
+    }
+
     /// Whether somebody can see it now who could not before.
     fn grew_since(&self, before: &Self) -> bool {
         self.kind != before.kind
@@ -148,28 +213,13 @@ pub enum Class {
 
 impl Action {
     pub fn class(&self) -> Class {
-        match self.facts {
-            Facts {
-                only_reads: Some(true),
-                ..
-            } => Class::Read,
-            Facts {
-                reaches_others: Some(false),
-                can_be_undone: Some(true),
-                ..
-            } => Class::Private,
-            Facts {
-                reaches_others: Some(false),
-                ..
-            } => Class::Final,
-            _ => Class::Reaching,
-        }
+        self.facts.class()
     }
 
     /// Whether nobody can say what it does, so that nobody but the person can
     /// answer for it.
     pub(super) fn is_unknown(&self) -> bool {
-        self.facts.only_reads.is_none() && self.facts.reaches_others.is_none()
+        self.facts.are_unknown()
     }
 
     /// Whether it holds characters that change what a text says without being
@@ -225,8 +275,33 @@ impl Action {
             .collect()
     }
 
-    /// Whether it does more now than when it was decided on.
-    pub(super) fn grew_since(&self, before: &Self) -> bool {
+    /// How far it goes, to compare with it later.
+    pub(super) fn agreed(&self) -> Agreed {
+        Agreed {
+            facts: self.facts,
+            extent: Some(Extent {
+                targets: self.targets.iter().map(|one| one.id.clone()).collect(),
+                reach: self.reach.clone(),
+                notifies: self.notifies.clone(),
+                acts_as: self.acts_as,
+            }),
+        }
+    }
+
+    /// Whether it does more now than when it was decided on. That it can be
+    /// undone less is told apart from it.
+    pub(super) fn grew_since(&self, before: &Agreed) -> bool {
+        let facts = Facts {
+            can_be_undone: before.facts.can_be_undone,
+            ..self.facts
+        };
+        let lost = facts.are_unknown() && !before.facts.are_unknown();
+        if lost || facts.class() > before.facts.class() {
+            return true;
+        }
+        let Some(before) = &before.extent else {
+            return false;
+        };
         let reach = match (&before.reach, &self.reach) {
             (Some(before), Some(now)) => now.grew_since(before),
             (Some(_), None) => true,
@@ -237,9 +312,27 @@ impl Action {
             (Some(_), None) => true,
             (None, _) => false,
         };
-        let lost = self.is_unknown() && !before.is_unknown();
-        let class = lost || self.class() > before.class();
-        reach || notifies || class || self.acts_as != before.acts_as
+        let is_new = |one: &Target| !before.targets.contains(&one.id);
+        let elsewhere = self.targets.iter().any(is_new)
+            || self.targets.is_empty() && !before.targets.is_empty();
+        reach || notifies || elsewhere || self.acts_as != before.acts_as
+    }
+
+    /// Whether what nobody knew of it then turned out not to be harmless.
+    pub(super) fn turned_out_worse_since(&self, before: &Agreed) -> bool {
+        let Facts {
+            only_reads,
+            reaches_others,
+            ..
+        } = before.facts;
+        let facts = only_reads.is_none() && self.facts.only_reads == Some(false)
+            || reaches_others.is_none() && self.facts.reaches_others == Some(true);
+        let extent = before.extent.as_ref().is_some_and(|before| {
+            let is_seen = self.reach.as_ref().is_some_and(Reach::is_seen);
+            let is_told = self.notifies.as_ref().is_some_and(|all| !all.is_empty());
+            before.reach.is_none() && is_seen || before.notifies.is_none() && is_told
+        });
+        facts || extent
     }
 
     /// Whether less is left to hope for than by these facts, should it have to
