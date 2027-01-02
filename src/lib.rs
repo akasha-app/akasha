@@ -26,6 +26,7 @@ pub mod install;
 pub mod journal;
 pub mod judge;
 mod markdown;
+mod order;
 pub mod outside;
 pub mod permission;
 pub mod places;

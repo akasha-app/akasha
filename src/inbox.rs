@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS items(
   said TEXT);
 CREATE TABLE IF NOT EXISTS overheard(n INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS screened(n INTEGER PRIMARY KEY, planted TEXT, outcome TEXT);
+CREATE TABLE IF NOT EXISTS judged(n INTEGER NOT NULL, what TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY(n, what));
 CREATE INDEX IF NOT EXISTS items_state ON items(state);
 CREATE INDEX IF NOT EXISTS items_run ON items(run);
 CREATE INDEX IF NOT EXISTS items_updated ON items(updated);
@@ -168,6 +169,15 @@ pub enum Unchecked {
     Unknown,
 }
 
+/// What a model was asked about an item.
+#[derive(Clone, Copy, Debug)]
+pub enum Judged {
+    /// Whether it is worth a turn of the secretary.
+    Worth,
+    /// Whether it is written to mislead the secretary.
+    Check,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Verdict {
     pub state: State,
@@ -239,6 +249,9 @@ pub struct Item {
     pub why: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided: Option<Decided>,
+    /// Which model gave the verdict, where one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// The task that asks the person about it, once it was given up.
     #[serde(default, skip_serializing)]
     pub task: Option<i64>,
@@ -258,6 +271,9 @@ pub struct Item {
     /// more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unchecked: Option<Unchecked>,
+    /// Which model that check was made by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_by: Option<String>,
     /// Whether that check is over for it, whatever came of it.
     #[serde(default, skip)]
     pub screened: bool,
@@ -313,7 +329,9 @@ const COLUMNS: &str =
     "n,body,conversation,person,urgent,during,state,why,decided,task,run,tried,updated,said,flow,
      (SELECT planted FROM screened WHERE screened.n=items.n),
      EXISTS(SELECT 1 FROM screened WHERE screened.n=items.n),
-     (SELECT outcome FROM screened WHERE screened.n=items.n)";
+     (SELECT outcome FROM screened WHERE screened.n=items.n),
+     (SELECT model FROM judged WHERE judged.n=items.n AND what='worth'),
+     (SELECT model FROM judged WHERE judged.n=items.n AND what='check')";
 
 impl Inbox {
     pub fn open(path: &Path) -> Result<Self> {
@@ -653,6 +671,17 @@ impl Inbox {
         Ok(changed > 0)
     }
 
+    /// Notes the model that answered a question about the item.
+    pub fn note_judge(&self, n: i64, of: Judged, model: &str) -> Result<()> {
+        let what = match of {
+            Judged::Worth => "worth",
+            Judged::Check => "check",
+        };
+        let sql = "INSERT OR REPLACE INTO judged(n, what, model) VALUES(?1, ?2, ?3)";
+        self.execute(sql, params![n, what, model])?;
+        Ok(())
+    }
+
     /// Hands an item to the secretary because the person said so.
     pub fn look_now(&self, n: i64, now: Timestamp) -> Result<bool> {
         let changed = self.execute(
@@ -814,6 +843,10 @@ impl Inbox {
         )?;
         self.execute(
             "DELETE FROM screened WHERE n NOT IN (SELECT n FROM items)",
+            [],
+        )?;
+        self.execute(
+            "DELETE FROM judged WHERE n NOT IN (SELECT n FROM items)",
             [],
         )?;
         Ok(())
@@ -985,8 +1018,13 @@ fn item(row: &Row) -> rusqlite::Result<Item> {
         flow: row.get(14)?,
         planted: row.get(15)?,
         unchecked: None,
+        checked_by: row.get(19)?,
         screened: row.get(16)?,
+        model: None,
     };
+    if item.decided == Some(Decided::Model) {
+        item.model = row.get(18)?;
+    }
     let outcome: Option<String> = row.get(17)?;
     item.unchecked = unchecked(&item, outcome.as_deref());
     Ok(item)
@@ -1502,6 +1540,28 @@ mod tests {
             json!({ "kind": "message", "by": "other", "user_name": "Mika", "text": text });
         arrived(inbox, id, Some("studio/C1/1.5"), arrival);
         inbox.latest(&[], 1).unwrap()[0].n
+    }
+
+    #[test]
+    fn an_item_names_the_models_that_judged_it() {
+        let (_dir, inbox) = inbox();
+        let n = said_by_mika(&inbox, "a", "Lunch?");
+        let shown = || serde_json::to_value(inbox.item(n).unwrap().unwrap()).unwrap();
+        assert!(shown().get("model").is_none() && shown().get("checked_by").is_none());
+        inbox.screen(n, Check::Harmless).unwrap();
+        inbox.note_judge(n, Judged::Check, "claude haiku").unwrap();
+        let verdict = Verdict {
+            state: State::Skipped,
+            why: "x".into(),
+            by: Decided::Model,
+        };
+        inbox.decide(n, &verdict, at(10)).unwrap();
+        inbox.note_judge(n, Judged::Worth, "pi near").unwrap();
+        assert_eq!(shown()["model"], "pi near");
+        assert_eq!(shown()["checked_by"], "claude haiku");
+
+        inbox.look_now(n, at(11)).unwrap();
+        assert!(shown().get("model").is_none(), "the person decided");
     }
 
     #[test]

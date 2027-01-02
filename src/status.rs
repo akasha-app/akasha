@@ -38,6 +38,9 @@ pub struct Status {
     /// with none under way.
     pub unanswered: usize,
     pub today: BTreeMap<&'static str, Today>,
+    /// Each model of a role that has several, in the order they are tried.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<OneOf>,
     pub running: Vec<Shown>,
     pub waiting: Vec<Waiting>,
     /// How many questions wait for the person on the Desk, or null when
@@ -55,11 +58,35 @@ pub struct Status {
 
 /// How often a role was started today, and how often it may be, if a number
 /// holds it.
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 pub struct Today {
     pub used: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+}
+
+/// One of several models of a role.
+#[derive(Serialize)]
+pub struct OneOf {
+    pub role: &'static str,
+    /// Where it stands among them, from 1 on.
+    pub place: usize,
+    pub model: String,
+    #[serde(flatten)]
+    pub today: Today,
+    /// Why it is passed over, where it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passed_over: Option<PassedOver>,
+}
+
+#[derive(Serialize)]
+pub struct PassedOver {
+    pub code: String,
+    /// When it first failed since it last answered.
+    pub since: Timestamp,
+    /// Until when nothing is tried, after which the next question has it tried
+    /// again.
+    pub until: Timestamp,
 }
 
 /// A reading of the usage limits, with the share past which only the
@@ -102,16 +129,44 @@ pub fn status(places: &Places) -> Result<Status> {
     let report = report(places);
     let midnight = midnight();
     let mut today = BTreeMap::new();
+    let mut models = Vec::new();
     for role in Role::ALL {
-        let Some(agent) = config.models.of(role) else {
+        let agents = config.models.of(role);
+        let mut of_role = Vec::new();
+        for (place, agent) in agents.iter().enumerate() {
+            let model = standing::digest_of(agent);
+            let used = match role {
+                Role::Secretary => records.created_since(midnight)?,
+                Role::Triage | Role::Gate => records.calls_since(role, &model, midnight)?,
+            };
+            let limit = agent.per_day;
+            let pause = records.pause_of(role, &model)?;
+            let pause = pause.filter(|pause| {
+                !standing::is_renewed(places, role, agent, &pause.code, pause.last)
+            });
+            of_role.push(OneOf {
+                role: role.name(),
+                place: place + 1,
+                model: agent.name(),
+                today: Today { used, limit },
+                passed_over: pause.map(|pause| PassedOver {
+                    code: pause.code,
+                    since: pause.since,
+                    until: pause.until,
+                }),
+            });
+        }
+        if of_role.is_empty() {
             continue;
-        };
-        let used = match role {
-            Role::Secretary => records.created_since(midnight)?,
-            Role::Triage | Role::Gate => records.calls_since(role, midnight)?,
-        };
-        let limit = agent.per_day;
+        }
+        let used = of_role.iter().map(|one| one.today.used).sum();
+        // One without a number leaves them all without.
+        let limits = of_role.iter().map(|one| one.today.limit);
+        let limit = limits.sum();
         today.insert(role.name(), Today { used, limit });
+        if of_role.len() > 1 {
+            models.append(&mut of_role);
+        }
     }
     if let Some(crew) = &config.models.crew {
         let used = records.errands_since(midnight)?;
@@ -155,7 +210,7 @@ pub fn status(places: &Places) -> Result<Status> {
         None => Default::default(),
     };
     // That it was not even asked, with why, says more.
-    if config.models.triage.is_some() && inbox.check_keeps_failing()? {
+    if !config.models.triage.is_empty() && inbox.check_keeps_failing()? {
         let screening = problems.entry(SCREENING.into());
         screening.or_insert_with(|| "failing".into());
     }
@@ -171,6 +226,7 @@ pub fn status(places: &Places) -> Result<Status> {
         unable,
         unanswered: unanswered.count(),
         today,
+        models,
         running: running.map(Shown::from).collect(),
         waiting,
         questions,
@@ -367,6 +423,9 @@ impl Status {
                 None => line(format!("Today: {} {calls}.", today.used)),
             }
         }
+        for one in &self.models {
+            line(one.text(time));
+        }
         for (whose, spent) in &self.usage {
             line(format!(
                 "Usage of the {whose} as read at {}, held back past {}%:",
@@ -450,6 +509,28 @@ impl Status {
         }
         text.truncate(text.trim_end().len());
         text
+    }
+}
+
+impl OneOf {
+    fn text(&self, time: impl Fn(Timestamp) -> String) -> String {
+        let Today { used, limit } = self.today;
+        let of = limit.map_or_else(String::new, |limit| format!(" of {limit}"));
+        let mut text = format!(
+            "  {} model {}, {}: {used}{of} questions today",
+            self.role, self.place, self.model
+        );
+        if let Some(why) = &self.passed_over {
+            write!(
+                text,
+                "; passed over since {} ({}), tried again from {} on",
+                time(why.since),
+                why.code,
+                time(why.until)
+            )
+            .expect("into a string");
+        }
+        text + "."
     }
 }
 
@@ -650,6 +731,58 @@ mod tests {
         }];
         let idle = idle(process);
         write(places, &Report { waiting, ..idle });
+    }
+
+    #[test]
+    fn each_of_several_models_is_told_of_and_is_no_problem_while_another_answers() {
+        let (_dir, places) = places();
+        let text = r#"
+            [models]
+            secretary.kind = "claude"
+            triage = [{ kind = "pi", model = "near", per_day = 9 }, { kind = "claude" }]
+        "#;
+        std::fs::write(places.config(), text).unwrap();
+        let records = Records::open(&places).unwrap();
+        let config = Config::read(&places.config()).unwrap();
+        let digest = |place: usize| standing::digest_of(&config.models.triage[place]);
+        let (near, other) = (digest(0), digest(1));
+        let (now, began) = (Timestamp::now(), midnight());
+        for (model, times) in [(&near, 1), (&other, 2)] {
+            for _ in 0..times {
+                assert!(records.call(Role::Triage, model, 9, began, now).unwrap());
+            }
+        }
+        let hour = jiff::SignedDuration::from_hours(1);
+        records
+            .pause(Role::Triage, &near, "usage_limit", now, now, |_| hour)
+            .unwrap();
+
+        let status = status(&places).unwrap();
+        assert!(status.problems.is_empty());
+        let told = serde_json::to_value(&status).unwrap();
+        assert_eq!(told["today"]["triage"], json!({ "used": 3 }));
+        let first = &told["models"][0];
+        assert_eq!(
+            (&first["place"], &first["model"]),
+            (&json!(1), &json!("pi near"))
+        );
+        assert_eq!((&first["used"], &first["limit"]), (&json!(1), &json!(9)));
+        assert_eq!(first["passed_over"]["code"], "usage_limit");
+        assert_eq!(told["models"][1]["used"], 2);
+        assert!(told["models"][1].get("passed_over").is_none());
+        let text = status.text();
+        assert!(text.contains("triage model 1, pi near: 1 of 9 questions today; passed over"));
+        assert!(
+            text.contains("triage model 2, claude: 2 questions today."),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_role_with_one_model_is_shown_as_ever() {
+        let (_dir, places) = places();
+        let told = serde_json::to_value(status(&places).unwrap()).unwrap();
+        assert!(told.get("models").is_none());
     }
 
     #[test]

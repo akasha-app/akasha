@@ -20,6 +20,8 @@ import {
 
 interface Model {
   role: string;
+  /** Where it stands among several of the role, in the order they are tried. */
+  place?: number | null;
   /** Nothing where the person set none. */
   kind: string | null;
   model: string | null;
@@ -84,7 +86,10 @@ const ModelsView = (props: { models: Model[] }) => (
         <For each={props.models}>
           {(model) => (
             <tr>
-              <th>{roles[model.role]?.() ?? model.role}</th>
+              <th>
+                {roles[model.role]?.() ?? model.role}
+                {model.place ? ` ${model.place}` : ""}
+              </th>
               <Show
                 when={model.kind}
                 fallback={
@@ -114,6 +119,14 @@ const ModelsView = (props: { models: Model[] }) => (
         {t(
           "The crew works as your own agent and is not confined.",
           "作業係は、あなた自身の AI として動きます。秘書と違い、触れるものを制限していません。",
+        )}
+      </p>
+    </Show>
+    <Show when={props.models.some((one) => one.place)}>
+      <p class="hint">
+        {t(
+          "Where a role has several, the first is asked. While it cannot answer, what it would read goes to the next one.",
+          "1つの役に複数あるときは、上から順に使います。上が答えられない間は、読ませる文が次の AI へ渡ります。",
         )}
       </p>
     </Show>

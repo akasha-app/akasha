@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::places::Places;
 use crate::process::Process;
 use crate::standing::{self, CREW};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
 };
@@ -241,6 +241,30 @@ fn usage_mark(whose: Whose, agent: AgentKind) -> String {
     }
 }
 
+/// Under which name the calls of this model of a role's are counted. Those of
+/// the secretary count with its runs, which do not tell its model.
+fn seat(role: Role, model: &str) -> String {
+    match role {
+        Role::Secretary => role.name().into(),
+        Role::Triage | Role::Gate => format!("{} {model}", role.name()),
+    }
+}
+
+/// How long a model of a role is passed over, and why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pause {
+    /// The digest of its settings.
+    pub model: String,
+    pub code: String,
+    /// When it first failed since it last answered.
+    pub since: Timestamp,
+    /// When it last failed, or was last tried.
+    pub last: Timestamp,
+    pub until: Timestamp,
+    /// How often in a row it failed.
+    pub times: u32,
+}
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -289,6 +313,16 @@ CREATE TABLE IF NOT EXISTS standings (
   times INTEGER NOT NULL DEFAULT 0,
   settings TEXT,
   changed INTEGER
+);
+CREATE TABLE IF NOT EXISTS pauses (
+  role TEXT NOT NULL,
+  model TEXT NOT NULL,
+  code TEXT NOT NULL,
+  since INTEGER NOT NULL,
+  last INTEGER NOT NULL,
+  until INTEGER NOT NULL,
+  times INTEGER NOT NULL,
+  PRIMARY KEY (role, model)
 );
 CREATE TABLE IF NOT EXISTS marks (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 ";
@@ -560,7 +594,7 @@ impl Records {
     /// whose agent was kept from working and did nothing, and what it was asked
     /// beside them.
     pub fn created_since(&self, time: Timestamp) -> Result<u32> {
-        Ok(self.count_since(SECRETARY, time)? + self.calls_since(Role::Secretary, time)?)
+        Ok(self.count_since(SECRETARY, time)? + self.calls_since(Role::Secretary, "", time)?)
     }
 
     /// As `created_since`, of the crew.
@@ -779,28 +813,122 @@ impl Records {
         Ok(found.optional()?.unwrap_or(false))
     }
 
-    /// Counts one question to a role, unless it was started as often as it may
-    /// be since then.
-    pub fn call(&self, role: Role, limit: u32, since: Timestamp, now: Timestamp) -> Result<bool> {
+    /// Counts one question to the model of a role that has this digest, unless
+    /// it was started as often as it may be since then.
+    pub fn call(
+        &self,
+        role: Role,
+        model: &str,
+        limit: u32,
+        since: Timestamp,
+        now: Timestamp,
+    ) -> Result<bool> {
         let alone = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
         alone.execute("DELETE FROM calls WHERE at < ?1", [since.as_millisecond()])?;
         let used = match role {
             Role::Secretary => self.created_since(since)?,
-            Role::Triage | Role::Gate => self.calls_since(role, since)?,
+            Role::Triage | Role::Gate => self.calls_since(role, model, since)?,
         };
         let may = used < limit;
         if may {
             let sql = "INSERT INTO calls (role, at) VALUES (?1, ?2)";
-            alone.execute(sql, params![role.name(), now.as_millisecond()])?;
+            alone.execute(sql, params![seat(role, model), now.as_millisecond()])?;
         }
         alone.commit()?;
         Ok(may)
     }
 
-    pub fn calls_since(&self, role: Role, time: Timestamp) -> Result<u32> {
-        let sql = "SELECT count(*) FROM calls WHERE role = ?1 AND at >= ?2";
-        let params = params![role.name(), time.as_millisecond()];
+    pub fn calls_since(&self, role: Role, model: &str, time: Timestamp) -> Result<u32> {
+        // An earlier version counted the calls of a role under its name alone.
+        let sql = "SELECT count(*) FROM calls WHERE role IN (?1, ?2) AND at >= ?3";
+        let params = params![seat(role, model), role.name(), time.as_millisecond()];
         Ok(self.0.query_row(sql, params, |row| row.get(0))?)
+    }
+
+    /// Until when a model of the role is passed over, if it is.
+    pub fn pause_of(&self, role: Role, model: &str) -> Result<Option<Pause>> {
+        let sql = "SELECT model, code, since, last, until, times FROM pauses
+                   WHERE role = ?1 AND model = ?2";
+        let row = self.0.query_row(sql, [role.name(), model], |row| {
+            Ok(Pause {
+                model: row.get(0)?,
+                code: row.get(1)?,
+                since: time(row, 2)?,
+                last: time(row, 3)?,
+                until: time(row, 4)?,
+                times: row.get(5)?,
+            })
+        });
+        Ok(row.optional()?)
+    }
+
+    /// Has a model of the role be passed over that was asked at `began` and
+    /// could not answer, for as long as `length` says for so many times in a
+    /// row. Those that were asked side by side count as one.
+    pub fn pause(
+        &self,
+        role: Role,
+        model: &str,
+        code: &str,
+        began: Timestamp,
+        now: Timestamp,
+        length: impl Fn(u32) -> SignedDuration,
+    ) -> Result<()> {
+        let alone = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
+        let before = self.pause_of(role, model)?;
+        if before.as_ref().is_some_and(|before| before.last > began) {
+            return Ok(());
+        }
+        let times = before.as_ref().map_or(1, |before| before.times + 1);
+        let since = before.map_or(now, |before| before.since);
+        alone.execute(
+            "INSERT OR REPLACE INTO pauses (role, model, code, since, last, until, times)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                role.name(),
+                model,
+                code,
+                since.as_millisecond(),
+                now.as_millisecond(),
+                (now + length(times)).as_millisecond(),
+                times,
+            ],
+        )?;
+        Ok(alone.commit()?)
+    }
+
+    /// Leaves it to the caller to look whether the model answers again, unless
+    /// somebody else does since `pause` was read.
+    pub fn claim(
+        &self,
+        role: Role,
+        pause: &Pause,
+        now: Timestamp,
+        length: SignedDuration,
+    ) -> Result<bool> {
+        let sql = "UPDATE pauses SET until = ?3, last = ?4
+                   WHERE role = ?1 AND model = ?2 AND until = ?5 AND last = ?6";
+        let until = (now + length).as_millisecond();
+        let (read_until, read_last) = (pause.until.as_millisecond(), pause.last.as_millisecond());
+        let changed = self.0.execute(
+            sql,
+            params![
+                role.name(),
+                pause.model,
+                until,
+                now.as_millisecond(),
+                read_until,
+                read_last
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Passes the model over no longer.
+    pub fn resume(&self, role: Role, model: &str) -> Result<()> {
+        let sql = "DELETE FROM pauses WHERE role = ?1 AND model = ?2";
+        self.0.execute(sql, [role.name(), model])?;
+        Ok(())
     }
 
     fn runs(&self, which: &str, params: impl rusqlite::Params) -> Result<Vec<Run>> {
@@ -1064,17 +1192,31 @@ mod tests {
     fn a_role_is_called_only_as_often_as_it_may() {
         let (_dir, _, records) = records();
         let at = |ms| Timestamp::from_millisecond(ms).unwrap();
-        let call = |role, since, now| records.call(role, 2, at(since), at(now)).unwrap();
+        let call = |role, since, now| records.call(role, "near", 2, at(since), at(now)).unwrap();
         assert!(call(Role::Triage, 10, 11));
         assert!(call(Role::Triage, 10, 12));
         assert!(!call(Role::Triage, 10, 13));
         assert!(call(Role::Gate, 10, 13), "each role has its own count");
-        assert_eq!(records.calls_since(Role::Triage, at(10)).unwrap(), 2);
+        assert_eq!(
+            records.calls_since(Role::Triage, "near", at(10)).unwrap(),
+            2
+        );
         assert!(call(Role::Triage, 20, 21), "the next day");
         records.create(&task(1), at(30)).unwrap();
         assert!(call(Role::Secretary, 30, 31));
         assert!(!call(Role::Secretary, 30, 32), "its runs count as well");
         assert_eq!(records.created_since(at(30)).unwrap(), 2);
+    }
+
+    #[test]
+    fn what_was_counted_for_a_role_alone_counts_for_its_model() {
+        let (_dir, _, records) = records();
+        let now = Timestamp::now();
+        let sql = "INSERT INTO calls (role, at) VALUES ('triage', ?1)";
+        records.0.execute(sql, [now.as_millisecond()]).unwrap();
+        let may = |role| records.call(role, "near", 1, now, now).unwrap();
+        assert!(!may(Role::Triage));
+        assert!(may(Role::Gate));
     }
 
     #[test]

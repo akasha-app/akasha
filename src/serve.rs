@@ -6,6 +6,7 @@
 //! moment and started again, it goes on from there.
 
 use crate::alarm::{Alarm, after, next_reading};
+use crate::ask::Answer;
 use crate::attention::{self, Attention, Found, Topic, Waits};
 use crate::components::{Components, Memory};
 use crate::config::{Config, Role, Runs};
@@ -13,7 +14,7 @@ use crate::confine::temporary;
 use crate::consent::{self, Consent, Limits, Notice, Stands};
 use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
-use crate::inbox::{Check, Inbox, Item, Settled, State, Verdict};
+use crate::inbox::{Check, Inbox, Item, Judged, Settled, State, Verdict};
 use crate::journal::Journal;
 use crate::outside::{self, Changing, Key, Outside, Posted, Posting, Settling, SignedOut, Tells};
 use crate::places::Places;
@@ -139,6 +140,8 @@ pub enum Event {
         verdicts: HashMap<i64, Verdict>,
         /// The code of why there is no answer.
         failed: Option<String>,
+        /// The model that judged.
+        by: Option<String>,
         /// When it was asked.
         at: Timestamp,
     },
@@ -153,11 +156,18 @@ pub enum Event {
         found: HashMap<i64, planted::Found>,
         /// The code of why there is no answer.
         failed: Option<String>,
+        /// The model that judged.
+        by: Option<String>,
     },
     /// Which of the items that were asked about ask something of the
     /// secretary, and why.
-    /// The items asked about and what the answer says of them, if one came.
-    Meant(Vec<i64>, Option<HashMap<i64, Option<String>>>),
+    /// The items asked about and what the answer says of them, if one came,
+    /// with the model that gave it.
+    Meant(
+        Vec<i64>,
+        Option<HashMap<i64, Option<String>>>,
+        Option<String>,
+    ),
     /// What became of telling the person that something waits.
     Told(Posting),
     /// It was taken back.
@@ -297,9 +307,7 @@ pub fn serve(places: &Places, key: Key, services: Vec<Connector>) -> Result<()> 
         accounts: None,
         accounts_since: Timestamp::MIN,
         tells: Arc::new(outside.clone()),
-        words: Arc::new(|places, config, question| {
-            ask::ask_counted(places, config, Role::Secretary, question)
-        }),
+        words: Arc::new(ask::ask_secretary),
         wording: HashSet::new(),
         telling: false,
         calling: false,
@@ -398,8 +406,13 @@ impl Serve {
                 asked,
                 verdicts,
                 failed,
+                by,
                 at,
-            } => self.take_judged(&asked, verdicts, failed.as_deref(), at)?,
+            } => {
+                let judged: Vec<i64> = verdicts.keys().copied().collect();
+                self.take_judged(&asked, verdicts, failed.as_deref(), at)?;
+                self.note_judge(&judged, Judged::Worth, by.as_deref())?;
+            }
             Event::Prefiltered(ways) => {
                 self.prefiltering.clear();
                 for (n, way) in ways {
@@ -413,12 +426,23 @@ impl Serve {
                     }
                 }
             }
-            Event::Meant(asked, answers) => self.take_meant(&asked, answers)?,
+            Event::Meant(asked, answers, by) => {
+                let found = answers.iter().flatten();
+                let found = found.filter(|(_, why)| why.is_some());
+                let judged: Vec<i64> = found.map(|(n, _)| *n).collect();
+                self.take_meant(&asked, answers)?;
+                self.note_judge(&judged, Judged::Worth, by.as_deref())?;
+            }
             Event::Screened {
                 asked,
                 found,
                 failed,
-            } => self.take_screened(&asked, &found, failed.as_deref())?,
+                by,
+            } => {
+                self.take_screened(&asked, &found, failed.as_deref())?;
+                let judged: Vec<i64> = found.keys().copied().collect();
+                self.note_judge(&judged, Judged::Check, by.as_deref())?;
+            }
             Event::Told(told) => {
                 self.telling = false;
                 let mark = match told {
@@ -643,7 +667,7 @@ impl Serve {
     /// the models when a few were gathered. Returns when that will be.
     fn triage(&mut self) -> Result<Option<Timestamp>> {
         let (mut open, mut said, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
-        let judges = self.config.models.triage.is_some();
+        let judges = !self.config.models.triage.is_empty();
         let prefilters = self.config.triage.prefilter.is_some();
         let unread = self.inbox.in_state(&[State::Unread])?;
         let open_tasks = self.open_among(unread.iter().filter_map(triage::outcome_task));
@@ -701,7 +725,7 @@ impl Serve {
         mut items: Vec<(bool, Item)>,
         now: Timestamp,
     ) -> Result<Option<Timestamp>> {
-        if self.config.models.triage.is_none() {
+        if self.config.models.triage.is_empty() {
             self.tries.clear();
             self.report.problems.remove(SCREENING);
             for (_, item) in &items {
@@ -741,13 +765,15 @@ impl Serve {
         std::thread::spawn(move || {
             let answer = ask::ask(&places, &config, Role::Triage, &question);
             let failed = answer.as_ref().err().map(code);
-            let found = planted::found(&answer.unwrap_or_default(), &asked);
+            let (text, by) = told(answer);
+            let found = planted::found(&text, &asked);
             let unasked = failed.clone().filter(|code| is_ours(code));
             let _ = events.blocking_send(Event::Works(SCREENING, unasked));
             let _ = events.blocking_send(Event::Screened {
                 asked,
                 found,
                 failed,
+                by,
             });
         });
         Ok(None)
@@ -846,7 +872,7 @@ impl Serve {
         if open.is_empty() {
             return Ok(None);
         }
-        if self.config.models.triage.is_none() {
+        if self.config.models.triage.is_empty() {
             for item in &open {
                 let verdict = triage::later("No model is set for Triage");
                 self.decide(item.n, verdict, Timestamp::now())?;
@@ -896,11 +922,13 @@ impl Serve {
             let at = clues.now.timestamp();
             let answer = ask_hosted(&places, &config, &open, clues, &events);
             let failed = answer.as_ref().err().map(code);
-            let verdicts = triage::verdicts(&answer.unwrap_or_default(), &open);
+            let (text, by) = told(answer);
+            let verdicts = triage::verdicts(&text, &open);
             let _ = events.blocking_send(Event::Triaged {
                 asked: open.iter().map(|item| item.n).collect(),
                 verdicts: verdicts.into_iter().collect(),
                 failed,
+                by,
                 at,
             });
         });
@@ -946,9 +974,7 @@ impl Serve {
         if items.is_empty() {
             return Ok(());
         }
-        let triage = self.config.models.triage.as_ref();
-        let is_spent = triage.map(|one| ask::is_spent(&self.records, one, Role::Triage));
-        let is_spent = is_spent.transpose()?.unwrap_or(false);
+        let is_spent = ask::is_spent(&self.records, &self.config)?;
         for item in items {
             self.judging.remove(&item.n);
             let verdict = match is_spent {
@@ -985,10 +1011,13 @@ impl Serve {
         std::thread::spawn(move || {
             let answer = ask::ask(&places, &config, Role::Triage, &question);
             let failed = answer.as_ref().err().map(code);
-            let answers = answer.ok().map(|answer| said::answers(&answer));
+            let (answers, by) = answer
+                .ok()
+                .map(|answer| (said::answers(&answer.text), answer.by))
+                .unzip();
             let _ =
                 events.blocking_send(Event::Works("triage", failed.filter(|code| is_ours(code))));
-            let _ = events.blocking_send(Event::Meant(asked, answers));
+            let _ = events.blocking_send(Event::Meant(asked, answers, by));
         });
         Ok(None)
     }
@@ -1025,6 +1054,14 @@ impl Serve {
             );
         }
         Ok(())
+    }
+
+    /// Notes which model judged the items.
+    fn note_judge(&self, items: &[i64], of: Judged, by: Option<&str>) -> Result<()> {
+        let Some(by) = by else {
+            return Ok(());
+        };
+        (items.iter()).try_for_each(|&n| self.inbox.note_judge(n, of, by))
     }
 
     /// Writes a verdict down.
@@ -2475,6 +2512,14 @@ pub(crate) fn with_memories<T>(
     answer
 }
 
+/// What a model answered, if it did, and its name.
+fn told(answer: Result<Answer>) -> (String, Option<String>) {
+    match answer {
+        Ok(answer) => (answer.text, Some(answer.by)),
+        Err(_) => Default::default(),
+    }
+}
+
 /// What becomes of an item that the settings keep the model from judging. The
 /// person set how often it is asked, and no run of the secretary shall take
 /// its place.
@@ -2488,7 +2533,7 @@ fn ask_hosted(
     items: &[Item],
     mut clues: triage::Clues,
     events: &Events,
-) -> Result<String> {
+) -> Result<Answer> {
     with_memories(places, events, |recall| {
         for item in items {
             clues.memories.insert(item.n, recall(&triage::cue(item)));
@@ -3304,6 +3349,7 @@ mod tests {
             asked: asked.to_vec(),
             found,
             failed: failed.map(Into::into),
+            by: None,
         }
     }
 
@@ -3434,7 +3480,7 @@ mod tests {
     }
 
     fn set_calls(lab: &mut Lab, per_day: Option<u32>) {
-        lab.serve.config.models.triage.as_mut().unwrap().per_day = per_day;
+        lab.serve.config.models.triage[0].per_day = per_day;
     }
 
     /// Has it wait for a verdict as long as it may.
@@ -3457,6 +3503,7 @@ mod tests {
             asked,
             verdicts: verdicts.collect(),
             failed: failed.map(Into::into),
+            by: failed.is_none().then(|| "pi small".into()),
             at: Timestamp::now(),
         };
         // The lab asks no model, and so has no call left for any.
@@ -3484,6 +3531,7 @@ mod tests {
         assert_eq!(judges(&mut lab), [n]);
         judged(&mut lab, &[(n, State::Skipped)], None);
         assert_eq!(lab.item(n).state, State::Skipped);
+        assert_eq!(lab.item(n).model.as_deref(), Some("pi small"));
         assert!(lab.serve.judging.is_empty());
     }
 
@@ -3551,6 +3599,7 @@ mod tests {
             asked: vec![n],
             verdicts: HashMap::new(),
             failed: Some("signed_out".into()),
+            by: None,
             at: Timestamp::now(),
         };
         lab.serve.take(event).unwrap();
@@ -3595,7 +3644,7 @@ mod tests {
         lab.serve.take(unasked).unwrap();
         lab.serve.triage().unwrap();
         assert!(lab.serve.report.problems.contains_key(SCREENING));
-        lab.serve.config.models.triage = None;
+        lab.serve.config.models.triage.clear();
         lab.serve.triage().unwrap();
         assert!(!lab.serve.report.problems.contains_key(SCREENING));
     }
@@ -3603,7 +3652,7 @@ mod tests {
     #[test]
     fn without_a_model_for_it_nothing_is_called_checked() {
         let mut lab = Lab::new(false, "");
-        lab.serve.config.models.triage = None;
+        lab.serve.config.models.triage.clear();
         let n = lab.says("Is PX-17 dry?", json!({ "mentions": true }));
         lab.serve.triage().unwrap();
         lab.serve.triage().unwrap();
@@ -3679,10 +3728,14 @@ mod tests {
         let open = |lab: &Lab, n| !lab.serve.inbox.is_overheard(n).unwrap();
         let first = HashMap::from([(lunch, None)]);
         let asked = vec![lunch, asks_on];
-        lab.serve.take(Event::Meant(asked, Some(first))).unwrap();
+        lab.serve
+            .take(Event::Meant(asked, Some(first), Some("pi small".into())))
+            .unwrap();
         assert!(!open(&lab, lunch) && open(&lab, asks_on));
         let none = Some(HashMap::new());
-        lab.serve.take(Event::Meant(vec![asks_on], none)).unwrap();
+        lab.serve
+            .take(Event::Meant(vec![asks_on], none, None))
+            .unwrap();
         assert!(!open(&lab, asks_on));
         assert_eq!(lab.item(asks_on).state, State::Unread);
     }
@@ -3692,10 +3745,12 @@ mod tests {
         let mut lab = Lab::new(true, "");
         let n = lab.says("And PX-18?", json!({}));
         let none = Some(HashMap::new());
-        lab.serve.take(Event::Meant(vec![n], none)).unwrap();
+        lab.serve.take(Event::Meant(vec![n], none, None)).unwrap();
         assert_eq!(lab.item(n).state, State::Unread);
         let asks = HashMap::from([(n, Some("It asks on".into()))]);
-        lab.serve.take(Event::Meant(vec![n], Some(asks))).unwrap();
+        lab.serve
+            .take(Event::Meant(vec![n], Some(asks), None))
+            .unwrap();
         assert_eq!(lab.item(n).state, State::Now);
     }
 
@@ -4258,7 +4313,7 @@ mod tests {
         let call = lab
             .serve
             .records
-            .call(Role::Secretary, 9, run::midnight(), now);
+            .call(Role::Secretary, "", 9, run::midnight(), now);
         assert!(call.unwrap());
         lab.looks_at(tomorrow(18, 0));
         assert!(asked.lock().unwrap().is_empty());

@@ -1907,6 +1907,29 @@ fn what_is_set_on_the_computer_is_told_with_the_files_it_stands_in() {
 }
 
 #[test]
+fn each_of_several_models_of_a_role_is_told_in_its_place() {
+    let site = Site::new();
+    let config = r#"
+        [models]
+        secretary.kind = "claude"
+        triage = [{ kind = "pi", model = "near" }, { kind = "claude", per_day = 9 }]
+    "#;
+    std::fs::write(site.page.places.config(), config).unwrap();
+    let told = site.told(&site.enter(), "settings");
+    let models = told["models"].as_array().unwrap();
+    let of_triage = models.iter().filter(|one| one["role"] == "triage");
+    let of_triage: Vec<_> = of_triage.cloned().collect();
+    assert_eq!(
+        of_triage,
+        [
+            json!({ "role": "triage", "place": 1, "kind": "pi", "model": "near", "per_day": null }),
+            json!({ "role": "triage", "place": 2, "kind": "claude", "model": null, "per_day": 9 }),
+        ]
+    );
+    assert!(models[0]["place"].is_null(), "the secretary has one");
+}
+
+#[test]
 fn rules_that_are_wrong_are_told_of_and_the_page_still_opens() {
     let site = Site::new();
     std::fs::write(site.page.places.rules(), "[[rule]]\nsecret = 1\n").unwrap();
