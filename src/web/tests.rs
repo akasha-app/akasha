@@ -9,8 +9,9 @@ use crate::process::Process;
 use crate::records::{Job, Records};
 use crate::tasks::{Item, Place, Stage};
 use akasha_gate::{
-    Account, AccountId, Ai, AiId, CallView, Confirmed, Connector, Entry, Grant, GrantAnswer,
-    KeyForm, LedgerFilter, Redirect, SignInAnswer, Tool, ToolRef,
+    Account, AccountId, AccountRef, Ai, AiId, Author, Call, CallView, Claimed, Confirmed,
+    Connector, Entry, Grant, GrantAnswer, KeyForm, Known, LedgerFilter, Provenance, Redirect, Said,
+    SignInAnswer, Tool, ToolRef,
 };
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -113,7 +114,7 @@ impl Beyond for Away {
 
 /// A Gate that knows the studio, and counts how often its hook looks again.
 #[derive(Clone, Default)]
-struct Near(Arc<AtomicUsize>, Arc<AtomicUsize>);
+struct Near(Arc<AtomicUsize>, Arc<AtomicUsize>, Vec<CallView>);
 
 /// The studio, which counts how often it is asked for a name.
 struct Asked(Studio, Arc<AtomicUsize>);
@@ -167,7 +168,7 @@ impl Beyond for Near {
     }
 
     fn calls(&self, _: usize) -> Result<Vec<CallView>> {
-        Ok(Vec::new())
+        Ok(self.2.clone())
     }
 
     fn ledger(&self, filter: LedgerFilter) -> Result<(Vec<Entry>, bool)> {
@@ -1916,6 +1917,91 @@ fn what_gate_did_is_told_latest_first() {
     assert_eq!(told["more"], true);
     let sent = site.told(&token, "sent");
     assert_eq!((&sent["gate"], &sent["calls"]), (&json!(true), &json!([])));
+}
+
+/// What the service was sent in the end, as Gate tells of it.
+fn went_out(action: &Action, shows: &str) -> CallView {
+    let now = Timestamp::now();
+    CallView {
+        call: Call {
+            id: action.id.as_str().into(),
+            caller: akasha_gate::Caller::Akasha,
+            provenance: Provenance {
+                who: Author::Ai,
+                user: None,
+                name: None,
+                call: None,
+                rewritten_by: Vec::new(),
+            },
+            service: "slack".into(),
+            account: AccountRef {
+                id: "1".into(),
+                name: "studio".into(),
+            },
+            tool: action.tool.clone(),
+            arguments: Value::Null,
+            said: Said::default(),
+            known: Some(Known {
+                shows: Some(shows.into()),
+                ..Known::default()
+            }),
+            claimed: Claimed::default(),
+            earlier: None,
+        },
+        state: akasha_gate::State::Done {
+            result: Value::Null,
+            withheld: false,
+        },
+        round: 1,
+        waits_for: None,
+        notes: Vec::new(),
+        created: now,
+        updated: now,
+    }
+}
+
+#[test]
+fn what_was_sent_tells_what_stood_there_before_the_person_changed_it() {
+    let (theirs, whole) = ("title: 1\nbody: Order 80 g.", "title: 1\nbody: Order 90 g.");
+    let paper = |id: &str| Action {
+        arguments: json!({ "title": id, "body": "Order 90 g." }),
+        shows: Some(format!("title: {id}\nbody: Order 90 g.")),
+        ..issue(id)
+    };
+    let sent = vec![
+        went_out(&paper("1"), theirs),
+        went_out(&paper("2"), "title: 2\nbody: Order 90 g."),
+        went_out(&paper("3"), "title: 3\nbody: Order 90 g."),
+        went_out(&paper("4"), "title: 4\nbody: Order 90 g."),
+    ];
+    let site = Site::beside(Near(Arc::default(), Arc::default(), sent));
+    std::fs::create_dir_all(site.page.places.component("gate")).unwrap();
+    ["1", "2", "3"].iter().for_each(|id| site.waits(&paper(id)));
+    let (mut consent, now) = (site.consent(), Timestamp::now());
+    consent.agree("1", 1, Some("Order 80 g."), now).unwrap();
+    // The browser sends the text along whether it was changed or not.
+    consent.agree("2", 1, Some("Order 90 g."), now).unwrap();
+    consent.refuse("3", 1, now).unwrap();
+
+    let token = site.enter();
+    let told = site.told(&token, "sent")["calls"].take();
+    assert_eq!(told[0]["text"], theirs);
+    assert_eq!(told[0]["before"], whole, "whole, as the text is");
+    for n in 1..4 {
+        assert_eq!(told[n].get("before"), Some(&Value::Null), "{n}");
+    }
+
+    consent
+        .forget(now + jiff::SignedDuration::from_hours(1))
+        .unwrap();
+    let told = site.told(&token, "sent")["calls"].take();
+    assert_eq!(told[0]["before"], whole, "it is still to be sent");
+    assert!(matches!(site.ask_again(&paper("1")), Told::Rewrite { .. }));
+    consent
+        .forget(now + jiff::SignedDuration::from_hours(1))
+        .unwrap();
+    let told = site.told(&token, "sent")["calls"].take();
+    assert_eq!(told[0]["before"], Value::Null, "it was forgotten");
 }
 
 /// The page asks nobody for what a task is called: it was read a while ago.

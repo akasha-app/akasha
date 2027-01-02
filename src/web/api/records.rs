@@ -174,9 +174,10 @@ impl Visit<'_> {
         for view in calls {
             // What was decided before Akasha judged is not known here.
             let asked = consent.asked(view.call.id.as_str())?;
-            let decided = asked.and_then(|asked| asked.decided);
+            let asked = asked.as_ref();
             let mut one = call(view);
-            one["decided"] = json!(decided);
+            one["decided"] = json!(asked.and_then(|asked| asked.decided.as_ref()));
+            one["before"] = json!(asked.and_then(|asked| asked.shown_before()));
             told.push(one);
         }
         Ok(told)
