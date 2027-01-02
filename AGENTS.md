@@ -63,6 +63,7 @@ default is the person's own data.
 | `crates/akasha-task/` | the Tasks, which know nothing of the rest of Akasha |
 | `src/` | the library and the `akasha` command |
 | `web/` | the pages drawn in the browser, built into the command by `build.rs` |
+| `web/new/` | the pages that will replace them, held only with the feature `new-pages`, which no release has |
 | `tests/` | `akasha serve` with an agent that fails and one that stands in, and with a service that stands in, what a release must not have, `akasha task`, Senses, erasing, and the confinement |
 | `skills/` | the skill of a secretary, which each run is also told, and that of `akasha task` |
 | `nix/` | how `flake.nix` fetches what the pages are made with |

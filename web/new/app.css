@@ -1,0 +1,9 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+.frame {
+  display: block;
+  width: 100%;
+  border: 0;
+}

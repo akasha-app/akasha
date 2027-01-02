@@ -73,6 +73,7 @@
                 lib.fileset.unions [
                   (lib.fileset.maybeMissing ./web/node_modules)
                   (lib.fileset.maybeMissing ./web/dist)
+                  (lib.fileset.maybeMissing ./web/dist-new)
                 ]
               );
             };
@@ -123,6 +124,7 @@
                 doInstallCheck = true;
                 installCheckPhase = ''
                   bash ${./scripts/check-keychain.sh} "$out/bin/akasha"
+                  bash ${./scripts/check-pages.sh} "$out/bin/akasha"
                 '';
                 meta.mainProgram = "akasha";
               }
