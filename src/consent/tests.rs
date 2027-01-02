@@ -1243,6 +1243,26 @@ fn a_target_without_an_id_is_counted_as_one_nobody_knows() {
     assert_eq!(bench.ask(&unknown("c", "3")), Answer::Waiting);
 }
 
+#[test]
+fn a_target_nobody_knows_is_counted_beside_one_that_is_known() {
+    let rule = |to: &str, most: u32| {
+        let of = "account = \"studio\"\naction = \"message.post\"";
+        format!("[[rule]]\n{of}\n{to}\ndecision = \"allow\"\nper_day = {most}\n")
+    };
+    let rules = [
+        rule("to = [\"#proofs\"]", 9),
+        rule("unknown_target = true", 1),
+    ];
+    let mut bench = Bench::new(&rules.concat());
+    let both = |id: &str, text: &str| Action {
+        targets: [post(id).targets, vec![Target::default()]].concat(),
+        ..saying(id, text)
+    };
+    assert_eq!(bench.ask(&both("a", "1")), Answer::Pass);
+    assert_eq!(bench.ask(&saying("b", "2")), Answer::Pass);
+    assert_ne!(bench.ask(&both("c", "3")), Answer::Pass);
+}
+
 /// The service says of it that it only reads, and nobody checked that.
 fn claimed(id: &str, text: &str) -> Action {
     Action {
