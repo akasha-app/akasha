@@ -393,10 +393,142 @@ fn parts_that_cannot_be_answered_are_refused() {
         json!([{ "ask": "Rin", "choices": [""] }]),
         json!([{ "ask": "Rin", "choices": ["Yes"], "advised": "No" }]),
         json!([{ "ask": "Rin", "advise": "No" }]),
+        json!([{ "ask": "Rin", "beside": "work" }]),
     ] {
         let ask = json!({ "task": task["ref"], "question": "Now?", "parts": parts });
         assert_eq!(f.code("ask", ask), "malformed_request", "{parts}");
     }
+}
+
+fn beside(f: &mut Fixture, task: &Value, question: &str) -> Value {
+    let ask = json!({ "task": task["ref"], "question": question, "beside": "work" });
+    f.change("ask", ask)
+}
+
+fn asks(task: &Value) -> Vec<&str> {
+    let parts = task["parts"].as_array().unwrap().iter();
+    parts.map(|part| part["ask"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn what_is_asked_beside_an_open_question_leaves_all_of_it_to_be_answered() {
+    let mut f = Fixture::new();
+    let asking = asking_in_parts(&mut f);
+    let part = json!({ "task": asking["ref"], "part": "1", "answer": "Money back" });
+    let some = f.change("answer", part);
+    let both = beside(&mut f, &some, "It was refused.\nTry again?");
+    assert_eq!(both["question"], "What about the two who were away?");
+    assert_eq!(asks(&both), ["Rin", "Mika", "It was refused. Try again?"]);
+    assert_eq!(both["parts"][0]["answer"], "Money back");
+    assert_eq!(both["because"], "The hall is paid then");
+    assert_ne!(both["asked"]["id"], asking["asked"]["id"], "it is news");
+    assert!(f.due().is_empty(), "nothing goes on before an answer");
+
+    let answers = json!([
+        { "part": "2", "answer": "Another day" }, { "part": "3", "answer": "Yes" },
+    ]);
+    let all = f.change("answer", json!({ "task": both["ref"], "answers": answers }));
+    assert_eq!(
+        all["answer"],
+        "Rin: Money back\nMika: Another day\nIt was refused. Try again?: Yes"
+    );
+}
+
+#[test]
+fn an_open_question_without_parts_stays_one_to_answer() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({}));
+    let asking = f.change("ask", json!({ "task": task["ref"], "question": "Matte?" }));
+    let both = beside(&mut f, &asking, "Try again?");
+    assert_eq!(both["question"], "Matte?");
+    assert_eq!(asks(&both), ["The question itself", "Try again?"]);
+}
+
+/// Else one line more would wait after each answer that changes nothing.
+#[test]
+fn what_is_asked_beside_takes_the_place_of_an_open_one_of_its_name_alone() {
+    let mut f = Fixture::new();
+    let asking = asking_in_parts(&mut f);
+    let first = beside(&mut f, &asking, "Run 1 was refused.");
+    let other = json!({
+        "task": first["ref"], "question": "Which hall?", "beside": "work", "by": "other",
+    });
+    let other = f.change("ask", other);
+    let second = beside(&mut f, &other, "Run 2 was refused.");
+    assert_eq!(
+        asks(&second),
+        ["Rin", "Mika", "Run 2 was refused.", "Which hall?"]
+    );
+    let answer = json!({ "task": second["ref"], "part": "3", "answer": "Go on" });
+    let answered = f.change("answer", answer);
+    let third = beside(&mut f, &answered, "Run 3 was refused.");
+    assert_eq!(
+        asks(&third)[2..],
+        ["Run 2 was refused.", "Which hall?", "Run 3 was refused."]
+    );
+    assert_eq!(third["parts"][2]["answer"], "Go on");
+}
+
+#[test]
+fn without_an_open_question_there_is_nothing_to_ask_beside() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({}));
+    let asking = beside(&mut f, &task, "Try again?");
+    assert_eq!(
+        (&asking["question"], &asking["parts"]),
+        (&json!("Try again?"), &json!([]))
+    );
+    let answer = json!({ "task": asking["ref"], "answer": "Yes" });
+    let answered = f.change("answer", answer);
+    let again = beside(&mut f, &answered, "And now?");
+    assert_eq!(
+        (&again["question"], &again["parts"]),
+        (&json!("And now?"), &json!([]))
+    );
+    let parts = json!({
+        "task": again["ref"], "question": "Who?", "beside": "work", "parts": [{ "ask": "Rin" }],
+    });
+    assert_eq!(f.code("ask", parts), "malformed_request");
+}
+
+/// Nobody else asked anything, so what no longer holds has nowhere to stay.
+#[test]
+fn what_was_asked_beside_nothing_gives_way_to_another_one_of_its_name_too() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({}));
+    let first = beside(&mut f, &task, "Run 1 was refused.");
+    let second = beside(&mut f, &first, "Run 2 was refused.");
+    assert_eq!(
+        (&second["question"], &second["parts"]),
+        (&json!("Run 2 was refused."), &json!([]))
+    );
+
+    let other = json!({ "task": second["ref"], "question": "Which hall?", "beside": "hall" });
+    let both = f.change("ask", other);
+    let third = beside(&mut f, &both, "Run 3 was refused.");
+    assert_eq!(third["question"], "Run 3 was refused.");
+    assert_eq!(asks(&third), ["The question itself", "Which hall?"]);
+
+    let answer = json!({ "task": third["ref"], "part": "1", "answer": "Go on" });
+    let mut latest = f.change("answer", answer);
+    for question in ["Run 4 was refused.", "Run 5 was refused."] {
+        latest = beside(&mut f, &latest, question);
+        assert_eq!(latest["question"], "Run 3 was refused.");
+        assert_eq!(
+            asks(&latest),
+            ["The question itself", "Which hall?", question]
+        );
+        assert_eq!(latest["parts"][0]["answer"], "Go on");
+    }
+
+    let asked = json!({ "task": latest["ref"], "question": "Matte?" });
+    let asked = f.change("ask", asked);
+    let kept = beside(&mut f, &asked, "Run 6 was refused.");
+    assert_eq!(
+        kept["question"], "Matte?",
+        "it was not asked under the name"
+    );
+    assert_eq!(asks(&kept), ["The question itself", "Run 6 was refused."]);
 }
 
 #[test]

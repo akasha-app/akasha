@@ -1,8 +1,9 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show, untrack } from "solid-js";
 import { t, time } from "./language.ts";
 import { createLimit, createOpen } from "./list.ts";
 import {
   askedFor,
+  begunFor,
   byWords,
   deadline,
   type Errand,
@@ -38,24 +39,42 @@ import {
   Told,
 } from "./ui.tsx";
 
+/** What is being written, and what was asked when the person last wrote, so
+ * that an answer never goes to a question that came in place of the one that
+ * was read. */
+interface Draft {
+  text: string;
+  asked: string | null;
+}
+
 export function Answer(props: { task: Task; done?: () => void }) {
+  // Held here, as something can be asked beside the question meanwhile, which
+  // gives it parts, and another question without any can follow.
+  const [draft, setDraft] = createSignal<Draft>({ text: "", asked: null });
   return (
     <Show
       when={props.task.parts.length}
-      fallback={<AnswerWhole task={props.task} done={props.done} />}
+      fallback={
+        <AnswerWhole
+          task={props.task}
+          done={props.done}
+          draft={draft()}
+          write={setDraft}
+        />
+      }
     >
-      <AnswerParts task={props.task} done={props.done} />
+      <AnswerParts task={props.task} done={props.done} begun={draft().text} />
     </Show>
   );
 }
 
 /** Any of the parts can be answered now, and the others later. */
-function AnswerParts(props: { task: Task; done?: () => void }) {
+function AnswerParts(props: { task: Task; done?: () => void; begun: string }) {
   // What was written for each part, with what it asked then. As with a question
   // without parts, no answer goes to one that came in its place.
   const [written, setWritten] = createSignal<
     Record<string, { text: string; asked: string }>
-  >({});
+  >(untrack(() => begunFor(props.begun, props.task.parts)));
   const asks = (part: QuestionPart) => askedFor(props.task.question, part);
   const said = (part: QuestionPart) => written()[part.id]?.text.trim() ?? "";
   const open = () => props.task.parts.filter((part) => part.answer === null);
@@ -150,12 +169,14 @@ const QuestionChanged = () => (
   </p>
 );
 
-function AnswerWhole(props: { task: Task; done?: () => void }) {
-  const [text, setText] = createSignal("");
-  // What was asked when the person last wrote, so that an answer never goes to
-  // a question that came in place of the one that was read.
-  const [asked, setAsked] = createSignal<string | null>(props.task.question);
-  const isSame = () => !text() || asked() === props.task.question;
+function AnswerWhole(props: {
+  task: Task;
+  done?: () => void;
+  draft: Draft;
+  write: (draft: Draft) => void;
+}) {
+  const text = () => props.draft.text;
+  const isSame = () => !text() || props.draft.asked === props.task.question;
   const answer = async (event: SubmitEvent) => {
     event.preventDefault();
     if (!isSame()) return;
@@ -173,10 +194,12 @@ function AnswerWhole(props: { task: Task; done?: () => void }) {
         aria-label={t("Your answer", "あなたの返事")}
         placeholder={t("Your answer", "あなたの返事")}
         value={text()}
-        onInput={(event) => {
-          setAsked(props.task.question);
-          setText(event.currentTarget.value);
-        }}
+        onInput={(event) =>
+          props.write({
+            text: event.currentTarget.value,
+            asked: props.task.question,
+          })
+        }
       />
       <Show when={!isSame()}>
         <QuestionChanged />

@@ -3,6 +3,7 @@ import { byDay } from "./language.ts";
 import {
   askedFor,
   askedStates,
+  begunFor,
   type Call,
   callTitle,
   deadline,
@@ -153,4 +154,18 @@ test("an answer leaves what a part asks the same, and another question does not"
   expect(askedFor(question, { ...part, answer: "Money back" })).toBe(before);
   expect(askedFor(question, { ...part, ask: "Mika" })).not.toBe(before);
   expect(askedFor("Who pays?", part)).not.toBe(before);
+});
+
+test("what was written before a question had parts is kept to be looked at", () => {
+  const part = (id: string, ask: string, answer: string | null) => {
+    return { id, ask, choices: [], advised: null, answer };
+  };
+  const [itself, more] = [part("1", "Itself", null), part("2", "Again?", null)];
+  const begun = begunFor("Matte", [itself, more]);
+  expect(begun["1"]?.text).toBe("Matte");
+  expect(begun["1"]?.asked).not.toBe(askedFor("Matte?", itself));
+  expect(Object.keys(begun)).toEqual(["1"]);
+  const answered = { ...itself, answer: "Gloss" };
+  expect(begunFor("Matte", [answered, more])["2"]?.text).toBe("Matte");
+  expect(begunFor(" ", [itself, more])).toEqual({});
 });

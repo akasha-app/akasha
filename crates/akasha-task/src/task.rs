@@ -21,6 +21,10 @@ pub(crate) struct Task {
     /// What the question asks about one by one, where it does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
+    /// The name the question itself was asked under, where nothing was open for
+    /// it to stand beside. With parts, it is the first of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<Beside>,
     /// Nothing for a question an earlier version noted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<Asked>,
@@ -148,9 +152,31 @@ pub(crate) struct Part {
     pub advised: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
+    /// The name it was asked under beside what was open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<Beside>,
+}
+
+/// Two callers can use one word without knowing of each other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Beside {
+    pub name: String,
+    pub by: Option<String>,
 }
 
 impl Part {
+    /// One without choices, in one line.
+    fn asking(text: &str, beside: Option<Beside>) -> Self {
+        let text = text.replace(char::is_control, " ");
+        Self {
+            ask: text.split_whitespace().collect::<Vec<_>>().join(" "),
+            choices: Vec::new(),
+            advised: None,
+            answer: None,
+            beside,
+        }
+    }
+
     /// Whether the person can be asked this: short lines that say something.
     pub fn is_well_formed(&self) -> bool {
         let is_line =
@@ -160,6 +186,7 @@ impl Part {
             && others.all(|(n, choice)| is_line(choice) && !self.choices[..n].contains(choice))
             && self.advised.iter().all(|one| self.choices.contains(one))
             && self.answer.is_none()
+            && self.beside.is_none()
     }
 
     /// Its answer with what was asked.
@@ -253,6 +280,7 @@ impl Task {
             question: None,
             answer: None,
             parts: Vec::new(),
+            beside: None,
             asked: None,
             until: None,
             at: None,
@@ -335,7 +363,35 @@ impl Task {
         let mark = self.mark();
         self.question = question;
         self.parts = parts;
+        self.beside = None;
         self.answer = None;
+        self.asked = Some(Asked { mark, at });
+    }
+
+    /// Asks one thing more, which leaves what is open to be answered. Another
+    /// one of the name that is still open no longer holds.
+    pub fn ask_beside(&mut self, question: String, name: Beside, at: Timestamp) {
+        let is_itself = self.beside.as_ref() == Some(&name);
+        if !self.is_unanswered() || (self.parts.is_empty() && is_itself) {
+            self.ask(Some(question), Vec::new(), at);
+            self.beside = Some(name);
+            return;
+        }
+        let mark = self.mark();
+        if self.parts.is_empty() {
+            self.parts.push(Part::asking("The question itself", None));
+        }
+        if is_itself && self.parts[0].answer.is_none() {
+            self.question = Some(question);
+        } else {
+            let mut open = self.parts.iter_mut().filter(|part| part.answer.is_none());
+            let earlier = open.find(|part| part.beside.as_ref() == Some(&name));
+            let part = Part::asking(&question, Some(name));
+            match earlier {
+                Some(earlier) => *earlier = part,
+                None => self.parts.push(part),
+            }
+        }
         self.asked = Some(Asked { mark, at });
     }
 
