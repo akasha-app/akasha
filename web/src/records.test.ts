@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { byDay } from "./language.ts";
 import {
+  askedFor,
   askedStates,
   type Call,
   callTitle,
@@ -137,4 +138,19 @@ test("a list is set apart by the day", () => {
     "December 30, 2026",
   ]);
   expect(days[0]?.of.length).toBe(2);
+});
+
+test("an answer leaves what a part asks the same, and another question does not", () => {
+  const question = "What about those who were away?";
+  const part = {
+    id: "1",
+    ask: "Rin",
+    choices: [],
+    advised: null,
+    answer: null,
+  };
+  const before = askedFor(question, part);
+  expect(askedFor(question, { ...part, answer: "Money back" })).toBe(before);
+  expect(askedFor(question, { ...part, ask: "Mika" })).not.toBe(before);
+  expect(askedFor("Who pays?", part)).not.toBe(before);
 });

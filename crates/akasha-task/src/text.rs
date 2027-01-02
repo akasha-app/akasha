@@ -116,6 +116,20 @@ impl Page<'_> {
         if task["question"].is_string() {
             line(format!("question: {}", plain(&task["question"])));
         }
+        for part in task["parts"].as_array().into_iter().flatten() {
+            let choices = part["choices"].as_array().into_iter().flatten();
+            let choices: Vec<String> = choices.map(plain).collect();
+            let choices = match choices.is_empty() {
+                true => String::new(),
+                false => format!(" ({})", choices.join(" / ")),
+            };
+            let answer = match part["answer"].is_string() {
+                true => format!(": {}", plain(&part["answer"])),
+                false => String::new(),
+            };
+            let (id, ask) = (plain(&part["id"]), plain(&part["ask"]));
+            line(format!("part {id}: {ask}{choices}{answer}"));
+        }
         if task["answer"].is_string() {
             line(format!("answer: {}", plain(&task["answer"])));
         }

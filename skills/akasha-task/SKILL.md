@@ -126,8 +126,26 @@ the question: `akasha task ask 12@4 "Matte or gloss?" --until 2026-12-21T17:00
 --because "The courier leaves at six"`. Take away one that no longer holds with
 `--until never`.
 
+When one question is about several things that can be decided apart, give it
+`parts`, so that the user can answer some now and the rest later:
+
+```sh
+akasha task ask - <<'EOF'
+{"task": "12@4", "hold": "12.2", "question": "What about the two who were away?",
+ "parts": [
+   {"ask": "Rin", "choices": ["Another day", "Money back"], "advised": "Another day"},
+   {"ask": "Mika", "choices": ["Another day", "Money back"]}]}
+EOF
+```
+
+`show` has each part with its `id` and its `answer`, null while it is open. When
+only some are answered, do what follows from those and `release` the task without
+`--at`: it rests until the next answer. Do not ask the open ones again, which
+would replace the question with the answers it has.
+
 When the user decides, record what they said with `akasha task answer 12@5
-"Matte"`. Never answer for them.
+"Matte"`, and with `--part 1` what they said to that part alone. Never answer
+for them.
 
 ## When a request fails
 

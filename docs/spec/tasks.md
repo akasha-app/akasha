@@ -199,6 +199,16 @@ time or a run holds it. The answer makes the task due, and the question and
 answer stay readable until the task is done or asks something else. A caller
 that gives up on a task asks the person about it in the same way.
 
+A question can have **parts**, each of which asks one thing in a line and may
+offer choices, one of them advised. The choices only make an answer quick: the
+person can answer each part in words of their own, or the question as a whole.
+Parts are answered together or one at a time. An answer to some of them makes the
+task due at once, and the rest goes on waiting: the question is the same one, with
+its deadline. When the run that saw those answers releases the task without a new
+time, the task rests until the next answer. A release with `again` says that the
+work was not done, and the task comes up once more. The answer to the last part
+answers the question.
+
 The command cannot tell who answers. Recording as an answer what the person did
 not say is a mistake on the caller's side.
 
@@ -288,9 +298,9 @@ akasha task <operation> - < request.json
 | `edit` | `task` | `title`, `why`, `next`, `waits-for`, `until`, `because`, `at`, `every`, `zone`, `hold`, `stage`, and the common ones |
 | `comment` | `task`, `text` | the common ones |
 | `hold` | `task` | `until`, `hold`, and the common ones |
-| `release` | `task` | `hold`, `next`, `waits-for`, `until`, `because`, `at`, `zone`, and the common ones |
-| `ask` | `task`, `question` | `hold`, `next`, `waits-for`, `until`, `because`, `at`, `zone`, and the common ones |
-| `answer` | `task`, `answer` | the common ones |
+| `release` | `task` | `hold`, `next`, `waits-for`, `until`, `because`, `at`, `zone`, `again`, and the common ones |
+| `ask` | `task`, `question` | `parts`, `hold`, `next`, `waits-for`, `until`, `because`, `at`, `zone`, and the common ones |
+| `answer` | `task`, `answer` | `part`, `answers`, and the common ones |
 | `done` | `task` | `hold`, `report`, `until`, `because`, `zone`, and the common ones |
 | `read` | `report` | the common ones |
 | `told` | `task` | `unreached`, and the common ones |
@@ -303,8 +313,19 @@ person instead of as JSON.
 
 With `-` in place of the arguments, the request is one JSON object on
 stdin. Its fields are the arguments and options above, spelled with `_` for
-`-`. `brief`, `unread`, `untold`, `unanswered` and `unreached` are booleans, `limit` and `log` are numbers and the
+`-`. `brief`, `unread`, `untold`, `unanswered`, `unreached` and `again` are
+booleans, `limit` and `log` are numbers, `parts` and `answers` are lists and the
 others are strings. A field the operation does not know is refused.
+
+The lists can only be written in this form:
+
+- each of `parts` is an object with `ask`, and with `choices`, a list of strings
+  that differ, and `advised`, one of them, if there are any;
+- each of `answers` is an object with `part`, the `id` of a part, and `answer`.
+
+`part` with `answer` answers one part, `answers` several at once in place of
+`answer`, and `answer` alone the question as a whole. When one of them cannot be
+taken, none is.
 
 A `task` is written as its number, `12`, to read it, and with the version
 read, `12@3`, to change it. Every answer gives the latter as `ref`. `read`
@@ -371,7 +392,8 @@ elsewhere, `show` also returns the latest `comments`, each with `by`, `at` and
 | `state` | `due`, `held`, `asking`, `later`, `parked`, `done` or `dropped` |
 | `title`, `why`, `next`, `waits_for` | Text; all but the title can be null, and for an item elsewhere the title too where it was not read |
 | `item` | Null when it lives here, or `tracker`, `id`, `url`, the `stage` and, where it could not be read, the `problem` as a code below or `item_not_open` |
-| `question`, `answer` | Text or null |
+| `question`, `answer` | Text or null. Where every part was answered, `answer` has a line for each, with what was asked |
+| `parts` | The parts of the question, each with its `id`, `ask`, `choices`, `advised`, null where none is, and `answer`, null while it is open. Empty where it has none |
 | `asked` | Null without a question, or its `id`, which no other question has, and `at`, when it was asked, null where that is not known |
 | `until`, `because` | Until when an answer is of use and why, or null |
 | `at` | When to look again, or null |
@@ -433,7 +455,7 @@ request. With `--text` it goes to stderr instead.
 | `hold_lost` | The hold named is not the task's last one |
 | `closed` | The task is done or dropped |
 | `not_closed` | The task to reopen is open |
-| `no_question` | The task to answer has no open question |
+| `no_question` | The task to answer has no open question, or no open part of this `id` |
 | `unknown_report` | The task has no unread report of this name, or nothing untold |
 | `key_reused` | The key was used for a different request |
 | `unsupported_by_item` | The item of the task cannot do this |

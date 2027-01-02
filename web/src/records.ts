@@ -25,6 +25,8 @@ export interface Task {
   waits_for: string | null;
   question: string | null;
   answer: string | null;
+  /** What the question asks one by one, where it does. */
+  parts: QuestionPart[];
   /** Until when an answer is of use, and why. */
   until: string | null;
   because: string | null;
@@ -33,6 +35,19 @@ export interface Task {
   hold: { by: string | null } | null;
   updated: string;
 }
+
+export interface QuestionPart {
+  id: string;
+  ask: string;
+  choices: string[];
+  advised: string | null;
+  answer: string | null;
+}
+
+/** What the person reads before they answer a part, which another question
+ * changes and an answer does not. */
+export const askedFor = (question: string | null, part: QuestionPart) =>
+  JSON.stringify([question, part.ask, part.choices, part.advised]);
 
 export interface Errand {
   errand: number;

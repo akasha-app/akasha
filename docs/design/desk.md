@@ -445,6 +445,8 @@ had selected or had begun to write.
 - **An answer never goes to a question the person did not read.** Its text stays
   while the page changes around it. Where the question became another one
   meanwhile, it is not sent until the person has changed it.
+- **Parts of a question are answered as they are known.** The page sends those
+  that were filled in, and the others stay on the Desk with their deadline.
 - **What is open on the Desk stays open** while other things come and go. Settled
   elsewhere, it says so and gives way only when the person goes on. What opens
   next takes no answer for a moment, so that a second press meant for the one

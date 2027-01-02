@@ -18,6 +18,9 @@ pub(crate) struct Task {
     pub waits_for: Option<String>,
     pub question: Option<String>,
     pub answer: Option<String>,
+    /// What the question asks about one by one, where it does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
     /// Nothing for a question an earlier version noted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<Asked>,
@@ -133,6 +136,39 @@ pub(crate) struct Deadline {
     pub because: String,
 }
 
+/// One of several things a question asks at once. The choices only make an
+/// answer quick, and the person can give another.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Part {
+    pub ask: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advised: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+}
+
+impl Part {
+    /// Whether the person can be asked this: short lines that say something.
+    pub fn is_well_formed(&self) -> bool {
+        let is_line =
+            |text: &String| !text.trim().is_empty() && !text.chars().any(char::is_control);
+        let mut others = self.choices.iter().enumerate();
+        is_line(&self.ask)
+            && others.all(|(n, choice)| is_line(choice) && !self.choices[..n].contains(choice))
+            && self.advised.iter().all(|one| self.choices.contains(one))
+            && self.answer.is_none()
+    }
+
+    /// Its answer with what was asked.
+    pub fn told(&self) -> Option<String> {
+        let answer = self.answer.as_ref()?;
+        Some(format!("{}: {answer}", self.ask))
+    }
+}
+
 /// Tells one question of a task from the next.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Asked {
@@ -216,6 +252,7 @@ impl Task {
             waits_for: None,
             question: None,
             answer: None,
+            parts: Vec::new(),
             asked: None,
             until: None,
             at: None,
@@ -294,11 +331,35 @@ impl Task {
         self.postponed = 0;
     }
 
-    pub fn ask(&mut self, question: Option<String>, at: Timestamp) {
+    pub fn ask(&mut self, question: Option<String>, parts: Vec<Part>, at: Timestamp) {
         let mark = self.mark();
         self.question = question;
+        self.parts = parts;
         self.answer = None;
         self.asked = Some(Asked { mark, at });
+    }
+
+    /// Answers one part, and with the last one the question. Tells whether it
+    /// was open.
+    pub fn answer_part(&mut self, id: &str, answer: String) -> bool {
+        let mut parts = self.parts.iter_mut().zip(1..);
+        let part = parts.find(|(part, n)| part.answer.is_none() && n.to_string() == id);
+        let Some((part, _)) = part else {
+            return false;
+        };
+        part.answer = Some(answer);
+        if self.parts.iter().all(|part| part.answer.is_some()) {
+            let answers: Vec<String> = self.parts.iter().filter_map(Part::told).collect();
+            self.answer = Some(answers.join("\n"));
+        }
+        true
+    }
+
+    /// Whether the person answered some of it, and whoever holds the task saw
+    /// that, so that it waits for the rest.
+    pub fn waits_for_the_rest(&self) -> bool {
+        let came_before = |hold: &Hold| self.at_mark < hold.mark;
+        self.answered && self.is_unanswered() && self.hold.as_ref().is_some_and(came_before)
     }
 
     pub fn take(&mut self, by: Option<String>, until: Timestamp) {
@@ -420,6 +481,13 @@ impl Task {
             "waits_for": self.waits_for,
             "question": self.question,
             "answer": self.answer,
+            "parts": self.parts.iter().zip(1..).map(|(part, n)| json!({
+                "id": n.to_string(),
+                "ask": part.ask,
+                "choices": part.choices,
+                "advised": part.advised,
+                "answer": part.answer,
+            })).collect::<Vec<_>>(),
             "asked": self.asked(),
             "until": until,
             "because": because,

@@ -623,6 +623,36 @@ fn an_answer_reaches_the_task_that_asked() {
     assert!(none_waits(&site.desk(&token)));
 }
 
+#[test]
+fn the_person_answers_some_parts_of_a_question_with_one_request() {
+    let site = Site::new();
+    let token = site.enter();
+    site.tasks("add", json!({ "title": "Away", "brief": true }));
+    let parts = json!([{ "ask": "Rin" }, { "ask": "Mika" }, { "ask": "Sora" }]);
+    let ask = json!({ "task": "1@1", "question": "What now?", "parts": parts });
+    site.tasks("ask", ask);
+    let post = |fields: &str| {
+        let form = format!("proof={}&do=answer&back=%2F&{fields}", proof(&token));
+        site.ask(HERE, &token, "/tasks", Some(&form)).status
+    };
+    for wrong in ["part=1", "part=1&part=2&answer=Yes"] {
+        assert!(
+            post(&format!("task=1%402&{wrong}")).is_client_error(),
+            "{wrong}"
+        );
+    }
+    // One that is not there takes the others with it.
+    post("task=1%402&part=1&answer=Yes&part=9&answer=Yes");
+    assert_eq!(site.desk(&token)["asking"][0]["ref"], "1@2");
+    post("task=1%402&part=1&answer=Yes&part=3&answer=No");
+    let asking = site.desk(&token)["asking"][0].take();
+    let answers = asking["parts"].as_array().unwrap().iter();
+    let answers: Vec<&Value> = answers.map(|part| &part["answer"]).collect();
+    assert_eq!(answers, [&json!("Yes"), &Value::Null, &json!("No")]);
+    post("task=1%403&part=2&answer=Later");
+    assert!(none_waits(&site.desk(&token)));
+}
+
 /// A question can name a time to come back to it unanswered.
 #[test]
 fn a_question_whose_time_came_still_waits_for_the_person() {
