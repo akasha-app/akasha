@@ -13,7 +13,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -96,6 +96,8 @@ pub struct Facts {
     pub done: Vec<(i64, Timestamp)>,
     /// All that waits for an answer, by its name.
     pub waits: Vec<String>,
+    /// The tasks of those, as far as they have one.
+    pub tasks: BTreeMap<String, i64>,
     /// The open tasks that come up at a time.
     pub planned: Vec<(i64, Timestamp)>,
 }
@@ -107,6 +109,8 @@ pub struct Body {
     /// What is asked about for the first time, and what was asked before.
     pub waits: Vec<String>,
     pub carried: Vec<String>,
+    /// The tasks of both, as their names outlive what would tell.
+    pub tasks: BTreeMap<String, i64>,
     /// Of a daily report: what comes on the next day, and what comes at any
     /// other time.
     pub tomorrow: Vec<Step>,
@@ -204,6 +208,7 @@ fn body(facts: &Facts, before: Option<&Written>, asked: &BTreeSet<String>, of: &
             body.done = done.filter(|step| !step.seen).collect();
             let waits = facts.waits.iter().cloned();
             (body.carried, body.waits) = waits.partition(|one| asked.contains(one));
+            body.tasks = facts.tasks.clone();
         }
         Kind::Daily => {
             body.done = done.collect();
@@ -404,6 +409,10 @@ impl Reports {
         self.find(&which, [limit])
     }
 
+    pub fn one(&self, id: i64) -> Result<Option<Written>> {
+        Ok(self.find("WHERE id=?1", [id])?.pop())
+    }
+
     pub fn last(&self, kind: Kind) -> Result<Option<Written>> {
         let which = "WHERE kind=?1 ORDER BY id DESC LIMIT 1";
         Ok(self.find(which, [kind.name()])?.pop())
@@ -419,7 +428,7 @@ impl Reports {
     pub fn read(&mut self, id: i64, now: Timestamp) -> Result<Option<Written>> {
         let sql = "UPDATE reports SET read=?2 WHERE id=?1 AND read IS NULL";
         self.0.execute(sql, params![id, now.as_millisecond()])?;
-        Ok(self.find("WHERE id=?1", [id])?.pop())
+        self.one(id)
     }
 
     /// Those the secretary is still to be asked for words to, the first one

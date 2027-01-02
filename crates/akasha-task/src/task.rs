@@ -439,6 +439,13 @@ impl Task {
         }
     }
 
+    /// The id of the report that was written last, of those still to be told.
+    pub fn last_report(&self) -> Option<String> {
+        let marks = self.unread.iter().chain(&self.untold);
+        let last = marks.map(|report| report.mark).max();
+        last.map(|mark| self.marked(mark))
+    }
+
     /// Whether the person has a question to answer, whatever else the task is
     /// at: one whose time came, or that a run took up, waits for them as well.
     pub fn is_unanswered(&self) -> bool {

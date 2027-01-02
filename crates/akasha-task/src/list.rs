@@ -861,7 +861,7 @@ impl<'a> Change<'a> {
             _ => None,
         };
         let [until, because] = told(of_report.as_ref());
-        json!({
+        let mut entry = json!({
             "at": self.now,
             "event": self.op,
             "by": self.text("by"),
@@ -871,7 +871,12 @@ impl<'a> Change<'a> {
             "because": because,
             "note": self.text("note"),
             "before": replaced,
-        })
+        });
+        if !entry["text"].is_null() && self.op == "done" {
+            // Two of them can wait to be read at once.
+            entry["report"] = task.last_report().into();
+        }
+        entry
     }
 }
 

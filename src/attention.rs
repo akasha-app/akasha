@@ -30,6 +30,8 @@ const WORTH_IT: SignedDuration = SignedDuration::from_mins(20);
 /// twice the pause each time.
 const AGAIN: SignedDuration = SignedDuration::from_mins(1);
 const TRIES: u32 = 5;
+/// How long a correction is kept, which is as long as the Journal.
+const KEEP: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 const SCHEMA: &str = "
 PRAGMA journal_mode=WAL;
@@ -43,6 +45,13 @@ CREATE TABLE IF NOT EXISTS pressing(
 CREATE TABLE IF NOT EXISTS notices(
   kind TEXT PRIMARY KEY,
   body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS corrections(
+  wait TEXT NOT NULL,
+  said TEXT NOT NULL,
+  task INTEGER,
+  seen INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY(wait,said));
 ";
 
 /// Something that waits for the person.
@@ -61,6 +70,8 @@ pub struct Waits {
     pub asks: bool,
     /// The last report, where that asks about it.
     pub asked: Option<i64>,
+    /// The task it is about.
+    pub task: Option<i64>,
 }
 
 /// One that cannot wait, as it is shown.
@@ -91,6 +102,38 @@ pub enum Aside {
     PutOff,
     /// It did not press in the first place.
     CanWait,
+}
+
+/// What the person says about when they were asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Corrected {
+    /// It was no reason to interrupt them.
+    CanWait,
+    /// A report was too late for it.
+    Sooner,
+}
+
+impl Corrected {
+    fn name(self) -> &'static str {
+        match self {
+            Self::CanWait => "can_wait",
+            Self::Sooner => "sooner",
+        }
+    }
+}
+
+/// It names what it is about and quotes nothing of it, so that what is erased
+/// there is not left here.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Correction {
+    pub wait: String,
+    /// The task it was about, where that was known.
+    pub task: Option<i64>,
+    pub said: Corrected,
+    /// When what the person saw was written.
+    pub seen: Timestamp,
+    pub at: Timestamp,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -369,8 +412,51 @@ impl Attention {
                  ON CONFLICT(id) DO UPDATE SET can_wait=1",
                 params![one.id, now.as_millisecond()],
             )?;
+            let of = Correction {
+                wait: one.id.clone(),
+                task: one.task,
+                said: Corrected::CanWait,
+                seen: now,
+                at: now,
+            };
+            correct(&tx, &of)?;
         }
         Ok(tx.commit()?)
+    }
+
+    /// Keeps what the person said of a report, also where what it asked about
+    /// is over by now.
+    pub fn note_corrected(&mut self, correction: &Correction) -> Result<()> {
+        let tx = self.begin()?;
+        correct(&tx, correction)?;
+        Ok(tx.commit()?)
+    }
+
+    pub fn forget_old(&self, now: Timestamp) -> Result<()> {
+        let sql = "DELETE FROM corrections WHERE at<?1";
+        self.0.execute(sql, [(now - KEEP).as_millisecond()])?;
+        Ok(())
+    }
+
+    /// What the person corrected from then on, the first one first.
+    pub fn corrections(&self, from: Timestamp) -> Result<Vec<Correction>> {
+        let sql = "SELECT wait,said,seen,at,task FROM corrections WHERE at>=?1 ORDER BY at,rowid";
+        let mut statement = self.0.prepare(sql)?;
+        let time = |at| Timestamp::from_millisecond(at).unwrap_or_default();
+        let rows = statement.query_map([from.as_millisecond()], |row| {
+            let said: String = row.get(1)?;
+            Ok(Correction {
+                wait: row.get(0)?,
+                said: match said == Corrected::Sooner.name() {
+                    true => Corrected::Sooner,
+                    false => Corrected::CanWait,
+                },
+                seen: time(row.get(2)?),
+                at: time(row.get(3)?),
+                task: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Notes what waits now and returns what is to be done about it. `words`
@@ -571,6 +657,21 @@ impl Attention {
     }
 }
 
+/// What the person says twice counts once.
+fn correct(tx: &Transaction, one: &Correction) -> Result<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO corrections(wait,said,seen,at,task) VALUES(?1,?2,?3,?4,?5)",
+        params![
+            one.wait,
+            one.said.name(),
+            one.seen.as_millisecond(),
+            one.at.as_millisecond(),
+            one.task
+        ],
+    )?;
+    Ok(())
+}
+
 /// Whether a message goes out now. One that was told a moment ago holds back
 /// the next, but not past the end of what it is about.
 fn rings(
@@ -655,7 +756,8 @@ impl Found {
         let actions = self.actions.iter().map(|asked| {
             let action = &asked.action;
             let task = action.subject.strip_prefix("task:");
-            let of_task = self.deadline_of(task.and_then(|task| task.parse().ok()));
+            let task = task.and_then(|task| task.parse().ok());
+            let of_task = self.deadline_of(task);
             let own = (action.until, None);
             let (until, because) = match (action.until, of_task.0) {
                 (_, None) => own,
@@ -669,17 +771,20 @@ impl Found {
                 because,
                 heard: self.heard.contains(&action.id),
                 asks: true,
+                task,
                 ..Waits::default()
             }
         });
         let crew = self.questions.iter().map(|asked| {
             let errand = self.errands.iter().find(|one| one.id == asked.errand);
-            let (until, because) = self.deadline_of(errand.map(|errand| errand.wish.task));
+            let task = errand.map(|errand| errand.wish.task);
+            let (until, because) = self.deadline_of(task);
             Waits {
                 id: format!("crew:{}", asked.id),
                 until,
                 because,
                 asks: true,
+                task,
                 ..Waits::default()
             }
         });
@@ -691,17 +796,21 @@ impl Found {
                 until,
                 because,
                 asks: true,
+                task: task["id"].as_i64(),
                 ..Waits::default()
             }
         });
-        let reports = self.reported.iter();
-        let reports = reports.flat_map(|task| task["unread"].as_array().into_iter().flatten());
-        let reports = reports.map(|report| {
+        let reports = self.reported.iter().flat_map(|task| {
+            let unread = task["unread"].as_array().into_iter().flatten();
+            unread.map(|report| (task["id"].as_i64(), report))
+        });
+        let reports = reports.map(|(task, report)| {
             let (until, because) = deadline(report);
             Waits {
                 id: format!("report:{}", report["id"].as_str().unwrap_or_default()),
                 until,
                 because,
+                task,
                 ..Waits::default()
             }
         });

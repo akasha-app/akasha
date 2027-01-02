@@ -1,7 +1,7 @@
 //! What cannot wait, what the person set aside, and the reports.
 
 use super::Names;
-use crate::attention::{Aside, Attention, Found, Waits};
+use crate::attention::{Aside, Attention, Corrected, Correction, Found, Waits};
 use crate::crew::Crew;
 use crate::error::{Error, Result};
 use crate::markdown;
@@ -115,6 +115,38 @@ impl Visit<'_> {
                 self.read_outcome(&one["id"])?;
             }
         }
+        Ok(Reply::go("/"))
+    }
+
+    /// The person would have been asked about it before the report came.
+    pub(in crate::web) fn wants_sooner(
+        &self,
+        id: i64,
+        wait: &str,
+        now: Timestamp,
+    ) -> Result<Reply> {
+        let report = self.written()?.one(id)?;
+        let report = report.ok_or(Error::Unknown("report"))?;
+        let mut asked = report.body.waits.iter().chain(&report.body.carried);
+        if !asked.any(|one| one == wait) {
+            return Err(Error::Unknown("question in the report"));
+        }
+        let task = match report.body.tasks.get(wait) {
+            Some(&task) => Some(task),
+            // An earlier version wrote the report.
+            None => {
+                let waits = self.waits(now)?;
+                let task = waits.iter().find(|one| one.id == wait);
+                task.and_then(|one| one.task)
+            }
+        };
+        self.attention()?.note_corrected(&Correction {
+            wait: wait.into(),
+            task,
+            said: Corrected::Sooner,
+            seen: report.at,
+            at: now,
+        })?;
         Ok(Reply::go("/"))
     }
 

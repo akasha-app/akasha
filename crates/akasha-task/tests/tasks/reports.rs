@@ -30,6 +30,7 @@ fn a_report_stands_until_it_was_read() {
 
     let log = f.log(&task);
     assert_eq!(log[1]["text"], REPORT);
+    assert_eq!(log[1]["report"], report);
     assert_eq!(
         (&log[2]["event"], &log[2]["by"]),
         (&json!("read"), &json!("person"))

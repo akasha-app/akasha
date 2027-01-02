@@ -728,13 +728,14 @@ impl Visit<'_> {
                 Ok(Reply::go("/"))
             }
             LATER => self.set_aside(field("why")?, now),
-            "/reports" => match field("do")? {
-                "read" => {
-                    let id = field("report")?.parse().map_err(|_| wrong())?;
-                    self.read_report(id, now)
+            "/reports" => {
+                let id = field("report")?.parse().map_err(|_| wrong())?;
+                match field("do")? {
+                    "read" => self.read_report(id, now),
+                    "sooner" => self.wants_sooner(id, field("wait")?, now),
+                    _ => Err(wrong()),
                 }
-                _ => Err(wrong()),
-            },
+            }
             // They let nothing pass, so the login is enough.
             "/settings/times" => self.set_times(field("version")?),
             "/rules" => self.drop_rule(field("at")?, field("rule")?, doors),
