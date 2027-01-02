@@ -16,6 +16,7 @@ pub mod config;
 pub mod confine;
 pub mod consent;
 pub mod crew;
+pub mod diary;
 pub mod dream;
 pub mod erase;
 pub mod error;

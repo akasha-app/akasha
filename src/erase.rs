@@ -5,6 +5,7 @@ mod elsewhere;
 
 use crate::consent::{Consent, Limits};
 use crate::crew::Crew;
+use crate::diary::Diary;
 use crate::error::{Error, Result};
 use crate::inbox::Inbox;
 use crate::journal::Journal;
@@ -66,6 +67,9 @@ fn find(places: &Places, text: &str, elsewhere: &Elsewhere) -> Result<Value> {
     }
     for report in Reports::open(places)?.find_text(text)? {
         ids.push(format!("report:{report}"));
+    }
+    for day in Diary::open(places)?.find_text(text)? {
+        ids.push(format!("diary:{day}"));
     }
     for run in Journal::open(places)?.find(text)? {
         ids.push(format!("run:{run}"));
@@ -138,6 +142,10 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
             ("errand", Some(errand)) => crew.erase(errand)?,
             ("run", Some(run)) => journal.erase(run)?,
             ("report", Some(report)) => Reports::open(places)?.erase(report)?,
+            ("diary", _) => match name.parse() {
+                Ok(day) => Diary::open(places)?.erase(day)?,
+                Err(_) => false,
+            },
             ("action", _) => consent.erase_action(name, Timestamp::now())?,
             ("said", _) => consent.erase_said(name)?,
             ("granted", Some(granted)) => consent.take_back(granted)?,
@@ -147,14 +155,31 @@ fn remove(places: &Places, ids: &[&str], elsewhere: &Elsewhere) -> Result<Value>
         };
         if found { &mut erased } else { &mut unknown }.push(id);
     }
-    // After the tasks are gone, as the secretary's words on one could be written
-    // until then.
+    // After the records are gone, as the secretary's words on one could be
+    // written until then.
     let mut words = Vec::new();
-    for task in ids.iter().filter_map(|id| id.strip_prefix("task:")) {
-        let Ok(id) = task.parse() else { continue };
-        let kind = "task".into();
-        let rest = Reports::open(places)?.erase_by(&Record { kind, id })?;
+    for (kind, id) in ids.iter().filter_map(|id| id.split_once(':')) {
+        let kind = match kind {
+            "inbox" => "item",
+            "task" | "run" | "report" => kind,
+            _ => continue,
+        };
+        let Ok(id) = id.parse() else { continue };
+        let record = Record {
+            kind: kind.into(),
+            id,
+        };
+        let rest = Reports::open(places)?.erase_by(&record)?;
         words.extend(rest.iter().map(|report| format!("report:{report}")));
+        let of_rest = rest.into_iter().map(|id| Record {
+            kind: "report".into(),
+            id,
+        });
+        let diary = Diary::open(places)?;
+        for record in [record].into_iter().chain(of_rest) {
+            let days = diary.erase_by(&record)?;
+            words.extend(days.iter().map(|day| format!("diary:{day}")));
+        }
     }
     inbox.flush()?;
     let mut unreached = Unreached::new();
@@ -768,6 +793,86 @@ esac
             let held = std::fs::read(places.root().join(file)).unwrap_or_default();
             assert!(!held.windows(4).any(|window| window == b"pine"), "{file}");
         }
+    }
+
+    #[test]
+    fn the_diary_is_erased_by_its_text_and_with_what_it_came_from() {
+        let (_dir, places) = filled();
+        let diary = Diary::open(&places).unwrap();
+        let writes = |day: &str, text: &str, kind: &str, id| {
+            let from = vec![Record {
+                kind: kind.into(),
+                id,
+            }];
+            let entry = crate::diary::Entry {
+                day: day.parse().unwrap(),
+                at: Timestamp::UNIX_EPOCH,
+                passages: vec![Passage {
+                    text: text.into(),
+                    from,
+                }],
+                mood: None,
+            };
+            assert!(diary.write(&entry).unwrap());
+        };
+        writes("2026-12-18", SECRET, "task", 9);
+        writes("2026-12-19", "a", "task", 2);
+        writes("2026-12-20", "b", "run", 4);
+        writes("2026-12-21", "c", "item", 7);
+        writes("2026-12-22", "d", "item", 8);
+        let found = erase(&places, &json!({ "find": SECRET })).unwrap();
+        assert!(ids(&found).contains(&"diary:2026-12-18"), "{found}");
+        let request = json!({ "ids": ["diary:2026-12-18", "task:2", "run:4", "inbox:7"] });
+        let gone = erase(&places, &request).unwrap();
+        for day in ["18", "19", "20", "21"] {
+            let name = json!(format!("diary:2026-12-{day}"));
+            assert!(gone["erased"].as_array().unwrap().contains(&name), "{gone}");
+        }
+        let left: Vec<String> = diary
+            .days()
+            .unwrap()
+            .iter()
+            .map(|d| d.to_string())
+            .collect();
+        assert_eq!(left, ["2026-12-22"]);
+        let unknown = json!(["diary:2026-12-18", "diary:x"]);
+        let again = erase(&places, &json!({ "ids": unknown })).unwrap();
+        assert_eq!(again, json!({ "erased": [], "unknown": unknown }));
+    }
+
+    #[test]
+    fn the_diary_goes_with_the_words_of_a_report_that_go_with_their_source() {
+        let (_dir, places) = filled();
+        let now: Timestamp = "2026-12-21T09:00:00Z".parse().unwrap();
+        let facts = Facts {
+            done: vec![(2, now - Duration::from_secs(60))],
+            ..Facts::default()
+        };
+        let mut reports = Reports::open(&places).unwrap();
+        let kind = crate::reports::Kind::Report;
+        let report = reports.write(kind, now, &facts, now, &TimeZone::UTC);
+        let report = report.unwrap().unwrap();
+        let rests_on = |kind: &str, id| Passage {
+            text: "Done.".into(),
+            from: vec![Record {
+                kind: kind.into(),
+                id,
+            }],
+        };
+        reports.word(report, Ok(&[rests_on("task", 2)])).unwrap();
+        let diary = Diary::open(&places).unwrap();
+        let entry = crate::diary::Entry {
+            day: "2026-12-21".parse().unwrap(),
+            at: now,
+            passages: vec![rests_on("report", report)],
+            mood: None,
+        };
+        assert!(diary.write(&entry).unwrap());
+
+        let gone = erase(&places, &json!({ "ids": ["task:2"] })).unwrap();
+        let expected = json!(["task:2", format!("report:{report}"), "diary:2026-12-21"]);
+        assert_eq!(gone["erased"], expected);
+        assert!(diary.days().unwrap().is_empty());
     }
 
     #[test]

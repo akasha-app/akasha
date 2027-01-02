@@ -791,3 +791,69 @@ fn a_message_about_reports_goes_when_they_were_read_or_others_are_told_of() {
     let next = attention.step_reports(&all, |_| Ok(false), now, named);
     assert_eq!(next.unwrap(), Step::Nothing, "it was read before");
 }
+
+fn sooner(wait: &str, seen: Timestamp, at: Timestamp) -> Correction {
+    Correction {
+        wait: wait.into(),
+        task: None,
+        said: Corrected::Sooner,
+        seen,
+        at,
+    }
+}
+
+#[test]
+fn what_the_person_corrects_is_kept_for_the_secretary_and_once() {
+    let mut bench = Bench::new();
+    bench.asks("a", "11:00");
+    bench.acts();
+    let one = bench.one("a");
+    for _ in 0..2 {
+        bench.attention.let_wait(&[&one], bench.now).unwrap();
+    }
+    bench.now = at("09:30");
+    for _ in 0..2 {
+        let sooner = sooner("b", at("09:10"), bench.now);
+        bench.attention.note_corrected(&sooner).unwrap();
+    }
+    bench.settles("a");
+    bench.acts();
+    bench.restarts();
+    let since = |from| bench.attention.corrections(from).unwrap();
+    let sooner = sooner("b", at("09:10"), at("09:30"));
+    let can_wait = Correction {
+        wait: "a".into(),
+        said: Corrected::CanWait,
+        seen: at("09:00"),
+        at: at("09:00"),
+        ..sooner.clone()
+    };
+    assert_eq!(
+        since(at("08:00")),
+        [can_wait, sooner.clone()],
+        "also once it was answered"
+    );
+    assert_eq!(since(at("09:10")), [sooner]);
+}
+
+#[test]
+fn putting_something_off_corrects_nothing() {
+    let mut bench = Bench::new();
+    bench.asks("a", "15:00");
+    bench.acts();
+    assert!(bench.puts_off("a"));
+    assert_eq!(bench.attention.corrections(at("00:00")).unwrap(), []);
+}
+
+#[test]
+fn a_correction_goes_when_the_journal_of_its_day_does() {
+    let mut bench = Bench::new();
+    let one = sooner("a", bench.now, bench.now);
+    bench.attention.note_corrected(&one).unwrap();
+    let after = |days| bench.now + SignedDuration::from_hours(24 * days);
+    for (days, left) in [(29_i64, 1_usize), (31, 0)] {
+        bench.attention.forget_old(after(days)).unwrap();
+        let kept = bench.attention.corrections(at("00:00")).unwrap();
+        assert_eq!(kept.len(), left, "{days}");
+    }
+}

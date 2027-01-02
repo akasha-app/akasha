@@ -14,6 +14,7 @@ impl Site {
             done: tasks.done_since(Timestamp::UNIX_EPOCH).unwrap(),
             waits: waits.iter().map(|one| (*one).to_owned()).collect(),
             planned: planned.into(),
+            ..Default::default()
         };
         let mut reports = Reports::open(&self.page.places).unwrap();
         let written = reports.write(kind, now, &facts, now, &TimeZone::system());
@@ -232,4 +233,90 @@ fn all_that_waits_on_the_desk_goes_by_the_name_it_is_set_aside_by() {
     let desk = site.desk(&token);
     let report = desk["reports"][0]["id"].as_str().unwrap();
     assert_eq!(desk["reports"][0]["wait"], format!("report:{report}"));
+}
+
+#[test]
+fn what_a_report_asked_too_late_is_kept_for_the_secretary() {
+    let site = Site::new();
+    let token = site.enter();
+    let add = json!({ "title": "Order paper", "why": "x", "next": "y" });
+    site.tasks("add", add);
+    site.tasks("ask", json!({ "task": "1@1", "question": "Blue?" }));
+    let question = site.desk(&token)["asking"][0]["wait"].clone();
+    let question = question.as_str().unwrap();
+    let report = site.reports(Kind::Report, &[question]);
+    let corrects = |report: i64, wait: &str| {
+        let form = format!("do=sooner&report={report}&wait={wait}");
+        site.sends(&token, "/reports", &form).status
+    };
+    assert!(corrects(report, question).is_redirection());
+    for (report, wait) in [(report, "question:9.9"), (report + 1, question)] {
+        assert!(corrects(report, wait).is_client_error());
+    }
+    let attention = crate::attention::Attention::open(&site.page.places).unwrap();
+    let kept = attention.corrections(Timestamp::UNIX_EPOCH).unwrap();
+    let kept: Vec<_> = kept
+        .iter()
+        .map(|one| (one.wait.as_str(), one.task))
+        .collect();
+    assert_eq!(kept, [(question, Some(1))]);
+}
+
+/// Its question is gone with the errand by then.
+#[test]
+fn a_question_of_the_crew_that_came_too_late_is_kept_with_its_task() {
+    let site = Site::new();
+    let token = site.enter();
+    site.tasks("add", json!({ "title": "Count", "brief": true }));
+    let written = {
+        let now = Timestamp::now();
+        let facts = crate::reports::Facts {
+            waits: vec!["crew:7".into(), "crew:8".into()],
+            tasks: [("crew:7".to_owned(), 1)].into(),
+            ..Default::default()
+        };
+        let mut reports = Reports::open(&site.page.places).unwrap();
+        let written = reports.write(Kind::Report, now, &facts, now, &TimeZone::system());
+        written.unwrap().unwrap()
+    };
+    for wait in ["crew:7", "crew:8"] {
+        let form = format!("do=sooner&report={written}&wait={wait}");
+        assert!(
+            site.sends(&token, "/reports", &form)
+                .status
+                .is_redirection()
+        );
+    }
+    let attention = crate::attention::Attention::open(&site.page.places).unwrap();
+    let kept = attention.corrections(Timestamp::UNIX_EPOCH).unwrap();
+    let kept: Vec<_> = kept.iter().map(|one| one.task).collect();
+    assert_eq!(kept, [Some(1), None]);
+}
+
+#[test]
+fn the_diary_of_a_day_names_what_each_thought_came_from() {
+    let site = Site::new();
+    let token = site.enter();
+    assert_eq!(site.told(&token, "briefs")["diary"], json!([]));
+    let from = json!([{ "kind": "run", "id": 3 }]);
+    let entry = json!({
+        "day": "2026-12-26", "at": Timestamp::UNIX_EPOCH, "mood": "amused",
+        "passages": [{ "text": "So *green*.", "from": from }],
+    });
+    let entry = serde_json::from_value(entry).unwrap();
+    let diary = crate::diary::Diary::open(&site.page.places).unwrap();
+    assert!(diary.write(&entry).unwrap());
+    assert_eq!(site.told(&token, "briefs")["diary"], json!(["2026-12-26"]));
+    let told = site.told(&token, "diary/2026-12-26");
+    assert_eq!(told["mood"], "amused");
+    let passage = &told["passages"][0];
+    assert_eq!(
+        (&passage["text"], &passage["from"]),
+        (&json!("So *green*."), &from)
+    );
+    assert!(passage["html"].as_str().unwrap().contains("<em>green</em>"));
+    let empty = json!({ "passages": [], "mood": null });
+    assert_eq!(site.told(&token, "diary/2026-12-25"), empty);
+    let wrong = site.ask(HERE, &token, "/api/diary/soon", None).status;
+    assert!(wrong.is_client_error());
 }

@@ -152,6 +152,7 @@ still started with its own instructions.
 | Showing what a run does, and telling a conversation what waits | [Built](talking.md#what-it-does-at-the-moment). Tried with a stand-in for the service, never with a real one |
 | Interrupting the person for [what cannot wait](desk.md#what-cannot-wait) | Built; tried with a stand-in for the service, never with a real one. The page has no buttons yet to set something aside |
 | [Reports and daily reports](desk.md#reports-and-daily-reports) at set times | Built; the words of the secretary tried with Claude Code on made-up days only, the message tried with a stand-in for the service, never with a real one |
+| The secretary's [diary](starting-and-finishing.md#the-diary) | Built; tried with a stand-in for the agent, and with Claude Code on the records of made-up days only, not in a whole dream. The page has no place for it yet |
 | Letting other AIs in on the Desk | [Built](desk.md#other-ais); tried in a browser, and with calls to a stand-in for a service; never with a real AI |
 | The Gate model telling whether words that did not name the secretary are meant for it | Built |
 | The Gate model judging the level of what is told, going by earlier consent for a colleague, and refusing what is meant to harm | Not built |

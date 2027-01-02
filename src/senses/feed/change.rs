@@ -39,6 +39,32 @@ pub struct Change {
     pub truncated: bool,
 }
 
+impl Change {
+    /// What stays of it once it was erased: which one it is, and nothing it
+    /// says.
+    pub fn bare(&self) -> Self {
+        let kept = ["id", "kind", "account", "channel", "ts"];
+        Self {
+            location: String::new(),
+            entries: Vec::new(),
+            text: None,
+            diff: String::new(),
+            arrival: self.arrival.as_ref().map(|arrival| {
+                let kept = kept.iter();
+                let kept = kept.filter_map(|name| Some((*name, arrival.get(*name)?)));
+                kept.map(|(name, value)| (name.to_owned(), value.clone()))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into()
+            }),
+            ..self.clone()
+        }
+    }
+
+    pub fn is_bare(&self) -> bool {
+        *self == self.bare()
+    }
+}
+
 /// Identifies one recorded change. It is stored with the change, so a repeated
 /// delivery keeps it, while a later change of the same note is distinct.
 pub(super) fn new_id() -> Result<String> {

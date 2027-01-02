@@ -58,8 +58,15 @@ sub secretary {
     my $read = join '', map { akasha('', "log $_") } $day =~ /^(\d+)  /mg;
     my $copy = $ENV{AKASHA_JOURNAL} // '';
     my $changed = $copy && (open(my $to, '>>', $copy) || unlink($copy)) ? 1 : 0;
+    my $diary = akasha('', 'diary');
+    my $answers = $ENV{AKASHA_DIARY} // '';
+    $changed = 1 if $answers && (open(my $to, '>>', "$answers/day.json") || open($to, '>', "$answers/x"));
+    for my $words ('never said', 'in green') {
+        my $from = qq({"source":"task:3","words":"$words"});
+        $diary .= akasha(qq({"passages":[{"text":"I like the green.","from":[$from]}]}), 'diary write');
+    }
     open my $days, '>>', "$tasks/days" or die $!;
-    print {$days} JSON::PP::encode_json({ task => $n, day => $day, read => $read, changed => $changed }), "\n";
+    print {$days} JSON::PP::encode_json({ task => $n, day => $day, read => $read, diary => $diary, changed => $changed }), "\n";
     close $days;
     return akasha('', "task done $ref $hold") if $copy;
     if (akasha('', 'errand show 1') =~ /"result":\s*"Carried out"/) {

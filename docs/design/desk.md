@@ -102,6 +102,9 @@ others too.
 - **“This can wait” ends it.** It is no more than the rest of what waits, which
   the next [report](#reports-and-daily-reports) asks about, and it does not press
   again.
+- **The secretary learns from it the next night.** That something did not press,
+  and that a report asked about something too late, is told to its
+  [dream](starting-and-finishing.md#dreaming). “Later” is no such word.
 - **Once its time is over it does not press.** It stays on the Desk until somebody
   settles it.
 - What the direct conversation [named](talking.md#when-something-waits-for-the-person)
@@ -150,7 +153,9 @@ person likes, also [none](../spec/akasha.md#reports-and-daily-reports).
 They are made from the records, without asking a model. Of these only the
 numbers and the names are kept, and the titles are looked up when they are
 shown. So a task the person erases is gone from the list of a report too. No run
-can read where the reports are kept.
+can read where the reports are kept. The secretary's
+[diary](starting-and-finishing.md#the-diary) lies there as well, and is no part
+of any report.
 
 ### The words of the secretary
 

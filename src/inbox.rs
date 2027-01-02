@@ -770,22 +770,7 @@ impl Inbox {
             let Some(item) = self.item(n)? else {
                 return Ok(false);
             };
-            let bare = Change {
-                location: String::new(),
-                entries: Vec::new(),
-                text: None,
-                diff: String::new(),
-                arrival: item.change.arrival.as_ref().map(|arrival| {
-                    let kept = ["id", "kind", "account", "channel", "ts"];
-                    let kept = kept
-                        .iter()
-                        .filter_map(|name| Some((*name, arrival.get(*name)?)));
-                    kept.map(|(name, value)| (name.to_owned(), value.clone()))
-                        .collect::<serde_json::Map<_, _>>()
-                        .into()
-                }),
-                ..item.change
-            };
+            let bare = item.change.bare();
             let state = match item.state {
                 State::Running | State::Done | State::GivenUp => item.state,
                 _ => State::Skipped,

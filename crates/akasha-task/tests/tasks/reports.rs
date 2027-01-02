@@ -30,6 +30,7 @@ fn a_report_stands_until_it_was_read() {
 
     let log = f.log(&task);
     assert_eq!(log[1]["text"], REPORT);
+    assert_eq!(log[1]["report"], report);
     assert_eq!(
         (&log[2]["event"], &log[2]["by"]),
         (&json!("read"), &json!("person"))
@@ -232,4 +233,23 @@ fn what_was_done_since_a_time_is_told_with_each_time_of_what_repeats() {
             (daily, "2026-12-22T01:00:00Z".into()),
         ]
     );
+}
+
+#[test]
+fn what_was_written_into_within_a_time_is_named_once() {
+    let mut f = Fixture::new();
+    let early = f.add(json!({}));
+    f.clock("2026-12-21T12:30+09:00");
+    let worked = f.add(json!({}));
+    f.change("comment", json!({ "task": worked["ref"], "text": "x" }));
+    f.change("edit", json!({ "task": early["ref"], "next": "y" }));
+    f.clock("2026-12-22T00:00+09:00");
+    f.add(json!({}));
+    let time = |text: &str| text.parse().unwrap();
+    let changed = f.tasks.changed_within(
+        time("2026-12-21T12:30+09:00"),
+        time("2026-12-22T00:00+09:00"),
+    );
+    let named = [&worked, &early].map(|task| task["id"].as_i64().unwrap());
+    assert_eq!(changed.unwrap(), named);
 }

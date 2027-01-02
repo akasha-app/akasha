@@ -82,6 +82,12 @@ impl Tasks {
         self.store.read(|session| session.done_since(from))
     }
 
+    /// The tasks into which something was written from `from` on and before `to`,
+    /// each once.
+    pub fn changed_within(&mut self, from: Timestamp, to: Timestamp) -> Result<Vec<i64>> {
+        self.store.read(|session| session.changed_within(from, to))
+    }
+
     /// Every task with a report the person has not read, however many.
     pub fn unread(&mut self, now: Timestamp) -> Result<Vec<Value>> {
         self.store.read(|session| {
@@ -861,7 +867,7 @@ impl<'a> Change<'a> {
             _ => None,
         };
         let [until, because] = told(of_report.as_ref());
-        json!({
+        let mut entry = json!({
             "at": self.now,
             "event": self.op,
             "by": self.text("by"),
@@ -871,7 +877,12 @@ impl<'a> Change<'a> {
             "because": because,
             "note": self.text("note"),
             "before": replaced,
-        })
+        });
+        if !entry["text"].is_null() && self.op == "done" {
+            // Two of them can wait to be read at once.
+            entry["report"] = task.last_report().into();
+        }
+        entry
     }
 }
 

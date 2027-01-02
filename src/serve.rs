@@ -1918,16 +1918,17 @@ impl Serve {
             let at = task["at"].as_str()?.parse().ok()?;
             Some((task["id"].as_i64()?, at))
         });
+        let asked: Vec<Waits> = waits.into_iter().filter(|one| one.asks).collect();
         let facts = Facts {
             done,
             planned: planned_then
                 .filter(|(task, _)| Some(*task) != dream)
                 .collect(),
-            waits: waits
-                .into_iter()
-                .filter(|one| one.asks)
-                .map(|one| one.id)
+            tasks: asked
+                .iter()
+                .filter_map(|one| Some((one.id.clone(), one.task?)))
                 .collect(),
+            waits: asked.into_iter().map(|one| one.id).collect(),
         };
         self.reports.write(kind, planned, &facts, now, zone)?;
         Ok(())
@@ -2232,6 +2233,7 @@ impl Serve {
         self.inbox.forget_old(now)?;
         Journal::open(&self.places)?.forget_old(now)?;
         self.crew.forget_old(now)?;
+        self.attention.forget_old(now)?;
         self.consent.forget(now - KEEP_CONSENT)?;
         let old = |entry: &std::fs::DirEntry| {
             let modified = entry.metadata().and_then(|meta| meta.modified());
@@ -3757,6 +3759,23 @@ mod tests {
         let last = lab.serve.reports.latest(1).unwrap().remove(0);
         assert_eq!(last.unwritten.as_deref(), Some("too_late"));
         assert_eq!(lab.told.all(), ["calls: Your report is ready."]);
+    }
+
+    #[test]
+    fn an_old_correction_goes_without_another_one() {
+        let mut lab = Lab::new(false, "");
+        let at = Timestamp::now() - SignedDuration::from_hours(24 * 31);
+        let old = attention::Correction {
+            wait: "question:1.2".into(),
+            task: Some(1),
+            said: attention::Corrected::Sooner,
+            seen: at,
+            at,
+        };
+        lab.serve.attention.note_corrected(&old).unwrap();
+        lab.serve.clean().unwrap();
+        let left = lab.serve.attention.corrections(Timestamp::MIN);
+        assert_eq!(left.unwrap(), []);
     }
 
     #[test]

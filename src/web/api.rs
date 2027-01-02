@@ -57,6 +57,9 @@ impl Visit<'_> {
         if let ("day", Some(day)) = (page, one) {
             return self.day(day).map(|told| Reply::json(&told));
         }
+        if let ("diary", Some(day)) = (page, one) {
+            return self.diary(day).map(|told| Reply::json(&told));
+        }
         let one = one.map(|n| n.parse::<i64>().map_err(|_| Error::Unknown("page")));
         let told = match (page, one.transpose()?) {
             ("briefs", None) => self.briefs(),

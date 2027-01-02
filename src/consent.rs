@@ -500,6 +500,13 @@ impl Consent {
         find(&self.begin()?, id)
     }
 
+    /// The action as it was asked about in that round. Nothing where it changed
+    /// within its own round since.
+    pub fn asked_in(&mut self, id: &str, round: u32) -> Result<Option<Asked>> {
+        let rounds = select(&self.begin()?, "id=?", [id])?;
+        Ok(rounds.into_iter().find(|asked| asked.round == round))
+    }
+
     /// Puts an action before the model and takes what it says.
     pub fn put_before(
         &mut self,

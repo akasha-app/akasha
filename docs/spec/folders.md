@@ -82,8 +82,8 @@ Every program that reads the files is tested against them.
 | May | What |
 | --- | --- |
 | Read and write | The data of Cortex, of Archive and of Tasks; the `cache` of Cortex and Archive, without the models installed there; the `local` of Archive |
-| Read | The `config.toml` of Akasha, Cortex and Archive; the references; the models; in the run that dreams alone, a [copy of a part of the Journal](akasha.md#dreaming) |
-| Neither | The `.env`, `rules.toml` and `policy.md` of Akasha, the Inbox, the errands, the Journal itself, `gate/`, and the `local` of Akasha except for the agent's own state |
+| Read | The `config.toml` of Akasha, Cortex and Archive; the references; the models; in the run that dreams alone, a [copy of a part of the Journal](akasha.md#dreaming) and the [records of a day](akasha.md#the-diary) |
+| Neither | The `.env`, `rules.toml` and `policy.md` of Akasha, the Inbox, the errands, the Journal itself, the reports and the diary, `gate/`, and the `local` of Akasha except for the agent's own state |
 
 It cannot write a `config.toml`, since Akasha opens to it what these files name.
 

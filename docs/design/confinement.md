@@ -317,7 +317,9 @@ names. The adapter should refuse links that lead out of the agent's folder.
    the Journal and the record of runs. The folders of the components are
    created before the start, since the agent may not add one to the data root.
    The run that [dreams](starting-and-finishing.md#dreaming) alone finds a copy
-   of the last day of the Journal, which it can read and not change.
+   of the last day of the Journal, and of the records it may write its
+   [diary](starting-and-finishing.md#the-diary) of, which it can read and not
+   change.
 3. [References](several-secretaries.md#naming-the-other-record) are open for
    reading alone, whatever else is open around them.
 4. The agent gets a new, empty home directory and only a few named variables.
