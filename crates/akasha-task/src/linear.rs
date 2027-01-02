@@ -6,7 +6,7 @@ mod layout;
 use super::calls::{COMMENTS, Calls, PAGES, gone, step, unknown_answer, unreadable};
 use super::error::Result;
 use super::tracker::{Comment, Edit, Item, Stage, Tracker};
-use answers::{id, is_id, window};
+use answers::{id, is_id, listed};
 use layout::Said;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -90,7 +90,7 @@ impl Linear {
             let from = found.len().saturating_sub(1);
             asked["skip"] = from.into();
             let page = self.ask(tool, asked.clone(), None)?;
-            let (items, has_more) = window(&page, name, from)?;
+            let (items, has_more) = listed(&page, name, from)?;
             let new = match found.last() {
                 None => items,
                 Some(last) => match items.split_first() {

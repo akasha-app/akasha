@@ -16,6 +16,8 @@ const DEEPEST: usize = 16;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Said {
     Text(String),
+    /// A text that was set in on lines of its own, of which there can be one.
+    Block(String),
     /// In the order they came, each name once.
     Fields(Vec<(String, Said)>),
     List(Vec<Said>),
@@ -50,7 +52,7 @@ impl Said {
 
     pub fn text(&self, name: &str) -> Option<&str> {
         match self.get(name)? {
-            Self::Text(text) => Some(text),
+            Self::Text(text) | Self::Block(text) => Some(text),
             _ => None,
         }
     }
@@ -67,6 +69,25 @@ impl Said {
     pub fn has_only(&self, names: &[&str]) -> Result<()> {
         match self {
             Self::Fields(fields) if fields.iter().all(|(one, _)| names.contains(&&**one)) => Ok(()),
+            _ => Err(unknown_answer()),
+        }
+    }
+
+    /// Like [`Self::has_only`], but lets pass what stands on one line. Only for the
+    /// fields of the whole answer: a line that a text brings there is followed by what
+    /// Linear says after that text, which then no longer fits. What takes in the
+    /// lines after it could hide them.
+    pub fn has_besides_one_liners(&self, names: &[&str]) -> Result<()> {
+        let is_one_line =
+            |said: &Self| matches!(said, Self::Text(text) if !text.is_empty() && text != "|");
+        match self {
+            Self::Fields(fields)
+                if fields
+                    .iter()
+                    .all(|(one, said)| names.contains(&&**one) || is_one_line(said)) =>
+            {
+                Ok(())
+            }
             _ => Err(unknown_answer()),
         }
     }
@@ -136,10 +157,10 @@ impl<'a> Lines<'a> {
             lines.push(line);
             self.at += 1;
         }
-        Said::Text(match lines.is_empty() {
-            true => "|".into(),
-            false => lines.join("\n"),
-        })
+        match lines.is_empty() {
+            true => Said::Text("|".into()),
+            false => Said::Block(lines.join("\n")),
+        }
     }
 }
 
@@ -199,7 +220,7 @@ mod tests {
             let [one] = said.list("entities").unwrap() else {
                 panic!("there is one");
             };
-            assert_eq!(one.text("description"), Some(words));
+            assert_eq!(one.get("description"), Some(&Said::Block(words.into())));
             assert_eq!(one.text("status"), Some("Todo"));
         }
     }

@@ -482,20 +482,26 @@ stays here. See the
   stands there then is the one to compare with.
 - **A team is that team alone.** The issues of its sub-teams are no tasks. Linear
   would list them unless told otherwise.
-- **A text that may be cut is not written back.** Nothing says whether Linear hands
-  out a long description whole. Asked for a part of one it adds lines that say which
-  part, but the text can hold such lines too, and that none came does not show that
-  all did. What was read of it would take the place of all of it, so `why` and
+- **A text that may be cut is not written back.** One of some 6,000 characters came
+  whole, but nothing says that a longer one does. Asked for a part of one it adds
+  lines that say which part, but the text can hold such lines too, and that none
+  came does not show that all did. What was read of it would take the place of all of it, so `why` and
   `next` of an issue that has a text stay as they are, and the request is refused
   as `unsupported_by_item`.
 - **What people wrote cannot pass for a state.** Linear's tools answer in words that
   look like YAML, with titles, texts and comments unquoted among the ids and
   states. An answer is read only if every line fits, each name comes once, a list
-  holds as many as it says and nothing comes that was not asked for. The title and
-  the text of an issue are asked for apart from its state. Anything else is an
+  holds as many as it says and nothing comes in an item that was not asked for. The
+  title and the text of an issue are asked for apart from its state. Anything else is an
   error, `unknown_answer`. A lenient reader would let whoever can write a comment
   end somebody's task, or speak in another person's name. What answers a change is
   read as strictly, so a task does not end by a change that was not told of.
+- **A line more beside the items stops nothing.** Linear puts there how it
+  understood the filter, and may add to it. Such a field is let pass where its value
+  stands on its own line. Nobody's text can bring one unseen: what Linear says
+  after the text would no longer fit. One that takes in the lines after it is
+  refused, as it could hide issues. In an item any unknown field is refused, since
+  there it can be what somebody wrote, or change what the others mean.
 
 ### Reports
 
