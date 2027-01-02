@@ -35,6 +35,8 @@ export interface Action {
   reach: Reach | null;
   notifies: string[] | null;
   class: "read" | "private" | "final" | "reaching";
+  /** Null where nobody could find out, which `unknown` then names. */
+  can_be_undone: boolean | null;
   unknown: string[];
   claims_to_read: boolean;
   shows: string;
@@ -466,6 +468,9 @@ const unknowns: Record<string, () => string> = {
 };
 export const unknownWords = (action: Action) =>
   action.unknown.map((name) => unknowns[name]?.() ?? name).join(t(", ", "、"));
+
+/** Whether it is known that nothing takes it back. */
+export const isFinal = (action: Action) => action.can_be_undone === false;
 
 /** Each kind of action once, for a rule that is made for it. */
 export function likes(actions: Action[]): Action[] {

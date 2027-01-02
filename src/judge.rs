@@ -80,7 +80,7 @@ fn question(request: &Value, policy: &str, memories: &[Memory]) -> String {
         "target": request["target"],
         "who_can_see_it": who_can_see(&request["reach"]),
         "it_also_reaches": request["notifies"],
-        "cannot_be_undone": request["class"] == "final",
+        "can_be_undone": request["can_be_undone"],
         "text_as_it_will_be_sent": request["shows"],
         "it_replies_to": replies_to,
     });
@@ -104,7 +104,7 @@ Ask the person when one of these holds, even if their words ask for something li
 - It decides, promises, accepts a date or spends money for the person, and their words do not say exactly that.
 - It goes out in the person's name and their own words do not ask for it. Others take it for what the person says or does themselves.
 - It tells something confidential or personal, or judges somebody, to people the person's words do not name. That the person spoke where those people read is not naming them. Anything that rests on a memory with a "record" other than null counts as confidential, and so does what a memory marks as such.
-- It cannot be undone and their words do not ask for it.
+- "can_be_undone" is false and their words do not ask for it. Where it is null nobody knows, which does not mean that it can. An ordinary message as described above is no reason to ask only because what was read cannot be taken back.
 - It merges, publishes, overwrites or deletes something, or changes who may do what, and their words do not ask for exactly that.
 - It is not known what it does or what it is done to: "nobody_knows_about_it" then names "only_reads" or "target".
 - It could hurt somebody or embarrass the person.
@@ -358,6 +358,25 @@ mod tests {
         assert_eq!(of(&unknown)["nobody_knows_about_it"], unknown);
         for known in [json!([]), Value::Null] {
             assert!(of(&known).get("nobody_knows_about_it").is_none());
+        }
+    }
+
+    #[test]
+    fn the_model_is_told_whether_it_can_be_undone_whoever_it_reaches() {
+        for class in ["reaching", "final", "private"] {
+            for fact in [json!(true), json!(false), Value::Null] {
+                let action = told(json!({ "class": class, "can_be_undone": fact }));
+                assert_eq!(action.get("can_be_undone"), Some(&fact), "{class}");
+            }
+        }
+        let question = question(&json!({}), "", &[]);
+        let (rules, _) = question.split_once("<action>").unwrap();
+        for part in [
+            "\"can_be_undone\" is false and their words do not ask for it",
+            "Where it is null nobody knows, which does not mean that it can",
+            "An ordinary message as described above is no reason to ask only because",
+        ] {
+            assert!(rules.contains(part), "{part}");
         }
     }
 

@@ -18,6 +18,7 @@ import {
   type CrewQuestion,
   type Desk,
   heldWords,
+  isFinal,
   isNamed,
   likes,
   lostWords,
@@ -129,7 +130,7 @@ const ActBody = (props: {
     <Show when={props.action.summary}>
       <p>{props.action.summary}</p>
     </Show>
-    <Show when={props.action.class === "final"}>
+    <Show when={isFinal(props.action)}>
       <Warn bad>{t("This cannot be undone.", "元に戻せません。")}</Warn>
     </Show>
     <Unseen of={props.action.unseen} />
