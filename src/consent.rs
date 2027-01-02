@@ -182,8 +182,8 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            patience: SignedDuration::from_hours(24),
-            waiting: 10,
+            patience: SignedDuration::from_hours(72),
+            waiting: 30,
         }
     }
 }
@@ -489,11 +489,11 @@ impl Consent {
         Ok(shown)
     }
 
-    /// How many actions wait for the person, once what waited too long is
+    /// The actions that wait for the person, once what waited too long is
     /// ended.
-    pub fn waiting(&mut self, now: Timestamp) -> Result<usize> {
+    pub fn waiting(&mut self, now: Timestamp) -> Result<Vec<Asked>> {
         self.tidy(now)?;
-        Ok(in_state(&self.begin()?, State::Waiting)?.len())
+        in_state(&self.begin()?, State::Waiting)
     }
 
     pub fn asked(&mut self, id: &str) -> Result<Option<Asked>> {
@@ -1160,18 +1160,30 @@ impl Consent {
 
     /// The accounts the person has to sign in to again, as was known last.
     pub fn signed_out(&mut self) -> Result<BTreeSet<String>> {
-        let sql = "SELECT mark FROM seen WHERE what='signed_out'";
-        let found = self.connection.query_row(sql, [], |row| row.get(0));
+        self.accounts_seen("signed_out")
+    }
+
+    /// Those of them that would tell of what arrives there.
+    pub fn silent(&mut self) -> Result<BTreeSet<String>> {
+        self.accounts_seen("silent")
+    }
+
+    fn accounts_seen(&mut self, what: &str) -> Result<BTreeSet<String>> {
+        let sql = "SELECT mark FROM seen WHERE what=?";
+        let found = self.connection.query_row(sql, [what], |row| row.get(0));
         let mark: Option<String> = found.optional()?;
         Ok(mark.map_or_else(|| Ok(BTreeSet::new()), |mark| serde_json::from_str(&mark))?)
     }
 
     /// Of one in doubt, what was known before stands.
     pub fn note_signed_out(&mut self, now: SignedOut) -> Result<()> {
-        let before = self.signed_out()?;
-        let mut signed_out = now.ended;
-        signed_out.extend(before.intersection(&now.in_doubt).cloned());
-        self.note_seen("signed_out", &serde_json::to_string(&signed_out)?)
+        for (what, ended) in [("signed_out", now.ended), ("silent", now.silent)] {
+            let before = self.accounts_seen(what)?;
+            let still = before.intersection(&now.in_doubt).cloned();
+            let all: BTreeSet<String> = ended.into_iter().chain(still).collect();
+            self.note_seen(what, &serde_json::to_string(&all)?)?;
+        }
+        Ok(())
     }
 
     /// An empty file at the first look is no change.

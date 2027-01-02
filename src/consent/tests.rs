@@ -294,9 +294,9 @@ fn what_is_over_waits_for_nobody() {
     let mut bench = Bench::new("");
     assert_eq!(bench.ask(&post("a")), Answer::Waiting);
     bench.model("a", Verdict::Ask);
-    assert_eq!(bench.consent.waiting(bench.now).unwrap(), 1);
+    assert_eq!(bench.consent.waiting(bench.now).unwrap().len(), 1);
     bench.consent.ended("a", false, bench.now).unwrap();
-    assert_eq!(bench.consent.waiting(bench.now).unwrap(), 0);
+    assert!(bench.consent.waiting(bench.now).unwrap().is_empty());
     assert_eq!(bench.agree("a", None), Taken::TooLate);
 }
 
@@ -749,7 +749,7 @@ fn nobody_answering_ends_in_no() {
         State::Waiting,
         "the model said nothing in time"
     );
-    bench.later(24 * 60);
+    bench.later(72 * 60);
     assert_eq!(bench.agree("a", None), Taken::TooLate);
     assert_eq!(bench.ask(&post("a")), stop("expired"));
 
@@ -796,7 +796,7 @@ fn the_same_is_not_asked_twice_and_work_leaves_room_for_others() {
     let mut bench = Bench::new("");
     assert_eq!(bench.ask(&post("a")), Answer::Waiting);
     assert_eq!(bench.ask(&post("b")), stop("already_waiting"));
-    for at in 1..5 {
+    for at in 1..15 {
         let action = saying(&format!("m{at}"), &at.to_string());
         assert_eq!(bench.ask(&action), Answer::Waiting);
     }
@@ -1794,7 +1794,7 @@ fn a_question_there_is_no_room_for_does_not_bring_back_an_old_round() {
     let mut bench = Bench::new("");
     bench.ask(&post("a"));
     bench.agree("a", None);
-    for at in 0..5 {
+    for at in 0..15 {
         bench.ask(&saying(&format!("m{at}"), &at.to_string()));
     }
     let anew = in_round(2, post("a"));

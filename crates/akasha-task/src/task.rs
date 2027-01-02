@@ -18,6 +18,9 @@ pub(crate) struct Task {
     pub waits_for: Option<String>,
     pub question: Option<String>,
     pub answer: Option<String>,
+    /// Nothing for a question an earlier version noted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<Asked>,
     /// Until when the person's answer is of use. It makes nothing come up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<Deadline>,
@@ -30,7 +33,7 @@ pub(crate) struct Task {
     pub every: Option<Every>,
     /// Stays after it ran out, until somebody handles the task.
     pub hold: Option<Hold>,
-    /// The last mark given out, for a time, a hold or a report.
+    /// The last mark given out, for a time, a hold, a question or a report.
     pub marks: i64,
     pub attempts: i64,
     /// Releases to a later time since the task last moved otherwise.
@@ -130,6 +133,13 @@ pub(crate) struct Deadline {
     pub because: String,
 }
 
+/// Tells one question of a task from the next.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Asked {
+    pub mark: i64,
+    pub at: Timestamp,
+}
+
 /// What came of the work, for the person.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Report {
@@ -206,6 +216,7 @@ impl Task {
             waits_for: None,
             question: None,
             answer: None,
+            asked: None,
             until: None,
             at: None,
             at_mark: 0,
@@ -283,6 +294,13 @@ impl Task {
         self.postponed = 0;
     }
 
+    pub fn ask(&mut self, question: Option<String>, at: Timestamp) {
+        let mark = self.mark();
+        self.question = question;
+        self.answer = None;
+        self.asked = Some(Asked { mark, at });
+    }
+
     pub fn take(&mut self, by: Option<String>, until: Timestamp) {
         let mark = self.mark();
         self.hold = Some(Hold { mark, by, until });
@@ -308,6 +326,15 @@ impl Task {
     /// at: one whose time came, or that a run took up, waits for them as well.
     pub fn is_unanswered(&self) -> bool {
         self.closed.is_none() && self.question.is_some() && self.answer.is_none()
+    }
+
+    fn asked(&self) -> Option<Value> {
+        let (mark, at) = match &self.asked {
+            Some(asked) => (asked.mark, Some(asked.at)),
+            None => (0, None),
+        };
+        let asked = json!({ "id": self.marked(mark), "at": at });
+        self.question.as_ref().map(|_| asked)
     }
 
     /// What would make the task come up, with the moment it does.
@@ -393,6 +420,7 @@ impl Task {
             "waits_for": self.waits_for,
             "question": self.question,
             "answer": self.answer,
+            "asked": self.asked(),
             "until": until,
             "because": because,
             "at": self.at,

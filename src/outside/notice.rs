@@ -4,7 +4,8 @@ use super::{Outside, Up, connected};
 use crate::consent::{Came, Notice, Stands};
 use crate::error::{Error, Result};
 use crate::progress::is_japanese;
-use akasha_gate::{AccountId, CallId, Request, Said, State};
+use akasha_gate::{Account, AccountId, CallId, Caller, Filter, Request, Said, State};
+use jiff::{Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -54,12 +55,29 @@ pub enum Settling {
     Not,
 }
 
+/// Whether a message was changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Changing {
+    /// It is, or nothing more can be done about it.
+    Done,
+    Failed,
+    /// Nothing was tried, as Gate does not run.
+    Away,
+}
+
 pub trait Tells: Send + Sync {
     /// Tells the person that something waits for them there.
     fn waits(&self, link: &str, language: Option<&str>) -> Posting;
 
-    /// Takes a message away. False when it has to be tried again.
-    fn takes_back(&self, posted: &Posted) -> bool;
+    /// Interrupts the person with a text. The same key stands for the same
+    /// message. One that may be out is looked for and not sent. None when
+    /// nothing was sent.
+    fn interrupts(&self, text: &str, key: &str, may_be_out: bool) -> Option<Posting>;
+
+    /// Has a message say something else.
+    fn rewords(&self, posted: &Posted, text: &str) -> Changing;
+
+    fn takes_back(&self, posted: &Posted) -> Changing;
 
     /// Tells a conversation that an action asked for in it waits for the
     /// person.
@@ -99,11 +117,7 @@ impl Tells for Outside {
         let Some(up) = self.up() else {
             return Posting::Not;
         };
-        let accounts = connected(&up.gate);
-        // One in trouble may be the very thing that waits.
-        let mut accounts = accounts.iter().filter(|one| one.trouble.is_none());
-        // Without a place it goes to the person themselves.
-        let Some(account) = accounts.find(|one| has(&up, &one.id, POST)) else {
+        let Some(account) = speaks(&up) else {
             return Posting::Not;
         };
         let text = waits(link, language);
@@ -115,12 +129,28 @@ impl Tells for Outside {
         }
     }
 
-    fn takes_back(&self, posted: &Posted) -> bool {
-        let (Some(up), Some(arguments)) = (self.up(), at(posted)) else {
-            return false;
+    fn interrupts(&self, text: &str, key: &str, may_be_out: bool) -> Option<Posting> {
+        let Some(up) = self.up() else {
+            return may_be_out.then_some(Posting::Later);
         };
-        let tool = (posted.account.as_str(), REMOVE);
-        is_settled(&call(&up, tool, arguments, None, PATIENCE))
+        if may_be_out {
+            return sent(&up, key);
+        }
+        let Some(account) = speaks(&up) else {
+            return Some(Posting::Not);
+        };
+        let arguments = json!({ "text": text });
+        let state = post(&up, &account.name, arguments, Some(key.into()));
+        Some(posting(&account.name, &state))
+    }
+
+    fn rewords(&self, posted: &Posted, text: &str) -> Changing {
+        let text = |arguments: &mut Value| arguments["text"] = text.into();
+        self.change(posted, UPDATE, text)
+    }
+
+    fn takes_back(&self, posted: &Posted) -> Changing {
+        self.change(posted, REMOVE, |_| {})
     }
 
     fn asks(&self, notice: &Notice, link: &str, language: Option<&str>) -> Posting {
@@ -203,6 +233,42 @@ impl Tells for Outside {
     }
 }
 
+impl Outside {
+    fn change(&self, posted: &Posted, tool: &str, with: impl FnOnce(&mut Value)) -> Changing {
+        let Some(mut arguments) = at(posted) else {
+            return Changing::Done;
+        };
+        let Some(up) = self.up() else {
+            return Changing::Away;
+        };
+        with(&mut arguments);
+        let tool = (posted.account.as_str(), tool);
+        changing(&call(&up, tool, arguments, None, PATIENCE))
+    }
+}
+
+/// What became of the message Akasha sent under a key, if it did.
+fn sent(up: &Up, key: &str) -> Option<Posting> {
+    let filter = Filter {
+        key: Some(key.into()),
+        ..Filter::default()
+    };
+    let Ok(calls) = up.gate.calls(&up.gate.akasha(), filter) else {
+        return Some(Posting::Later);
+    };
+    // A run can use the same key.
+    let mut calls = calls.into_iter();
+    let call = calls.find(|one| one.call.caller == Caller::Akasha)?;
+    Some(posting(&call.call.account.name, &Ok(call.state)))
+}
+
+/// The account through which a message without a place reaches the person. One
+/// in trouble may be the very thing that waits.
+fn speaks(up: &Up) -> Option<Account> {
+    let mut accounts = connected(&up.gate).into_iter();
+    accounts.find(|one| one.trouble.is_none() && has(up, &one.id, POST))
+}
+
 fn post(up: &Up, account: &str, arguments: Value, key: Option<String>) -> Result<State> {
     call(up, (account, POST), arguments, key, PATIENCE)
 }
@@ -259,6 +325,13 @@ fn posting(account: &str, state: &Result<State>) -> Posting {
     }
 }
 
+fn changing(state: &Result<State>) -> Changing {
+    match is_settled(state) {
+        true => Changing::Done,
+        false => Changing::Failed,
+    }
+}
+
 /// Whether nothing is left to be done about a call. One that may have arrived
 /// is not sent twice, one that a rule forbids is not wanted, and a message
 /// that is gone cannot be changed.
@@ -278,6 +351,45 @@ fn waits(link: &str, language: Option<&str>) -> String {
         true => format!("デスクであなたの判断を待っているものがあります。\n{link}"),
         false => format!("Something waits for you on the Desk.\n{link}"),
     }
+}
+
+/// Tells that so many things cannot wait, the first of which is over at
+/// `first`. What they are is read on the Desk.
+pub fn urgent(
+    (count, first): (usize, Option<Timestamp>),
+    now: &ZonedDateTime,
+    link: &str,
+    language: Option<&str>,
+) -> String {
+    let first = first.map(|first| first.to_zoned_datetime(now.time_zone().clone()));
+    let time = |at: &ZonedDateTime| at.strftime("%H:%M").to_string();
+    let is_today = |at: &ZonedDateTime| at.date() == now.date();
+    let text = if is_japanese(language) {
+        let first = first.map(|at| match is_today(&at) {
+            true => time(&at),
+            false => format!("明日の{}", time(&at)),
+        });
+        let first = match (count, first) {
+            (_, None) => String::new(),
+            (1, Some(at)) => format!("{at}までです。"),
+            (_, Some(at)) => format!("いちばん早いものは{at}までです。"),
+        };
+        format!("急ぎの確認が{count}件あります。{first}")
+    } else {
+        let first = first.map(|at| match is_today(&at) {
+            true => time(&at),
+            false => format!("{} tomorrow", time(&at)),
+        });
+        match (count, first) {
+            (1, None) => "One thing on the Desk cannot wait.".into(),
+            (1, Some(at)) => format!("One thing on the Desk cannot wait, only until {at}."),
+            (_, None) => format!("{count} things on the Desk cannot wait."),
+            (_, Some(at)) => {
+                format!("{count} things on the Desk cannot wait, the first only until {at}.")
+            }
+        }
+    };
+    format!("{text}\n{link}")
 }
 
 /// How an action ended, as far as a conversation is told.
@@ -477,6 +589,43 @@ mod tests {
     }
 
     #[test]
+    fn what_cannot_wait_is_told_by_number_and_time_alone() {
+        let now = "2026-12-21T18:00+09:00[Asia/Tokyo]".parse().unwrap();
+        let at = |at: &str| Some(at.parse().unwrap());
+        let (today, tomorrow) = (at("2026-12-21T19:30+09:00"), at("2026-12-22T09:00+09:00"));
+        let expected = [
+            (
+                (1, today),
+                "急ぎの確認が1件あります。19:30までです。",
+                "One thing on the Desk cannot wait, only until 19:30.",
+            ),
+            (
+                (2, tomorrow),
+                "急ぎの確認が2件あります。いちばん早いものは明日の09:00までです。",
+                "2 things on the Desk cannot wait, the first only until 09:00 tomorrow.",
+            ),
+            (
+                (1, None),
+                "急ぎの確認が1件あります。",
+                "One thing on the Desk cannot wait.",
+            ),
+            (
+                (2, None),
+                "急ぎの確認が2件あります。",
+                "2 things on the Desk cannot wait.",
+            ),
+        ];
+        let link = "https://desk.example";
+        for (of, japanese, english) in expected {
+            assert_eq!(
+                urgent(of, &now, link, Some("ja")),
+                format!("{japanese}\n{link}")
+            );
+            assert_eq!(urgent(of, &now, link, None), format!("{english}\n{link}"));
+        }
+    }
+
+    #[test]
     fn a_conversation_is_told_in_its_own_thread() {
         let (account, arguments) = stuck("studio/C1/1.5", None).unwrap();
         assert_eq!(account, "studio");
@@ -639,7 +788,8 @@ mod tests {
         ] {
             assert_eq!(posting("studio", &Err(refused(code))), expected, "{code}");
         }
-        // Changing it twice does no harm.
-        assert!(!is_settled(&Ok(State::Waiting)));
+        // Gate can still fail at one under way, and the same again only joins it.
+        assert_eq!(changing(&Ok(State::Waiting)), Changing::Failed);
+        assert_eq!(changing(&Err(refused("unknown_target"))), Changing::Done);
     }
 }

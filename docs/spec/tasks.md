@@ -368,6 +368,7 @@ elsewhere, `show` also returns the latest `comments`, each with `by`, `at` and
 | `title`, `why`, `next`, `waits_for` | Text; all but the title can be null, and for an item elsewhere the title too where it was not read |
 | `item` | Null when it lives here, or `tracker`, `id`, `url`, the `stage` and, where it could not be read, the `problem` as a code below or `item_not_open` |
 | `question`, `answer` | Text or null |
+| `asked` | Null without a question, or its `id`, which no other question has, and `at`, when it was asked, null where that is not known |
 | `until`, `because` | Until when an answer is of use and why, or null |
 | `at` | When to look again, or null |
 | `every` | Null, or `rule`, `zone`, `first` and the `next` step each occurrence starts with |

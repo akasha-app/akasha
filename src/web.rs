@@ -51,6 +51,8 @@ const ASKED: usize = 64;
 
 /// Where the actions that wait are settled.
 const ACTIONS: &str = "/actions";
+/// Where what cannot wait is set aside.
+const LATER: &str = "/later";
 
 /// Where a browser is let in.
 const LOGIN: &str = "/login";
@@ -725,6 +727,7 @@ impl Visit<'_> {
                 }
                 Ok(Reply::go("/"))
             }
+            LATER => self.set_aside(field("why")?, now),
             "/rules" => self.drop_rule(field("at")?, field("rule")?, doors),
             // To be asked more often takes nothing but the login.
             "/rules/granted" => {

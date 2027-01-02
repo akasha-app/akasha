@@ -233,6 +233,7 @@ fn an_account_is_in_doubt_until_something_was_known_of_it() {
     ];
     let expected = SignedOut {
         ended: ["out".to_owned()].into(),
+        silent: ["out".to_owned()].into(),
         in_doubt: ["silent".to_owned()].into(),
     };
     assert_eq!(SignedOut::of(&accounts, &mut known), expected);
@@ -240,7 +241,33 @@ fn an_account_is_in_doubt_until_something_was_known_of_it() {
     let accounts = [account("out", false, None), account("silent", false, None)];
     let expected = SignedOut {
         ended: BTreeSet::new(),
+        silent: BTreeSet::new(),
         ..expected
     };
     assert_eq!(SignedOut::of(&accounts, &mut known), expected);
+}
+
+#[test]
+fn a_message_that_may_be_out_is_looked_for_and_not_sent_again() {
+    let board = Board::new();
+    let mut lab = Lab::set_up();
+    assert_eq!(lab.outside.interrupts("One", "k", false), None);
+    assert_eq!(
+        lab.outside.interrupts("One", "k", true),
+        Some(Posting::Later)
+    );
+    lab.services = vec![board.connector()];
+    lab.start();
+    lab.until(None);
+    let up = lab.outside.up().unwrap();
+    up.wait(board.connect(&up.gate, "studio")).unwrap();
+
+    assert_eq!(lab.outside.interrupts("One", "k", true), None, "it is not");
+    let sent = lab.outside.interrupts("One", "k", false);
+    assert!(matches!(sent, Some(Posting::At(_))), "{sent:?}");
+    // Another account would be the first choice now.
+    up.wait(board.connect(&up.gate, "attic")).unwrap();
+    assert_eq!(lab.outside.interrupts("Two", "k", true), sent);
+    assert_eq!(lab.outside.calls(9).unwrap().len(), 1);
+    lab.outside.stop();
 }

@@ -2,10 +2,11 @@
 
 use crate::calls::posted;
 use crate::desk::{Browser, between};
-use crate::lab::{Lab, until};
+use crate::lab::{Lab, until, until_within};
 use crate::wire::Answer;
 use akasha_gate::testing::Speaker;
 use serde_json::json;
+use std::time::Duration;
 
 /// Goes on to the page the keys are typed on. With keys the service wants to be
 /// told who the person is.
@@ -133,10 +134,12 @@ fn a_sign_in_that_ended_is_told_of_once_and_waits_until_the_person_signs_in_agai
     assert_eq!(desk.desk()["signed_out"], json!([]));
 
     lab.board.end_sign_in("studio");
-    let notice = until("the person is told", || {
+    // More may come in a moment, so a minute goes by first.
+    let patience = Duration::from_secs(120);
+    let notice = until_within(patience, "the person is told", || {
         posted(&lab, "person").into_iter().next()
     });
-    let begins = "Something waits for you on the Desk.";
+    let begins = "One thing on the Desk cannot wait.";
     assert!(notice.text.starts_with(begins), "{}", notice.text);
     let told = desk.desk()["signed_out"].take();
     assert_eq!(

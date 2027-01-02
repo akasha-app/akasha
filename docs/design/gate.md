@@ -442,12 +442,14 @@ sequenceDiagram
 
 [The conversation](talking.md#when-something-waits-for-the-person) it was asked
 for in is told that it waits. Where that is not the direct one, the person is
-told as well that something waits, once until nothing does.
+told as well, as of [all that waits](desk.md#what-cannot-wait).
 
 ### When nobody answers
 
-A request expires after a day, or sooner if the secretary named a time
-after which the action makes no sense. Silence is never consent. Akasha marks
+A request expires after three days, or sooner if the secretary named a time
+after which the action makes no sense. The person is
+[interrupted](desk.md#what-cannot-wait) for one that is soon over and sees the
+rest when they look, which may be after a weekend. Silence is never consent. Akasha marks
 the question as expired, and the secretary learns of it as of any outcome.
 Whether to ask again, do it another way or leave it is a judgment, so it
 belongs to the secretary and the task.
@@ -575,7 +577,7 @@ By the person:
   This replaces the restriction to direct messages.
 - **Keeping.** The text of what was sent is kept for 90 days, the rest of the
   record without limit.
-- **Waiting.** A question waits for one day.
+- **Waiting.** A question waits for three days.
 - **First workspace.** One with nobody else in it, with an app made for
   Akasha. Slack may send an event to any of the connections an app has open,
   so two programs on one app would each see a part. Each
