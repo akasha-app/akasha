@@ -49,7 +49,7 @@
   margin-bottom: 8px;
   color: var(--hour);
   font-variant-numeric: tabular-nums;
-  line-height: 1.65;
+  line-height: 1.5;
 }
 .due strong {
   line-height: 1;
@@ -62,7 +62,12 @@
   letter-spacing: -0.02em;
 }
 .due > span {
+  font-size: var(--size-small);
   white-space: nowrap;
+}
+/* How near it is, its weight tells as well. */
+.due.now > span {
+  font-weight: 600;
 }
 .due > span::before {
   content: "・";
@@ -303,16 +308,18 @@
 }
 /* What is chosen goes out from above the ribbon, wherever on the sheet one is.
    It takes the room it had before, so that nothing below it moves. */
-.for-all.held {
+:is(.for-all, .bundle-foot).held {
   position: sticky;
   z-index: 5;
   bottom: calc(var(--ribbon) + 12px + env(safe-area-inset-bottom));
-  margin: 4px calc(-1 * var(--edge-of-sheet)) -12px;
-  padding: 11px var(--edge-of-sheet) 12px;
   border-top: 1px solid var(--rule);
   background: var(--sheet);
 }
-body:has(.slip) .for-all.held {
+.for-all.held {
+  margin: 4px calc(-1 * var(--edge-of-sheet)) -12px;
+  padding: 11px var(--edge-of-sheet) 12px;
+}
+body:has(.slip) :is(.for-all, .bundle-foot).held {
   bottom: calc(var(--ribbon) + 68px + env(safe-area-inset-bottom));
 }
 

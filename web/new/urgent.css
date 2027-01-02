@@ -1,0 +1,171 @@
+/* What is urgent, before anything else and on the sky of the head: its name,
+   and below it one sheet with all that waits. */
+.above .gist + .urgent {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 24px;
+  margin-top: 56px;
+}
+.urgent > :not(h2, .chapter-line) {
+  grid-column: 1 / -1;
+}
+.chapter.urgent > :is(h2, .chapter-line) {
+  --hover: rgb(0 0 0 / 0.16);
+  --focus: #fff;
+  color: #fff;
+}
+.chapter.urgent > h2 {
+  font-size: 20px;
+  letter-spacing: 0.02em;
+}
+.chapter.urgent > h2 > .sign,
+.chapter.urgent > .chapter-line .acts {
+  color: inherit;
+}
+.urgent > h2:focus {
+  outline: 0;
+}
+.urgent > h2 mark {
+  margin-left: 12px;
+  background: none;
+  color: inherit;
+}
+.chapter-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: end;
+}
+/* Each of them tells its own hour. */
+.chapter-line > .quiet {
+  display: none;
+}
+
+/* ---- One sheet for all of it */
+.bundle {
+  margin: 24px calc(-1 * var(--pad)) 0;
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--lift);
+}
+.bundle > .form {
+  margin: 0;
+  background: none;
+  box-shadow: none;
+}
+.bundle > .form + .form::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--edge-of-sheet) auto;
+  border-top: 1px solid var(--rule);
+}
+.row-of {
+  scroll-margin-top: 20px;
+}
+.row-of:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.row-of .ask {
+  margin-top: 8px;
+}
+.row-of .trace {
+  font-weight: 400;
+}
+/* Why it cannot wait stands before the question, where each has a sheet. */
+.form-head + .said {
+  margin-top: 8px;
+}
+.once-more {
+  margin-top: 4px;
+  font-weight: 600;
+}
+/* What led to it, and that it can wait. */
+.row-foot,
+.can-wait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  margin-top: 16px;
+}
+.row-foot > .folder {
+  margin-top: 0;
+}
+.row-foot > .folder.open {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+/* ---- What was chosen goes out from the foot of the sheet. Held above the
+   ribbon it takes the room it had before. */
+.bundle-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 24px var(--pad) 32px;
+}
+.bundle-foot.held {
+  margin-block: 11px 20px;
+  padding-block: 12px;
+}
+.bundle-foot > .go {
+  min-width: 240px;
+}
+/* What the person has to know of stands on a sheet of its own. */
+.to-know {
+  margin-top: 24px;
+}
+
+@media (max-width: 860px) {
+  .above .gist + .urgent {
+    margin-top: 32px;
+  }
+  .bundle {
+    margin-inline: calc(8px - var(--pad));
+  }
+  .row-foot {
+    row-gap: 4px;
+  }
+  .row-foot > .folder {
+    flex: 1 1 100%;
+  }
+  .bundle-foot {
+    padding-inline: 16px;
+  }
+  .bundle-foot > .go {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  /* The button and what is said of the rest share a line. */
+  .bundle-foot.held {
+    flex-wrap: nowrap;
+    gap: 12px;
+    margin-block: 15px 24px;
+    padding-block: 8px;
+  }
+  .bundle-foot.held > .go {
+    flex: none;
+  }
+  .bundle-foot.held > .hint {
+    line-height: 1.4;
+  }
+}
+/* Words beside the name or the button would be a letter or two wide. */
+@media (max-width: 380px) {
+  .above .gist + .urgent {
+    grid-template-columns: 1fr;
+  }
+  .chapter-line {
+    justify-content: start;
+  }
+  .bundle-foot.held {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .bundle-foot.held > .go {
+    flex: 1 1 100%;
+  }
+}
