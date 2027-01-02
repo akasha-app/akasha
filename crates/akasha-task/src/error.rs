@@ -110,6 +110,20 @@ impl TaskError {
         self
     }
 
+    /// Whether a step at the tracker can have been done, or still be.
+    pub(crate) fn can_be_done_yet(&self) -> bool {
+        use Trouble::{Unknown, UnknownAnswer, Waiting};
+        matches!(self, Self::Tracker { trouble, .. }
+            if matches!(trouble, Waiting | Unknown | UnknownAnswer))
+    }
+
+    /// Whether nothing was tried, so that an earlier try stands as it did.
+    pub(crate) fn is_untried(&self) -> bool {
+        use Trouble::{NotAllowed, Unreachable};
+        matches!(self, Self::Tracker { trouble, .. }
+            if matches!(trouble, NotAllowed | Unreachable))
+    }
+
     pub fn malformed(message: impl Into<String>) -> Self {
         Self::Malformed(message.into())
     }

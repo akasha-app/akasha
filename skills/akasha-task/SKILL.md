@@ -156,7 +156,7 @@ for them.
 | `stale_version` | `show` the task again and decide anew from what it says now |
 | `held`, `hold_lost` | Somebody else has it. Stop working on it |
 | `closed` | The user or another run ended it. Stop |
-| `waiting` | A change on the board waits for the user. Go on with something else, or `release` the task with a time to look again. After the decision, repeat exactly the same request with the `key` in the error |
+| `waiting` | A change on the board waits for the user. Go on with something else, or `release` the task with a time to look again. After the decision, repeat exactly the same request with the `key` in the error. What you gave with `done` is kept: if the board moves the item first, the task ends with your report |
 | `refused` | The user or a rule does not want it. Do not try it in other words |
 | `tracker_failed`, `unknown_answer`, `outcome_unknown` | Under the same key it stays so. Look at the item, and for `add` also whether the issue was made. If nothing was done, try once more with a new key. If a part was, tell the user what is missing |
 | `missing_permission` | The account may not use the board. Tell the user to sign in to it again on the Accounts page. This step was not done, and the same request goes on under the `key` in the error afterwards |

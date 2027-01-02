@@ -4,7 +4,7 @@ use super::error::{Result, TaskError, Trouble};
 use super::request::{Request, check};
 use super::schedule::{Rule, read_time, read_zone, wall_clock};
 use super::store::{Session, Store};
-use super::task::{Beside, Closed, Deadline, Every, Part, State, Task, told};
+use super::task::{Beside, Closed, Deadline, Every, Finishing, Part, State, Task, told};
 use super::tracker::Place;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -329,6 +329,21 @@ impl<'a> Change<'a> {
         [whole, hashed]
     }
 
+    /// What is kept of a request to finish a task while its item may still get
+    /// there.
+    pub fn finishing(&self, key: &str) -> Result<Finishing> {
+        let [_, request] = self.written();
+        Ok(Finishing {
+            key: key.to_owned(),
+            request,
+            report: self.owned("report"),
+            until: self.deadline(None)?,
+            by: self.owned("by"),
+            hold: self.owned("hold"),
+            note: self.owned("note"),
+        })
+    }
+
     /// Whether the key was used before, for this request or another.
     pub fn is_known(&self, session: &Session) -> Result<bool> {
         match self.text("key") {
@@ -373,6 +388,9 @@ impl<'a> Change<'a> {
             }
             "reopen" => self.reopen(&mut task)?,
             _ => return Err(TaskError::malformed("unknown operation")),
+        }
+        if matches!(self.op, "done" | "drop" | "reopen") {
+            task.finishing.clear();
         }
         task.updated = self.now;
         if let (Some(item), Some(went)) = (&mut task.item, self.went)

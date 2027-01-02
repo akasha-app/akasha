@@ -482,9 +482,15 @@ stays here. See the
 
 - **The board goes first.** A change is tried here without writing it, made on
   the board, and then written down here. A task never says something the board
-  does not. When a step in between waits, nothing is written here, and the same
+  does not. When a step in between waits, the task reads as before, and the same
   request under its key goes on from there: each step has a key of its own made
   from that of the request, under which Gate does it once.
+- **A report is kept before the item moves.** The person can let a `done` pass
+  after the run that asked for it ended, and Gate then moves the item with nobody
+  there to repeat the request. So what was given with `done` is kept with the task
+  first. The reading that finds the item done completes the request with it, and
+  a refusal throws it away. Nobody can tell from the board which of several
+  requests moved the item, so the latest gives its report: it knows the most.
 - **Akasha only reads.** `akasha serve` reads the open items every few minutes in
   its own name, and makes, ends and reopens tasks by them. Only a whole reading
   counts, since what is missing from it counts as ended. What changed here while

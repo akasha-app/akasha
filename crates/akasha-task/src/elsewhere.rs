@@ -7,7 +7,7 @@ use super::error::{Result, TaskError, Trouble};
 use super::list::{Change, Moment, Tasks};
 use super::request::{Request, check};
 use super::store::Session;
-use super::task::{Begun, Closed, Linked, Task};
+use super::task::{Begun, Closed, Finishing, Linked, Task, told};
 use super::tracker::{Edit, Item, Place, Stage, Tracker};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -129,7 +129,21 @@ impl Tasks {
                 }
                 task.version += 1;
                 task.updated = now;
-                session.save(&task, &noted("done", now))?;
+                let waited = std::mem::take(&mut task.finishing);
+                let entry = match waited.last() {
+                    Some(latest) => finished(&mut task, latest, now),
+                    None => noted("done", now),
+                };
+                session.save(&task, &entry)?;
+                // Whoever repeats a request must not report a second time.
+                let answer = json!({ "task": task.to_value(now) });
+                for one in waited {
+                    match session.receipt(&one.key, &[], now) {
+                        Ok(None) => session.keep_receipt(&one.key, &one.request, &answer, now)?,
+                        Ok(Some(_)) | Err(TaskError::KeyReused) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
                 followed.is_changed = true;
             }
             followed.is_changed |= !followed.came.is_empty();
@@ -282,6 +296,10 @@ impl Tasks {
         task: i64,
         link: &Linked,
     ) -> Result<Value> {
+        // Under the key a reading of the board may have finished it meanwhile.
+        let mut keyed = request.clone();
+        keyed.insert("key".into(), key.into());
+        let request = if op == "done" { &keyed } else { request };
         let mut went = Went::default();
         self.tracker(task)?;
         self.rehearse(op, request, clock, &went)?;
@@ -313,18 +331,21 @@ impl Tasks {
                 session.put(&task)
             })?;
         }
-        let tracker = self.tracker(task)?;
         if op == "comment" {
             let text = request.get("text").and_then(Value::as_str);
-            tracker.comment(&link.id, text.unwrap_or_default(), key)?;
+            self.tracker(task)?
+                .comment(&link.id, text.unwrap_or_default(), key)?;
         }
-        if !edit.is_empty() {
-            tracker.change(&link.id, &edit, key)?;
+        if op == "done" && !edit.is_empty() {
+            self.finish_there(request, clock, key, task, link, &edit)?;
+        } else if !edit.is_empty() {
+            self.tracker(task)?.change(&link.id, &edit, key)?;
         }
         went.moved = !edit.is_empty();
         item.title = there.title.unwrap_or(item.title);
         item.body = there.body.or(item.body);
         item.stage = there.stage.unwrap_or(item.stage);
+        let tracker = self.tracker(task)?;
         if edit.body.is_some() && tracker.respells() {
             // The change is made, whether or not it can be read now.
             if let Ok(now) = tracker.read(&link.id, false) {
@@ -336,6 +357,41 @@ impl Tasks {
         let mut answer = self.here(op, request, clock, Some(&went))?;
         fill(&mut answer["task"], &item);
         Ok(answer)
+    }
+
+    /// Moves the item to done. What came of the work is written down before:
+    /// the item can get there after nobody is left to say it.
+    fn finish_there(
+        &mut self,
+        request: &Request,
+        clock: &mut impl FnMut() -> Moment,
+        key: &str,
+        task: i64,
+        link: &Linked,
+        edit: &Edit,
+    ) -> Result<()> {
+        let waited = self.store.write(|session| {
+            let change = Change::new("done", request, clock(), None, None)?;
+            let mut task = session.find(task)?;
+            let waited = task.finishing.iter().any(|one| one.key == key);
+            if !waited {
+                task.finishing.push(change.finishing(key)?);
+                session.put(&task)?;
+            }
+            Ok(waited)
+        })?;
+        let Err(error) = self.tracker(task)?.change(&link.id, edit, key) else {
+            return Ok(());
+        };
+        let still_waits = waited && error.is_untried();
+        if !error.can_be_done_yet() && !still_waits {
+            self.store.write(|session| {
+                let mut task = session.find(task)?;
+                task.finishing.retain(|one| one.key != key);
+                session.put(&task)
+            })?;
+        }
+        Err(error)
     }
 
     fn rehearse(
@@ -528,6 +584,27 @@ fn link(place: &Place, item: &Item, digest: Option<String>) -> Linked {
 fn noted(event: &str, now: Timestamp) -> Value {
     json!({ "at": now, "event": event, "by": "akasha", "hold": null, "text": null,
             "note": "on the board", "before": {} })
+}
+
+/// Completes the request that waited for the item, and returns the entry of the
+/// history for it.
+fn finished(task: &mut Task, finishing: &Finishing, now: Timestamp) -> Value {
+    let [until, because] = told(finishing.until.as_ref());
+    let mut entry = noted("done", now);
+    entry["by"] = json!(finishing.by);
+    entry["hold"] = json!(finishing.hold);
+    entry["note"] = json!(finishing.note);
+    entry["text"] = json!(finishing.report);
+    entry["until"] = until;
+    entry["because"] = because;
+    if let Some(report) = finishing.report.clone() {
+        task.report(report, now, finishing.until.clone());
+        entry["report"] = task.last_report().into();
+    }
+    if let Some(item) = &mut task.item {
+        item.ended = false;
+    }
+    entry
 }
 
 /// Stored times are whole seconds, so that a task set to come up now is due
