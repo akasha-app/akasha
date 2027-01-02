@@ -205,12 +205,31 @@ export const itemState = (item: Item): [Mark, string] => {
 };
 
 /** Which states each part of the Inbox holds. */
-export const itemParts: [id: string, name: () => string, states: string][] = [
-  ["all", () => t("All", "すべて"), ""],
-  ["open", () => t("To come", "これから"), "unread,now,later,kept,running"],
-  ["off", () => t("Skipped", "見送り"), "skipped,given_up"],
-  ["done", () => t("Done", "済み"), "done"],
+const itemParts: [states: string, name: () => string][] = [
+  ["", () => t("All", "すべて")],
+  ["unread,now,later,kept,running", () => t("To come", "これから")],
+  ["skipped,given_up", () => t("Skipped", "見送り")],
+  ["done", () => t("Done", "済み")],
 ];
+
+/** The states an address asks for. Every one of them where it names none. */
+export const askedStates = (asked = "") =>
+  asked
+    .split(",")
+    .filter((state) => Object.hasOwn(itemStates, state))
+    .join(",");
+
+/** What the Inbox can be narrowed to. An address can ask for other states than
+ * a part holds, which then stand among the parts. */
+export function itemChoices(states: string) {
+  const parts = itemParts.map(([of, name]): [string, string] => [of, name()]);
+  if (parts.some(([of]) => of === states)) return parts;
+  const names = states
+    .split(",")
+    .map((state) => itemStates[state as Item["state"]][1]());
+  const only = t(`Only: ${names.join(", ")}`, `${names.join("、")}だけ`);
+  return [...parts, [states, only] as [string, string]];
+}
 
 const happenings: Record<string, () => string> = {
   created: () => t("created", "作られた"),

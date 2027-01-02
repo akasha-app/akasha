@@ -1,11 +1,12 @@
-import { createSignal, For, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import { byDay, t, time } from "./language.ts";
 import { createLimit, createOpen } from "./list.ts";
 import {
+  askedStates,
   happened,
   type Item,
+  itemChoices,
   itemLine,
-  itemParts,
   itemPlace,
   itemState,
   itemTitle,
@@ -13,7 +14,7 @@ import {
   type OneItem,
   remarkWords,
 } from "./records.ts";
-import { one } from "./route.ts";
+import { asked, one, show } from "./route.ts";
 import { clock, createReading, send } from "./server.ts";
 import {
   Detail,
@@ -139,27 +140,27 @@ const OneItemView = (props: { id: string }) => {
 };
 
 export function InboxPage() {
-  const [part, setPart] = createSignal("all");
-  const states = () => itemParts.find(([id]) => id === part())?.[2] ?? "";
-  const { limit, raise } = createLimit(part);
+  const states = () => askedStates(asked("state"));
+  const asks = (states: string) => states && `?state=${states}`;
+  const { limit, raise } = createLimit(states);
   const reading = createReading<{ items: Item[]; more: boolean }>({
     path: () => `/api/inbox?state=${states()}&limit=${limit()}`,
   });
   const items = () => reading.told()?.items ?? [];
-  const open = createOpen(part, () =>
+  const open = createOpen(states, () =>
     reading.isCurrent() ? items().map((item) => item.n) : undefined,
   );
   return (
     <Split
       title={t("Inbox", "届いたもの")}
-      to="/inbox"
+      to={`/inbox${asks(states())}`}
       isOpen={!!one()}
       tools={
         <Filter
           label={t("What to see", "見るもの")}
-          value={part()}
-          set={setPart}
-          options={itemParts.map(([id, name]) => [id, name()])}
+          value={states()}
+          set={(states) => show(asks(states))}
+          options={itemChoices(states())}
         />
       }
       list={
@@ -180,7 +181,7 @@ export function InboxPage() {
                     <For each={day().of}>
                       {(item) => (
                         <Row
-                          to={`/inbox/${item.n}`}
+                          to={`/inbox/${item.n}${asks(states())}`}
                           on={open() === String(item.n)}
                           quiet={item.state === "skipped"}
                           mark={itemState(item)[0]}

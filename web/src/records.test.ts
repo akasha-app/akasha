@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
 import { byDay } from "./language.ts";
 import {
+  askedStates,
   type Call,
   callTitle,
   decidedWords,
   type Entry,
   groupTasks,
   type Item,
+  itemChoices,
   itemLine,
   itemTitle,
   showEntry,
@@ -55,6 +57,24 @@ test("what arrived is called by who said what, or by the thing it is about", () 
   );
   const note = item({ service: null, entity: "Paper", source: "notes" });
   expect(itemTitle(note)).toBe("Paper");
+});
+
+test("an address names the states of the Inbox to see", () => {
+  expect(askedStates("skipped")).toBe("skipped");
+  expect(askedStates("skipped,given_up")).toBe("skipped,given_up");
+  expect(askedStates("skipped,toString,nonsense")).toBe("skipped");
+  for (const all of [undefined, "", "nonsense"])
+    expect(askedStates(all)).toBe("");
+});
+
+test("what the Inbox is narrowed to is always among the choices", () => {
+  const usual = itemChoices("");
+  expect(itemChoices("done")).toEqual(usual);
+  expect(itemChoices("skipped,given_up")).toEqual(usual);
+  expect(itemChoices("skipped")).toEqual([
+    ...usual,
+    ["skipped", "Only: Skipped"],
+  ]);
 });
 
 test("every task is in one group, and no group is empty", () => {

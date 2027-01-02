@@ -4,7 +4,7 @@ import { createLimit, createOpen } from "./list.ts";
 import { isCrews, outcomeWords, runTitle, who } from "./now.ts";
 import { runMark } from "./now.tsx";
 import { type Entry, type OneRun, type Runs, showEntry } from "./records.ts";
-import { one } from "./route.ts";
+import { asked, one, show } from "./route.ts";
 import { clock, createReading, send } from "./server.ts";
 import {
   Detail,
@@ -138,7 +138,11 @@ const OneRunView = (props: { id: string }) => {
 };
 
 export function RunsPage() {
-  const [part, setPart] = createSignal("all");
+  const part = () => {
+    const whose = asked("whose");
+    return whose === "secretary" || whose === "crew" ? whose : "all";
+  };
+  const asks = (part: string) => (part === "all" ? "" : `?whose=${part}`);
   const { limit, raise } = createLimit(part);
   const reading = createReading<Runs>({
     path: () => `/api/journal?limit=${limit()}`,
@@ -151,13 +155,13 @@ export function RunsPage() {
   return (
     <Split
       title={t("Journal", "実行")}
-      to="/journal"
+      to={`/journal${asks(part())}`}
       isOpen={!!one()}
       tools={
         <Filter
           label={t("Whose runs", "だれの実行")}
           value={part()}
-          set={setPart}
+          set={(part) => show(asks(part))}
           options={[
             ["all", t("All", "すべて")],
             ["secretary", t("Secretary", "秘書")],
@@ -183,7 +187,7 @@ export function RunsPage() {
                     <For each={day().of}>
                       {(run) => (
                         <Row
-                          to={`/journal/${run.run}`}
+                          to={`/journal/${run.run}${asks(part())}`}
                           on={open() === String(run.run)}
                           mark={runMark(run)}
                           title={runTitle(told(), run)}

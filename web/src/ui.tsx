@@ -173,14 +173,14 @@ export const Filter = (props: {
   set: (id: string) => void;
 }) => (
   <fieldset class="filter" aria-label={props.label}>
-    <For each={props.options}>
-      {([id, name]) => (
+    <For each={props.options} keyed={([id]) => id}>
+      {(option) => (
         <button
           type="button"
-          aria-pressed={props.value === id ? "true" : "false"}
-          onClick={() => props.set(id)}
+          aria-pressed={props.value === option()[0] ? "true" : "false"}
+          onClick={() => props.set(option()[0])}
         >
-          {name}
+          {option()[1]}
         </button>
       )}
     </For>

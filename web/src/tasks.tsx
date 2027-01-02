@@ -13,7 +13,7 @@ import {
   taskLine,
   taskState,
 } from "./records.ts";
-import { one } from "./route.ts";
+import { asked, one, show } from "./route.ts";
 import { createReading, send } from "./server.ts";
 import {
   Detail,
@@ -254,8 +254,8 @@ const OneTaskView = (props: { id: string }) => {
 };
 
 export function TasksPage() {
-  const isOpenOnes = () => !new URLSearchParams(location.search).has("closed");
-  const [part, setPart] = createSignal(isOpenOnes() ? "open" : "closed");
+  const part = () => (asked("closed") === undefined ? "open" : "closed");
+  const asks = (part: string) => (part === "closed" ? "?closed" : "");
   const { limit, raise } = createLimit(part);
   const reading = createReading<{ tasks: Task[]; more: boolean }>({
     path: () =>
@@ -270,13 +270,13 @@ export function TasksPage() {
   return (
     <Split
       title={t("Tasks", "仕事")}
-      to="/tasks"
+      to={`/tasks${asks(part())}`}
       isOpen={!!one()}
       tools={
         <Filter
           label={t("Which tasks", "見る仕事")}
           value={part()}
-          set={setPart}
+          set={(part) => show(asks(part))}
           options={[
             ["open", t("Open", "進行中")],
             ["closed", t("Done", "終わった")],
@@ -306,7 +306,7 @@ export function TasksPage() {
                     <For each={group().of}>
                       {(task) => (
                         <Row
-                          to={`/tasks/${task.id}`}
+                          to={`/tasks/${task.id}${asks(part())}`}
                           on={open() === String(task.id)}
                           mark={taskState(task)[0]}
                           title={task.title}
