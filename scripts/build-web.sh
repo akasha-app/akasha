@@ -5,3 +5,4 @@ cd "$(dirname "$0")/../web"
 # No package may run a program of its own while it is installed.
 bun install --frozen-lockfile --ignore-scripts
 bun run build
+bun run build:new

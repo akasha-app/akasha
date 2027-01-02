@@ -31,6 +31,11 @@ publish.workspace = true
 name = "akasha"
 path = "src/main.rs"
 
+[features]
+# Holds the pages of `web/new` in place of those of `web/src`. Some are still
+# missing there, so `scripts/check-pages.sh` keeps them out of every release.
+new-pages = []
+
 [dependencies]
 # It pins the ACP SDK exactly and re-exports it, so the SDK is not named here.
 acp-adapter = "0.22.4"

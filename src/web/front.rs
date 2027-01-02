@@ -6,9 +6,47 @@ use axum::http::StatusCode;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-const INDEX: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/web/dist/index.html"));
-const SCRIPT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/web/dist/app.js"));
-const STYLE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/web/dist/app.css"));
+#[cfg(not(feature = "new-pages"))]
+macro_rules! held {
+    ($file:literal) => {
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/web/dist/", $file))
+    };
+}
+#[cfg(feature = "new-pages")]
+macro_rules! held {
+    ($file:literal) => {
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/web/dist-new/", $file))
+    };
+}
+
+const HTML: &str = "text/html; charset=utf-8";
+const SCRIPTS: &str = "text/javascript; charset=utf-8";
+const STYLES: &str = "text/css; charset=utf-8";
+
+const INDEX: &str = held!("index.html");
+
+/// What a page is made of, by its address.
+const FILES: &[(&str, &str, &str)] = &[
+    ("/app.js", SCRIPTS, held!("app.js")),
+    ("/app.css", STYLES, held!("app.css")),
+    #[cfg(feature = "new-pages")]
+    ("/frame/reader.js", SCRIPTS, held!("frame/reader.js")),
+    #[cfg(feature = "new-pages")]
+    ("/frame/reader.css", STYLES, held!("frame/reader.css")),
+];
+
+/// The documents that stand in a page and show what others wrote.
+const FRAMES: &[(&str, &str)] = &[
+    #[cfg(feature = "new-pages")]
+    ("/frame/reader", held!("frame/reader.html")),
+];
+
+/// What a page may hold beside what is its own.
+pub const HOLDS: &str = if FRAMES.is_empty() {
+    ""
+} else {
+    "; frame-src 'self'"
+};
 
 /// What is filled in before the page is handed out.
 const LANGUAGE: &str = r#"<html lang="en">"#;
@@ -30,16 +68,28 @@ pub fn draws(path: &str) -> bool {
 
 /// Names what this program serves, so that a page that an older one served
 /// knows that it is out of date.
-pub static VERSION: LazyLock<String> = LazyLock::new(|| digest(&[INDEX, SCRIPT, STYLE].concat()));
+pub static VERSION: LazyLock<String> = LazyLock::new(|| {
+    let files = FILES.iter().map(|(_, _, body)| *body);
+    let frames = FRAMES.iter().map(|(_, body)| *body);
+    digest(
+        &[INDEX]
+            .into_iter()
+            .chain(files)
+            .chain(frames)
+            .collect::<String>(),
+    )
+});
 
 /// What needs no login, since it holds nothing of the person's.
 pub fn file(path: &str) -> Option<Reply> {
-    let (kind, body) = match path {
-        "/app.js" => ("text/javascript; charset=utf-8", SCRIPT),
-        "/app.css" => ("text/css; charset=utf-8", STYLE),
-        _ => return None,
-    };
-    Some(Reply::new(StatusCode::OK, kind, body))
+    if let Some((_, body)) = FRAMES.iter().find(|(at, _)| *at == path) {
+        return Some(Reply {
+            is_frame: true,
+            ..Reply::new(StatusCode::OK, HTML, *body)
+        });
+    }
+    let (_, kind, body) = FILES.iter().find(|(at, ..)| *at == path)?;
+    Some(Reply::new(StatusCode::OK, kind, *body))
 }
 
 /// The one document behind every address that is drawn in the browser. It
@@ -66,5 +116,5 @@ pub fn index(language: Option<&str>, proof: &str, told: &Value) -> Reply {
         .replacen(PAGE, &meta("page", &VERSION), 1)
         .replacen(PROOF, &meta("proof", proof), 1)
         .replacen(TOLD, &meta("told", &told), 1);
-    Reply::new(StatusCode::OK, "text/html; charset=utf-8", index)
+    Reply::new(StatusCode::OK, HTML, index)
 }

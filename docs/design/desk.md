@@ -460,6 +460,20 @@ had selected or had begun to write.
   be erased. The page stays at the end while the person
   is there, and stays where they read otherwise.
 
+### Pages that are not finished
+
+The pages are being made anew in `web/new/`. The person never meets old and new
+ones mixed, nor a page that is missing:
+
+- Only a program built with the feature `new-pages` holds them, and it holds
+  them in place of the others. No setting, address or login leads to them, and
+  packing a release refuses a program that has them.
+- They stand behind the same login, proof and passkey, and send the same forms
+  to the same addresses. Nothing is let through for them.
+- What others and the AIs wrote stands there in a frame. Its policy gives it no
+  origin and lets it reach nothing, and the page hears only the few things that
+  `web/new/heard.ts` names.
+
 ### Texts in Markdown
 
 Reports, what the AI said and what arrived as Markdown are drawn, since a table

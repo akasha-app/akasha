@@ -355,6 +355,55 @@ fn a_page_drawn_in_the_browser_knows_the_language_and_what_served_it() {
     assert!(index.contains(r#"<html lang="ja">"#), "{index}");
 }
 
+fn policy(reply: Reply) -> String {
+    let response = reply.into_response();
+    let policy = &response.headers()[header::CONTENT_SECURITY_POLICY];
+    policy.to_str().unwrap().into()
+}
+
+#[cfg(feature = "new-pages")]
+#[test]
+fn the_frame_of_a_text_shares_nothing_and_reaches_nothing() {
+    let site = Site::new();
+    let token = site.enter();
+    let frame = site.get("", "/frame/reader");
+    assert_eq!(frame.status, StatusCode::OK);
+    assert_eq!(frame.kind, "text/html; charset=utf-8");
+    let policy_of_frame = policy(frame);
+    let said: Vec<&str> = policy_of_frame.split("; ").collect();
+    for needed in [
+        // Without `allow-same-origin` it has no origin of its own.
+        "sandbox allow-scripts",
+        "default-src 'none'",
+        "script-src 'self'",
+        "connect-src 'none'",
+        "form-action 'none'",
+        "base-uri 'none'",
+        "frame-ancestors 'self'",
+    ] {
+        assert!(said.contains(&needed), "{needed}: {policy_of_frame}");
+    }
+    for file in ["/frame/reader.js", "/frame/reader.css"] {
+        assert_eq!(site.get("", file).status, StatusCode::OK, "{file}");
+    }
+    // A page holds no frame but those, and is never held itself.
+    let page = policy(site.get(&token, "/now"));
+    assert!(page.contains("; frame-src 'self'"), "{page}");
+    assert!(page.contains("frame-ancestors 'none'"), "{page}");
+}
+
+#[cfg(not(feature = "new-pages"))]
+#[test]
+fn a_page_holds_no_frame() {
+    let site = Site::new();
+    let token = site.enter();
+    for file in ["/frame/reader", "/frame/reader.js"] {
+        assert_eq!(site.get(&token, file).status, StatusCode::NOT_FOUND);
+    }
+    let page = policy(site.get(&token, "/now"));
+    assert!(!page.contains("frame-src"), "{page}");
+}
+
 #[test]
 fn settings_that_cannot_be_read_still_leave_a_page_that_says_so() {
     let site = Site::new();

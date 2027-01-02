@@ -25,11 +25,14 @@ web:
 lint: web
     cd web && bun run lint && bun run check
     cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --all-targets --features new-pages -- -D warnings
 
 # Run the tests.
 test: web
     cd web && bun test
     cargo test --workspace
+    cargo test --features new-pages --lib web::
+    cargo test --features new-pages --test release
 
 # Apply the real confinement and run an agent in it. It cannot run inside
 # another sandbox, and it starts programs that try to get out: use a

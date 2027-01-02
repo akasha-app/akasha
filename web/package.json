@@ -5,6 +5,7 @@
   "packageManager": "bun@1.4.5",
   "scripts": {
     "build": "bun --bun vite build",
+    "build:new": "bun --bun vite build -c vite.new.config.ts && bun --bun vite build -c vite.new.config.ts --mode reader",
     "check": "tsc --noEmit",
     "format": "biome check --write .",
     "lint": "biome ci --error-on-warnings .",
