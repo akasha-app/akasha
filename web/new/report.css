@@ -244,7 +244,7 @@
 
 /* Alone it has no name before it, and its sign stands on the edge. */
 @media (min-width: 861px) {
-  .sheets > div:empty + div > .booklet {
+  .sheets > div:empty + div > .booklet:first-child {
     margin-left: -12px;
   }
 }

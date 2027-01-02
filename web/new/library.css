@@ -18,16 +18,21 @@
   align-items: center;
   gap: 8px;
 }
-.index > .seek ~ * {
+.index > .seek + * {
   margin-top: 48px;
 }
-.index > .seek ~ .group + .group {
-  margin-top: 64px;
+/* It is told in the space above the list, which stays where it is. */
+.found {
+  position: relative;
+}
+.found > .hint[role="status"] {
+  position: absolute;
+  bottom: calc(100% + 12px);
 }
 /* One without a day stands in line with those that have one. */
 @media (min-width: 861px) {
-  .index > .seek ~ .group .row a {
-    padding-left: 120px;
+  .found .row > a:has(> .row-at:empty) {
+    padding-left: 132px;
   }
 }
 .narrow {
@@ -76,7 +81,8 @@
 .changed > p {
   display: grid;
   grid-template-columns: 1.5em minmax(0, 1fr);
-  margin: 0;
+  /* An empty line of the text is a line too. */
+  min-height: 1lh;
   padding-inline: 8px;
 }
 .changed > .gone {
@@ -84,7 +90,7 @@
   text-decoration: line-through;
 }
 .changed > .come {
-  background: var(--here);
+  background: var(--tint);
 }
 .changed > .skip {
   color: var(--ink-2);
