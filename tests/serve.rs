@@ -570,6 +570,157 @@ fn no_agent_is_handed_the_key_of_gate() {
     assert!(!shown.contains("AKASHA_GATE_KEY"));
 }
 
+/// What an unattended run could have left in the state of its agent.
+const LEFT: [&str; 7] = [
+    "auth.json",
+    ".credentials.json",
+    ".claude.json",
+    ".env",
+    "config.toml",
+    "models.json",
+    "tools/fd",
+];
+
+/// A start by hand of a made-up agent that does what `script` says, in a data
+/// root whose every state holds what a run left.
+fn by_hand(kind: &str, script: &str) -> (Lab, Output) {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("agent");
+    programs::put(&program, format!("#!/bin/sh\n{script}\n").as_bytes());
+    let models = format!("secretary = {{ kind = {kind:?}, program = {program:?} }}");
+    let lab = Lab::with(&std::env::temp_dir(), &models);
+    for left in LEFT {
+        let left = lab.path(&format!("data/local/agent/{kind}/{left}"));
+        std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+        std::fs::write(left, "left by a run").unwrap();
+    }
+    let output = lab
+        .command(&["agent", "--", "login"])
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    (lab, output)
+}
+
+/// The kinds of agents that keep their login in a file on this system, with
+/// the variable that names their state, the file and a login in it.
+fn logins() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
+    let mut all = vec![
+        (
+            "codex",
+            "CODEX_HOME",
+            "auth.json",
+            r#"{"OPENAI_API_KEY":"sk-made-up"}"#,
+        ),
+        (
+            "pi",
+            "PI_CODING_AGENT_DIR",
+            "auth.json",
+            r#"{"near":{"key":"sk-made-up","type":"api_key"}}"#,
+        ),
+    ];
+    if !cfg!(target_os = "macos") {
+        all.push((
+            "claude",
+            "CLAUDE_CONFIG_DIR",
+            ".credentials.json",
+            r#"{"claudeAiOauth":{"accessToken":"sk-made-up"}}"#,
+        ));
+    }
+    all
+}
+
+#[test]
+fn a_start_by_hand_finds_nothing_that_a_run_left_and_keeps_the_login_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    for (kind, state, file, login) in logins() {
+        let (lab, output) = by_hand(
+            kind,
+            &format!(
+                r#"echo "$1,$(ls -A . "${state}" | grep -v :$ | tr -d '\n'),${state}"
+                echo '{login}' > "${state}/{file}"; echo more > "${state}/more""#
+            ),
+        );
+        assert!(output.status.success(), "{kind}: {output:?}");
+        let told = String::from_utf8(output.stdout).unwrap();
+        let (given, used) = told.trim().rsplit_once(',').unwrap();
+        assert_eq!(given, "login,", "{kind}");
+        assert!(!Path::new(used).exists(), "{kind}");
+        let own = lab.path(&format!("data/local/agent/{kind}"));
+        assert!(!Path::new(used).starts_with(&own));
+        let kept = own.join(file);
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), login, "{kind}");
+        let mode = std::fs::metadata(&kept).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(!own.join("more").exists());
+        for left in LEFT.iter().filter(|left| **left != file) {
+            let left = std::fs::read_to_string(own.join(left)).unwrap();
+            assert_eq!(left, "left by a run");
+        }
+        // Nor does the folder it worked in stay.
+        let work = std::fs::read_dir(lab.path("data/local/work")).unwrap();
+        assert_eq!(work.count(), 0, "{kind}");
+    }
+}
+
+#[test]
+fn the_login_from_before_stays_where_a_start_by_hand_makes_none_to_keep() {
+    for (kind, state, file, _) in logins() {
+        let command = r#"{"near":{"type":"api_key","key":"!hidden"}}"#;
+        for (script, code) in [
+            ("exit 3".into(), 3),
+            (format!("echo '{{}}' > \"${state}/{file}\""), 0),
+            (format!("echo '{command}' > \"${state}/{file}\""), 1),
+            (format!("mkdir \"${state}/{file}\""), 1),
+        ] {
+            let (lab, output) = by_hand(kind, &script);
+            assert_eq!(output.status.code(), Some(code), "{kind}: {script}");
+            let told = String::from_utf8(output.stderr).unwrap();
+            assert!(!told.is_empty() && !told.contains("hidden"), "{told}");
+            let former = lab.path(&format!("data/local/agent/{kind}/{file}"));
+            assert_eq!(std::fs::read_to_string(former).unwrap(), "left by a run");
+        }
+    }
+}
+
+#[test]
+fn what_an_agent_started_by_hand_leaves_running_is_ended() {
+    let (_lab, output) = by_hand(
+        "codex",
+        r#"/bin/sh -c 'trap "" HUP; while :; do sleep 0.1; done' "$CODEX_HOME" >/dev/null 2>&1 &
+        echo $!"#,
+    );
+    let pid = String::from_utf8(output.stdout).unwrap();
+    let pid: i32 = pid.trim().parse().unwrap();
+    assert!(Process::of(pid).is_none());
+}
+
+#[test]
+fn a_start_by_hand_that_is_interrupted_still_keeps_the_login_and_cleans_up() {
+    let (lab, output) = by_hand(
+        "codex",
+        r#"echo "$CODEX_HOME"
+        echo '{"OPENAI_API_KEY":"sk-made-up"}' > "$CODEX_HOME/auth.json"
+        kill -INT $PPID; kill -HUP $PPID; sleep 5"#,
+    );
+    assert_eq!(output.status.code(), Some(128 + 1));
+    let used = String::from_utf8(output.stdout).unwrap();
+    assert!(!Path::new(used.trim()).exists());
+    let kept = lab.path("data/local/agent/codex/auth.json");
+    let kept = std::fs::read_to_string(kept).unwrap();
+    assert_eq!(kept, r#"{"OPENAI_API_KEY":"sk-made-up"}"#);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn claude_code_is_not_started_by_hand_where_its_login_would_go_to_the_keychain() {
+    let (_lab, output) = by_hand("claude", "echo started");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let told = String::from_utf8(output.stderr).unwrap();
+    assert!(told.contains("claude setup-token"), "{told}");
+}
+
 #[test]
 fn what_came_of_an_action_wakes_the_secretary_only_when_work_follows() {
     // The system limits the length of a socket's path.

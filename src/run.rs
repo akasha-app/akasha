@@ -3,7 +3,7 @@
 //! `akasha serve`, and its crash ends one run only. An errand of the crew is
 //! a run as well, with an agent that is the person's own and not confined.
 
-use crate::agent::{Gate, Launch, Own, PI_STATE, Talk, servers};
+use crate::agent::{Gate, Launch, Own, Talk, servers};
 use crate::components::Components;
 use crate::config::{self, AgentKind, Config, Role};
 use crate::confine::{self, Policy, prepare};
@@ -40,7 +40,6 @@ use jiff::{Timestamp, ZonedDateTime};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::convert::Infallible;
 use std::ffi::OsString;
 use std::io::Write;
 use std::os::fd::AsRawFd;
@@ -160,30 +159,6 @@ fn of_its_own(places: &Places, id: i64) -> Result<Command> {
         });
     }
     Ok(command)
-}
-
-/// Becomes the agent with the state unattended runs use. The person signs it
-/// in there once, apart from the agent they work with themselves.
-pub fn by_hand(
-    places: &Places,
-    role: Role,
-    agent: &config::Agent,
-    args: &[OsString],
-) -> Result<Infallible> {
-    let kind = agent.kind;
-    let work = places.work().join("by-hand");
-    prepare(places, role, kind, &work)?;
-    let name = match kind {
-        AgentKind::Claude => "CLAUDE_CONFIG_DIR",
-        AgentKind::Codex => "CODEX_HOME",
-        AgentKind::Pi => PI_STATE,
-    };
-    let error = Command::new(program::find(&agent.program())?.path)
-        .args(args)
-        .env(name, places.agent(role, kind))
-        .current_dir(work)
-        .exec();
-    Err(error.into())
 }
 
 /// What an agent would be started with now. One that stays is of no use after
