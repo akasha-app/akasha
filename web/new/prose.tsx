@@ -10,13 +10,15 @@ import {
 import { Modal } from "../src/dialog.tsx";
 import { t } from "../src/language.ts";
 import { look } from "../src/look.ts";
-import { withoutTitle } from "./archive.ts";
+import { type Heading, type Lead, listed, withoutTitle } from "./archive.ts";
 import { isMarked } from "./body.ts";
 import { Caution, Original } from "./caution.tsx";
 import type { ReaderShows } from "./frame/protocol.ts";
 import { Frame } from "./frame.tsx";
+import { Headings } from "./headings.tsx";
 import { isOneOf, pacing, WITHIN } from "./heard.ts";
 import { type Found, inspect } from "./hidden.ts";
+import { withoutRemarks } from "./remarks.ts";
 
 export const openOut = (to: string) =>
   window.open(to, "_blank", "noopener,noreferrer");
@@ -28,6 +30,18 @@ const figuresIn = (html: string) =>
   new DOMParser()
     .parseFromString(html, "text/html")
     .querySelectorAll(".preprocessed-mermaid").length;
+
+/** In the order the frame finds them in, which reads the same HTML. */
+const headingsIn = (html: string): Heading[] =>
+  [
+    ...new DOMParser()
+      .parseFromString(html, "text/html")
+      .querySelectorAll("h1, h2, h3, h4, h5, h6"),
+  ].map((one, at) => ({
+    level: Number(one.tagName.slice(1)),
+    words: withoutRemarks(one.textContent ?? "").trim(),
+    at,
+  }));
 
 /** Turns between what a text looks like and what was written. */
 export const Views = (props: {
@@ -123,6 +137,8 @@ function holding(head: Element, box: HTMLElement, change: () => void) {
 
 /** How long a frame may say nothing before the text is shown without it. */
 const PATIENCE = 4_000;
+/** What is left above a heading that was gone to. */
+const ABOVE = 24;
 
 interface Written {
   text: string;
@@ -138,6 +154,10 @@ interface Written {
   isOurs?: boolean;
   /** What the page calls it already. */
   titled?: string;
+  /** What its words lead to in Archive. */
+  leads?: Lead[];
+  /** Whether it may be long enough to be gone through by its headings. */
+  hasHeadings?: boolean;
 }
 
 const Drawn = (props: Written & { found: Found; plain: () => JSX.Element }) => {
@@ -160,11 +180,24 @@ const Drawn = (props: Written & { found: Found; plain: () => JSX.Element }) => {
   let box: HTMLDivElement | undefined;
   let drawn: HTMLDivElement | undefined;
   let sheet: HTMLDivElement | undefined;
+  const body = () => withoutTitle(props.html ?? "", props.titled ?? "");
+  const headings = createMemo(() =>
+    props.hasHeadings ? listed(headingsIn(body())) : [],
+  );
+  const [sought, setSought] = createSignal<Heading>();
+  const [isLost, setLost] = createSignal(false);
+  const toHeading = (top?: number) => {
+    setLost(top === undefined);
+    if (drawn)
+      scrollerOf(drawn).scrollTop +=
+        drawn.getBoundingClientRect().top + (top ?? 0) - ABOVE;
+  };
   const shows = (only?: number): ReaderShows => ({
     show: "text",
     look: look(),
     text: props.text,
-    html: withoutTitle(props.html ?? "", props.titled ?? ""),
+    html: body(),
+    leads: props.leads,
     isLead: props.lead,
     isOwn: props.own,
     keepsLines: props.keepsLines,
@@ -199,6 +232,15 @@ const Drawn = (props: Written & { found: Found; plain: () => JSX.Element }) => {
   };
   return (
     <div class="prose" ref={box}>
+      <Show when={!isRaw() && headings().length}>
+        <Headings
+          of={headings()}
+          choose={(one) => {
+            setLost(false);
+            setSought({ ...one });
+          }}
+        />
+      </Show>
       <Views raw={isRaw()} turn={turn} copy={props.text} />
       <Caution
         of={props.found}
@@ -223,7 +265,10 @@ const Drawn = (props: Written & { found: Found; plain: () => JSX.Element }) => {
             }}
             isLate={isLate() && !isThere()}
             open={openOut}
+            leads={props.leads}
             enlarge={enlarge}
+            sought={sought()}
+            found={toHeading}
           />
         </div>
       </Show>
@@ -233,7 +278,12 @@ const Drawn = (props: Written & { found: Found; plain: () => JSX.Element }) => {
               "Many were opened in a row. Please wait about ten seconds.",
               "続けて開いたので、10秒ほど待ってください。",
             )
-          : ""}
+          : isLost()
+            ? t(
+                "The heading could not be found, so this is the beginning.",
+                "見出しの場所がわからなかったので、本文の先頭へ移りました。",
+              )
+            : ""}
       </p>
       <Modal
         open={large() !== undefined}

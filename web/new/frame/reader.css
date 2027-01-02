@@ -324,3 +324,17 @@ body:not(.goes-out) .markdown-body pre.source {
   border-bottom: 1px solid var(--rule);
   background: transparent;
 }
+.markdown-body.markdown-body a.lead-to::after {
+  content: none;
+}
+.lead-title {
+  color: var(--ink-2);
+}
+/* Where one came to from the list of the headings. */
+.markdown-body :is(h1, h2, h3, h4, h5, h6):focus-visible {
+  padding-inline: 8px;
+  outline: 2px solid var(--focus);
+  /* The edge of the frame would cut off what stands out. */
+  outline-offset: -2px;
+  border-radius: 4px;
+}

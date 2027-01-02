@@ -1,7 +1,9 @@
 import { createEffect, createSignal } from "solid-js";
 import { look } from "../src/look.ts";
-import type { ChatShows, ReaderShows } from "./frame/protocol.ts";
-import { heardAs } from "./heard.ts";
+import { addressOf, type Heading, type Lead, toDocument } from "./archive.ts";
+import type { ChatShows, ReaderSeeks, ReaderShows } from "./frame/protocol.ts";
+import { asking, heardAs, SOON } from "./heard.ts";
+import { go } from "./route.ts";
 import { keepStill } from "./still.ts";
 
 // What others and the AIs wrote is drawn in frames that have no origin: they
@@ -28,6 +30,10 @@ const isPressedOn = (frame: Element, event: MessageEvent) =>
   ((event as { userActivation?: UserActivation }).userActivation?.isActive ??
     document.activeElement === frame);
 
+/** Nothing that asks the person is ever covered, moved or left. */
+const isAsked = () =>
+  !!document.querySelector("[role=dialog], [role=alertdialog]");
+
 export function Frame(props: {
   name: "reader" | "chat";
   title: string;
@@ -37,15 +43,46 @@ export function Frame(props: {
   isLate?: boolean;
   open: (to: string) => void;
   enlarge?: (figure: number) => void;
+  /** What of Archive the page found this text to lead to. */
+  leads?: Lead[];
   close?: () => void;
+  /** The heading the person chose last. Each choice is another object. */
+  sought?: Heading;
+  /** Goes that far down the text, or to its beginning where the frame did not
+   * tell in time. */
+  found?: (top?: number) => void;
 }) {
   const [isReady, setReady] = createSignal(false);
   let frame: HTMLIFrameElement | undefined;
+  const question = asking();
+  let settle = () => {};
   let still: ReturnType<typeof keepStill> | undefined;
   createEffect(
     () => !!props.isLate,
     (isLate) => {
       if (isLate) still?.moved();
+    },
+  );
+  createEffect(
+    () => props.sought,
+    (sought) => {
+      if (!sought) return;
+      const asked = question.ask(performance.now());
+      const seeks: ReaderSeeks = {
+        show: "heading",
+        heading: sought.at,
+        asked,
+        until: Date.now() + SOON,
+      };
+      // Given later, the focus would leave the heading the frame put it on.
+      frame?.focus({ preventScroll: true });
+      frame?.contentWindow?.postMessage(seeks, "*");
+      const late = setTimeout(() => {
+        question.drop();
+        if (!isAsked()) props.found?.();
+      }, SOON);
+      settle = () => clearTimeout(late);
+      return settle;
     },
   );
   createEffect(
@@ -67,13 +104,20 @@ export function Frame(props: {
         }
         const to = said?.says === "open" && toOpen(said.to);
         if (to) props.open(to);
-        const isFree = () =>
-          !!frame &&
-          isPressedOn(frame, event) &&
-          // Nothing that asks the person is ever covered, or left.
-          !document.querySelector("[role=dialog], [role=alertdialog]");
+        const isFree = () => !!frame && isPressedOn(frame, event) && !isAsked();
+        const reference =
+          said?.says === "open" && toDocument(said.to, props.leads);
+        if (reference && isFree()) go(addressOf(reference));
         if (said?.says === "enlarge" && isFree()) props.enlarge?.(said.figure);
         if (said?.says === "close") props.close?.();
+        if (
+          said?.says === "heading" &&
+          question.take(said.asked, performance.now())
+        ) {
+          settle();
+          if (!isAsked())
+            props.found?.(Math.min(Math.max(0, said.top), frame.clientHeight));
+        }
       };
       addEventListener("message", heard);
       return () => {

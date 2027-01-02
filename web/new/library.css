@@ -119,3 +119,90 @@
     padding-block: 10px;
   }
 }
+/* Beside the two ways to show the text, in a row that is there anyway. */
+.prose > button.to-headings {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 1;
+  top: 0;
+  left: -8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--size-small);
+}
+.to-headings > .icon {
+  width: 14px;
+  height: 14px;
+  rotate: 90deg;
+  stroke-width: 2.25;
+}
+.prose > button.to-headings:is(:hover, [aria-expanded="true"]) {
+  color: var(--ink);
+}
+@media (min-width: 1000px) {
+  .prose > button.to-headings {
+    top: 36px;
+    right: 0;
+    left: auto;
+  }
+}
+.headings {
+  z-index: 20;
+  overflow-y: auto;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 32px));
+  max-height: min(420px, 60vh);
+  padding: 8px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  box-shadow: 0 8px 24px light-dark(rgb(16 28 40 / 0.16), rgb(0 0 0 / 0.5));
+}
+.headings:focus {
+  outline: 0;
+}
+.headings ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.headings li > button[type] {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius-small, 4px);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--size-small);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.headings li > button[type]:hover {
+  background: var(--tint);
+}
+.headings .deep > button[type] {
+  padding-inline-start: 28px;
+}
+@media (pointer: coarse) {
+  .prose > button.to-headings {
+    min-height: 44px;
+  }
+  .headings li > button[type] {
+    min-height: 44px;
+  }
+}
+@media (pointer: coarse) and (min-width: 1000px) {
+  .prose > button.to-headings {
+    top: 44px;
+  }
+}

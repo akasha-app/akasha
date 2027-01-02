@@ -4,7 +4,7 @@ import { t } from "../../src/language.ts";
 import { type Look, wear } from "../../src/look.ts";
 import { type Draws, drawDiagram, drawFormula, type Sets } from "./figures.ts";
 import { begin, listen, onShade, say, shade } from "./outside.ts";
-import type { ReaderShows } from "./protocol.ts";
+import type { ReaderSeeks, ReaderShows } from "./protocol.ts";
 import { draw } from "./text.ts";
 import { followWide, markWide, showLarge } from "./wide.ts";
 
@@ -24,6 +24,7 @@ const place = document.getElementById("text") as HTMLElement;
 let look: Look = "";
 let shown = "";
 let source = "";
+let drawing = Promise.resolve();
 
 function make(tag: string, words: string, name = ""): HTMLElement {
   const node = document.createElement(tag);
@@ -186,7 +187,7 @@ function addOriginal(source: string) {
 async function show(told: ReaderShows, key: string) {
   const text = document.createElement("div");
   text.className = "markdown-body";
-  text.append(...draw(told.html));
+  text.append(...draw(told.html, told.leads));
   if (!text.textContent?.trim())
     text.append(
       make(
@@ -213,6 +214,22 @@ async function show(told: ReaderShows, key: string) {
   measure();
 }
 
+/** Goes to a heading, once the figures above it have their height. */
+async function seek({ heading, asked, until }: ReaderSeeks) {
+  await drawing;
+  // By now the focus is the person's again.
+  if (Date.now() > until) return;
+  const one = place.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")[
+    heading
+  ];
+  if (!one) return;
+  // Whoever reads by the keyboard or by ear goes on from there.
+  one.tabIndex = -1;
+  one.focus({ preventScroll: true });
+  const top = Math.round(one.getBoundingClientRect().top + scrollY);
+  say({ says: "heading", asked, top });
+}
+
 const paint = () => {
   wear(look);
   void arto?.setTheme(shade(look));
@@ -230,7 +247,8 @@ followWide(place);
 
 begin();
 onShade(paint);
-listen<ReaderShows>((told) => {
+listen<ReaderShows | ReaderSeeks>((told) => {
+  if (told.show === "heading") return void seek(told);
   look = told.look;
   document.body.classList.toggle("lead", !!told.isLead);
   document.body.classList.toggle("own", !!told.isOwn);
@@ -238,9 +256,9 @@ listen<ReaderShows>((told) => {
   document.body.classList.toggle("large", told.only !== undefined);
   document.body.classList.toggle("keeps-lines", !!told.keepsLines);
   paint();
-  const key = `${told.text}\n${told.html}`;
+  const key = `${told.text}\n${told.html}\n${JSON.stringify(told.leads)}`;
   if (key === shown) return;
   shown = key;
   source = told.text;
-  void show(told, key);
+  drawing = show(told, key);
 });

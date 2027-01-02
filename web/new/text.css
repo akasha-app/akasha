@@ -309,3 +309,16 @@
 .enlarged ~ .modal-bar {
   grid-area: 1 / 2;
 }
+/* Seen wherever in the text the person is. */
+.held-off:not(:empty) {
+  position: sticky;
+  z-index: 1;
+  bottom: calc(var(--ribbon) + 24px + env(safe-area-inset-bottom));
+  width: fit-content;
+  padding: 8px 16px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--size-small);
+}

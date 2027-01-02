@@ -54,7 +54,8 @@ export interface OneDocument extends Listed {
   front: string | null;
   date_from: string | null;
   links: Placed[];
-  /** What is linked to and is not there. */
+  /** What is linked to and is not there, or is more than one. A name has its
+   * brackets, and a path stands alone. */
   unresolved: string[];
   backlinks: Placed[];
   confirmed: Placed[];
@@ -74,6 +75,156 @@ export interface Gone {
 /** A reference to a document of another record holds a slash. */
 export const addressOf = (reference: string) =>
   `/archive/${encodeURIComponent(reference)}`;
+
+const plainName = (name: string) =>
+  name
+    .normalize("NFKC")
+    .trim()
+    .replace(/^\/+/, "")
+    .toLowerCase()
+    .replace(/\.md$/, "");
+
+/** What a text leads to, and the words that lead there. */
+export interface Lead {
+  /** As it stands in the text. */
+  said: string;
+  words: string;
+  /** The document, where there is exactly one. */
+  to?: string;
+  /** What it is called, where the words say something else. */
+  title?: string;
+}
+
+const withoutCode = (text: string) =>
+  text
+    .replace(
+      /^( {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\2[`~]* *$|$(?![\s\S]))/gm,
+      "",
+    )
+    .replace(/(`+)(?!`)[^\n]*?[^`\n]\1(?!`)/g, "");
+
+// As Archive makes them: of its own, or after a path where the file has none.
+// What a person wrote into a file as its name there can be anything else.
+const REFERENCE = "(?:[\\w-]{1,64}\\/)?(?:[0-9a-f]{32}|p[0-9a-f]{24})";
+const isWhole = new RegExp(`^${REFERENCE}$`);
+/** Whether it has the shape of a reference, and nothing else in it. */
+export const isReference = (of: string) =>
+  isWhole.test(of) && !of.endsWith("\n");
+
+/** What in a text may lead to a document, as it also stands in what is drawn
+ * of the text: the name within its marks, or the reference. */
+export const MARKS = new RegExp(
+  String.raw`\[\[([^\]\n]+)\]\]|\barchive:(${REFERENCE})(?![\w/-])`,
+  "g",
+);
+/** A link to a file, as the server drew it. */
+const FILED = /\bdata-md-link="([^"]*)"/g;
+
+/** Where a path leads from the folder of a file, or nothing beyond Archive. */
+function resolved(from: string, path: string): string | undefined {
+  const parts = from.split("/").slice(0, -1);
+  for (const part of path.split("/")) {
+    if (part === "..") {
+      if (!parts.length) return undefined;
+      parts.pop();
+    } else if (part && part !== ".") parts.push(part);
+  }
+  return parts.join("/");
+}
+
+const decoded = (path: string) => {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+};
+
+const lead = (said: string, words: string, one: Placed | undefined): Lead => ({
+  said,
+  words,
+  ...(one && { to: one.reference }),
+  ...(one && plainName(words) !== plainName(one.title) && { title: one.title }),
+});
+
+/** What there is exactly one of by its name. */
+function alone(links: Placed[], name: (path: string) => string) {
+  const found = new Map<string, Placed | undefined>();
+  for (const one of links) {
+    const key = name(plainName(one.path));
+    found.set(key, found.has(key) ? undefined : one);
+  }
+  return found;
+}
+
+/** Archive tells which documents a text links to, and not by which words. The
+ * words are matched with those alone, so nothing else can be led to. */
+export function leadsOf(
+  of: Pick<OneDocument, "text" | "html" | "links" | "unresolved" | "path">,
+): Lead[] {
+  const found = new Map<string, Lead>();
+  const byPath = alone(of.links, (path) => path);
+  const byName = alone(of.links, (path) => path.split("/").at(-1) ?? "");
+  const byReference = new Map(of.links.map((one) => [one.reference, one]));
+  const unsettled = new Set(of.unresolved);
+  // In a table the mark before a label is escaped, and is drawn without that.
+  const text = withoutCode(of.text).replaceAll("\\|", "|");
+  for (const { 0: said, 1: inside, 2: reference, index } of text.matchAll(
+    MARKS,
+  )) {
+    if (reference) {
+      const one = byReference.get(reference);
+      found.set(said, lead(said, one?.title ?? said, one));
+      continue;
+    }
+    const [target = "", label] = (inside ?? "").split("|");
+    const named = (target.split("#")[0] ?? "").trim();
+    const name = plainName(named);
+    const isEmbedded = text[index - 1] === "!";
+    if (!name || (isEmbedded && /\.(?!md$)\w+$/.test(name))) continue;
+    const one = unsettled.has(`[[${named}]]`)
+      ? undefined
+      : (named.includes("/") ? byPath : byName).get(name);
+    found.set(said, lead(said, (label ?? target).trim(), one));
+  }
+  for (const [, drawn = ""] of (of.html ?? "").matchAll(FILED)) {
+    const path = decode(drawn);
+    const to = resolved(of.path, decoded(path.split("#")[0] ?? ""));
+    found.set(path, lead(path, "", to ? byPath.get(plainName(to)) : undefined));
+  }
+  return [...found.values()];
+}
+
+/** The document a frame asks for, if its text leads there. Only what this page
+ * found itself is ever made an address. */
+export function toDocument(
+  asked: string,
+  leads: Lead[] | undefined,
+): string | undefined {
+  if (!asked.startsWith("archive:")) return undefined;
+  const reference = asked.slice("archive:".length);
+  return isReference(reference)
+    ? leads?.find(({ to }) => to === reference)?.to
+    : undefined;
+}
+
+export interface Heading {
+  level: number;
+  words: string;
+  /** Which of the headings of the text it is. */
+  at: number;
+}
+
+/** With fewer than these, all of a text is soon found without a list. */
+const FEWEST = 3;
+
+/** The headings that are worth a list: those of the two highest levels. */
+export function listed(all: Heading[]): Heading[] {
+  const named = all.filter(({ words }) => words);
+  const highest = Math.min(...named.map(({ level }) => level));
+  const told = named.filter(({ level }) => level <= highest + 1);
+  return told.length < FEWEST ? [] : told;
+}
 
 const wordsIn = (html: string) => decode(html.replace(/<[^>]*>/g, "")).trim();
 
