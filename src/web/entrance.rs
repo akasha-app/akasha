@@ -60,12 +60,13 @@ mod tests {
         fn ask(&self, head: &str, body: &str) -> (u16, String) {
             let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
             let length = body.len();
-            write!(
-                stream,
+            // In one piece: what comes after the answer cuts the connection, and the
+            // answer is lost with it.
+            let request = format!(
                 "{head}\r\nHost: localhost:{}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}",
                 self.port
-            )
-            .unwrap();
+            );
+            stream.write_all(request.as_bytes()).unwrap();
             let mut answer = String::new();
             stream.read_to_string(&mut answer).unwrap();
             (answer[9..12].parse().unwrap(), answer)
