@@ -242,6 +242,13 @@
   margin-top: 32px;
 }
 
+/* Alone it has no name before it, and its sign stands on the edge. */
+@media (min-width: 861px) {
+  .sheets > div:empty + div > .booklet {
+    margin-left: -12px;
+  }
+}
+
 @media (max-width: 860px) {
   :is(.above, .past > .day-head)::before {
     top: -432px;

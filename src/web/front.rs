@@ -85,7 +85,7 @@ const OURS: [&str; 13] = [
 ];
 /// Those that only the new pages have.
 const NEW: &[&str] = if cfg!(feature = "new-pages") {
-    &["day", "report"]
+    &["day", "report", "diary"]
 } else {
     &[]
 };

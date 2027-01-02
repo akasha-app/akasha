@@ -8,6 +8,7 @@ import { createReading, notice } from "../src/server.ts";
 import { AccountsPage } from "./accounts.tsx";
 import { AisPage, AskPage } from "./ais.tsx";
 import { FailedPage, KeysPage, onlyHere } from "./alone.tsx";
+import { DiaryPage } from "./diary.tsx";
 import type { Thing } from "./finder.ts";
 import { Finder } from "./finder.tsx";
 import { InboxPage } from "./inbox.tsx";
@@ -15,7 +16,14 @@ import { opened } from "./index.tsx";
 import { LoginPage } from "./login.tsx";
 import { NowPage } from "./now.tsx";
 import { DayPage, ReportPage } from "./past.tsx";
-import { files, ledger, type Place, records, settings } from "./places.ts";
+import {
+  diary,
+  files,
+  ledger,
+  type Place,
+  records,
+  settings,
+} from "./places.ts";
 import { Ribbon } from "./ribbon.tsx";
 import { follow, isToday, isWritten, one, page } from "./route.ts";
 import { RulesPage } from "./rules.tsx";
@@ -38,7 +46,7 @@ const reading = createReading<Now>({
 
 /** What the finder can go to beside the things. */
 const findable = (): Thing[] =>
-  [report, ...records, ledger, ...settings, files].map((place) => ({
+  [report, ...records, diary, ledger, ...settings, files].map((place) => ({
     ...place,
     kind: t("Page", "画面"),
   }));
@@ -48,7 +56,7 @@ const here = (): Place =>
   (isToday() || isWritten()
     ? report
     : ([...settings, files].find(({ to }) => to === location.pathname) ??
-      [...records, ledger, ...settings].find(
+      [...records, diary, ledger, ...settings].find(
         ({ to }) => to === `/${page()}`,
       ))) ?? { to: location.pathname, icon: "file", name: "Akasha" };
 
@@ -73,6 +81,9 @@ function App() {
           </Match>
           <Match when={page() === "report"}>
             <ReportPage />
+          </Match>
+          <Match when={page() === "diary"}>
+            <DiaryPage />
           </Match>
           <Match when={page() === "tasks"}>
             <TasksPage />

@@ -17,6 +17,13 @@ export const records: Place[] = [
   { to: "/now", icon: "now", name: t("Now", "いま") },
 ];
 
+/** No notice and no number leads there. */
+export const diary: Place = {
+  to: "/diary",
+  icon: "diary",
+  name: t("The secretary's diary", "秘書の日記"),
+};
+
 /** What Gate wrote down is another way to look at what was sent. */
 export const ledger: Place = {
   to: "/ledger",

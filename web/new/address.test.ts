@@ -4,6 +4,7 @@ import { isOurs, isReport, movedTo } from "./address.ts";
 test("what is no page is left to the server", () => {
   expect(isOurs("/")).toBe(true);
   expect(isOurs("/tasks/4?closed#end")).toBe(true);
+  expect(isOurs("/diary/2027-01-02")).toBe(true);
   expect(isOurs("/logout")).toBe(false);
   expect(isOurs("/accounts-of-others")).toBe(false);
 });

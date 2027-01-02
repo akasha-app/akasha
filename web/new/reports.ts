@@ -46,6 +46,8 @@ export interface Briefs extends Names {
   /** What is still to be written, the soonest first. */
   next: Pick<Brief, "planned" | "kind">[];
   urgent: { waits: Pressing[] };
+  /** The days on which the secretary wrote in its diary. */
+  diary: string[];
   /** What the person set aside. */
   later: { wait: string }[];
 }
