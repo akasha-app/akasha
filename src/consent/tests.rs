@@ -1960,13 +1960,14 @@ fn what_else_had_them_asked_again_does_not_hide_that_it_cannot_be_undone() {
     // Nobody answered whether it may reach more.
     let mut in_the_same = agreed();
     in_the_same.ask(&wider(Some(true)));
-    // No model has looked at the round that reaches more.
+    // No model has looked at the round that says something else.
+    let other = || undone(Some(true), saying("a", "The proofs are lost."));
     let mut in_a_new_one = agreed();
-    in_a_new_one.ask(&in_round(2, wider(Some(true))));
+    in_a_new_one.ask(&in_round(2, other()));
     assert_eq!(in_a_new_one.state("a"), State::Judging);
     // A model let that round pass, which is no answer of the person's.
     let mut let_pass = agreed();
-    let_pass.ask(&in_round(2, wider(Some(true))));
+    let_pass.ask(&in_round(2, other()));
     let_pass.model("a", Verdict::Pass);
     assert_eq!(let_pass.state("a"), State::Approved);
     for mut bench in [in_the_same, in_a_new_one, let_pass] {
@@ -1974,6 +1975,289 @@ fn what_else_had_them_asked_again_does_not_hide_that_it_cannot_be_undone() {
         let shown = bench.consent.pending(State::Waiting).unwrap();
         assert_eq!(shown.len(), 1, "the person is asked, no model");
         assert_eq!(shown[0]["undo_lost"], true);
+    }
+}
+
+type Change = fn(&mut Action);
+
+fn reach(action: &mut Action) -> &mut Reach {
+    action.reach.as_mut().unwrap()
+}
+
+fn with(change: Change, mut action: Action) -> Action {
+    change(&mut action);
+    action
+}
+
+/// What an action was when it was agreed to, and what it does more by now.
+const WIDER: [(&str, Change, Change); 15] = [
+    ("anybody sees it", |_| {}, |it| reach(it).public = true),
+    (
+        "one more sees it",
+        |_| {},
+        |it| {
+            reach(it).members.push("U3".into());
+        },
+    ),
+    ("one from outside", |_| {}, |it| reach(it).outside = 1),
+    (
+        "another place",
+        |_| {},
+        |it| reach(it).kind = "group".into(),
+    ),
+    ("nobody knows who", |_| {}, |it| it.reach = None),
+    (
+        "one more is told",
+        |_| {},
+        |it| {
+            it.notifies = Some(vec!["U4".into()]);
+        },
+    ),
+    ("who is told is lost", |_| {}, |it| it.notifies = None),
+    (
+        "as the person",
+        |_| {},
+        |it| {
+            it.acts_as = Some(ActsAs::Person);
+        },
+    ),
+    (
+        "it reaches others",
+        |it| it.facts.reaches_others = Some(false),
+        |it| it.facts.reaches_others = Some(true),
+    ),
+    (
+        "it may reach others",
+        |it| it.facts.reaches_others = Some(false),
+        |it| it.facts.reaches_others = None,
+    ),
+    (
+        "nothing is known",
+        |_| {},
+        |it| {
+            it.facts = Facts {
+                can_be_undone: it.facts.can_be_undone,
+                ..Facts::default()
+            }
+        },
+    ),
+    (
+        "it reaches others after all",
+        |it| it.facts.reaches_others = None,
+        |it| it.facts.reaches_others = Some(true),
+    ),
+    (
+        "it writes after all",
+        |it| it.facts.only_reads = None,
+        |it| it.facts.only_reads = Some(false),
+    ),
+    (
+        "somebody sees it after all",
+        |it| it.reach = None,
+        |it| it.reach = post("a").reach,
+    ),
+    (
+        "somebody is told after all",
+        |it| it.notifies = None,
+        |it| it.notifies = Some(vec!["U4".into()]),
+    ),
+];
+
+#[test]
+fn what_the_person_agreed_to_is_asked_again_once_it_does_more() {
+    for (case, then, now) in WIDER {
+        for round in [1, 2] {
+            let mut bench = Bench::new("");
+            bench.ask(&with(then, post("a")));
+            bench.agree("a", None);
+            let wider = in_round(round, with(now, with(then, post("a"))));
+            assert_eq!(bench.ask(&wider), Answer::Waiting, "{case}, {round}");
+            let shown = bench.consent.pending(State::Waiting).unwrap();
+            assert_eq!(shown.len(), 1, "no model is asked: {case}, {round}");
+            assert_eq!(shown[0]["why"], "it_changed", "{case}, {round}");
+            assert_eq!(shown[0]["undo_lost"], false, "{case}, {round}");
+            assert_eq!(bench.agree("a", None), Taken::Yes);
+            assert_eq!(bench.ask(&wider), Answer::Pass, "{case}, {round}");
+        }
+    }
+    // Done to something else it is another action, unless it is asked anew.
+    let mut bench = Bench::new("");
+    bench.ask(&post("a"));
+    bench.agree("a", None);
+    let elsewhere: Change = |it| it.targets[0].id = "C2".into();
+    bench.ask(&in_round(2, with(elsewhere, post("a"))));
+    assert_eq!(bench.state("a"), State::Waiting);
+}
+
+#[test]
+fn what_does_as_much_as_before_or_less_is_no_reason_to_ask() {
+    let cases: [(&str, Change, Change); 6] = [
+        ("the same", |_| {}, |_| {}),
+        (
+            "one less sees it",
+            |_| {},
+            |it| {
+                reach(it).members.clear();
+                reach(it).people = 0;
+            },
+        ),
+        (
+            "one less is told",
+            |it| it.notifies = Some(vec!["U4".into()]),
+            |it| it.notifies = Some(Vec::new()),
+        ),
+        (
+            "nobody is told after all",
+            |it| it.notifies = None,
+            |it| it.notifies = Some(Vec::new()),
+        ),
+        (
+            "nobody sees it after all",
+            |it| it.reach = None,
+            |it| {
+                it.reach = Some(Reach {
+                    kind: "draft".into(),
+                    ..Reach::default()
+                })
+            },
+        ),
+        (
+            "it reaches nobody after all",
+            |it| it.facts.reaches_others = None,
+            |it| it.facts.reaches_others = Some(false),
+        ),
+    ];
+    for (case, then, now) in cases {
+        for (round, state) in [(1, State::Passed), (2, State::Judging)] {
+            let mut bench = Bench::new("");
+            bench.ask(&with(then, post("a")));
+            bench.agree("a", None);
+            bench.ask(&in_round(round, with(now, with(then, post("a")))));
+            assert_eq!(bench.state("a"), state, "{case}, {round}");
+        }
+    }
+}
+
+#[test]
+fn what_it_does_more_is_told_from_what_the_person_last_agreed_to() {
+    for by_model in [false, true] {
+        let mut bench = Bench::new("");
+        bench.ask(&post("a"));
+        bench.agree("a", None);
+        bench.ask(&in_round(2, saying("a", "The proofs are lost.")));
+        if by_model {
+            bench.model("a", Verdict::Pass);
+        }
+        let wider = |round| {
+            let change: Change = |it| reach(it).public = true;
+            in_round(round, with(change, saying("a", "The proofs are lost.")))
+        };
+        // Nothing grows between these two, and nobody has answered yet.
+        for round in [3, 4] {
+            bench.ask(&wider(round));
+            assert_eq!(bench.state("a"), State::Waiting, "{by_model}, {round}");
+        }
+        bench.agree("a", None);
+        bench.ask(&wider(5));
+        assert_eq!(bench.state("a"), State::Judging, "they agreed to that");
+    }
+    // Nobody agreed to what only a model let pass.
+    let mut bench = Bench::new("");
+    bench.ask(&post("a"));
+    bench.model("a", Verdict::Pass);
+    bench.ask(&in_round(2, with(|it| it.notifies = None, post("a"))));
+    assert_eq!(bench.state("a"), State::Judging);
+}
+
+/// A rule and consent for a task name an account, an action and targets. Who
+/// sees it there is not theirs to say.
+#[test]
+fn what_is_allowed_beforehand_holds_as_far_as_it_was_given() {
+    let wider: Change = |it| {
+        reach(it).public = true;
+        it.notifies = Some(vec!["U4".into()]);
+    };
+    let elsewhere: Change = |it| it.targets[0].id = "C2".into();
+    let by_rule = || {
+        let mut bench = Bench::new("");
+        bench.ask(&for_task(4, post("a")));
+        bench.agree("a", None);
+        bench.write(ALLOW);
+        bench
+    };
+    let for_a_task = || {
+        let mut bench = Bench::new("");
+        bench.ask(&for_task(4, post("a")));
+        bench.agree("a", None);
+        let now = bench.now;
+        let given = (bench.consent).allow_for_task("a", 9, &bench.studio, now);
+        given.unwrap();
+        bench
+    };
+    for mut bench in [by_rule(), for_a_task()] {
+        let wider = in_round(2, with(wider, for_task(4, post("a"))));
+        assert_eq!(bench.ask(&wider), Answer::Pass);
+    }
+    // The yes to this very question was given for less.
+    for mut bench in [by_rule(), for_a_task()] {
+        let wider = with(wider, for_task(4, post("a")));
+        assert_eq!(bench.ask(&wider), Answer::Waiting);
+    }
+    for mut bench in [by_rule(), for_a_task()] {
+        bench.ask(&in_round(2, with(elsewhere, for_task(4, post("a")))));
+        assert_eq!(bench.state("a"), State::Waiting);
+    }
+}
+
+#[test]
+fn what_turned_out_worse_passes_where_it_is_allowed_beforehand() {
+    for round in [1, 2] {
+        let unknown: Change = |it| it.facts.reaches_others = None;
+        let mut bench = Bench::new("");
+        bench.ask(&with(unknown, post("a")));
+        bench.agree("a", None);
+        bench.write(ALLOW);
+        assert_eq!(bench.ask(&in_round(round, post("a"))), Answer::Pass);
+    }
+}
+
+#[test]
+fn whom_it_reached_when_it_was_agreed_to_goes_with_what_is_erased() {
+    let mut bench = Bench::new("");
+    bench.ask(&with(
+        |it| it.notifies = Some(vec!["Mika (U4)".into()]),
+        post("a"),
+    ));
+    bench.agree("a", None);
+    let now = bench.now;
+    bench.ask(&with(|it| reach(it).public = true, post("a")));
+    assert_eq!(bench.consent.find("Mika").unwrap(), ["action:a"]);
+    assert!(bench.consent.erase_action("a", now).unwrap());
+    assert!(bench.consent.find("Mika").unwrap().is_empty());
+}
+
+#[test]
+fn what_an_earlier_version_wrote_of_a_yes_is_still_gone_by() {
+    let cases: [(Change, State); 3] = [
+        (|_| {}, State::Judging),
+        (|it| it.facts.can_be_undone = Some(false), State::Waiting),
+        (|it| reach(it).public = true, State::Waiting),
+    ];
+    for (at, (change, state)) in cases.into_iter().enumerate() {
+        let other = || undone(Some(true), saying("a", "The proofs are lost."));
+        let mut bench = Bench::new("");
+        bench.ask(&undone(Some(true), post("a")));
+        bench.agree("a", None);
+        bench.ask(&in_round(2, other()));
+        // It knew the facts alone.
+        let sql = r#"UPDATE actions SET body=json_set(body,'$.agreed_to',
+            json('{"only_reads":false,"reaches_others":true,"can_be_undone":true}'))"#;
+        let tx = bench.consent.begin().unwrap();
+        assert!(tx.execute(sql, []).unwrap() > 0);
+        tx.commit().unwrap();
+        bench.restart();
+        bench.ask(&in_round(3, with(change, other())));
+        assert_eq!(bench.state("a"), state, "{at}");
     }
 }
 

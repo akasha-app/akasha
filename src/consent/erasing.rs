@@ -1,6 +1,6 @@
 //! Finds and removes a text in what was asked about and what was said for it.
 
-use super::{Action, Asked, Consent, Decided, State, granted, reconsider, select, words};
+use super::{Action, Agreed, Asked, Consent, Decided, State, granted, reconsider, select, words};
 use crate::error::Result;
 use crate::journal::holds;
 use jiff::Timestamp;
@@ -106,12 +106,14 @@ impl Asked {
             self.before,
             decided,
             self.doubt,
+            self.agreed_to.as_ref().map(Agreed::texts),
         ])
     }
 
     fn erase_texts(&mut self) {
         self.forget_texts();
         self.doubt = None;
+        self.agreed_to = None;
         if let Some(Decided::Rule { rule }) = &mut self.decided {
             rule.clear();
         }
