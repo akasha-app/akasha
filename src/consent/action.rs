@@ -242,6 +242,17 @@ impl Action {
         reach || notifies || class || self.acts_as != before.acts_as
     }
 
+    /// Whether less is left to hope for than by these facts, should it have to
+    /// be undone.
+    pub(super) fn lost_undo_since(&self, before: Facts) -> bool {
+        let now = self.facts.can_be_undone;
+        match before.can_be_undone {
+            Some(true) => now != Some(true),
+            None => now == Some(false),
+            Some(false) => false,
+        }
+    }
+
     /// Everything it does, for whoever decides on it.
     pub(super) fn shown(&self) -> Value {
         let target = match self.targets.as_slice() {

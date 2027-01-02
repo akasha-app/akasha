@@ -37,6 +37,8 @@ export interface Action {
   class: "read" | "private" | "final" | "reaching";
   /** Null where nobody could find out, which `unknown` then names. */
   can_be_undone: boolean | null;
+  /** It could be undone, or nobody knew that it cannot, when it was agreed to. */
+  undo_lost: boolean;
   unknown: string[];
   claims_to_read: boolean;
   shows: string;
@@ -453,8 +455,21 @@ const whys: Record<string, () => string> = {
       "前に決めた時から中身が変わったか、見える人が増えています。",
     ),
 };
+const lostUndo = (action: Action) =>
+  isFinal(action)
+    ? t(
+        "Since it was agreed to, it turned out that it cannot be undone.",
+        "決めた後で、元に戻せないとわかりました。",
+      )
+    : t(
+        "It could be undone when it was agreed to. Now nobody knows whether it can.",
+        "決めた時は元に戻せましたが、今は戻せるかどうかわかりません。",
+      );
+
 export const askedWhy = (action: Action) =>
-  action.why ? (whys[action.why]?.() ?? "") : "";
+  [action.why && whys[action.why]?.(), action.undo_lost && lostUndo(action)]
+    .filter(Boolean)
+    .join(" ");
 
 const unknowns: Record<string, () => string> = {
   only_reads: () => t("whether it changes anything", "何かを変えるか"),

@@ -316,6 +316,32 @@ async fn the_persons_answer_reaches_gate_as_they_gave_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_gate_finds_to_be_final_after_a_yes_goes_back_to_the_person() {
+    let bench = bench();
+    let in_round = |round: u32, undo: bool| {
+        let mut call = post("a");
+        call.known.as_mut().unwrap().undo = Some(undo);
+        gate::Question {
+            round,
+            ..about(call)
+        }
+    };
+    let asked = bench.put(in_round(1, true));
+    bench.model.send(false).unwrap();
+    bench.reaches("a", State::Waiting).await;
+    bench.agree("a", None);
+    assert_eq!(asked.await.unwrap(), gate::Answer::Pass);
+
+    // A model that would let it pass is not asked.
+    bench.model.send(true).unwrap();
+    let asked = bench.put(in_round(2, false));
+    bench.reaches("a", State::Waiting).await;
+    assert_eq!(bench.judged.load(Ordering::SeqCst), 1);
+    bench.agree("a", None);
+    assert_eq!(asked.await.unwrap(), gate::Answer::Pass);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_question_that_ended_is_withdrawn_and_one_gate_stops_with_stays() {
     for by_model in [true, false] {
         let bench = bench();
