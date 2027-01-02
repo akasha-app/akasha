@@ -88,6 +88,26 @@ fn with_title(task: &mut Value, titles: &HashMap<i64, String>) {
     }
 }
 
+/// The tasks, with the titles of those whose items a board keeps.
+struct Titled {
+    tasks: Tasks,
+    titles: HashMap<i64, String>,
+}
+
+impl Titled {
+    fn ask(&mut self, op: &str, request: Value) -> Result<Value> {
+        let Value::Object(request) = request else {
+            return Err(Error::Malformed("a request is an object".into()));
+        };
+        let mut answer = self.tasks.handle(op, request, Moment::current)?;
+        with_title(&mut answer["task"], &self.titles);
+        for task in answer["tasks"].as_array_mut().into_iter().flatten() {
+            with_title(task, &self.titles);
+        }
+        Ok(answer)
+    }
+}
+
 /// Prints a code that opens the page once.
 pub fn login(places: &Places) -> Result<Value> {
     with_code(places, Doors::new_code)
@@ -671,18 +691,16 @@ impl Visit<'_> {
     }
 
     fn task(&self, op: &str, request: Value) -> Result<Value> {
-        let Value::Object(request) = request else {
-            return Err(Error::Malformed("a request is an object".into()));
-        };
+        self.open_tasks()?.ask(op, request)
+    }
+
+    fn open_tasks(&self) -> Result<Titled> {
         let mut tasks = Tasks::open(&self.page.places.tasks())?;
         tasks.show_items_at(self.page.outside.place());
-        let mut answer = tasks.handle(op, request, Moment::current)?;
-        let titles = self.page.outside.titles();
-        with_title(&mut answer["task"], &titles);
-        for task in answer["tasks"].as_array_mut().into_iter().flatten() {
-            with_title(task, &titles);
-        }
-        Ok(answer)
+        Ok(Titled {
+            tasks,
+            titles: self.page.outside.titles(),
+        })
     }
 
     /// Carries out what a form asks for.
