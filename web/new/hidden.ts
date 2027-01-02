@@ -90,6 +90,13 @@ export function shaped(text: string): { text: string; isShapeless: boolean }[] {
   return parts;
 }
 
+/** A text in which each letter without a shape is spelled out, for where no
+ * mark can be put around it. */
+export const withShapes = (text: string) =>
+  shaped(text)
+    .map((part) => (part.isShapeless ? `[${spelled(part.text)}]` : part.text))
+    .join("");
+
 function doubtOfLetters(run: string): Doubt | undefined {
   if (/[\u{e0000}-\u{e007f}\u202a-\u202e\u2066-\u2069]/u.test(run))
     return "letters";

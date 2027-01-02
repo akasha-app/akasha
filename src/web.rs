@@ -189,13 +189,18 @@ struct Reply {
     cookie: Option<String>,
     /// The other sites a form on the page may be answered by leading to.
     leads_to: Option<String>,
-    /// Whether it stands in a page and shows what others wrote.
-    is_frame: bool,
+    /// For what stands in a page and shows what others wrote: what its scripts
+    /// may do beside running.
+    framed: Option<&'static str>,
 }
 
 /// A frame shares nothing with the page it stands in, loads nothing of others
 /// and reaches nothing, whatever the text in it comes to hold.
-const FRAMED: &str = "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+fn framed(may: &str) -> String {
+    format!(
+        "sandbox allow-scripts; default-src 'none'; script-src 'self'{may}; style-src 'self' 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+    )
+}
 
 impl Reply {
     fn new(status: StatusCode, kind: &'static str, body: impl Into<String>) -> Self {
@@ -206,7 +211,7 @@ impl Reply {
             to: None,
             cookie: None,
             leads_to: None,
-            is_frame: false,
+            framed: None,
         }
     }
 
@@ -250,9 +255,9 @@ impl Reply {
             Some(sites) => format!("'self' {sites}"),
             None => "'self'".into(),
         };
-        let policy = match self.is_frame {
-            true => FRAMED.into(),
-            false => format!(
+        let policy = match self.framed {
+            Some(may) => framed(may),
+            None => format!(
                 "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action {forms}; base-uri 'none'; frame-ancestors 'none'{}",
                 front::HOLDS
             ),

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import * as arto from "@arto-app/markdown/wasm";
+import { PLAIN } from "./frame/markdown.ts";
 
 arto.initSync({
   module: readFileSync(
@@ -10,15 +11,4 @@ arto.initSync({
 });
 
 /** What a text becomes as `src/markdown.rs` draws it. */
-export const html = (text: string) =>
-  arto.render(text, "/text.md", {
-    rawHtml: "escape",
-    htmlEmbed: false,
-    math: true,
-    wikiLinks: false,
-    superscript: false,
-    subscript: false,
-    definitionLists: false,
-    headingAttributes: false,
-    smartPunctuation: false,
-  }).html;
+export const html = (text: string) => arto.render(text, "/text.md", PLAIN).html;

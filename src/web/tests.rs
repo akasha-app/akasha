@@ -366,32 +366,42 @@ fn policy(reply: Reply) -> String {
 fn the_frame_of_a_text_shares_nothing_and_reaches_nothing() {
     let site = Site::new();
     let token = site.enter();
-    let frame = site.get("", "/frame/reader");
-    assert_eq!(frame.status, StatusCode::OK);
-    assert_eq!(frame.kind, "text/html; charset=utf-8");
-    let policy_of_frame = policy(frame);
-    let said: Vec<&str> = policy_of_frame.split("; ").collect();
-    for needed in [
-        // Without `allow-same-origin` it has no origin of its own.
-        "sandbox allow-scripts",
-        "default-src 'none'",
-        "script-src 'self'",
-        "connect-src 'none'",
-        "form-action 'none'",
-        "base-uri 'none'",
-        "frame-ancestors 'self'",
+    for (frame, scripts) in [
+        ("/frame/reader", "script-src 'self'"),
+        ("/frame/chat", "script-src 'self' 'wasm-unsafe-eval'"),
     ] {
-        assert!(said.contains(&needed), "{needed}: {policy_of_frame}");
+        let frame = site.get("", frame);
+        assert_eq!(frame.status, StatusCode::OK);
+        assert_eq!(frame.kind, "text/html; charset=utf-8");
+        let policy = policy(frame);
+        let said: Vec<&str> = policy.split("; ").collect();
+        for needed in [
+            // Without `allow-same-origin` it has no origin of its own.
+            "sandbox allow-scripts",
+            "default-src 'none'",
+            scripts,
+            "connect-src 'none'",
+            "form-action 'none'",
+            "base-uri 'none'",
+            "frame-ancestors 'self'",
+        ] {
+            assert!(said.contains(&needed), "{needed}: {policy}");
+        }
     }
     for file in [
         "/frame/arto.js",
+        "/frame/chat.css",
+        "/frame/chat.js",
         "/frame/hljs-common.js",
         "/frame/math.js",
         "/frame/mermaid.js",
         "/frame/reader.js",
         "/frame/reader.css",
     ] {
-        assert_eq!(site.get("", file).status, StatusCode::OK, "{file}");
+        let file_of = site.get("", file);
+        assert_eq!(file_of.status, StatusCode::OK, "{file}");
+        // The page is set in the letters that the computer has.
+        assert!(!file_of.body.contains("data:font"), "{file}");
     }
     // A page holds no frame but those, and is never held itself.
     let page = policy(site.get(&token, "/now"));
@@ -646,9 +656,20 @@ fn what_was_said_in_a_run_is_told_as_it_was_typed_and_drawn() {
             .add(run, Kind::Message, &json!({ "text": text }))
             .unwrap();
     }
+    for kind in [Kind::Prompt, Kind::Thought, Kind::Result] {
+        let body = json!({ "text": "**Three**" });
+        journal.add(run, kind, &body).unwrap();
+    }
     let told = site.told(&token, &format!("journal/{run}"));
     let entries = told["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.len(), 5);
+    for (entry, is_drawn) in [
+        (&entries[2], cfg!(feature = "new-pages")),
+        (&entries[3], cfg!(feature = "new-pages")),
+        (&entries[4], false),
+    ] {
+        assert_eq!(entry["html"].is_string(), is_drawn, "{entry}");
+    }
     assert_eq!(entries[1]["body"]["text"], "**Two**");
     let html = entries[1]["html"].as_str().unwrap();
     assert!(html.contains("<strong>Two</strong>"), "{html}");

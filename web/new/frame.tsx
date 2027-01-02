@@ -1,6 +1,6 @@
 import { createEffect, createSignal } from "solid-js";
 import { look } from "../src/look.ts";
-import type { ReaderShows } from "./frame/protocol.ts";
+import type { ChatShows, ReaderShows } from "./frame/protocol.ts";
 import { heardAs } from "./heard.ts";
 import { keepStill } from "./still.ts";
 
@@ -11,8 +11,8 @@ import { keepStill } from "./still.ts";
 /** Taller than any text that is kept. */
 const TALLEST = 200_000;
 
-const address = () =>
-  `/frame/reader#${[look(), document.documentElement.lang].join()}`;
+const address = (name: "reader" | "chat") =>
+  `/frame/${name}#${[look(), document.documentElement.lang].join()}`;
 
 /** Only an https address that the person just pressed on is heard. */
 function toOpen(to: unknown): string | undefined {
@@ -29,8 +29,9 @@ const isPressedOn = (frame: Element, event: MessageEvent) =>
     document.activeElement === frame);
 
 export function Frame(props: {
+  name: "reader" | "chat";
   title: string;
-  shows: ReaderShows;
+  shows: ReaderShows | ChatShows;
   height?: (height: number) => void;
   /** Whether the text was put below the frame, which did not come in time. */
   isLate?: boolean;
@@ -91,8 +92,8 @@ export function Frame(props: {
   return (
     <iframe
       ref={frame}
-      class="frame"
-      src={address()}
+      class={["frame", props.name]}
+      src={address(props.name)}
       title={props.title}
       sandbox="allow-scripts"
       referrerpolicy="no-referrer"

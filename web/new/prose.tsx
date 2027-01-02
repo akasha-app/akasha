@@ -17,7 +17,7 @@ import { Frame } from "./frame.tsx";
 import { isOneOf, pacing, WITHIN } from "./heard.ts";
 import { type Found, inspect } from "./hidden.ts";
 
-const openOut = (to: string) =>
+export const openOut = (to: string) =>
   window.open(to, "_blank", "noopener,noreferrer");
 
 /** Of all texts together, so that two frames cannot take turns. */
@@ -29,7 +29,7 @@ const figuresIn = (html: string) =>
     .querySelectorAll(".preprocessed-mermaid").length;
 
 /** Turns between what a text looks like and what was written. */
-const Views = (props: {
+export const Views = (props: {
   raw: boolean;
   turn: (raw: boolean) => void;
   copy?: string;
@@ -209,6 +209,7 @@ const Drawn = (props: Written & { found: Found; plain: () => JSX.Element }) => {
       >
         <div class="drawn" ref={drawn} hidden={isRaw()}>
           <Frame
+            name="reader"
             title={t("The text", "本文")}
             shows={shows()}
             height={(height) => {
@@ -246,6 +247,7 @@ const Drawn = (props: Written & { found: Found; plain: () => JSX.Element }) => {
         />
         <div class="enlarged" ref={sheet}>
           <Frame
+            name="reader"
             title={t("Figure", "図")}
             shows={shows(large())}
             height={(height) =>

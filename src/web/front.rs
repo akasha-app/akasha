@@ -30,6 +30,10 @@ const FILES: &[(&str, &str, &str)] = &[
     ("/app.js", SCRIPTS, held!("app.js")),
     ("/app.css", STYLES, held!("app.css")),
     #[cfg(feature = "new-pages")]
+    ("/frame/chat.css", STYLES, held!("frame/chat.css")),
+    #[cfg(feature = "new-pages")]
+    ("/frame/chat.js", SCRIPTS, held!("frame/chat.js")),
+    #[cfg(feature = "new-pages")]
     ("/frame/arto.js", SCRIPTS, held!("frame/arto.js")),
     #[cfg(feature = "new-pages")]
     (
@@ -47,10 +51,18 @@ const FILES: &[(&str, &str, &str)] = &[
     ("/frame/reader.css", STYLES, held!("frame/reader.css")),
 ];
 
-/// The documents that stand in a page and show what others wrote.
-const FRAMES: &[(&str, &str)] = &[
+/// The documents that stand in a page and show what others wrote, each with
+/// what its scripts may do beside running.
+const FRAMES: &[(&str, &str, &str)] = &[
     #[cfg(feature = "new-pages")]
-    ("/frame/reader", held!("frame/reader.html")),
+    ("/frame/reader", "", held!("frame/reader.html")),
+    // It turns Markdown into HTML by itself, with a program that it carries.
+    #[cfg(feature = "new-pages")]
+    (
+        "/frame/chat",
+        " 'wasm-unsafe-eval'",
+        held!("frame/chat.html"),
+    ),
 ];
 
 /// What a page may hold beside what is its own.
@@ -82,7 +94,7 @@ pub fn draws(path: &str) -> bool {
 /// knows that it is out of date.
 pub static VERSION: LazyLock<String> = LazyLock::new(|| {
     let files = FILES.iter().map(|(_, _, body)| *body);
-    let frames = FRAMES.iter().map(|(_, body)| *body);
+    let frames = FRAMES.iter().map(|(.., body)| *body);
     digest(
         &[INDEX]
             .into_iter()
@@ -94,9 +106,9 @@ pub static VERSION: LazyLock<String> = LazyLock::new(|| {
 
 /// What needs no login, since it holds nothing of the person's.
 pub fn file(path: &str) -> Option<Reply> {
-    if let Some((_, body)) = FRAMES.iter().find(|(at, _)| *at == path) {
+    if let Some((_, may, body)) = FRAMES.iter().find(|(at, ..)| *at == path) {
         return Some(Reply {
-            is_frame: true,
+            framed: Some(may),
             ..Reply::new(StatusCode::OK, HTML, *body)
         });
     }

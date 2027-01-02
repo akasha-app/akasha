@@ -286,9 +286,10 @@ fn brief(item: &Item) -> Value {
 
 fn entry(entry: &Entry) -> Value {
     let mut told = json!(entry);
-    if entry.kind == Kind::Message
-        && let Some(text) = entry.body["text"].as_str()
-    {
+    // The pages of today show what was thought and asked as it was written.
+    let is_drawn = entry.kind == Kind::Message
+        || cfg!(feature = "new-pages") && matches!(entry.kind, Kind::Prompt | Kind::Thought);
+    if is_drawn && let Some(text) = entry.body["text"].as_str() {
         told["html"] = json!(markdown::html(text));
     }
     told
