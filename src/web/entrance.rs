@@ -17,8 +17,14 @@ mod tests {
     use crate::outside::tests::Lab;
     use crate::proxy::{Desk, Hosts, Proxy};
     use akasha_gate::{Confirmed, GrantAnswer, NewAccount, Subject};
+    use axum::body::Bytes;
+    use http_body::Frame;
+    use std::convert::Infallible;
     use std::io::{Read, Write};
     use std::net::TcpStream;
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Poll};
 
     const BACK: &str = "http://localhost:3118/callback";
     const VERIFIER: &str = "a-verifier-that-nobody-guesses-0123456789-abcdef";
@@ -115,6 +121,42 @@ mod tests {
                 r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
             )
         }
+    }
+
+    /// Something sent that tells once it was heard to its end.
+    struct Sent {
+        rest: Option<Bytes>,
+        is_heard: Arc<AtomicBool>,
+    }
+
+    impl http_body::Body for Sent {
+        type Data = Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<std::result::Result<Frame<Bytes>, Infallible>>> {
+            let rest = self.rest.take();
+            self.is_heard.store(rest.is_none(), Ordering::Relaxed);
+            Poll::Ready(rest.map(|rest| Ok(Frame::data(rest))))
+        }
+    }
+
+    #[test]
+    fn whoever_calls_gate_while_it_does_not_run_is_heard_out_and_told() {
+        let lab = Lab::set_up();
+        let page = Arc::new(Page::new(&lab.outside, &lab.places, &lab.events));
+        let is_heard = Arc::new(AtomicBool::new(false));
+        let sent = Body::new(Sent {
+            rest: Some(Bytes::from_static(b"{}")),
+            is_heard: is_heard.clone(),
+        });
+        let request = http::Request::post("/mcp").body(sent).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let answered = runtime.block_on(answer(page, request));
+        assert_eq!(answered.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(is_heard.load(Ordering::Relaxed));
     }
 
     #[test]

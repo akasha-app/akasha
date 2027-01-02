@@ -139,6 +139,7 @@ dependencies = [
  "arto-markdown",
  "axum",
  "getrandom 0.4.4",
+ "http-body",
  "jiff 1.1.1",
  "libc",
  "notify",
