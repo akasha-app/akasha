@@ -1230,6 +1230,39 @@ fn of_several_consents_for_a_tool_the_smallest_number_is_told() {
     }
 }
 
+#[test]
+fn a_target_without_an_id_is_counted_as_one_nobody_knows() {
+    let text = "[[rule]]\naccount = \"studio\"\naction = \"message.post\"\nunknown_target = true\ndecision = \"allow\"\nper_day = 1\n";
+    let mut bench = Bench::new(text);
+    let somewhere = |id: &str, text: &str| Action {
+        targets: vec![Target::default()],
+        ..unknown(id, text)
+    };
+    assert_eq!(bench.ask(&somewhere("a", "1")), Answer::Pass);
+    assert_eq!(bench.ask(&somewhere("b", "2")), Answer::Waiting);
+    assert_eq!(bench.ask(&unknown("c", "3")), Answer::Waiting);
+}
+
+#[test]
+fn a_target_nobody_knows_is_counted_beside_one_that_is_known() {
+    let rule = |to: &str, most: u32| {
+        let of = "account = \"studio\"\naction = \"message.post\"";
+        format!("[[rule]]\n{of}\n{to}\ndecision = \"allow\"\nper_day = {most}\n")
+    };
+    let rules = [
+        rule("to = [\"#proofs\"]", 9),
+        rule("unknown_target = true", 1),
+    ];
+    let mut bench = Bench::new(&rules.concat());
+    let both = |id: &str, text: &str| Action {
+        targets: [post(id).targets, vec![Target::default()]].concat(),
+        ..saying(id, text)
+    };
+    assert_eq!(bench.ask(&both("a", "1")), Answer::Pass);
+    assert_eq!(bench.ask(&saying("b", "2")), Answer::Pass);
+    assert_ne!(bench.ask(&both("c", "3")), Answer::Pass);
+}
+
 /// The service says of it that it only reads, and nobody checked that.
 fn claimed(id: &str, text: &str) -> Action {
     Action {
@@ -1307,12 +1340,18 @@ fn a_rule_holds_against_what_a_service_says_only_reads() {
 }
 
 #[test]
-fn what_waited_passes_once_the_person_trusts_the_service_and_waits_no_more() {
+fn what_waits_still_waits_for_an_answer_once_the_person_trusts_the_service() {
     let mut bench = Bench::new("");
-    assert_eq!(bench.ask(&claimed("a", "1")), Answer::Waiting);
+    for (id, text) in [("a", "1"), ("b", "2")] {
+        assert_eq!(bench.ask(&claimed(id, text)), Answer::Waiting);
+    }
     bench.consent.trust("c1", true).unwrap();
+    assert_eq!(bench.ask(&claimed("a", "1")), Answer::Waiting);
+    assert_eq!(bench.agree("a", None), Taken::Yes);
     assert_eq!(bench.ask(&claimed("a", "1")), Answer::Pass);
-    assert_eq!(bench.consent.waiting(bench.now).unwrap(), 0);
+
+    bench.now += SignedDuration::from_hours(24 * 365);
+    assert_eq!(bench.ask(&claimed("b", "2")), stop("expired"));
 }
 
 #[test]
