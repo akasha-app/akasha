@@ -388,6 +388,10 @@ export const Story = (props: {
   until: Date;
   since?: Date;
   records: Records;
+  /** What the task is for is told first. */
+  why?: boolean;
+  /** When the person said what is quoted beside a question. */
+  quoted?: string[];
   /** What happened lies open at once. */
   open?: boolean;
   /** Whether what it ended with is shown as well. */
@@ -403,6 +407,7 @@ export const Story = (props: {
         const told = createMemo(() =>
           story(of(), props.records.arrived, props.records.sent, props.until, {
             since: props.since,
+            quoted: props.quoted,
           }),
         );
         const many = () => told().lines.length + told().earlier;
@@ -416,6 +421,9 @@ export const Story = (props: {
         );
         return (
           <>
+            <Show when={props.why && of().task.why}>
+              {(why) => <p class="why">{why()}</p>}
+            </Show>
             <Show
               when={props.open}
               fallback={

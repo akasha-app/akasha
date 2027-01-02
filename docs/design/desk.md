@@ -496,6 +496,16 @@ ones mixed, nor a page that is missing:
 - The latest report lies open at the address one comes to first. It stays as it is
   while it is read: one that is written meanwhile is told of in the ribbon and
   takes its place only when the person asks for it.
+- What is to go out is asked about in the report itself, by task, with all one
+  decides by open beside the question. Nothing is chosen at first, and a choice
+  holds only for the words it was made for. An answer leaves its trace where the
+  question stood, so that nothing moves away while the person reads on.
+- Of almost all that goes out it is true that it cannot be undone. It is said
+  quietly there, and loudly where something may be lost for good: with an action
+  not known to be an everyday one, and wherever nobody knows whether it can be
+  undone.
+- What came or changed under the hand of the person takes no press for a moment,
+  the keyboard included.
 
 ### Texts in Markdown
 
