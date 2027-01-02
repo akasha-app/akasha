@@ -1,0 +1,379 @@
+/* What is asked, and what one answers with. All that one decides by stands open
+   beside the question. */
+
+/* ---- A sheet for each thing that waits */
+.form {
+  --edge-of-sheet: var(--pad);
+  position: relative;
+  margin-inline: calc(-1 * var(--edge-of-sheet));
+  padding: 32px var(--pad) 24px;
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--lift);
+}
+.form + .form {
+  margin-top: 16px;
+}
+.chapter > .quiet + .form {
+  margin-top: 24px;
+}
+.form-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+.form-head > h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.6;
+}
+.kind-of {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--act);
+  font-weight: 600;
+}
+/* Until when leads, in a line of its own. */
+.due {
+  display: flex;
+  flex-basis: 100%;
+  align-items: baseline;
+  margin-bottom: 8px;
+  color: var(--hour);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.65;
+}
+.due strong {
+  line-height: 1;
+  white-space: nowrap;
+}
+.due .figure {
+  margin-right: 2px;
+  font-size: var(--size-hour);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.due > span {
+  white-space: nowrap;
+}
+.due > span::before {
+  content: "・";
+}
+.due > .dial {
+  display: none;
+}
+/* What a task is for, and next to it what happened to it. */
+.form-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 24px;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+.form-foot > .folder {
+  margin: 0;
+}
+
+/* ---- The question, which is the strongest thing on its sheet */
+.ask {
+  scroll-margin-top: 20px;
+}
+.ask + .ask {
+  margin-top: 20px;
+}
+.asked {
+  max-width: var(--line-length);
+  margin-top: 12px;
+  color: var(--ink);
+  font-size: var(--size-ask);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.6;
+  text-spacing-trim: trim-start;
+  text-wrap: pretty;
+  white-space: pre-line;
+  word-break: auto-phrase;
+}
+.asked + p:not(.said),
+.asked ~ .said {
+  margin-top: 8px;
+}
+.asked ~ .said {
+  line-height: 1.9;
+}
+/* What was pressed is gone, and one goes on from here. */
+.ask:focus-visible {
+  outline: 0;
+}
+.ask:focus-visible .asked,
+.ask.settled:focus-visible .trace {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+
+/* ---- One thing that is to go out */
+.act {
+  margin-top: 8px;
+}
+.act.one-of {
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--rule);
+}
+.act > h5 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-size: var(--size);
+  font-weight: 600;
+}
+.form .line:not(.opened > :first-child) {
+  min-height: 0;
+  margin-top: 16px;
+}
+.act > .line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.act > .line > .margin {
+  flex: none;
+  margin: 0;
+}
+/* Whose thought it is takes more room than an hour. */
+.act .folder .line {
+  grid-template-columns: 92px minmax(0, 1fr);
+}
+.whereto:has(.fact) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+}
+/* Its name stays on one line, and what it says may go on. */
+.fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.fact > :is(strong, span) {
+  white-space: normal;
+}
+.fact strong {
+  color: var(--body);
+}
+/* What weighs on the answer has a frame, so that it is seen among the facts. */
+.care-of {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-small);
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* And what is done to things, and not only said, a line of its own. That line,
+   its heavy frame and its size tell it where the red is not seen. */
+.care-of.bad {
+  flex-basis: 100%;
+  margin-block: 8px 4px;
+  padding: 10px 16px;
+  border-width: 2px;
+  border-radius: var(--radius);
+  background: var(--red-ground);
+  color: var(--red);
+  font-size: var(--size);
+  white-space: normal;
+}
+
+/* ---- What is pressed to answer: a box each, with a ring to fill */
+.picks {
+  display: grid;
+  gap: 8px;
+  margin-top: 24px;
+}
+.picks > legend:not(.hush) {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+.picks > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 16px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  color: var(--ink);
+  line-height: 1.5;
+  cursor: pointer;
+}
+.picks > label:hover {
+  border-color: var(--act);
+  background: var(--tint);
+}
+.picks > label:has(:checked) {
+  border-color: var(--act);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--act);
+  font-weight: 600;
+}
+.picks > label:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.picks > label > :focus-visible {
+  outline: 0;
+}
+.picks > label > .sign {
+  margin-left: auto;
+  color: var(--ink-3);
+}
+.picks small {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  font-weight: 400;
+}
+.picks [type="radio"] {
+  appearance: none;
+  display: grid;
+  flex: none;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+}
+.picks [type="radio"]:checked {
+  border-color: var(--act);
+  background: var(--act);
+}
+.picks [type="radio"]:checked::before {
+  content: "";
+  width: 9px;
+  height: 5px;
+  margin-top: -2px;
+  border: solid var(--on-act);
+  border-width: 0 0 1.5px 1.5px;
+  rotate: -45deg;
+}
+.picks > textarea {
+  flex-basis: 100%;
+  min-height: 4.5em;
+}
+.picks > .acts {
+  place-self: center start;
+}
+/* To let it go and to drop it weigh the same, side by side. */
+.act > .picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.act > .picks > label {
+  flex: 1 1 calc(50% - 8px);
+}
+:is(.act > .picks, .act > .bar) > .folder {
+  margin: 0;
+}
+:is(.act > .picks, .act > .bar, .form-foot) > .folder.open {
+  flex-basis: 100%;
+}
+/* What is chosen goes out from above the ribbon, wherever on the sheet one is.
+   It takes the room it had before, so that nothing below it moves. */
+.for-all.held {
+  position: sticky;
+  z-index: 5;
+  bottom: calc(var(--ribbon) + 12px + env(safe-area-inset-bottom));
+  margin: 4px calc(-1 * var(--edge-of-sheet)) -12px;
+  padding: 11px var(--edge-of-sheet) 12px;
+  border-top: 1px solid var(--rule);
+  background: var(--sheet);
+}
+body:has(.slip) .for-all.held {
+  bottom: calc(var(--ribbon) + 68px + env(safe-area-inset-bottom));
+}
+
+/* ---- What the person confirms before it holds from now on */
+.choices {
+  display: grid;
+  gap: 8px;
+}
+.choices > label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.made {
+  display: grid;
+  gap: 10px;
+  margin-block: 12px;
+}
+.made > li {
+  padding-left: 1em;
+  text-indent: -1em;
+}
+.made > li::before {
+  content: "・";
+}
+.made span {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  text-indent: 0;
+}
+.made .care {
+  color: var(--red);
+}
+
+@media (max-width: 860px) {
+  /* A hand's breadth of the ground shows beside it, so that it stays a sheet. */
+  .form {
+    --edge-of-sheet: 16px;
+    margin-inline: calc(8px - var(--pad));
+    padding: 24px 16px 16px;
+  }
+  .act > .picks > label,
+  .for-all:not(.held) > .go {
+    flex: 1 1 100%;
+  }
+  .choices > label {
+    min-height: 44px;
+  }
+}
+@media (max-width: 760px) {
+  .act > .line {
+    display: block;
+  }
+}
+@media (max-width: 480px) {
+  .ask .bar > .go {
+    flex: 1 1 100%;
+  }
+  .ask .bar > button:not(.go, .acts) {
+    flex: 1 1 auto;
+    white-space: nowrap;
+  }
+}

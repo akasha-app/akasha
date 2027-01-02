@@ -13,6 +13,7 @@
   --inset: light-dark(#f3f5f6, #131a20);
   --pressed: light-dark(#e6eaed, #2a343c);
   --tint: light-dark(#e9f0f5, #22303b);
+  --lift: 0 24px 56px -32px light-dark(rgb(16 28 40 / 0.4), rgb(0 0 0 / 0.7));
   --veil: light-dark(rgb(23 33 43 / 0.4), rgb(0 0 0 / 0.6));
 
   --ink: light-dark(#111c26, #f3f6f8);
