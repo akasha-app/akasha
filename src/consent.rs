@@ -1393,6 +1393,13 @@ impl Said {
 }
 
 impl Asked {
+    /// What was shown before the person who agreed wrote the text anew.
+    pub fn shown_before(&self) -> Option<&str> {
+        let by_person = matches!(self.decided, Some(Decided::Person { yes: true, .. }));
+        let (shows, _) = self.before.as_ref().filter(|_| by_person)?;
+        shows.as_deref()
+    }
+
     fn put(&mut self, state: State, why: Option<&str>, decided: Option<Decided>) {
         self.state = state;
         self.why = why.map(Into::into);

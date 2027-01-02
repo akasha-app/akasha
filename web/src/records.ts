@@ -503,6 +503,8 @@ export interface Call {
   task: number | null;
   ai: string | null;
   decided: Decided | null;
+  /** What the text was before the person who agreed changed it. */
+  before: string | null;
 }
 
 export interface Decided {
