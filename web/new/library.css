@@ -168,18 +168,13 @@
 .headings:focus {
   outline: 0;
 }
-.headings ol {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
 .headings li > button[type] {
   justify-content: flex-start;
   width: 100%;
   min-height: 36px;
   padding: 6px 12px;
   border: 0;
-  border-radius: var(--radius-small, 4px);
+  border-radius: var(--radius-small);
   background: none;
   color: var(--ink);
   font: inherit;

@@ -328,7 +328,7 @@ body:not(.goes-out) .markdown-body pre.source {
   content: none;
 }
 .lead-title {
-  color: var(--ink-2);
+  color: var(--ink-3);
 }
 /* Where one came to from the list of the headings. */
 .markdown-body :is(h1, h2, h3, h4, h5, h6):focus-visible {
