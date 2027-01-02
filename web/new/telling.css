@@ -1,0 +1,407 @@
+/* What is told of the records: chapters of things, and lines that say who and
+   when. */
+.chapter {
+  margin-top: 96px;
+}
+.besides {
+  margin-top: 40px;
+}
+@media (max-width: 860px) {
+  .chapter:not(.besides) {
+    margin-top: 72px;
+  }
+}
+:is(.chapter, .edition) > h2 {
+  display: flex;
+  align-items: center;
+  font-size: var(--size);
+  font-weight: 600;
+  line-height: 1.5;
+  word-break: auto-phrase;
+}
+:is(.chapter, .edition) > h2 > .sign {
+  margin-right: 8px;
+  color: var(--ink-3);
+}
+:is(.chapter, .edition) > h2:not(.folder *) {
+  color: var(--ink);
+  font-size: var(--size-chapter);
+  letter-spacing: 0.01em;
+}
+
+/* In a box they stand closer. */
+.folder .chapter:not(.besides) {
+  margin-top: 28px;
+}
+.folder .chapter:first-child:first-child {
+  margin-top: 0;
+}
+
+/* ---- A line: who said it and when, and then the words */
+.line {
+  position: relative;
+  min-height: 42px;
+  margin-top: 10px;
+}
+.margin {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 4px;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  line-height: 1.5;
+}
+.margin > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.line.now > .margin {
+  color: var(--ink);
+  font-weight: 600;
+}
+/* In a box the hours have a column of their own. */
+.folder .line {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 0 16px;
+  min-height: 0;
+}
+.chapter > .line {
+  margin-top: 14px;
+}
+.folder .line > .margin {
+  display: block;
+  margin: 0;
+  padding-top: 3px;
+}
+.folder .line > .margin > time {
+  display: block;
+}
+@media (max-width: 860px) {
+  .folder .line {
+    display: block;
+  }
+  .folder .line > .margin {
+    padding: 0;
+  }
+}
+.said {
+  max-width: var(--line-length);
+  font-size: var(--size-said);
+}
+.said > .sign {
+  margin-right: 6px;
+  color: var(--ink-3);
+}
+/* Whose words these are is told beside them already. */
+.line:is(.secretary, .crew) .said > .sign,
+.said ~ .said > .sign {
+  display: none;
+}
+.quiet {
+  max-width: var(--line-length);
+  margin-top: 8px;
+  color: var(--ink-2);
+}
+.earlier {
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+:is(.aside-words, .why) {
+  color: var(--ink-2);
+}
+.folder + .quiet {
+  margin-top: 14px;
+}
+.refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+.whereto {
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  line-height: 1.6;
+}
+.count,
+.folds-note {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+.count {
+  line-height: 1.7;
+}
+.folds-note.closes {
+  margin-left: auto;
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-top: 16px;
+}
+.bar.small {
+  margin-top: 12px;
+}
+.bar.small > * {
+  min-height: 34px;
+}
+
+/* What a record opens is in small print. */
+.record .opened {
+  display: grid;
+  gap: 20px;
+  margin-top: 4px;
+  padding: 16px 20px;
+  border-radius: var(--radius);
+  background: var(--inset);
+  font-size: var(--size-small);
+}
+.record .opened > * {
+  margin: 0;
+}
+.step-task {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 20px;
+}
+.step-task > .folder {
+  margin-top: 4px;
+}
+.step-task > .folder.open {
+  flex-basis: 100%;
+}
+
+/* ---- A text that came in or goes out, quoted whole */
+.sheet-of {
+  position: relative;
+  margin-block: 16px;
+  padding: 16px 24px;
+  border-radius: var(--radius);
+  background: var(--inset);
+}
+.opened .sheet-of {
+  background: var(--sheet);
+}
+.sheet-of > figcaption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+.sheet-of blockquote {
+  margin-top: 12px;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+/* A report that is long is shown by its beginning. */
+.cut {
+  position: relative;
+  max-height: 300px;
+  overflow: hidden;
+}
+.cut.long {
+  mask-image: linear-gradient(#000 72%, transparent);
+}
+.cut.whole {
+  max-height: none;
+}
+
+/* ---- A run. One surface: what it is, and below it what it did. */
+.run-in-place {
+  overflow: hidden;
+  margin-top: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sheet);
+  background: var(--inset);
+}
+.run-in-place > header {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--size-small);
+}
+.run-in-place > :is(.empty, .stale) {
+  padding: 16px;
+}
+/* As tall as what there is, until it takes too much of the page. */
+.run-in-place > .frame {
+  height: min(var(--told-height, 240px), 440px, 60svh);
+}
+.opened .run-in-place > .frame {
+  background: var(--sheet);
+}
+
+/* ---- What was done and what goes on is a list on one sheet: a thing has one
+   or two lines, and at the end of them what opens it. */
+.chapter > .matter:not(.form),
+.chapter:not(.folder *) > .line {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--pad));
+  padding: 12px var(--pad);
+  background: var(--sheet);
+}
+.chapter:not(.folder *) > .line {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
+.chapter > h2 + :is(.matter:not(.form), .line) {
+  margin-top: 24px;
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+}
+.chapter > :is(.matter:not(.form), .line):not(:has(+ :is(.matter, .line))) {
+  border-bottom-right-radius: var(--radius-sheet);
+  border-bottom-left-radius: var(--radius-sheet);
+}
+.chapter > :is(.matter, .line) + :is(.matter:not(.form), .line)::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--pad) auto;
+  border-top: 1px solid var(--rule);
+}
+.chapter > :is(.matter, .line) + .quiet {
+  margin-top: 16px;
+}
+.matter {
+  outline-offset: 12px;
+}
+.matter > h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 14px;
+  color: var(--ink);
+  font-size: var(--size);
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.6;
+}
+.matter > h3 > .sign {
+  color: var(--ink-3);
+}
+.matter > h3 > time {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  font-weight: 400;
+}
+:is(h3, .step-task) .ref-kind {
+  display: none;
+}
+/* All that is in such a thing stands in the columns of the thing. */
+.chapter > .matter:not(.form) > :is(.folder, .line),
+.chapter > .matter:not(.form) > .line > .line-text,
+.chapter > .matter:not(.form) > .line > .line-text > .folder,
+.chapter:not(.folder *) > .line > .line-text,
+.chapter:not(.folder *) > .line > .line-text > :is(.folder, .step-task),
+.chapter:not(.folder *) > .line > .line-text > .step-task > .folder {
+  display: contents;
+}
+.chapter > .matter:not(.form) > .line > .margin {
+  display: none;
+}
+.chapter > .matter:not(.form) > :is(h3, p),
+.chapter > .matter:not(.form) > .line > .line-text > p,
+.chapter:not(.folder *) > .line > .line-text > p {
+  grid-column: 1;
+  margin: 0;
+}
+.chapter > .matter:not(.form) .line-text > .cut {
+  grid-column: 1 / -1;
+}
+.chapter:not(.folder *) > .line > .margin {
+  grid-row: 1;
+  grid-column: 2;
+  gap: 8px;
+  margin: 0;
+}
+.chapter > .matter:not(.form) .folds,
+.chapter:not(.folder *) > .line .folds {
+  min-height: 44px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.chapter > .matter:not(.form) .folds {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+.chapter:not(.folder *) > .line .folds {
+  grid-row: 1;
+  grid-column: 4;
+}
+.chapter:not(.folder *) > .line .step-task .folds {
+  grid-column: 3;
+}
+.chapter:not(.folder *) > .line .step-task > .ref {
+  grid-row: 1;
+  grid-column: 4;
+}
+.chapter > .matter:not(.form) .folder > .opened,
+.chapter:not(.folder *) > .line .folder > .opened {
+  grid-column: 1 / -1;
+  margin-block: 4px 8px;
+  padding: 16px 20px;
+  border-radius: var(--radius);
+  background: var(--inset);
+}
+@media (max-width: 860px) {
+  /* A hand's breadth of the ground shows beside it, so that it stays a sheet. */
+  .chapter > .matter:not(.form),
+  .chapter:not(.folder *) > .line {
+    column-gap: 12px;
+    margin-inline: calc(8px - var(--pad));
+    padding-inline: 16px;
+  }
+  .chapter > :is(.matter, .line) + :is(.matter:not(.form), .line)::before {
+    inset-inline: 16px;
+  }
+  .chapter > .matter:not(.form) > h3 {
+    display: block;
+  }
+  .matter > h3 > .sign {
+    margin-right: 6px;
+  }
+  .matter > h3 > .ref {
+    margin-left: 0;
+    vertical-align: -3px;
+  }
+  .matter > h3 > time {
+    display: none;
+  }
+  /* What is said has the whole width, below the name and what opens it. */
+  .chapter > .matter:not(.form) .folds {
+    grid-row: 1;
+  }
+  .chapter > .matter:not(.form) > p,
+  .chapter > .matter:not(.form) > .line > .line-text > p {
+    grid-column: 1 / -1;
+  }
+  .chapter:not(.folder *) > .line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .chapter:not(.folder *) > .line > .margin {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .chapter:not(.folder *) > .line :is(.folds, .step-task .folds) {
+    grid-row: 2;
+    grid-column: 2;
+  }
+  .chapter:not(.folder *) > .line .step-task > .ref {
+    grid-row: 1;
+    grid-column: 2;
+    justify-self: end;
+  }
+}

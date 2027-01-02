@@ -24,6 +24,7 @@
 /* What goes out is quoted whole: lighter than what is asked and told. */
 .sheet-of > .as-typed {
   color: var(--quoted);
+  font-size: var(--size);
   overflow-wrap: anywhere;
 }
 .typed {

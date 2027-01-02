@@ -63,6 +63,7 @@ impl Visit<'_> {
         let one = one.map(|n| n.parse::<i64>().map_err(|_| Error::Unknown("page")));
         let told = match (page, one.transpose()?) {
             ("briefs", None) => self.briefs(),
+            ("briefs", Some(id)) => self.one_brief(id),
             ("desk", None) => self.desk(doors),
             ("devices", None) => self.devices(doors),
             ("now", None) => self.now(),

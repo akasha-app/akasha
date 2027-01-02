@@ -8,10 +8,11 @@ import type { OneItem, OneRun, OneTask } from "../src/records.ts";
 import { createReading } from "../src/server.ts";
 import { FailedPage, KeysPage, onlyHere } from "./alone.tsx";
 import { LoginPage } from "./login.tsx";
+import { DayPage, ReportPage } from "./past.tsx";
 import { type Place, records, settings } from "./places.ts";
 import { Prose } from "./prose.tsx";
 import { Ribbon } from "./ribbon.tsx";
-import { follow, isToday, one, page } from "./route.ts";
+import { follow, isToday, isWritten, one, page } from "./route.ts";
 import { skyOf } from "./sky.ts";
 import { Transcript } from "./transcript.tsx";
 import { Sign } from "./ui.tsx";
@@ -70,7 +71,7 @@ const reading = createReading<Now>({
 
 const report: Place = { to: "/", icon: "report", name: t("Report", "報告") };
 const here = () =>
-  isToday()
+  isToday() || isWritten()
     ? report
     : ([...records, ...settings].find(({ to }) => to === `/${page()}`) ?? {
         to: location.pathname,
@@ -89,7 +90,7 @@ function App() {
     <>
       <main>
         <Unable now={reading.told()} lost={reading.lost()} />
-        <Show when={!isToday()}>
+        <Show when={!isToday() && !isWritten()}>
           <nav class="crumbs" aria-label={t("Where you are", "いまの場所")}>
             <a href="/">{report.name}</a>
             <Show when={one()}>
@@ -97,15 +98,24 @@ function App() {
             </Show>
           </nav>
         </Show>
-        <section class="index" aria-label={here().name}>
-          <h1 class="title">
-            <Sign name={here().icon} />
-            {here().name}
-          </h1>
-          <Show when={page() === "journal" && one()} fallback={<Text />}>
-            <Run />
-          </Show>
-        </section>
+        <Show
+          when={!isWritten()}
+          fallback={
+            <Show when={page() === "day"} fallback={<ReportPage />}>
+              <DayPage />
+            </Show>
+          }
+        >
+          <section class="index" aria-label={here().name}>
+            <h1 class="title">
+              <Sign name={here().icon} />
+              {here().name}
+            </h1>
+            <Show when={page() === "journal" && one()} fallback={<Text />}>
+              <Run />
+            </Show>
+          </section>
+        </Show>
       </main>
       <Ribbon now={reading.told()} />
     </>

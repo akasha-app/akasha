@@ -57,6 +57,8 @@ export const page = () => route()[0] ?? "";
 export const one = () => route()[1];
 /** Whether the report of today is what is shown. */
 export const isToday = () => page() === "" || page() === "wait";
+/** Whether it is a report or a day that was. */
+export const isWritten = () => ["day", "report"].includes(page());
 /** What the address says by that name of what the page is to show. */
 export const asked = (name: string) =>
   new URLSearchParams(search()).get(name) ?? undefined;

@@ -13,10 +13,16 @@ const OURS = [
   "rules",
   "ais",
   "settings",
+  "day",
+  "report",
 ];
 
 /** Pages that are gone. Notices and bookmarks still lead there. */
-const MOVED: Record<string, string> = { "/more": "/settings" };
+const MOVED: Record<string, string> = {
+  "/more": "/settings",
+  "/day": "/",
+  "/report": "/",
+};
 
 export function isOurs(path: string) {
   const [plain = ""] = path.split(/[?#]/);

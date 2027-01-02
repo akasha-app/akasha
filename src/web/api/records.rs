@@ -15,6 +15,7 @@ use crate::triage;
 use crate::web::Visit;
 use crate::web::pages::words;
 use akasha_gate::{CallView, Caller, LedgerFilter};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 /// How many entries of its history a task is told with.
@@ -54,6 +55,13 @@ impl Visit<'_> {
             .map_err(|_| Error::Unknown("task"))?;
         let task = shown["task"].take();
         let log = shown["log"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        // A report that lies back tells of the task as it was then.
+        let until = self.query.get("until");
+        let until = until.and_then(|at| at.parse::<Timestamp>().ok());
+        let log = match until {
+            Some(until) => &log[..log.partition_point(|entry| is_by(entry, until))],
+            None => log,
+        };
         let reported = |entry: &&Value| entry["event"] == "done" && entry["text"].is_string();
         let report = log.iter().rfind(reported);
         let report = report.and_then(|entry| Some((entry, entry["text"].as_str()?)));
@@ -82,14 +90,7 @@ impl Visit<'_> {
         let mut items = self.inbox()?.latest(&states, limit.saturating_add(1))?;
         let more = items.len() > limit as usize;
         items.truncate(limit as usize);
-        let items: Vec<Value> = items
-            .iter()
-            .map(|item| {
-                let mut told = brief(item);
-                told["text"] = excerpt(&text(item)).into();
-                told
-            })
-            .collect();
+        let items: Vec<Value> = items.iter().map(listed).collect();
         Ok(json!({ "items": items, "more": more }))
     }
 
@@ -208,6 +209,11 @@ impl Visit<'_> {
     }
 }
 
+fn is_by(entry: &Value, until: Timestamp) -> bool {
+    let at = entry["at"].as_str().and_then(|at| at.parse().ok());
+    at.is_some_and(|at: Timestamp| at <= until)
+}
+
 fn is_closed(task: &Value) -> bool {
     matches!(task["state"].as_str(), Some("done" | "dropped"))
 }
@@ -282,6 +288,13 @@ fn brief(item: &Item) -> Value {
         "planted": item.planted,
         "unchecked": item.unchecked,
     })
+}
+
+/// An item as a list tells of it, by the beginning of its text.
+pub(super) fn listed(item: &Item) -> Value {
+    let mut told = brief(item);
+    told["text"] = excerpt(&text(item)).into();
+    told
 }
 
 fn entry(entry: &Entry) -> Value {
