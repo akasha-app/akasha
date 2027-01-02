@@ -2,6 +2,7 @@ import { createSignal, Show } from "solid-js";
 import { t } from "../src/language.ts";
 import { signed } from "../src/passkey.ts";
 import { ask, createReading, Refusal } from "../src/server.ts";
+import { forgetSeen } from "./finder.tsx";
 import { Fold, Icon, Words } from "./ui.tsx";
 
 interface Login {
@@ -16,6 +17,7 @@ const noAnswer = () =>
 
 /** What an `akasha web login` or a passkey opens. */
 export function LoginPage() {
+  forgetSeen();
   // A question of another AI the person was on the way to.
   const asks = new URLSearchParams(location.search).get("asks") ?? "";
   const { told, lost } = createReading<Login>({

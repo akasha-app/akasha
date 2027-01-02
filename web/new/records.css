@@ -220,3 +220,36 @@
     --names: 96px;
   }
 }
+
+/* ---- A run, which scrolls in its own place */
+.single-body > .frame {
+  width: 100%;
+  height: max(420px, 100dvh - 330px);
+}
+
+/* ---- What became of an action, and what Gate wrote down */
+.steps > li + li {
+  margin-top: 8px;
+}
+.log > li {
+  display: grid;
+  grid-template-columns: 112px 128px minmax(0, 1fr);
+  gap: 4px 16px;
+  padding-block: 10px;
+}
+.log > li + li {
+  border-top: 1px solid var(--rule);
+}
+.log > li > :is(time, span) {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  line-height: 2;
+}
+@media (max-width: 860px) {
+  .log > li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .log > li > :last-child {
+    grid-column: 1 / 3;
+  }
+}

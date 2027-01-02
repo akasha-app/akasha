@@ -41,7 +41,7 @@ export const Index = (props: {
   tools?: JSX.Element;
   list: JSX.Element;
   /** The one that is open. */
-  children: JSX.Element;
+  children?: JSX.Element;
 }) => (
   <>
     <nav class="crumbs" aria-label={t("Where you are", "いまの場所")}>
@@ -116,7 +116,7 @@ export const Row = (props: {
   beside?: JSX.Element;
 }) => (
   <li class={["row", { quiet: !!props.quiet }]}>
-    <a href={props.to}>
+    <a href={props.to} data-step>
       <State mark={props.mark} />
       <span class="row-title">
         {props.title}

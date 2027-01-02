@@ -1,3 +1,4 @@
+import * as Checkbox from "@kobalte/core/checkbox";
 import type { JSX } from "@solidjs/web";
 import {
   createContext,
@@ -307,6 +308,24 @@ export const Out = (props: { link: Link }) => (
     <Icon name="external" />
     {t(`Open at ${props.link.host}`, `${props.link.host} で開く`)}
   </a>
+);
+
+// ---- What is set
+
+export const Check = (props: {
+  on: boolean;
+  set: (on: boolean) => void;
+  children: JSX.Element;
+}) => (
+  <Checkbox.Root class="check" checked={props.on} onChange={props.set}>
+    <Checkbox.Input class="check-input" />
+    <Checkbox.Control class="check-box">
+      <Checkbox.Indicator>
+        <Icon name="ok" />
+      </Checkbox.Indicator>
+    </Checkbox.Control>
+    <Checkbox.Label>{props.children}</Checkbox.Label>
+  </Checkbox.Root>
 );
 
 // ---- What one has to know before one decides

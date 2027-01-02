@@ -158,7 +158,7 @@ export const AskedMatter = (props: {
     >
       <header class="form-head">
         {props.due}
-        <h3>
+        <h3 data-step tabindex="-1">
           <Show when={live()[0]}>{(one) => <KindOf kind={one().kind} />}</Show>
           <span>
             {props.matter.title}

@@ -498,7 +498,7 @@ export const Matter = (props: {
   children: JSX.Element;
 }) => (
   <article class="matter">
-    <h3>
+    <h3 data-step tabindex="-1">
       <Sign name={props.sign} />
       <span>{props.title}</span>
       <Ref kind="tasks" of={props.task} />
