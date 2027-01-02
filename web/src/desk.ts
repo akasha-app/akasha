@@ -165,7 +165,7 @@ export interface Desk extends Names {
 /** One thing that waits. What is asked for in one piece of work is one. */
 export type Wait = { id: string; at: string } & (
   | { kind: "act"; actions: Action[] }
-  | { kind: "question"; task: Task }
+  | { kind: "question"; task: Task & { wait: string } }
   | { kind: "crew"; question: CrewQuestion }
   | { kind: "signin"; account: SignedOut }
   | { kind: "report"; report: Report }

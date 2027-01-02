@@ -22,18 +22,26 @@ export const leaveTrace = (ask: string, words: string) =>
 /** The address that the chat leads to, and where an answer came from. */
 export const askPlace = (ask: string) => `ask-${ask}`;
 
-/** Returns there unless the person went to something else meanwhile. */
-export function returning(ask: string) {
+/** So long what was answered may still stand there, until it is read anew. */
+const GOES = 5000;
+
+/** Goes there, or where `to` leads, unless the person went to something else
+ * meanwhile. */
+export function returning(ask: string, to = () => goTo(ask)) {
   const from = document.activeElement;
-  // Not every browser moves the focus to a button that is pressed, and then it
-  // is still in the field where the person goes on writing.
-  const isWriting = from?.matches("textarea, input, select") ?? false;
-  return () =>
-    requestAnimationFrame(() => {
+  // A press does not move the focus in every browser, and the keys answer from
+  // a field. The person may go on in it, as long as it is there.
+  const isInField = from?.matches("textarea, input, select") ?? false;
+  return () => {
+    const until = performance.now() + GOES;
+    const look = () => {
       const now = document.activeElement;
-      if (!now || now === document.body || (now === from && !isWriting))
-        goTo(ask);
-    });
+      if (!now || now === document.body || (now === from && !isInField)) to();
+      else if (now === from && performance.now() < until)
+        requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  };
 }
 
 /** What was pressed is gone, and the person goes on reading from here. */

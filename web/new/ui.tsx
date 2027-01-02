@@ -255,6 +255,13 @@ export const Sheet = (props: {
   </figure>
 );
 
+/** What is asked. It is the strongest thing on the sheet it stands on. */
+export const Question = (props: {
+  /** It is in the words of somebody else. */
+  isSaid?: boolean;
+  children: JSX.Element;
+}) => <h4 class={["asked", { said: !!props.isSaid }]}>{props.children}</h4>;
+
 // ---- What a thing is made of
 
 const kinds: Record<string, () => [icon: string, name: string]> = {

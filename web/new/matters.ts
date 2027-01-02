@@ -1,6 +1,6 @@
 import { type Desk, type Wait, waiting, waitTitle } from "../src/desk.ts";
 import { t } from "../src/language.ts";
-import type { Brief, Briefs } from "./reports.ts";
+import type { Brief } from "./reports.ts";
 
 // The report tells by matter, not by kind: all that is asked about one task
 // stands where that task is told of.
@@ -25,8 +25,22 @@ export function askKey(wait: Wait): string {
 }
 
 /** What the reports call what is asked. */
-const namesOf = (wait: Wait): string[] =>
-  wait.kind === "act" ? wait.actions.map((action) => action.wait) : [];
+export function namesOf(wait: Wait): string[] {
+  switch (wait.kind) {
+    case "act":
+      return wait.actions.map((action) => action.wait);
+    case "crew":
+      return [wait.question.wait];
+    case "signin":
+      return [wait.account.wait];
+    case "question":
+      return [wait.task.wait];
+    case "report":
+      return [`report:${wait.report.id}`];
+    default:
+      return [];
+  }
+}
 
 const unversioned = (wait: string) => wait.replace(/^(action:.*)@\d+$/, "$1");
 /** Whether two names are of one thing. That of an action changes with it, and
@@ -34,15 +48,19 @@ const unversioned = (wait: string) => wait.replace(/^(action:.*)@\d+$/, "$1");
 const isSame = (one: string, other: string) =>
   unversioned(one) === unversioned(other);
 
-const isAmong = (wait: Wait, named: string[]) =>
+export const isAmong = (wait: Wait, named: string[]) =>
   namesOf(wait).some((name) => named.some((one) => isSame(one, name)));
+
+/** What a report calls it, which asked about it in the words it had then. */
+export const nameIn = (wait: Wait, named: string[]) =>
+  named.find((one) => isAmong(wait, [one]));
 
 /** Where something that waits is asked about. */
 export type Place = "urgent" | "brief" | "next";
 
 export function placeOf(
   wait: Wait,
-  of: Pick<Briefs, "urgent" | "later">,
+  of: { urgent: { waits: { wait: string }[] }; later: { wait: string }[] },
   brief: Pick<Brief, "waits" | "carried"> | undefined,
 ): Place {
   if (
@@ -67,8 +85,20 @@ export function carries({ carried }: Pick<Brief, "carried">, wait: Wait) {
   return names.length > 0 && names.every((name) => carried.includes(name));
 }
 
-const taskOf = (wait: Wait): number | null =>
-  wait.kind === "act" ? (wait.actions[0]?.task ?? null) : null;
+function taskOf(wait: Wait): number | null {
+  switch (wait.kind) {
+    case "act":
+      return wait.actions[0]?.task ?? null;
+    case "question":
+      return wait.task.id;
+    case "crew":
+      return wait.question.task;
+    case "report":
+      return wait.report.task;
+    default:
+      return null;
+  }
+}
 
 function titleOf(desk: Desk, wait: Wait, task: number | null): string {
   const [first] = wait.kind === "act" ? wait.actions : [];
@@ -80,9 +110,30 @@ function titleOf(desk: Desk, wait: Wait, task: number | null): string {
   return (task !== null && desk.tasks[task]) || waitTitle(desk, wait);
 }
 
-/** What the person is asked to let out. */
-export const asksOf = (desk: Desk): Wait[] =>
-  waiting(desk).asks.filter(({ kind }) => kind === "act");
+/** What the person is asked. How a task ended is told of with the task, and
+ * here only where it cannot wait to be read. */
+export function asksOf(desk: Desk, urgent: { wait: string }[] = []): Wait[] {
+  const { asks, reads } = waiting(desk);
+  const named = urgent.map(({ wait }) => wait);
+  return [
+    ...asks,
+    ...reads.filter((wait) => wait.kind === "report" && isAmong(wait, named)),
+  ];
+}
+
+/** That something the person decides by was changed, which is for them to know
+ * of before all else. */
+export const newsOf = (desk: Desk): Wait[] =>
+  waiting(desk).reads.filter(({ kind }) => kind === "news");
+
+/** What is over first comes first, in the order in which it is told of. */
+export function byUrgency(waits: Wait[], urgent: { wait: string }[]): Wait[] {
+  const at = (wait: Wait) => {
+    const first = urgent.findIndex((one) => isAmong(wait, [one.wait]));
+    return first < 0 ? urgent.length : first;
+  };
+  return waits.toSorted((one, other) => at(one) - at(other));
+}
 
 export function gather(desk: Desk, waits: Wait[]): Matter[] {
   const matters = new Map<string, Matter>();
@@ -102,6 +153,12 @@ export function gather(desk: Desk, waits: Wait[]): Matter[] {
   }
   return [...matters.values()];
 }
+
+/** Each thing by itself, in the order in which it is over. */
+export const apart = (desk: Desk, waits: Wait[]): Matter[] =>
+  waits.flatMap((wait) =>
+    gather(desk, [wait]).map((one) => ({ ...one, key: askKey(wait) })),
+  );
 
 const join = (had: string[], more: string[]) => [...new Set([...had, ...more])];
 

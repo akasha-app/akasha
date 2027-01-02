@@ -1,6 +1,16 @@
 import { expect, test } from "bun:test";
 import type { Action, Desk, Wait } from "../src/desk.ts";
-import { askKey, asksOf, carries, gather, hold, placeOf } from "./matters.ts";
+import {
+  apart,
+  askKey,
+  asksOf,
+  byUrgency,
+  carries,
+  gather,
+  hold,
+  nameIn,
+  placeOf,
+} from "./matters.ts";
 
 const action = (id: string, over: Partial<Action> = {}) =>
   ({
@@ -124,4 +134,108 @@ test("only what was asked before in the same words still waits from before", () 
     false,
   );
   expect(carries(report, acts(action("a1"), action("a2")))).toBe(false);
+});
+
+const asking = { id: 7, wait: "question:7.1", parts: [], updated: "" };
+const everything: Desk = {
+  ...desk(action("a1")),
+  asking: [asking as Partial<Desk["asking"][0]> as Desk["asking"][0]],
+  crew: [
+    {
+      id: 4,
+      wait: "crew:4",
+      errand: 1,
+      run: null,
+      task: 8,
+      folder: "/work/page",
+      what: "make",
+      detail: "",
+      unseen: [],
+      options: [],
+      at: "",
+    },
+  ],
+  signed_out: [
+    {
+      id: "c1",
+      wait: "account:c1",
+      name: "Studio",
+      service: "slack",
+      tells_news: true,
+    },
+  ],
+  reports: [
+    {
+      id: "8.1",
+      task: 8,
+      title: "Mend the page",
+      at: "",
+      until: null,
+      because: null,
+      text: "",
+      html: null,
+    },
+  ],
+};
+
+test("a report asks by the names the server gave", () => {
+  const of = { urgent: pressing(), later: [] };
+  const all = ["question:7.1", "crew:4", "account:c1"];
+  const asked = { waits: all, carried: [] };
+  const places = asksOf(everything).map((wait) => [
+    wait.kind,
+    placeOf(wait, of, asked),
+  ]);
+  expect(places).toEqual([
+    ["signin", "brief"],
+    ["act", "next"],
+    ["crew", "brief"],
+    ["question", "brief"],
+  ]);
+});
+
+test("a question that came in the place of another is for the next report", () => {
+  const of = { urgent: pressing(), later: [] };
+  const [wait] = asksOf({ ...desk(), asking: everything.asking });
+  if (!wait) throw new Error("nothing waits");
+  const before = { waits: ["question:7.0"], carried: [] };
+  expect(placeOf(wait, of, before)).toBe("next");
+});
+
+test("a report of a task is asked about only where it is urgent", () => {
+  const urgent = pressing("report:8.1").waits;
+  const kinds = (waits: { wait: string }[]) =>
+    asksOf(everything, waits).map(({ kind }) => kind);
+  expect(kinds([])).not.toContain("report");
+  expect(kinds(urgent)).toContain("report");
+});
+
+test("what is over first is asked first", () => {
+  const waits = pressing("crew:4", "action:a1@1").waits;
+  expect(byUrgency(asksOf(everything), waits).map(({ kind }) => kind)).toEqual([
+    "crew",
+    "act",
+    "signin",
+    "question",
+  ]);
+});
+
+test("a report is spoken of by the name it has for what changed since", () => {
+  const changed = acts(action("a1", { wait: "action:a1@2" }));
+  expect(nameIn(changed, ["crew:4", "action:a1@1"])).toBe("action:a1@1");
+  expect(nameIn(changed, ["crew:4"])).toBeUndefined();
+});
+
+test("what is urgent stands in the order in which it is over, whatever it belongs to", () => {
+  const all = desk(
+    action("a1"),
+    action("a2", { task: 8, subject: "task-8" }),
+    action("a3", { subject: "a thread" }),
+  );
+  const over = [{ wait: "action:a3@1" }, { wait: "action:a2@1" }];
+  const sheets = apart(all, byUrgency(asksOf(all), over));
+  expect(sheets.map(({ task }) => task)).toEqual([7, 8, 7]);
+  expect(sheets.map(({ asks }) => asks)).toEqual(
+    sheets.map(({ key }) => [key]),
+  );
 });
