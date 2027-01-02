@@ -3,7 +3,7 @@
 //! `akasha serve`, and its crash ends one run only. An errand of the crew is
 //! a run as well, with an agent that is the person's own and not confined.
 
-use crate::agent::{Launch, Own, PI_STATE, Talk, servers, takes_servers};
+use crate::agent::{Gate, Launch, Own, PI_STATE, Talk, servers};
 use crate::components::Components;
 use crate::config::{self, AgentKind, Config, Role};
 use crate::confine::{self, Policy, prepare};
@@ -386,8 +386,7 @@ fn work(
         .build()?;
     let proxy = Proxy::new(hosts, Desk::of(&config.web));
     let door = runtime.block_on(confine::open(&proxy, &outer))?;
-    let led = way.as_ref().filter(|_| takes_servers(agent.kind));
-    let address = led.map(|_| address_of_gate(door.port()));
+    let address = way.as_ref().map(|_| address_of_gate(door.port()));
     proxy.lead_as(way);
     let record = dir.join(PROCESSES);
     let mut woken = None;
@@ -400,6 +399,14 @@ fn work(
     let mut policy = Policy::of_run(places, &config, &work, &tmp, door, record.clone())?;
     let dreams = day.is_some();
     policy.read.extend(day);
+    let gate = address.clone().map(|address| {
+        // Beside what the agent may write.
+        let state = places.agent(Role::Secretary, agent.kind);
+        Gate::lay_out(agent.kind, address, &outer.canonicalize()?, &state)
+    });
+    let gate = gate.transpose()?;
+    let extension = gate.as_ref().and_then(|gate| gate.extension.clone());
+    policy.read.extend(extension);
     let desk = diary.map(|(answers, desk)| {
         policy.read.push(answers);
         desk
@@ -412,7 +419,7 @@ fn work(
         tools: true,
     };
     let launch = Launch {
-        gate: address.clone(),
+        gate,
         ..Launch::confined(agent, wrapper, own)
     };
 

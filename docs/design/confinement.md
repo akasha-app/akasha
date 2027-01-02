@@ -211,6 +211,19 @@ separate sign-in. The person's agent never loads what a confined one left.
 The files in it that are known to name programs or instructions are
 read-only to a run, so that it cannot leave them to the next one either.
 
+**Pi loads no extension but those Akasha names.** An extension is a program
+that runs inside Pi and can give it tools nobody is asked about, and Pi starts
+the servers its settings name. So Pi is told to look for neither in the folder
+it works in, and for no extension in its state. It loads the adapter's extension
+that asks for permissions and the one that [leads to Gate](gate.md), which lies
+where a run can read and not write. Extensions that the person adds to this
+state are thus not used, nor those of a package. Its skills are, and a run
+cannot change them. The crew uses whatever the person's own Pi does.
+Pi has no switch that leaves out the servers in the `mcp.json` of its state
+alone, so a run with a way to Gate does not start while that file names one.
+`AGENTS.override.md` is made as a folder, since Pi would read an empty file of
+that name instead of `AGENTS.md`, and passes over a folder.
+
 **What judges has a state of its own.** An agent loads more from its state than
 its settings, such as what it noted for later, and each version can add to
 that. A list of files to protect would therefore always be behind. So the

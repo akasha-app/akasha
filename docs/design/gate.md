@@ -119,7 +119,12 @@ flowchart LR
 Claude Code is given the server through the session. Codex asks nobody before it
 calls a tool unless its settings say that it may, and those hold only for a
 server named there, so it is named there. acp-adapter hands no server on to Pi,
-so a secretary that is Pi is told that no way leads to Gate.
+and Pi takes none from its arguments. Akasha therefore writes an extension of a
+few lines for each run, which names the address, and has Pi load it together
+with its own client for such tools. Pi has that client since 0.99.0. An older
+one ends at once when a run has a way to Gate, rather than work without it. Pi
+asks for the tools once, as it starts: where Gate does not answer at that
+moment, they are missing until Pi is started again.
 
 A call is answered within 50 seconds. When the person has to be asked, the
 answer says that it waits, and what came of it [arrives](#what-arrives). A call

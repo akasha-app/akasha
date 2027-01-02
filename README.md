@@ -117,6 +117,12 @@ used when their commands are installed. Gate is a part of Akasha.
    each. Pi also needs its provider there, in
    `~/.local/share/akasha/local/agent/judges/pi/models.json`.
 
+   A secretary on Pi needs Pi 0.99.0 or later to reach your accounts through
+   Gate. Extensions of Pi, also those in packages, are not loaded for the
+   secretary, nor for what judges. Connect services to Gate, not in the
+   `mcp.json` of this Pi: the secretary does not start while that file names a
+   server.
+
    Claude Code on macOS keeps its login in the keychain, which stays closed
    to unattended runs. Give it a token instead: make one with
    `claude setup-token`, write it into `~/.local/share/akasha/.env`, and add
