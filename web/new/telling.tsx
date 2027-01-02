@@ -3,6 +3,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  createUniqueId,
   For,
   Match,
   Show,
@@ -510,15 +511,19 @@ const chapterSigns: Record<string, string> = {
 };
 
 export const Chapter = (props: {
-  id: string;
+  kind: string;
   name: string;
   children: JSX.Element;
-}) => (
-  <section class="chapter" aria-labelledby={props.id}>
-    <h2 id={props.id}>
-      <Sign name={chapterSigns[props.id]} />
-      {props.name}
-    </h2>
-    {props.children}
-  </section>
-);
+}) => {
+  // The report of today stays in the page while another is read.
+  const id = createUniqueId();
+  return (
+    <section class="chapter" aria-labelledby={id}>
+      <h2 id={id}>
+        <Sign name={chapterSigns[props.kind]} />
+        {props.name}
+      </h2>
+      {props.children}
+    </section>
+  );
+};

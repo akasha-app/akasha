@@ -14,6 +14,7 @@ import { Prose } from "./prose.tsx";
 import { Ribbon } from "./ribbon.tsx";
 import { follow, isToday, isWritten, one, page } from "./route.ts";
 import { skyOf } from "./sky.ts";
+import { TodayPage } from "./today.tsx";
 import { Transcript } from "./transcript.tsx";
 import { Sign } from "./ui.tsx";
 import { Unable } from "./unable.tsx";
@@ -90,6 +91,10 @@ function App() {
     <>
       <main>
         <Unable now={reading.told()} lost={reading.lost()} />
+        {/* It stays as it is while the person looks something up. */}
+        <div hidden={!isToday()}>
+          <TodayPage now={reading.told()} />
+        </div>
         <Show when={!isToday() && !isWritten()}>
           <nav class="crumbs" aria-label={t("Where you are", "いまの場所")}>
             <a href="/">{report.name}</a>
@@ -98,24 +103,25 @@ function App() {
             </Show>
           </nav>
         </Show>
-        <Show
-          when={!isWritten()}
-          fallback={
-            <Show when={page() === "day"} fallback={<ReportPage />}>
-              <DayPage />
-            </Show>
-          }
-        >
-          <section class="index" aria-label={here().name}>
-            <h1 class="title">
-              <Sign name={here().icon} />
-              {here().name}
-            </h1>
-            <Show when={page() === "journal" && one()} fallback={<Text />}>
-              <Run />
-            </Show>
-          </section>
-        </Show>
+        <Switch>
+          <Match when={page() === "day"}>
+            <DayPage />
+          </Match>
+          <Match when={page() === "report"}>
+            <ReportPage />
+          </Match>
+          <Match when={!isToday()}>
+            <section class="index" aria-label={here().name}>
+              <h1 class="title">
+                <Sign name={here().icon} />
+                {here().name}
+              </h1>
+              <Show when={page() === "journal" && one()} fallback={<Text />}>
+                <Run />
+              </Show>
+            </section>
+          </Match>
+        </Switch>
       </main>
       <Ribbon now={reading.told()} />
     </>
