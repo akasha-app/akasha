@@ -1769,6 +1769,273 @@ fn a_yes_holds_for_the_round_it_was_given_in() {
     assert!(matches!(refused, Err(Error::Malformed(_))));
 }
 
+fn undone(can_be_undone: Option<bool>, action: Action) -> Action {
+    let facts = Facts {
+        can_be_undone,
+        ..action.facts
+    };
+    Action { facts, ..action }
+}
+
+const WORSE: [(Option<bool>, Option<bool>); 3] = [
+    (Some(true), Some(false)),
+    (Some(true), None),
+    (None, Some(false)),
+];
+
+/// Gate asks in the same round after a restart, and in a new one where it
+/// looked once more before it sent.
+#[test]
+fn what_the_person_agreed_to_is_asked_again_once_it_cannot_be_undone() {
+    for (agreed, now) in WORSE {
+        for round in [1, 2] {
+            let mut bench = Bench::new("");
+            bench.ask(&undone(agreed, post("a")));
+            bench.agree("a", None);
+            let worse = in_round(round, undone(now, post("a")));
+            assert_eq!(bench.ask(&worse), Answer::Waiting);
+            let case = format!("{agreed:?} to {now:?} in round {round}");
+            let shown = bench.consent.pending(State::Waiting).unwrap();
+            assert_eq!(shown.len(), 1, "the person is asked, no model: {case}");
+            assert_eq!(shown[0]["why"], "undo_lost", "{case}");
+            assert_eq!(shown[0]["undo_lost"], true, "{case}");
+            assert_eq!(shown[0]["can_be_undone"], json!(now), "{case}");
+            assert_eq!(bench.agree("a", None), Taken::Yes);
+            assert_eq!(bench.ask(&worse), Answer::Pass, "{case}");
+        }
+    }
+}
+
+#[test]
+fn what_was_sent_off_and_came_back_worse_is_asked_about_until_it_is_answered() {
+    let mut bench = Bench::new("");
+    bench.ask(&undone(Some(true), post("a")));
+    bench.agree("a", None);
+    assert_eq!(bench.ask(&undone(Some(true), post("a"))), Answer::Pass);
+    // Each time Gate looks it knows something else, before anybody answered.
+    for (round, now) in [(2, None), (3, Some(false)), (4, None)] {
+        let worse = in_round(round, undone(now, post("a")));
+        assert_eq!(bench.ask(&worse), Answer::Waiting);
+        assert_eq!(bench.state("a"), State::Waiting, "{round}");
+    }
+    // As it was when they agreed, nothing was lost.
+    let as_agreed = in_round(5, undone(Some(true), post("a")));
+    assert_eq!(bench.ask(&as_agreed), Answer::Waiting);
+    assert_eq!(bench.state("a"), State::Judging);
+}
+
+#[test]
+fn what_can_be_undone_as_before_or_better_is_no_reason_to_ask() {
+    for (agreed, now) in [
+        (Some(true), Some(true)),
+        (Some(false), Some(false)),
+        (None, None),
+        (Some(false), Some(true)),
+        (Some(false), None),
+        (None, Some(true)),
+    ] {
+        let mut bench = Bench::new("");
+        bench.ask(&undone(agreed, post("a")));
+        bench.agree("a", None);
+        let answer = bench.ask(&undone(now, post("a")));
+        assert_eq!(answer, Answer::Pass, "{agreed:?} to {now:?}");
+
+        // A new round is judged as before, and not put before the person for it.
+        let mut bench = Bench::new("");
+        bench.ask(&undone(agreed, post("a")));
+        bench.agree("a", None);
+        bench.ask(&in_round(2, undone(now, post("a"))));
+        assert_eq!(bench.state("a"), State::Judging, "{agreed:?} to {now:?}");
+    }
+}
+
+#[test]
+fn what_the_model_let_pass_is_looked_at_again_once_it_cannot_be_undone() {
+    for (agreed, now) in WORSE {
+        let mut bench = Bench::new("");
+        bench.ask(&undone(agreed, post("a")));
+        bench.model("a", Verdict::Pass);
+        bench.ask(&undone(now, post("a")));
+        assert_eq!(bench.state("a"), State::Waiting, "{agreed:?} to {now:?}");
+
+        // Asked anew, the model judges it by what is known now.
+        let mut bench = Bench::new("");
+        bench.ask(&undone(agreed, post("a")));
+        bench.model("a", Verdict::Pass);
+        bench.ask(&in_round(2, undone(now, post("a"))));
+        assert_eq!(bench.state("a"), State::Judging, "{agreed:?} to {now:?}");
+    }
+}
+
+#[test]
+fn what_is_allowed_beforehand_passes_whether_or_not_it_can_be_undone() {
+    for round in [1, 2] {
+        // The person has the like of it pass as they agree.
+        let worse = in_round(round, undone(Some(false), post("a")));
+        let mut bench = Bench::new("");
+        bench.ask(&undone(Some(true), post("a")));
+        bench.agree("a", None);
+        bench.write(ALLOW);
+        assert_eq!(bench.ask(&worse), Answer::Pass, "{round}");
+
+        let mut bench = Bench::new("");
+        let worse = for_task(4, worse);
+        bench.ask(&for_task(4, undone(Some(true), post("a"))));
+        bench.agree("a", None);
+        let now = bench.now;
+        let given = (bench.consent).allow_for_task("a", 9, &bench.studio, now);
+        given.unwrap();
+        assert_eq!(bench.ask(&worse), Answer::Pass, "{round}");
+
+        // One that asks or forbids still does.
+        let mut bench = Bench::new("");
+        bench.ask(&undone(Some(true), post("a")));
+        bench.agree("a", None);
+        bench.write(&rule("ask", "message.post", "#proofs"));
+        let worse = in_round(round, undone(Some(false), post("a")));
+        assert_eq!(bench.ask(&worse), Answer::Waiting);
+        let shown = bench.consent.pending(State::Waiting).unwrap().remove(0);
+        assert_eq!(shown["undo_lost"], true, "{round}");
+        bench.write(&rule("never", "message.post", "#proofs"));
+        bench.agree("a", None);
+        assert_eq!(bench.ask(&worse), stop("rule"));
+    }
+}
+
+#[test]
+fn the_text_the_person_wrote_is_kept_when_they_are_asked_again() {
+    for round in [1, 2] {
+        let mut bench = Bench::new("");
+        bench.ask(&undone(Some(true), post("a")));
+        bench.agree("a", Some("They are dry."));
+        // In a new round whoever carries it out has their text already.
+        let text = match round {
+            1 => post("a"),
+            _ => saying("a", "They are dry."),
+        };
+        let worse = in_round(round, undone(None, text));
+        assert_eq!(bench.ask(&worse), Answer::Waiting);
+        let shown = bench.consent.pending(State::Waiting).unwrap().remove(0);
+        assert_eq!(shown["text"], "They are dry.", "{round}");
+        assert_eq!(shown["why"], "undo_lost", "{round}");
+    }
+}
+
+#[test]
+fn what_else_changed_is_told_beside_what_cannot_be_undone() {
+    for round in [1, 2] {
+        let mut bench = Bench::new("");
+        bench.ask(&undone(Some(true), post("a")));
+        bench.agree("a", None);
+        let mut worse = in_round(round, undone(Some(false), post("a")));
+        worse.reach.as_mut().unwrap().public = true;
+        assert_eq!(bench.ask(&worse), Answer::Waiting);
+        let shown = bench.consent.pending(State::Waiting).unwrap().remove(0);
+        assert_eq!(shown["why"], "it_changed", "{round}");
+        assert_eq!(shown["undo_lost"], true, "{round}");
+    }
+    let mut bench = Bench::new("");
+    bench.ask(&post("a"));
+    bench.agree("a", None);
+    let mut wider = post("a");
+    wider.reach.as_mut().unwrap().public = true;
+    bench.ask(&wider);
+    let shown = bench.consent.pending(State::Waiting).unwrap().remove(0);
+    assert_eq!(shown["undo_lost"], false);
+}
+
+#[test]
+fn what_else_had_them_asked_again_does_not_hide_that_it_cannot_be_undone() {
+    let agreed = || {
+        let mut bench = Bench::new("");
+        bench.ask(&undone(Some(true), post("a")));
+        bench.agree("a", None);
+        bench
+    };
+    let wider = |can_be_undone| {
+        let mut wider = undone(can_be_undone, post("a"));
+        wider.reach.as_mut().unwrap().public = true;
+        wider
+    };
+    // Nobody answered whether it may reach more.
+    let mut in_the_same = agreed();
+    in_the_same.ask(&wider(Some(true)));
+    // No model has looked at the round that reaches more.
+    let mut in_a_new_one = agreed();
+    in_a_new_one.ask(&in_round(2, wider(Some(true))));
+    assert_eq!(in_a_new_one.state("a"), State::Judging);
+    // A model let that round pass, which is no answer of the person's.
+    let mut let_pass = agreed();
+    let_pass.ask(&in_round(2, wider(Some(true))));
+    let_pass.model("a", Verdict::Pass);
+    assert_eq!(let_pass.state("a"), State::Approved);
+    for mut bench in [in_the_same, in_a_new_one, let_pass] {
+        bench.ask(&in_round(3, wider(Some(false))));
+        let shown = bench.consent.pending(State::Waiting).unwrap();
+        assert_eq!(shown.len(), 1, "the person is asked, no model");
+        assert_eq!(shown[0]["undo_lost"], true);
+    }
+}
+
+/// What the person said of a question is found by its round.
+#[test]
+fn no_round_is_taken_for_another_once_the_person_is_asked_again() {
+    for round in [1, 2] {
+        let mut bench = Bench::new("");
+        bench.ask(&undone(Some(true), post("a")));
+        bench.agree("a", None);
+        bench.ask(&in_round(round, undone(Some(false), post("a"))));
+        let mut known_in = |round| {
+            let asked = bench.consent.asked_in("a", round).unwrap();
+            asked.map(|asked| asked.action.facts.can_be_undone)
+        };
+        // Within its own round the earlier question is gone.
+        let before = (round == 2).then_some(Some(true));
+        assert_eq!(known_in(1), before, "{round}");
+        assert_eq!(known_in(2), Some(Some(false)), "{round}");
+
+        bench.ask(&in_round(3, undone(Some(false), post("a"))));
+        let shown = bench.consent.pending(State::Waiting).unwrap().remove(0);
+        assert_eq!(shown["round"], 3, "{round}");
+    }
+}
+
+/// An approval of `post("a")` as versions without `agreed_to` wrote it down.
+const APPROVED_BEFORE: &str = r##"{"action":{"id":"a","round":1,"caller":{"is":"secretary"},"service":"slack","account":"studio","connection":"c1","tool":"message.post","arguments":{"channel":"C1","text":"The proofs are dry."},"targets":[{"id":"C1","name":"#proofs","within":[],"unsure":false}],"facts":{"only_reads":false,"reaches_others":true,"can_be_undone":false},"claims_to_read":false,"reach":{"kind":"private channel","public":false,"people":1,"outside":0,"apps":0,"members":["U2"]},"notifies":[],"acts_as":"app","summary":"Post a message","shows":"The proofs are dry.","wording":"/text","subject":"studio/C1/1.5","run":"7","replies_in":"studio/C1/1.5","reason":null,"until":null,"may_have_happened":false},"before":null,"state":"approved","why":null,"decided":{"by":"person","yes":true,"changed":false},"doubt":null,"policy":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","round":1,"created":"2027-01-05T10:00:00Z","updated":"2027-01-05T10:00:00Z","expires":"2027-01-08T10:00:00Z","lifted":false,"failed":false,"forgotten":false}"##;
+
+#[test]
+fn an_approval_of_an_earlier_version_is_asked_again_only_where_it_got_worse() {
+    let of_then = |can_be_undone: Option<bool>| {
+        let fact = json!(can_be_undone);
+        let body = APPROVED_BEFORE.replace(
+            r#""can_be_undone":false"#,
+            &format!(r#""can_be_undone":{fact}"#),
+        );
+        assert!(body.contains(&format!(r#""can_be_undone":{fact}"#)));
+        let mut bench = Bench::new("");
+        bench.ask(&undone(can_be_undone, post("a")));
+        let sql = "UPDATE actions SET state='approved', body=?";
+        let tx = bench.consent.begin().unwrap();
+        assert_eq!(tx.execute(sql, [body]).unwrap(), 1);
+        tx.commit().unwrap();
+        bench.restart();
+        bench
+    };
+    for known in [Some(true), Some(false), None] {
+        let mut bench = of_then(known);
+        let answer = bench.ask(&undone(known, post("a")));
+        assert_eq!(answer, Answer::Pass, "{known:?}");
+    }
+    for (agreed, now) in WORSE {
+        for round in [1, 2] {
+            let mut bench = of_then(agreed);
+            bench.ask(&in_round(round, undone(now, post("a"))));
+            let shown = bench.consent.pending(State::Waiting).unwrap();
+            assert_eq!(shown[0]["undo_lost"], true, "{agreed:?} to {now:?}");
+        }
+    }
+}
+
 #[test]
 fn what_the_person_refused_in_one_round_stays_refused_in_the_next() {
     let mut bench = Bench::new("");

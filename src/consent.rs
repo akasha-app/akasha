@@ -278,6 +278,9 @@ pub struct Asked {
     failed: bool,
     /// Its texts were removed.
     forgotten: bool,
+    /// What was known when it was agreed to, where it was asked about again.
+    /// Earlier versions did not write it down.
+    agreed_to: Option<Facts>,
 }
 
 /// What the model or the person says about an action.
@@ -445,15 +448,28 @@ impl Consent {
                 None if passes && !spend(&tx, action, true, now)? => stop("too_often"),
                 None if passes => Answer::Pass,
                 Some(asked) if asked.action.round == action.round => {
-                    again(&tx, &rules, policy, asked, action, now)?
+                    again(&tx, &rules, (policy, work), asked, action, now)?
                 }
                 Some(asked) if asked.action.round > action.round => stop("asked_anew"),
                 Some(asked) => {
-                    let round = supersede(&tx, asked, action)?;
-                    first(&tx, &rules, action, (round, work), limits, now)?
+                    let agreed_to = asked.agreed_facts();
+                    let lost = agreed_to.and_then(|it| asked.lost(it, action));
+                    let anew = Anew {
+                        round: supersede(&tx, asked, action)?,
+                        agreed_to,
+                        lost,
+                    };
+                    first(&tx, &rules, action, (anew, work), limits, now)?
                 }
                 None if !spend(&tx, action, false, now)? => stop("too_often"),
-                None => first(&tx, &rules, action, (1, work), limits, now)?,
+                None => {
+                    let anew = Anew {
+                        round: 1,
+                        agreed_to: None,
+                        lost: None,
+                    };
+                    first(&tx, &rules, action, (anew, work), limits, now)?
+                }
             }
         };
         tx.commit()?;
@@ -1541,7 +1557,7 @@ fn first(
     tx: &Transaction,
     rules: &[Pinned],
     action: &Action,
-    (round, work): (u32, Option<Work>),
+    (anew, work): (Anew, Option<Work>),
     limits: Limits,
     now: Timestamp,
 ) -> Result<Answer> {
@@ -1554,13 +1570,14 @@ fn first(
         decided: None,
         doubt: None,
         policy: None,
-        round,
+        round: anew.round,
         created: now,
         updated: now,
         expires: action.until.map_or(latest, |until| until.min(latest)),
         lifted: false,
         failed: false,
         forgotten: false,
+        agreed_to: anew.agreed_to,
     };
     let digest = action.digest();
     let subject = &action.subject;
@@ -1601,6 +1618,10 @@ fn first(
         (None, None) if granted::lets_pass(tx, action, work, now)? => {
             asked.put(State::Passed, None, Some(Decided::Task));
         }
+        // The person agreed to something else, and no model speaks for them.
+        (None, None) if anew.lost.is_some() => {
+            asked.put(State::Waiting, anew.lost, None);
+        }
         // The model compares with what was said to the secretary, and that is
         // no consent for another AI.
         (None, None) if by_ai => asked.put(State::Waiting, Some("another_ai"), None),
@@ -1631,7 +1652,7 @@ fn first(
 fn again(
     tx: &Transaction,
     rules: &[Pinned],
-    policy: Option<String>,
+    (policy, work): (Option<String>, Option<Work>),
     mut asked: Asked,
     action: &Action,
     now: Timestamp,
@@ -1645,13 +1666,18 @@ fn again(
     if asked.state != State::Approved {
         return Ok(asked.answer());
     }
-    let shown = match &asked.before {
-        Some((shows, _)) => shows,
-        None => &asked.action.shows,
-    };
-    let grew = action.grew_since(&asked.action) || action.shows != *shown;
+    let grew = asked.is_outgrown_by(action);
     let by_person = matches!(asked.decided, Some(Decided::Person { .. }));
     let rule = judge(tx, rules, action, now)?;
+    let mut lost = asked.lost(asked.action.facts, action);
+    if !grew && lost.is_some() {
+        // What the person allows beforehand holds whatever the action does.
+        let is_allowed = match &rule {
+            Some(rule) => rule.decision == Decision::Allow,
+            None => granted::lets_pass(tx, action, work, now)?,
+        };
+        lost = lost.filter(|_| !is_allowed);
+    }
     match rule {
         Some(rule) if rule.decision == Decision::Never => {
             let decided = Decided::Rule {
@@ -1663,10 +1689,15 @@ fn again(
         Some(rule) if rule.decision == Decision::Ask && !by_person => {
             asked.put(State::Waiting, Some("rule"), None);
         }
-        _ if grew => {
+        _ if grew || lost.is_some() => {
+            // Before it takes the facts of now.
+            asked.agreed_to = match lost {
+                Some(_) => Some(asked.action.facts),
+                None => asked.agreed_facts(),
+            };
             asked.look_at(action);
             asked.round += 1;
-            asked.put(State::Waiting, Some("it_changed"), None);
+            asked.put(State::Waiting, lost.or(Some("it_changed")), None);
         }
         // The person wrote another one since, which can forbid it.
         _ if !by_person && asked.policy != policy => {
@@ -1679,7 +1710,59 @@ fn again(
     Ok(asked.answer())
 }
 
+/// A round of an action, and what the person said to it before.
+struct Anew {
+    round: u32,
+    agreed_to: Option<Facts>,
+    /// Why they are asked again, where it can be undone less than it could then.
+    lost: Option<&'static str>,
+}
+
 impl Asked {
+    /// Whether it does more now than what was shown.
+    fn is_outgrown_by(&self, action: &Action) -> bool {
+        let shown = match &self.before {
+            Some((shows, _)) => shows,
+            None => &self.action.shows,
+        };
+        action.grew_since(&self.action) || action.shows != *shown
+    }
+
+    /// What was known of it when the person last agreed, which stands until
+    /// they answer again. That a model or a rule let it pass since is no answer.
+    /// Where they were asked since it got worse than what a model had let pass,
+    /// it is what the model knew: no model takes that question back from them.
+    fn agreed_facts(&self) -> Option<Facts> {
+        match self.decided {
+            Some(Decided::Person { yes: true, .. }) => Some(self.action.facts),
+            Some(Decided::Person { yes: false, .. }) => None,
+            _ => self.agreed_to,
+        }
+    }
+
+    /// Why it is asked about again, as a bare code, where it can be undone less
+    /// than when it was agreed to.
+    fn lost(&self, agreed_to: Facts, action: &Action) -> Option<&'static str> {
+        if !action.lost_undo_since(agreed_to) {
+            return None;
+        }
+        // That alone can change the class, which is told as what it is.
+        let otherwise = Action {
+            facts: Facts {
+                can_be_undone: self.action.facts.can_be_undone,
+                ..action.facts
+            },
+            ..action.clone()
+        };
+        // Asked anew, it comes with the text the person wrote.
+        let is_theirs = action.shows == self.action.shows;
+        let grew = match is_theirs {
+            true => otherwise.grew_since(&self.action),
+            false => self.is_outgrown_by(&otherwise),
+        };
+        Some(if grew { "it_changed" } else { "undo_lost" })
+    }
+
     /// Takes the action as it is now, and keeps the person's text.
     fn look_at(&mut self, action: &Action) {
         let mut now = action.clone();
@@ -1934,6 +2017,9 @@ fn show(tx: &Transaction, asked: &Asked) -> Result<Value> {
     shown["state"] = json!(asked.state);
     shown["changed"] = asked.before.is_some().into();
     shown["why"] = json!(asked.why);
+    shown["undo_lost"] = (asked.agreed_to)
+        .is_some_and(|before| action.lost_undo_since(before))
+        .into();
     shown["doubt"] = json!(asked.doubt);
     shown["created"] = json!(asked.created);
     shown["round"] = asked.round.into();

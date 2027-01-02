@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   type Action,
+  askedWhy,
   type Brief,
   type Desk,
   isFinal,
@@ -88,6 +89,22 @@ test("what cannot be undone is told of what others see as well", () => {
       isFinal(action("1", { class: kind, can_be_undone }));
     expect([told(false), told(true), told(null)]).toEqual([true, false, false]);
   }
+});
+
+test("who is asked again is told what was lost since they agreed", () => {
+  const why = (with_: Partial<Action>) => askedWhy(action("1", with_));
+  const lost = { why: "undo_lost", undo_lost: true };
+  expect(why({ ...lost, can_be_undone: false })).toBe(
+    "Since it was agreed to, it turned out that it cannot be undone.",
+  );
+  expect(why({ ...lost, can_be_undone: null })).toBe(
+    "It could be undone when it was agreed to. Now nobody knows whether it can.",
+  );
+  const more = { why: "it_changed", can_be_undone: false };
+  expect(why({ ...more, undo_lost: true })).toMatch(
+    /^It changed since .* cannot be undone\.$/,
+  );
+  expect(why({ ...more, undo_lost: false })).not.toContain("undone");
 });
 
 test("a rule is named once for actions that are alike", () => {

@@ -448,7 +448,10 @@ sequenceDiagram
 5. **Check again.** Between question and answer the world can move. When the
    target's reach has grown, a rule now says `never`, or the account was
    exchanged, nothing goes out. The person is asked anew, or it ends. This
-   applies to what the model let pass as well.
+   applies to what the model let pass as well. The person is also asked anew
+   about what they agreed to once it cannot be undone any more, or nobody knows
+   that any more, and the Desk says so. A rule that allows it, or consent for the
+   rest of the task, still lets it pass.
 6. **Act once.** See [below](#acting-once).
 7. **Report.** The outcome comes back as an arrival, and the task that waited
    for it goes on.
