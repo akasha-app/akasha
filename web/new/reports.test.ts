@@ -99,9 +99,9 @@ test("a run that failed is told of in the report of the time it ended in", () =>
     outcome,
   });
   const { ended: _, ...under } = ended(1);
-  const runs = [ended(8), ended(12), ended(13), ended(10, "finished"), under];
-  const told = failedIn(runs, new Date(at(8)), new Date(at(12)));
-  expect(told.map(({ run }) => run)).toEqual([12]);
+  const runs = [ended(7), ended(12), ended(13), ended(10, "finished"), under];
+  const told = failedIn(runs, new Date(at(12)));
+  expect(told.map(({ run }) => run)).toEqual([7, 12]);
 });
 
 test("the latest of a kind is the last one written", () => {

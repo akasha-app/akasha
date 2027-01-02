@@ -164,12 +164,13 @@ export function neighbours(all: Brief[], of: Brief) {
   return at < 0 ? {} : { before: alike[at - 1], after: alike[at + 1] };
 }
 
-/** The runs that failed in a stretch of time. One that was under way at its end
- * is for the report after it to tell of. */
-export const failedIn = (runs: Run[], since: Date, until: Date) =>
+/** The runs of a stretch of time that failed by its end. One that was under way
+ * then is for the report after it to tell of. Where the stretch begins is up to
+ * the server, as the first report also tells of the moment it begins with. */
+export const failedIn = (runs: Run[], until: Date) =>
   runs.filter((run) => {
     const ended = Date.parse(run.ended ?? "");
-    return !wentWell(run) && ended > +since && ended <= +until;
+    return !wentWell(run) && ended <= +until;
   });
 
 /** The last one written of a kind, however the server told them. */
