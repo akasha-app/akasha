@@ -218,14 +218,15 @@ impl Writer {
                     body.insert("input".into(), input);
                 }
                 if let Ok(n) = self.journal.add(self.run, Kind::Tool, &json!(body)) {
-                    self.tools.insert(id, (n, body));
+                    self.tools.insert(id.clone(), (n, body));
                 }
-                self.ended(call.status, &call.content, call.raw_output.as_ref());
+                self.ended(&id, call.status, &call.content, call.raw_output.as_ref());
             }
             SessionUpdate::ToolCallUpdate(update) => {
+                let id = update.tool_call_id.0.as_ref();
                 let fields = update.fields;
                 // The input often follows the start.
-                if let Some((n, body)) = self.tools.get_mut(update.tool_call_id.0.as_ref()) {
+                if let Some((n, body)) = self.tools.get_mut(id) {
                     let before = body.clone();
                     if let Some(title) = fields.title {
                         body.insert("title".into(), title.into());
@@ -239,7 +240,7 @@ impl Writer {
                 }
                 let content = fields.content.unwrap_or_default();
                 let status = fields.status.unwrap_or_default();
-                self.ended(status, &content, fields.raw_output.as_ref());
+                self.ended(id, status, &content, fields.raw_output.as_ref());
             }
             SessionUpdate::UsageUpdate(usage) => {
                 let cost = usage.cost.map(|cost| json!([cost.amount, cost.currency]));
@@ -251,7 +252,13 @@ impl Writer {
         }
     }
 
-    fn ended(&mut self, status: ToolCallStatus, content: &[ToolCallContent], raw: Option<&Value>) {
+    fn ended(
+        &mut self,
+        id: &str,
+        status: ToolCallStatus,
+        content: &[ToolCallContent],
+        raw: Option<&Value>,
+    ) {
         if !matches!(status, ToolCallStatus::Completed | ToolCallStatus::Failed) {
             return;
         }
@@ -276,7 +283,12 @@ impl Writer {
             output.truncate(cut);
             output.push('…');
         }
-        self.note(Kind::Result, &json!({ "status": status, "output": output }));
+        let mut body = json!({ "status": status, "output": output });
+        // Tools that work at once do not end in the order they began in.
+        if let Some((n, _)) = self.tools.get(id) {
+            body["call"] = json!(n);
+        }
+        self.note(Kind::Result, &body);
     }
 
     fn piece(&mut self, kind: Kind, chunk: &ContentChunk) {
@@ -451,8 +463,46 @@ mod tests {
             told[1],
             (
                 Kind::Result,
-                json!({ "status": "completed", "output": "3 items" })
+                json!({ "call": 1, "status": "completed", "output": "3 items" })
             )
+        );
+    }
+
+    #[test]
+    fn a_result_names_its_tool_whatever_order_the_tools_end_in() {
+        let (_dir, places, mut writer) = writer();
+        for id in ["read", "count"] {
+            writer.update(SessionUpdate::ToolCall(ToolCall::new(id, id)));
+        }
+        for id in ["count", "read", "never told of"] {
+            let end = ToolCallUpdateFields::new()
+                .status(ToolCallStatus::Completed)
+                .raw_output(json!(id));
+            writer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(id, end)));
+        }
+        let entries = Journal::open(&places).unwrap().of_run(1, 0).unwrap();
+        let (tools, results) = entries.split_at(2);
+        assert_eq!(results[0].body["output"], "count");
+        assert_eq!(results[0].body["call"], tools[1].n);
+        assert_eq!(results[1].body["output"], "read");
+        assert_eq!(results[1].body["call"], tools[0].n);
+        assert_eq!(results[2].body.get("call"), None);
+    }
+
+    #[test]
+    fn a_result_written_before_it_named_its_tool_reads_as_it_did() {
+        let (_dir, places, _writer) = writer();
+        let journal = Journal::open(&places).unwrap();
+        let tool = json!({ "title": "Bash", "kind": "execute", "input": { "command": "ls" } });
+        let result = json!({ "status": "completed", "output": "a.md" });
+        journal.add(1, Kind::Tool, &tool).unwrap();
+        journal.add(1, Kind::Result, &result).unwrap();
+        let entries = journal.of_run(1, 0).unwrap();
+        assert_eq!(entries[1].body, result);
+        let shown: Vec<_> = entries.iter().map(shown).collect();
+        assert_eq!(
+            shown,
+            ["      tool ls", "    result completed\n           a.md"]
         );
     }
 
