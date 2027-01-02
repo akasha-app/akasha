@@ -1,0 +1,157 @@
+/* What the pages are made of. The frames take it in as well, so that a text in
+   them is set as the page around it is.
+
+   Red tells the hour an answer is due at (`--hour`), and what cannot be undone
+   or went wrong (`--red`). Amber says to look closely before one trusts a text
+   (`--heed`). All the rest is ink, in four strengths: what is asked, what is
+   told (`--body`), what is quoted, and what stands beside it. */
+:root {
+  color-scheme: light dark;
+
+  --ground: light-dark(#f4f5f6, #10151a);
+  --sheet: light-dark(#ffffff, #1a2128);
+  --inset: light-dark(#f3f5f6, #131a20);
+  --pressed: light-dark(#e6eaed, #2a343c);
+  --tint: light-dark(#e9f0f5, #22303b);
+  --veil: light-dark(rgb(23 33 43 / 0.4), rgb(0 0 0 / 0.6));
+
+  --ink: light-dark(#111c26, #f3f6f8);
+  --body: light-dark(#35424d, #ccd4da);
+  --quoted: light-dark(#4b5863, #b3bdc5);
+  --ink-2: light-dark(#5a6772, #a3aeb8);
+  --ink-3: light-dark(#63707b, #96a2ac);
+  --rule: light-dark(#e0e5e8, #2d3841);
+  --edge: light-dark(#84919c, #73818d);
+
+  --act: light-dark(#1f4460, #d6e4ee);
+  --on-act: light-dark(#ffffff, #14202a);
+  --link: light-dark(#27506f, #a9c9e0);
+  --focus: light-dark(#2c6ea3, #9cc8ea);
+  --hour: light-dark(#b3261c, #ff9a86);
+  --red: light-dark(#a3262b, #f59c95);
+  --red-ground: light-dark(#faeeee, #33201f);
+  --heed: light-dark(#855300, #f0c069);
+  --heed-edge: light-dark(#b58432, #8f7038);
+  --heed-ground: light-dark(#fdf3df, #2f2818);
+
+  --told:
+    "Japanese", "Japanese Marks", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI",
+    "Noto Sans JP", "Noto Sans CJK JP", system-ui, sans-serif;
+  /* For the diary and the openings of the reports alone. Every Android, and no
+     other, finds its Mincho by the last name alone. A Windows that has none
+     takes the whole text from the face before it, and not its figures from
+     another one. */
+  --prose:
+    "Prose Latin", "YuMincho", "Hiragino Mincho ProN", "BIZ UDPMincho Medium",
+    "BIZ UDPMincho", "Yu Mincho", "Noto Serif JP", "Yu Gothic UI", serif;
+  --typed: ui-monospace, Menlo, "Noto Sans Mono CJK JP", monospace;
+
+  --size-small: 13px;
+  --size: 15px;
+  --size-said: 16px;
+  --size-lead: 17px;
+  --lead-line: 2;
+  --size-chapter: 20px;
+  --size-ask: 22px;
+  --size-hour: 24px;
+  --size-day: 64px;
+
+  --measure: 880px;
+  /* A line of words ends before the eye loses its way back. */
+  --line-length: 720px;
+  --pad: 40px;
+  --control: 44px;
+  --ribbon: 64px;
+  --radius-small: 4px;
+  --radius: 8px;
+  --radius-sheet: 16px;
+}
+:root[data-look="light"] {
+  color-scheme: light;
+}
+:root[data-look="dark"] {
+  color-scheme: dark;
+}
+@media (max-width: 860px) {
+  :root {
+    --pad: 24px;
+  }
+}
+@media (max-width: 760px) {
+  :root {
+    --size-chapter: 18px;
+    --size-ask: 20px;
+    --size-day: 44px;
+    --ribbon: 60px;
+  }
+}
+
+/* On an Apple the capital I gets its serifs, and is no small l. It is said to
+   each, as whatever sets its `font` forgets it. */
+:root:root * {
+  font-feature-settings: "cv05";
+}
+:root:root :is(code, pre, kbd, samp, code *, pre *) {
+  font-feature-settings: normal;
+}
+
+/* The Japanese of an Apple, each weight beside that of its letters. Left to the
+   face of the system, a Safari takes a Japanese that is smaller and has no
+   bold. */
+@font-face {
+  font-family: "Japanese";
+  font-weight: 1 499;
+  src: local("HiraginoSans-W4"), local("HiraginoSans-W3");
+  unicode-range:
+    U+2015, U+2025-2026, U+203B, U+2460-24FF, U+25A0-25FF, U+2605-2606,
+    U+3000-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-3FFFF;
+}
+@font-face {
+  font-family: "Japanese";
+  font-weight: 500 599;
+  src:
+    local("HiraginoSans-W5"), local("HiraginoSans-W4"), local("HiraginoSans-W3");
+  unicode-range:
+    U+2015, U+2025-2026, U+203B, U+2460-24FF, U+25A0-25FF, U+2605-2606,
+    U+3000-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-3FFFF;
+}
+@font-face {
+  font-family: "Japanese";
+  font-weight: 600 699;
+  src: local("HiraginoSans-W6");
+  unicode-range:
+    U+2015, U+2025-2026, U+203B, U+2460-24FF, U+25A0-25FF, U+2605-2606,
+    U+3000-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-3FFFF;
+}
+@font-face {
+  font-family: "Japanese";
+  font-weight: 700 1000;
+  src: local("HiraginoSans-W7"), local("HiraginoSans-W6");
+  unicode-range:
+    U+2015, U+2025-2026, U+203B, U+2460-24FF, U+25A0-25FF, U+2605-2606,
+    U+3000-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-3FFFF;
+}
+/* Elsewhere the system finds the Japanese by itself, but for the marks that its
+   Latin face sets as well, such as dots on the line. */
+@font-face {
+  font-family: "Japanese Marks";
+  src:
+    local("Yu Gothic UI"), local("YuGothicUI-Regular"),
+    local("NotoSansCJKJP-Regular"), local("Noto Sans CJK JP");
+  unicode-range: U+2015, U+2025-2026, U+203B;
+}
+/* The letters and figures among the secretary's Mincho on an Apple. Those of Yu
+   Mincho are half as wide as a Japanese letter, and its blanks are wide. */
+@font-face {
+  font-family: "Prose Latin";
+  font-weight: 1 599;
+  src: local("IowanOldStyle-Roman");
+  unicode-range: U+20-7E, U+A0-FF;
+}
+@font-face {
+  font-family: "Prose Latin";
+  font-weight: 600 1000;
+  src: local("IowanOldStyle-Bold");
+  unicode-range: U+20-7E, U+A0-FF;
+}

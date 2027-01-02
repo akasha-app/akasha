@@ -1,0 +1,39 @@
+@import "../tokens.css";
+
+/* What the frames draw with and the pages do not. In a run, too, only red
+   stands out. */
+:root {
+  --raised: light-dark(#e9eef2, #252d37);
+  --run: light-dark(#31536f, #a9c3d8);
+  --wait: light-dark(#7a6200, #e9cf52);
+}
+/* <adroit-chat> asks for its colours by names of its own, and sets them on
+   itself as well. Its ground is a sheet on that of the page. */
+adroit-chat {
+  --ground: var(--inset);
+  --panel: var(--inset);
+  --select: var(--pressed);
+  --line: light-dark(#dde3e7, #323c47);
+  --line-strong: var(--rule);
+  --focus-border: var(--edge);
+  --text: var(--body);
+  --text-2: var(--ink-2);
+  --text-3: var(--ink-3);
+  --text-4: var(--ink-3);
+  --done: var(--ink-2);
+  --fail: var(--red);
+  --coord: var(--ink-2);
+  --shell: var(--ink-2);
+  --wait-tint: light-dark(#fff6c4, #3d3608);
+  --wait-tint-soft: light-dark(#fffae0, #2c2808);
+  --run-tint: light-dark(#e3ebf1, #26333e);
+  --fail-tint: var(--red-ground);
+  --tint-wait: var(--wait-tint);
+  --tint-run: var(--run-tint);
+  --tint-fail: var(--red-ground);
+  --tint-done: var(--raised);
+  --tint-coord: var(--raised);
+  --shadow: transparent;
+  --sans: var(--told);
+  --mono: var(--typed);
+}

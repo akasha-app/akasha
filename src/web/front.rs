@@ -30,6 +30,18 @@ const FILES: &[(&str, &str, &str)] = &[
     ("/app.js", SCRIPTS, held!("app.js")),
     ("/app.css", STYLES, held!("app.css")),
     #[cfg(feature = "new-pages")]
+    ("/frame/arto.js", SCRIPTS, held!("frame/arto.js")),
+    #[cfg(feature = "new-pages")]
+    (
+        "/frame/hljs-common.js",
+        SCRIPTS,
+        held!("frame/hljs-common.js"),
+    ),
+    #[cfg(feature = "new-pages")]
+    ("/frame/math.js", SCRIPTS, held!("frame/math.js")),
+    #[cfg(feature = "new-pages")]
+    ("/frame/mermaid.js", SCRIPTS, held!("frame/mermaid.js")),
+    #[cfg(feature = "new-pages")]
     ("/frame/reader.js", SCRIPTS, held!("frame/reader.js")),
     #[cfg(feature = "new-pages")]
     ("/frame/reader.css", STYLES, held!("frame/reader.css")),

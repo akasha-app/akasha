@@ -1,0 +1,23 @@
+/* What leads out of Akasha, as it looks on the pages around the frame. The
+   address stands beside it, or is asked about before anything opens. */
+.markdown-body.markdown-body a {
+  padding: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: none;
+}
+.markdown-body.markdown-body a:hover {
+  color: var(--ink);
+}
+.markdown-body.markdown-body a::after {
+  content: " ↗" / "";
+}
+/* As near the edge as the page has all else. */
+.parts.parts {
+  padding-inline: 5px;
+}
+.foot.foot {
+  padding-inline: 15px;
+}

@@ -1,0 +1,21 @@
+@import "./names.css";
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--inset);
+}
+adroit-chat {
+  height: 100%;
+}
+[slot="composer"] {
+  margin: 0;
+  padding: 8px 16px 12px;
+  color: var(--ink-3);
+  font: 13px / 1.6 var(--told);
+}
+[slot="composer"]:empty {
+  padding: 0 0 4px;
+}

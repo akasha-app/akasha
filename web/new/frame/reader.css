@@ -1,12 +1,326 @@
-:root {
-  color-scheme: light dark;
-  font-family: system-ui, sans-serif;
+@import "./names.css";
+@import "./links.css";
+
+/* The colours of Arto's documents, taken from the tokens as <adroit-chat>
+   takes them from the same ones. */
+.markdown-viewer[data-theme] {
+  --bgColor-default: transparent;
+  --bgColor-muted: var(--raised);
+  --bgColor-neutral-muted: var(--pressed);
+  --bgColor-inset: var(--raised);
+  --fgColor-default: var(--body);
+  --fgColor-muted: var(--ink-2);
+  --fgColor-accent: var(--run);
+  --fgColor-success: var(--ink-2);
+  --fgColor-attention: var(--wait);
+  --fgColor-danger: var(--red);
+  --fgColor-done: var(--run);
+  --borderColor-default: var(--rule);
+  --borderColor-muted: var(--rule);
+  --borderColor-accent-emphasis: var(--run);
+  --borderColor-success-emphasis: var(--ink-2);
+  --borderColor-attention-emphasis: var(--wait);
+  --borderColor-danger-emphasis: var(--red);
+  --borderColor-done-emphasis: var(--ink-2);
+  --prettylights-syntax-comment: var(--ink-3);
+  --prettylights-syntax-keyword: var(--run);
+  --prettylights-syntax-entity: var(--run);
+  --prettylights-syntax-entityTag: var(--ink-2);
+  --prettylights-syntax-constant: var(--wait);
+  --prettylights-syntax-string: var(--ink-2);
+  --prettylights-syntax-stringRegexp: var(--wait);
+  --prettylights-syntax-variable: var(--wait);
+  --prettylights-syntax-storageModifierImport: var(--body);
+  --prettylights-syntax-markup-heading: var(--run);
+  --prettylights-syntax-markup-list: var(--wait);
+  --prettylights-syntax-markup-bold: var(--body);
+  --prettylights-syntax-markup-italic: var(--body);
+  --prettylights-syntax-markup-inserted-text: var(--ink-2);
+  --prettylights-syntax-markup-inserted-bg: var(--raised);
+  --prettylights-syntax-markup-deleted-text: var(--red);
+  --prettylights-syntax-markup-deleted-bg: var(--red-ground);
 }
+.markdown-viewer .pele {
+  --pele-bg: var(--sheet);
+  --pele-surface: var(--tint);
+  --pele-border: var(--ink-3);
+  --pele-accent: var(--run);
+}
+.goes-out .markdown-viewer .pele {
+  --pele-bg: var(--inset);
+}
+html,
 body {
   margin: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--ink);
+  font: 15.5px / 1.75 var(--told);
 }
-#text {
-  display: flow-root;
+.markdown-viewer {
+  padding: 0;
+  margin: 0;
+  min-height: 0;
+  background: transparent;
+}
+.markdown-viewer .markdown-body {
+  max-width: none;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--body);
+  font: 16px / 1.8 var(--told);
+  overflow-wrap: anywhere;
+}
+/* What the secretary wrote to be read through. */
+.lead .markdown-viewer .markdown-body {
+  color: var(--ink);
+  font: var(--size-lead) / var(--lead-line) var(--prose);
+}
+.markdown-viewer .markdown-body > :first-child {
+  margin-top: 0;
+}
+.markdown-viewer .markdown-body > :last-child {
+  margin-bottom: 0;
+}
+/* The title of the thing stands above the text, so its headings stay small. */
+.markdown-viewer .markdown-body :is(h1, h2) {
+  font: 600 17px / 1.6 var(--told);
+  padding-bottom: 0;
+  border: 0;
+}
+.markdown-viewer .markdown-body :is(h3, h4, h5, h6) {
+  font: 600 15.5px / 1.6 var(--told);
+}
+.markdown-body :is(code, pre) {
+  font-family: var(--typed);
+}
+.markdown-viewer .markdown-body pre {
+  font-size: 13px;
+  background: var(--raised);
+  border: 0;
+  border-radius: var(--radius-small);
+  overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* A line of words ends before the eye loses its way back. What is looked at, or
+   read down a column, has the whole sheet. */
+.markdown-body :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6),
+.hides,
+.undrawn,
+.original {
+  max-width: var(--line-length);
+}
+.markdown-body :is(ul, ol, blockquote):has(.figure, table, pre) {
+  max-width: none;
+}
+/* The choice of the page stands over the upper right of a wide frame. */
+@media (min-width: 800px) {
+  body:not(.lead, .goes-out, .large) #text::before {
+    content: "";
+    float: right;
+    width: 1px;
+    height: 32px;
+  }
+  .markdown-body :is(.figure, table, pre) {
+    clear: right;
+  }
+}
+/* A wide drawing is moved in its own box, and its words stay large enough. */
+.figure {
+  margin: 0 0 16px;
+  overflow-x: auto;
+}
+.figure svg {
+  display: block;
+}
+/* On the one edge all else begins on. */
+.figure math {
+  width: fit-content;
+  margin: 0;
+  padding-block: 6px;
+  font-size: 1.15em;
+}
+.figure:focus-visible,
+.source:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.keeps-lines .markdown-body p {
+  white-space: pre-line;
+}
+.markdown-body blockquote {
+  margin-inline: 0;
+}
+.markdown-body li:has(> .box),
+.markdown-body li:has(> p > .box) {
+  list-style: none;
+  margin-left: -1.3em;
+}
+.markdown-body .box {
+  margin-right: 4px;
+}
+.address {
+  margin-left: 5px;
+  color: var(--ink-3);
+  font: 11px var(--typed);
+  overflow-wrap: anywhere;
+}
+.picture {
+  color: var(--ink-3);
+}
+.markdown-body p.language {
+  margin: 0 0 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+/* The same box that opens on the pages around the frame. */
+.markdown-body details {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 16px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  color: var(--body);
+  font-size: 13px;
+}
+.markdown-body details[open] {
+  width: auto;
+  border-color: var(--edge);
+}
+.markdown-body summary {
+  padding: 4px 14px 4px 10px;
+  border-radius: 3px;
+  background: var(--pressed);
+  font-weight: 500;
+  cursor: pointer;
+}
+.markdown-body details pre {
+  margin: 0;
+  padding: 12px;
+  background: transparent;
+}
+.as-typed {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hides {
+  margin: 0 0 12px;
+  color: var(--ink);
+  font: 600 13px / 1.6 var(--told);
+}
+/* What goes out is never cut. */
+body.goes-out .markdown-body pre code {
+  white-space: inherit;
+}
+body:not(.goes-out) .markdown-body pre.source {
+  max-height: 320px;
+  overflow: auto;
+}
+.undrawn {
+  margin: -8px 0 16px;
+  color: var(--ink-3);
+  font: 12px / 1.6 var(--told);
+}
+.original {
+  margin: 20px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+  color: var(--quoted);
+  font: 13.5px / 1.75 var(--typed);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.markdown-viewer .markdown-body th:not([align], [style]) {
+  text-align: left;
+}
+/* The box moves and not the words in it, so that its edge can tell of more. */
+.markdown-viewer .markdown-body pre > code {
+  overflow: visible;
+}
+/* A shade where it goes on, seen where nothing is drawn as well. */
+#text [data-beyond] {
+  --shade: light-dark(rgb(16 28 40 / 0.13), rgb(0 0 0 / 0.5));
+  background-repeat: no-repeat;
+  background-size: 16px 100%;
+}
+#text [data-beyond="right"] {
+  background-image: linear-gradient(to left, var(--shade), transparent);
+  background-position: right;
+}
+#text [data-beyond="left"] {
+  background-image: linear-gradient(to right, var(--shade), transparent);
+}
+#text [data-beyond="left right"] {
+  background-image:
+    linear-gradient(to right, var(--shade), transparent),
+    linear-gradient(to left, var(--shade), transparent);
+  background-position: left, right;
+}
+.larger {
+  min-height: 32px;
+  margin: -8px 0 16px;
+  padding: 0 12px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: 500 13px / 1.6 var(--told);
+  cursor: pointer;
+}
+.larger:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .larger {
+    min-height: 44px;
+  }
+}
+/* ---- One figure on a sheet of its own */
+.large #text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  height: 100vh;
+}
+.large .figure {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+}
+.large .figure svg {
+  flex: none;
+  margin: auto;
+}
+.large .larger {
+  margin: 12px 0 2px 2px;
+}
+.large .larger[hidden] {
+  display: none;
+}
+/* Figures are read down a column. */
+.markdown-viewer .markdown-body :is(table, details, .language) {
+  font-family: var(--told);
+}
+.markdown-viewer .markdown-body table {
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}
+.markdown-viewer .markdown-body table tr:nth-child(n) {
+  border: 0;
+  background: transparent;
+}
+.markdown-viewer .markdown-body table :is(th, td) {
+  padding: 6px 24px 6px 0;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: transparent;
 }

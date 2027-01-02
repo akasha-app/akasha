@@ -1,24 +1,48 @@
 import "./app.css";
 import { render } from "@solidjs/web";
+import { Show } from "solid-js";
 import { spoken, t } from "../src/language.ts";
-import { Frame } from "./frame.tsx";
+import { look, wear } from "../src/look.ts";
+import type { OneItem, OneTask } from "../src/records.ts";
+import { one, page } from "../src/route.ts";
+import { createReading } from "../src/server.ts";
+import { Prose } from "./prose.tsx";
+
+/** The one text of the address, where there is a page for none yet. */
+function Text() {
+  const reading = createReading<OneItem | OneTask>({
+    path: () =>
+      one() && ["inbox", "tasks"].includes(page())
+        ? `/api/${page()}/${encodeURIComponent(one() ?? "")}`
+        : undefined,
+  });
+  const text = () => {
+    const told = reading.told();
+    if (!told) return;
+    return "report" in told ? told.report : "html" in told ? told : undefined;
+  };
+  return (
+    <Show
+      when={text()}
+      fallback={
+        <p>
+          {t("This page is not there yet.", "このページはまだありません。")}
+        </p>
+      }
+    >
+      {(it) => <Prose text={it().text} html={it().html} />}
+    </Show>
+  );
+}
 
 document.documentElement.lang = spoken();
+wear(look());
 const place = document.getElementById("app");
 if (place)
   render(
     () => (
       <main>
-        <Frame
-          title={t("The page", "ページ")}
-          shows={{
-            show: "text",
-            text: t(
-              "This page is not there yet.",
-              "このページはまだありません。",
-            ),
-          }}
-        />
+        <Text />
       </main>
     ),
     place,
