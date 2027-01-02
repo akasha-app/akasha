@@ -72,7 +72,7 @@ export const Views = (props: {
 /** A browser lets a page that came over plain HTTP reach no clipboard, and may
  * refuse it to any other, but it still copies what is selected. Says whether
  * it was copied. */
-async function put(text: string): Promise<boolean> {
+export async function put(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;

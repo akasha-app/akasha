@@ -1,7 +1,8 @@
 import type { JSX } from "@solidjs/web";
-import { createEffect, For } from "solid-js";
+import { createEffect, For, Show } from "solid-js";
 import { t } from "../src/language.ts";
 import { setOpened } from "./index.tsx";
+import { Mending } from "./mending.tsx";
 import { partAt, settings } from "./places.ts";
 import { one, page } from "./route.ts";
 
@@ -14,6 +15,9 @@ const Sections = () => (
           aria-current={partAt(page(), one()) === to ? "page" : undefined}
         >
           {short ?? name}
+          <Show when={to === "/accounts"}>
+            <Mending />
+          </Show>
         </a>
       )}
     </For>

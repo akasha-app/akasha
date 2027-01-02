@@ -3,6 +3,7 @@ import { t } from "../src/language.ts";
 import type { Now } from "../src/now.ts";
 import { atWork } from "./busy.ts";
 import { FindButton, pressNext } from "./finder.tsx";
+import { Mending } from "./mending.tsx";
 import { ledger, partAt, records } from "./places.ts";
 import { isToday, isWritten, one, page } from "./route.ts";
 import { left, Slips } from "./today.tsx";
@@ -59,6 +60,7 @@ const Gear = () => {
     >
       <Icon name="settings" />
       <span class="hush">{t("Settings", "設定")}</span>
+      <Mending />
     </a>
   );
 };

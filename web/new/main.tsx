@@ -5,11 +5,13 @@ import { spoken, t } from "../src/language.ts";
 import { look, wear } from "../src/look.ts";
 import type { Now } from "../src/now.ts";
 import { createReading, notice } from "../src/server.ts";
+import { AccountsPage } from "./accounts.tsx";
+import { AisPage, AskPage } from "./ais.tsx";
 import { FailedPage, KeysPage, onlyHere } from "./alone.tsx";
 import type { Thing } from "./finder.ts";
 import { Finder } from "./finder.tsx";
 import { InboxPage } from "./inbox.tsx";
-import { Index, opened } from "./index.tsx";
+import { opened } from "./index.tsx";
 import { LoginPage } from "./login.tsx";
 import { NowPage } from "./now.tsx";
 import { DayPage, ReportPage } from "./past.tsx";
@@ -18,7 +20,6 @@ import { Ribbon } from "./ribbon.tsx";
 import { follow, isToday, isWritten, one, page } from "./route.ts";
 import { RulesPage } from "./rules.tsx";
 import { RunsPage } from "./runs.tsx";
-import { inSettings } from "./sections.tsx";
 import { LedgerPage, SentPage } from "./sent.tsx";
 import { SettingsPage } from "./settings.tsx";
 import { skyOf } from "./sky.ts";
@@ -97,22 +98,11 @@ function App() {
           <Match when={page() === "settings" && one()}>
             <SettingsPage />
           </Match>
-          <Match when={!isToday()}>
-            <Index
-              title={inSettings.title}
-              sign={inSettings.sign}
-              to={inSettings.to}
-              within={inSettings}
-              isOpen={false}
-              list={
-                <p>
-                  {t(
-                    "This page is not there yet.",
-                    "このページはまだありません。",
-                  )}
-                </p>
-              }
-            />
+          <Match when={page() === "ais"}>
+            <AisPage />
+          </Match>
+          <Match when={page() === "accounts" || page() === "settings"}>
+            <AccountsPage />
           </Match>
         </Switch>
       </main>
@@ -143,6 +133,9 @@ if (place)
         </Match>
         <Match when={page() === "login"}>
           <LoginPage />
+        </Match>
+        <Match when={page() === "ais" && one() === "ask"}>
+          <AskPage />
         </Match>
       </Switch>
     ),

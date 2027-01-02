@@ -23,6 +23,19 @@
   box-shadow: inset 0 0 0 1.5px var(--act);
   color: var(--act);
 }
+.sections mark {
+  display: inline-block;
+  min-width: 16px;
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--red);
+  color: var(--sheet);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
 .sections + * {
   margin-top: 40px;
 }

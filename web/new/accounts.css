@@ -1,0 +1,80 @@
+/* ---- The accounts and what may be done with their tools */
+.how-to {
+  padding-left: 1.5em;
+  list-style: decimal;
+}
+.how-to > li + li {
+  margin-top: 8px;
+}
+/* The sign and its words are one thing, on a line of their own. */
+.how-to .out {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 0;
+}
+.how-to .out::after {
+  content: none;
+}
+.tool-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 24px;
+  padding-block: 10px;
+}
+.tool-list > li > div:first-child > * {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.tools {
+  margin-top: 12px;
+}
+.tools > p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink-2);
+}
+.tools li {
+  padding-block: 4px;
+}
+.tools .hint {
+  display: block;
+}
+.find-in {
+  margin-block: 12px;
+}
+.folder.part > h3 {
+  margin: 0;
+  font-size: var(--size);
+}
+/* While one searches there is no box, and what is found stands on the edge. */
+.folder.part:not(.open) > .opened {
+  padding: 0;
+}
+.address-box {
+  margin-bottom: 48px;
+  padding: 18px 20px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--inset);
+}
+.address-box > p + p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 10px;
+}
+/* Another AI asks to be let in, on a page that stands alone. */
+.sheet.broad {
+  --names: 104px;
+  width: min(680px, calc(100vw - 48px));
+}
+@media (max-width: 480px) {
+  .tool-list > li > .filter {
+    flex-basis: 100%;
+  }
+}

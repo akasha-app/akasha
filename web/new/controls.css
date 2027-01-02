@@ -144,6 +144,8 @@ textarea {
 select {
   width: auto;
   max-width: 100%;
+  /* Safari takes no least height for it. */
+  height: var(--control);
 }
 ::placeholder {
   color: var(--ink-3);

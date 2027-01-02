@@ -20,7 +20,7 @@ button.danger {
   height: 22px;
   margin-top: 4px;
   border: 1.5px solid var(--ink);
-  border-radius: var(--radius-small);
+  border-radius: var(--radius);
   background: var(--sheet);
 }
 .check-box[data-checked] {
