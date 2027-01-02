@@ -1,4 +1,5 @@
 import { t } from "../../src/language.ts";
+import { type Lead, MARKS } from "../archive.ts";
 import { withoutRemarks } from "../remarks.ts";
 import { isFormula } from "./figures.ts";
 
@@ -22,8 +23,13 @@ function make(tag: string, words: string, name: string): HTMLElement {
   return node;
 }
 
+/** What leads to a document the page found. A name could be given to any other
+ * link as well. */
+const ours = new WeakSet<Element>();
+
 /** Where a link leads is always there to be read, whatever it is called. */
 function link(from: Element) {
+  if (ours.has(from)) return;
   const to = from.getAttribute("href") ?? "";
   for (const { name } of [...from.attributes]) from.removeAttribute(name);
   if (to.startsWith("#") && from.closest("sup, .footnotes, .footnote-backrefs"))
@@ -61,6 +67,50 @@ function remarks(body: HTMLElement) {
   }
   for (const one of body.querySelectorAll("p"))
     if (!one.childElementCount && !one.textContent?.trim()) one.remove();
+}
+
+/** Puts the words of what leads to a document in the place of its marks. */
+function lead(body: HTMLElement, leads: Lead[]) {
+  const all = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const found: Text[] = [];
+  while (all.nextNode())
+    if (
+      all.currentNode instanceof Text &&
+      !all.currentNode.parentElement?.closest("pre, code, a, .md-link")
+    )
+      found.push(all.currentNode);
+  const bySaid = new Map(leads.map((one) => [one.said, one]));
+  const named = (one: Lead, words: string): Node[] => {
+    if (!one.to)
+      return [
+        make("span", words, "lead-to"),
+        make("span", t("not found", "見つかりません"), "address"),
+      ];
+    const link = make("a", words, "lead-to");
+    link.setAttribute("href", `archive:${one.to}`);
+    ours.add(link);
+    return one.title && one.title !== words
+      ? [
+          link,
+          make("span", t(` (${one.title})`, `（${one.title}）`), "lead-title"),
+        ]
+      : [link];
+  };
+  for (const from of body.querySelectorAll(".md-link")) {
+    const one = bySaid.get(from.getAttribute("data-md-link") ?? "");
+    if (one) from.replaceWith(...named(one, from.textContent ?? ""));
+  }
+  for (const text of found) {
+    const parts: (string | Node)[] = [];
+    let end = 0;
+    for (const { 0: said, index } of text.data.matchAll(MARKS)) {
+      const one = bySaid.get(said);
+      if (!one) continue;
+      parts.push(text.data.slice(end, index), ...named(one, one.words));
+      end = index + said.length;
+    }
+    if (parts.length) text.replaceWith(...parts, text.data.slice(end));
+  }
 }
 
 /** Leaves of `body` what shows words, and nothing that acts or loads. The
@@ -109,8 +159,9 @@ export function clean(body: HTMLElement) {
 }
 
 /** What the HTML shows. */
-export function draw(html: string): Node[] {
+export function draw(html: string, leads: Lead[] = []): Node[] {
   const { body } = new DOMParser().parseFromString(html, "text/html");
+  lead(body, leads);
   clean(body);
   return [...body.childNodes].map((node) => document.importNode(node, true));
 }

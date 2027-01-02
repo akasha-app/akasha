@@ -10,6 +10,7 @@ import {
   excerptWords,
   type Gone,
   type Listed,
+  leadsOf,
   type Named,
   type NoArchive,
   type OneDocument,
@@ -307,6 +308,7 @@ const dateSources: Record<string, () => string> = {
 };
 
 const DocumentView = (props: { of: OneDocument }) => {
+  const leads = createMemo(() => leadsOf(props.of));
   /** What is known to belong to it is told of already. */
   const similar = () =>
     props.of.similar.filter(
@@ -367,6 +369,8 @@ const DocumentView = (props: { of: OneDocument }) => {
           text={props.of.text}
           html={props.of.html}
           titled={props.of.title}
+          leads={leads()}
+          hasHeadings
         />
       </div>
       {/* What raises a doubt is not folded away with the record. */}
