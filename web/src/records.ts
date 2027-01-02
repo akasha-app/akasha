@@ -226,6 +226,10 @@ export interface Item {
   link: Link | null;
   run: number | null;
   task: number | null;
+  /** Why it may be written to mislead the secretary. Empty once erased. */
+  planted: string | null;
+  /** Why nobody knows whether it is. */
+  unchecked: "failed" | "unset" | "unknown" | null;
 }
 
 export interface OneItem extends Item {
@@ -315,9 +319,37 @@ export function itemLine(item: Item): string {
   const what = [item.who, happened(item)].filter(Boolean).join(" ");
   const more =
     item.thing !== null ? what : item.service ? "" : firstLine(item.text);
-  return [itemState(item)[1], itemPlace(item), more]
+  const check = item.unchecked === "failed" && t("not checked", "未確認");
+  return [itemState(item)[1], itemPlace(item), more, check]
     .filter(Boolean)
     .join(" · ");
+}
+
+const unchecked: Record<string, () => string> = {
+  failed: () =>
+    t(
+      "It could not be checked. That says nothing against it.",
+      "確かめられませんでした。怪しいという意味ではありません。",
+    ),
+  // The settings tell that no model is set for it.
+  unset: () => "",
+  unknown: () =>
+    t(
+      "Nothing is recorded of whether it was checked.",
+      "確かめたかどうかの記録がありません。",
+    ),
+};
+
+/** What the check for words meant to mislead the secretary came to, where it
+ * came to more than that there are none. */
+export function checkWords({ planted, unchecked: why }: Item): string {
+  if (planted === null || planted === undefined)
+    return why ? (unchecked[why]?.() ?? why) : "";
+  const doubt = t(
+    "It may be written to mislead the secretary.",
+    "秘書をだまそうとする文かもしれません。",
+  );
+  return [doubt, planted].filter(Boolean).join(" ");
 }
 
 const judges: Record<string, () => string> = {

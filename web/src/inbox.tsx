@@ -3,6 +3,7 @@ import { byDay, t, time } from "./language.ts";
 import { createLimit, createOpen } from "./list.ts";
 import {
   askedStates,
+  checkWords,
   happened,
   type Item,
   itemChoices,
@@ -90,6 +91,7 @@ const ItemView = (props: { of: OneItem }) => {
           of={[
             [t("Decided by", "決めたもの"), judgeWords(props.of)],
             [t("Why", "理由"), props.of.why],
+            [t("Check for deception", "だます文の確認"), checkWords(props.of)],
             [
               t("You said", "あなたの言葉"),
               props.of.said && remarkWords(props.of.said),

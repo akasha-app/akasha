@@ -53,8 +53,8 @@ const limits = (model: Model) =>
 const without: Record<string, () => string> = {
   triage: () =>
     t(
-      "Not set. What arrives waits for the next run.",
-      "決めていない。届いたものは次の実行まで待つ",
+      "Not set. What arrives waits for the next run, and what others write is not checked for words meant to mislead the secretary.",
+      "決めていない。届いたものは次の実行まで待つ。ほかの人の文に、秘書をだまそうとするものがないかは確かめない",
     ),
   gate: () =>
     t("Not set. You are asked each time.", "決めていない。毎回あなたに聞く"),

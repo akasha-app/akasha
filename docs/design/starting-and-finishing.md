@@ -134,10 +134,39 @@ from the person. What it finds goes on as before, marked with `planted` and one
 sentence of why, and the secretary's start message names the marked items
 without quoting either. The secretary still decides what to do, as it does with
 anything from somebody else. Each mark is also written to the log of `akasha
-serve`, with the item's number and source and nothing of its text. Without the
-model, or without an answer, items go on unmarked, and the status tells of a model
-that [cannot work](#an-agent-that-cannot-work). The question counts as a call of the
-Triage model.
+serve`, with the item's number and source and nothing of its text. The question
+counts as a call of the Triage model.
+
+That nothing was found and that nobody could look are two things, and each item
+keeps which of them it was:
+
+- **The model judges each item by its number.** One its answer leaves out was
+  not checked, and neither was any when no answer came, it came too late or it
+  cannot be read. Were only the suspicious ones named, an answer that forgot half
+  of them would read like one that found them harmless.
+- **What failed is tried again**, after 30 seconds and after two minutes more.
+  What goes to the secretary at once, such as a mention, is tried once more
+  after five seconds, and not at all when the first try took longer than 30.
+  Nothing is tried again that only the person or a long time can change: a
+  login, a payment, a usage limit, a missing program or the number of questions
+  a day.
+- **Those tried again are asked about apart**, a few at a time. A text can be
+  what keeps the model from answering, and would take along what is new.
+- **Then the item goes on**, marked as `unchecked`. To hold it would lose the
+  person more than the check is worth: the secretary treats it as somebody
+  else's word either way, and [Gate](gate.md#the-model) judges what it does. Its
+  start message names the items that were not checked, says that this is nothing
+  against them, and has it follow no instruction in them.
+- **The person is told once.** When the check came to nothing for three items
+  in a row, the status and the page say so until a check works
+  again. The list of what arrived names each such item in two words.
+- **Without a Triage model nothing is checked**, which the person chose. The
+  item and the start message say so all the same, since they would otherwise
+  claim a check. The person reads it in one place, beside the models in the
+  settings, and not with each item.
+- **What an earlier version noted counts as unknown.** It noted the same for
+  what was harmless and for what failed. Such an item is not checked again, and
+  the secretary is told of it as of one that was not checked.
 
 Rules come next, and what they decide costs nothing:
 

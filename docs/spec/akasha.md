@@ -29,7 +29,10 @@ message holds text of a person.
 
 `akasha status` gives what does not work under `problems`, by its name with a
 code. An agent that cannot work stands there as `secretary`, `triage`,
-`gate_model` or `crew`, and by its role in `unable` with `since` and the `last` failure. `unanswered` counts
+`gate_model` or `crew`, and by its role in `unable` with `since` and the `last` failure. `screening` stands
+there while what others write cannot be checked for words meant to mislead the
+secretary: `failing` when the latest few items could not be, or the code of why
+the model is not even asked. `unanswered` counts
 the person's messages to the secretary that wait for an answer.
 
 `status`, `task` and `inbox` take `--text` for a person. `log` always prints
@@ -242,6 +245,7 @@ that changed, by its account and its ID there.
 | `why`, `decided` | The reason of the verdict, and whether a `rule`, the `model`, the `prefilter` on this computer or the `person` gave it |
 | `said` | What the person said about the verdict |
 | `planted` | Why the check before the secretary found that somebody else wrote it to mislead the secretary. An erased item keeps the mark without the reason |
+| `unchecked` | Why nobody knows whether somebody else wrote it to mislead the secretary: `failed` when the check failed each time it was tried, `unset` when `triage` names no model for it, `unknown` when nothing tells, such as for what an earlier version stored. It is no suspicion. Left out while the check is still to come, and when it judged the item |
 
 An item is done when a turn that had it ended well. Otherwise it waits for
 another turn. After several it is given up, and a task asks the person about

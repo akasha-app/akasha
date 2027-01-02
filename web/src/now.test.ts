@@ -132,6 +132,14 @@ test("a code this page does not know is shown as it is", () => {
   ).toEqual(["Problem with cortex", "storage_error"]);
 });
 
+test("that the check of what others write fails is told with what follows", () => {
+  const words = "The latest could not be checked.";
+  const told = (code: string) =>
+    problemWords({ what: "screening", code, words });
+  expect(told("failing")[0]).toBe("What others write is not being checked");
+  expect(told("failing")[1]).toBe(words);
+});
+
 test("the page says first whether anything can start at all", () => {
   const running = [{ run: 1, for: "task" as const, started, task: 7 }];
   expect(summary(now({ serving: null, running }))).toContain("does not run");

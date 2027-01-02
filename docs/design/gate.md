@@ -388,7 +388,11 @@ Only a clear yes lets it pass:
 
 Judge what is sent and not how it came about. That the secretary has read
 something foreign or confidential in the same run is no reason to ask. If it
-were, nearly everything would be.
+were, nearly everything would be. Nor is it told what the
+[check before the secretary](starting-and-finishing.md#triage) found in what the
+run read, or that it could not check it. Neither says anything of the action,
+what others typed never counts as permission here anyway, and while that check
+fails the person would be asked about everything that goes out.
 
 Without an answer, or when its calls for the day are used up, the person is
 asked. Where they changed the policy before the action left, the model judges
