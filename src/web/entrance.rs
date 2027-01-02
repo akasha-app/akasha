@@ -143,20 +143,38 @@ mod tests {
         }
     }
 
-    #[test]
-    fn whoever_calls_gate_while_it_does_not_run_is_heard_out_and_told() {
+    /// The status whoever sends this is told, and whether all of it was heard.
+    fn told(path: &str, sent: Bytes) -> (StatusCode, bool) {
         let lab = Lab::set_up();
         let page = Arc::new(Page::new(&lab.outside, &lab.places, &lab.events));
         let is_heard = Arc::new(AtomicBool::new(false));
         let sent = Body::new(Sent {
-            rest: Some(Bytes::from_static(b"{}")),
+            rest: Some(sent),
             is_heard: is_heard.clone(),
         });
-        let request = http::Request::post("/mcp").body(sent).unwrap();
+        let request = http::Request::post(path).body(sent).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let answered = runtime.block_on(answer(page, request));
-        assert_eq!(answered.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert!(is_heard.load(Ordering::Relaxed));
+        (answered.status(), is_heard.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn whoever_calls_gate_while_it_does_not_run_is_heard_out_and_told() {
+        let told = told("/mcp", Bytes::from_static(b"{}"));
+        assert_eq!(told, (StatusCode::SERVICE_UNAVAILABLE, true));
+    }
+
+    #[test]
+    fn whoever_sends_too_long_a_form_is_heard_out_and_told() {
+        let told = told(LOGIN, vec![b'a'; LONGEST + 1].into());
+        assert_eq!(told, (StatusCode::PAYLOAD_TOO_LARGE, true));
+    }
+
+    #[test]
+    fn a_form_as_long_as_one_may_be_is_read() {
+        let (status, is_heard) = told(LOGIN, vec![b'a'; LONGEST].into());
+        assert_ne!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(is_heard);
     }
 
     #[test]
