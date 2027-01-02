@@ -65,6 +65,7 @@ url = "2.5.9"
 # A Gate built with `testing` never opens the keychain. `just package` and
 # `nix build` see that what they build does not have it.
 akasha-gate = { git = "https://github.com/akasha-app/akasha-gate", rev = "41d86670c65d9c7f45e8bd544bbaceb6eb1d654f", features = ["testing"] }
+http-body = "1.1.0"
 
 [profile.dev]
 debug = 1

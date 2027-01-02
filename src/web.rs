@@ -39,6 +39,9 @@ use tower::ServiceExt;
 /// The longest form that is read.
 const LONGEST: usize = 4 << 20;
 
+/// How long somebody is heard out who is refused whatever they send.
+const COURTESY: Duration = Duration::from_secs(1);
+
 /// How long the browser may take to ask the person for their passkey.
 const PATIENCE: Duration = Duration::from_secs(300);
 
@@ -164,6 +167,10 @@ async fn answer(page: Arc<Page>, request: http::Request<Body>) -> http::Response
                 answered
             }
             None => {
+                // A connection closed on something unread is reset, and whoever
+                // sent it may not see the answer.
+                let heard = to_bytes(request.into_body(), LONGEST);
+                let _ = tokio::time::timeout(COURTESY, heard).await;
                 Reply::words(StatusCode::SERVICE_UNAVAILABLE, "Gate does not run").into_response()
             }
         };
