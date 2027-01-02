@@ -6,6 +6,16 @@
 .how-to > li + li {
   margin-top: 8px;
 }
+/* The sign and its words are one thing, on a line of their own. */
+.how-to .out {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 0;
+}
+.how-to .out::after {
+  content: none;
+}
 .tool-list > li {
   display: flex;
   flex-wrap: wrap;
@@ -36,17 +46,20 @@
 .find-in {
   margin-block: 12px;
 }
-.single-body > .folder.part {
-  margin-top: 24px;
-}
-.folder.part.open > h3 {
+.folder.part > h3 {
   margin: 0;
+  font-size: var(--size);
+}
+/* While one searches there is no box, and what is found stands on the edge. */
+.folder.part:not(.open) > .opened {
+  padding: 0;
 }
 .address-box {
   margin-bottom: 48px;
-  padding: 18px 24px;
+  padding: 18px 20px;
+  border: 1px solid var(--rule);
   border-radius: var(--radius);
-  background: var(--sheet);
+  background: var(--inset);
 }
 .address-box > p + p {
   display: flex;
@@ -55,28 +68,13 @@
   gap: 8px 16px;
   margin-top: 10px;
 }
+/* Another AI asks to be let in, on a page that stands alone. */
 .sheet.broad {
+  --names: 104px;
   width: min(680px, calc(100vw - 48px));
 }
-.sections mark {
-  margin-left: 6px;
-}
-:is(.sections, .gear) mark {
-  min-width: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: var(--red);
-  color: var(--sheet);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 18px;
-  text-align: center;
-}
-.gear {
-  position: relative;
-}
-.gear > mark {
-  position: absolute;
-  top: 2px;
-  right: 2px;
+@media (max-width: 480px) {
+  .tool-list > li > .filter {
+    flex-basis: 100%;
+  }
 }
