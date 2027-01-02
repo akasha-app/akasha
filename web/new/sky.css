@@ -1,26 +1,56 @@
-/* The sky of the hour a page was opened at, as it looks through a window: never
-   the blue of a paint box. */
-[data-sky="dawn"] {
+/* The sky of the hour a page was opened at, or a report came in at, as it looks
+   through a window: never the blue of a paint box. */
+[data-sky="dawn"],
+.above:has([data-sky="dawn"]) {
   --sky-1: light-dark(#4a5671, #151b27);
   --sky-2: light-dark(#6b7389, #262d3b);
+  --sky-mid: light-dark(#a39fb2, #363642);
+  --sky-3: light-dark(#e3d5cf, #453f42);
+  --glow: light-dark(#f1d2b0, #8a6a55);
+  --sun: 12%;
 }
-[data-sky="morning"] {
+[data-sky="morning"],
+.above:has([data-sky="morning"]) {
   --sky-1: light-dark(#446b84, #122431);
   --sky-2: light-dark(#4f7389, #1b3340);
+  --sky-mid: light-dark(#89a5b3, #233c48);
+  --sky-3: light-dark(#c3d6dc, #2a444e);
+  --glow: light-dark(#f4ecd4, #6e8f99);
+  --sun: 24%;
 }
-[data-sky="noon"] {
+[data-sky="noon"],
+.above:has([data-sky="noon"]) {
   --sky-1: light-dark(#335a78, #10222f);
   --sky-2: light-dark(#49728e, #193243);
+  --sky-mid: light-dark(#83a1b5, #203b4c);
+  --sky-3: light-dark(#bdd0da, #274454);
+  --glow: light-dark(#e2edf0, #64879b);
+  --sun: 60%;
 }
-[data-sky="afternoon"] {
+[data-sky="afternoon"],
+.above:has([data-sky="afternoon"]) {
   --sky-1: light-dark(#466274, #17242c);
   --sky-2: light-dark(#5a7385, #293941);
+  --sky-mid: light-dark(#96a5ab, #353f42);
+  --sky-3: light-dark(#d9d9d3, #40443f);
+  --glow: light-dark(#efe3cb, #8a7d62);
+  --sun: 76%;
 }
-[data-sky="dusk"] {
+[data-sky="dusk"],
+.above:has([data-sky="dusk"]) {
   --sky-1: light-dark(#36435c, #131926);
   --sky-2: light-dark(#565f76, #252c3b);
+  --sky-mid: light-dark(#948ea6, #363241);
+  --sky-3: light-dark(#e4d3cb, #473d41);
+  --glow: light-dark(#efbb8c, #a3694b);
+  --sun: 88%;
 }
-[data-sky="night"] {
+[data-sky="night"],
+.above:has([data-sky="night"]) {
   --sky-1: light-dark(#18212f, #090d13);
   --sky-2: light-dark(#313e50, #141c27);
+  --sky-mid: light-dark(#5f6d80, #1b2531);
+  --sky-3: light-dark(#a3afbd, #222d3a);
+  --glow: light-dark(#c9d2dc, #5b6b7e);
+  --sun: 70%;
 }
