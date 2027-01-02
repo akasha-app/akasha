@@ -1229,8 +1229,14 @@ fn a_triage_model_that_keeps_failing_is_told_of() {
     assert_eq!(status["unable"][0]["who"], "triage");
 
     // What the first message meets after a change is told of as well.
+    let changed = Timestamp::now();
     lab.change_config("/nowhere/pi", "/nowhere/else");
-    lab.until(|status| status["unable"].as_array().unwrap().is_empty());
+    lab.until(|status| {
+        // What is asked second about the first message can meet the new one
+        // before anybody looks.
+        let mut unable = status["unable"].as_array().unwrap().iter();
+        unable.all(|one| one["since"].as_str().unwrap().parse::<Timestamp>().unwrap() > changed)
+    });
     lab.receive_in_channel(2, json!({ "text": "SECRET" }));
     lab.until(|status| status["problems"]["triage"] == "no_program");
 }
