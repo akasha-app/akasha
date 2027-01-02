@@ -278,6 +278,8 @@ fn brief(item: &Item) -> Value {
         "link": changed.as_ref().and_then(|changed| changed.link()).map(leads),
         "run": item.run,
         "task": item.task,
+        "planted": item.planted,
+        "unchecked": item.unchecked,
     })
 }
 
@@ -322,6 +324,7 @@ fn call(view: &CallView) -> Value {
 mod tests {
     use super::*;
     use crate::changed;
+    use crate::inbox::Unchecked;
 
     fn told(with: Value) -> Value {
         brief(&changed::tests::item(7, with))
@@ -352,6 +355,20 @@ mod tests {
         assert_eq!(shown["thing"], "Print queue · Order paper");
         assert_eq!(shown["link"]["to"], "https://tasks.example/9");
         assert_eq!(shown["what"], "changed", "a word the service added");
+    }
+
+    #[test]
+    fn the_inbox_tells_what_the_check_before_the_secretary_came_to() {
+        let mut item = changed::tests::item(7, json!({}));
+        let told = brief(&item);
+        assert_eq!(
+            (&told["planted"], &told["unchecked"]),
+            (&Value::Null, &Value::Null)
+        );
+        item.unchecked = Some(Unchecked::Failed);
+        assert_eq!(brief(&item)["unchecked"], "failed");
+        item.planted = Some("It gives orders".into());
+        assert_eq!(brief(&item)["planted"], "It gives orders");
     }
 
     #[test]

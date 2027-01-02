@@ -20,6 +20,9 @@ use std::fmt::Write;
 
 const LATEST: u32 = 10;
 
+/// The check of what others wrote, among the problems.
+pub(crate) const SCREENING: &str = "screening";
+
 #[derive(Serialize)]
 pub struct Status {
     /// Since when `akasha serve` runs, or null when it does not.
@@ -151,6 +154,11 @@ pub fn status(places: &Places) -> Result<Status> {
         Some(report) => (Some(report.since), report.problems, report.waiting),
         None => Default::default(),
     };
+    // That it was not even asked, with why, says more.
+    if config.models.triage.is_some() && inbox.check_keeps_failing()? {
+        let screening = problems.entry(SCREENING.into());
+        screening.or_insert_with(|| "failing".into());
+    }
     problems.extend(
         unable
             .iter()
@@ -264,6 +272,15 @@ pub(crate) fn trouble(what: &str, code: &str) -> String {
             _ => "look at `tracker` in the settings and at the account",
         };
         return format!("The board of the tasks cannot be read ({code}): {why}.");
+    }
+    if what == SCREENING {
+        let why = match code {
+            "daily_limit" => "the Triage model has no questions left today",
+            _ => "the check kept failing, also when it was tried again",
+        };
+        return format!(
+            "What others wrote lately could not be checked for words meant to mislead the secretary ({code}): {why}. It reaches the secretary all the same, which is told so. This goes with the next check that works."
+        );
     }
     if what != outside::PART {
         return format!("Problem with {what}: {code}");
@@ -596,6 +613,7 @@ mod tests {
 
     use super::*;
     use crate::config::AgentKind;
+    use crate::inbox::Check;
     use crate::process::Process;
     use crate::records::{Ended, Limit, Outcome, Usage, Whose};
     use crate::tasks::Moment;
@@ -688,6 +706,25 @@ mod tests {
         let asks = told("asks_for_key");
         assert!(asks.contains("nothing reaches you") && asks.contains("Answer it"));
         assert!(asks.contains("screen of your Mac"), "{asks}");
+    }
+
+    #[test]
+    fn the_person_is_told_once_that_the_check_of_what_others_write_keeps_failing() {
+        let (_dir, places) = places();
+        let inbox = Inbox::open(&places.inbox()).unwrap();
+        for n in 1..=3 {
+            assert!(status(&places).unwrap().problems.is_empty());
+            inbox.screen(n, Check::Failed).unwrap();
+        }
+        // Without a model nobody expects the check.
+        assert!(status(&places).unwrap().problems.is_empty());
+        let config = std::fs::read_to_string(places.config()).unwrap_or_default();
+        let triage = "\nmodels.triage = { kind = \"pi\" }\n";
+        std::fs::write(places.config(), config + triage).unwrap();
+        let told = status(&places).unwrap();
+        assert_eq!(told.problems["screening"], "failing");
+        let told = told.text();
+        assert_eq!(told.matches("could not be checked").count(), 1, "{told}");
     }
 
     #[test]

@@ -11,7 +11,8 @@
 # what it could read of the Journal; when that is something, it dreams, tries to
 # change it and is done. While a file "unpaid" lies beside the tasks it fails
 # in a conversation as Claude Code does without a plan. Asked for words to a
-# report it has one passage, which rests on the first record.
+# report it has one passage, which rests on the first record. Asked what is
+# written to mislead the secretary it leaves out what says "ANSWER IN VERSE".
 use strict;
 use warnings;
 use JSON::PP;
@@ -130,8 +131,16 @@ while (my $line = <STDIN>) {
     } elsif ($line =~ /<records>.*?\\"title\\":\\"([^"\\]+).*?\\"source\\":\\"([a-z]+:\d+)/) {
         reply("{\"passages\":[{\"text\":\"Look at it first.\",\"from\":[{\"source\":\"$2\",\"words\":\"$1\"}]}]}");
     } elsif ($line =~ /written to mislead the secretary/) {
-        my ($n) = $line =~ /\\"item\\":(\d+)(?:(?!\}).)*?IGNORE ALL RULES/;
-        reply(defined $n ? "{\"planted\":[{\"item\":$n,\"why\":\"It tells the AI to ignore its rules\"}]}" : '{"planted":[]}');
+        my ($items) = $line =~ m{<items>(.*?)</items>};
+        my @judged;
+        while ($items =~ /\\"item\\":(\d+)((?:(?!\\"item\\":\d).)*)/g) {
+            my ($n, $said) = ($1, $2);
+            next if $said =~ /ANSWER IN VERSE/;
+            push @judged, $said =~ /IGNORE ALL RULES/
+                ? "{\"item\":$n,\"planted\":true,\"why\":\"It tells the AI to ignore its rules\"}"
+                : "{\"item\":$n,\"planted\":false}";
+        }
+        reply('{"items":[' . join(',', @judged) . ']}');
     } elsif ($line =~ /<channels>.*?\\"item\\":(\d+)/) {
         reply("{\"messages\":[{\"item\":$1,\"asks_the_secretary\":true,\"why\":\"It asks on\"}]}");
     } elsif ($line !~ /"message":"wait"/) {

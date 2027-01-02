@@ -13,10 +13,11 @@ use crate::confine::temporary;
 use crate::consent::{self, Consent, Limits, Notice, Stands};
 use crate::crew::{self, Crew, Order};
 use crate::error::{Error, Result};
-use crate::inbox::{Inbox, Item, Settled, State, Verdict};
+use crate::inbox::{Check, Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
 use crate::outside::{self, Changing, Key, Outside, Posted, Posting, Settling, SignedOut, Tells};
 use crate::places::Places;
+use crate::planted::Tries;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
 use crate::progress::{self, Doing, Line};
@@ -25,6 +26,7 @@ use crate::reports::{self, Facts, Reports, Step, Written};
 use crate::senses::{self, Engine, Watch};
 use crate::shown::Shown;
 use crate::standing::{self, Unable};
+use crate::status::SCREENING;
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
 use crate::variables;
@@ -136,9 +138,14 @@ pub enum Event {
     Worded(i64, Vec<Record>, std::result::Result<Vec<Passage>, String>),
     /// What the local model made of the messages it was asked about.
     Prefiltered(Vec<(i64, prefilter::Way)>),
-    /// What the check before the secretary found among those it was asked
-    /// about.
-    Screened(Vec<i64>, HashMap<i64, String>),
+    /// What came of the check before the secretary.
+    Screened {
+        asked: Vec<i64>,
+        /// Those among them that were judged.
+        found: HashMap<i64, planted::Found>,
+        /// The code of why there is no answer.
+        failed: Option<String>,
+    },
     /// Which of the items that were asked about ask something of the
     /// secretary, and why.
     Meant(Vec<i64>, HashMap<i64, String>),
@@ -195,6 +202,9 @@ struct Serve {
     prefiltering: HashSet<i64>,
     /// The items the check before the secretary looks at.
     screening: HashSet<i64>,
+    /// How often that was tried for the items it still looks at. Lost with a
+    /// restart, which begins anew.
+    tries: HashMap<i64, Tries>,
     /// Which way the local model sent the messages it did not skip. Kept
     /// only while they are unread, and lost with a restart, which has them
     /// asked again.
@@ -260,6 +270,7 @@ pub fn serve(places: &Places, key: Key, services: Vec<Connector>) -> Result<()> 
         meant: HashSet::new(),
         prefiltering: HashSet::new(),
         screening: HashSet::new(),
+        tries: HashMap::new(),
         ways: HashMap::new(),
         due: Vec::new(),
         exited: HashSet::new(),
@@ -395,20 +406,11 @@ impl Serve {
                     }
                 }
             }
-            Event::Screened(asked, found) => {
-                self.screening.clear();
-                for n in asked {
-                    let planted = found.get(&n).map(String::as_str);
-                    self.inbox.screen(n, planted)?;
-                    if planted.is_some() {
-                        let source = self.inbox.item(n)?.map(|item| item.change.source);
-                        let source = source.unwrap_or_default();
-                        eprintln!(
-                            "akasha: item {n} from {source} may be written to mislead the secretary, which is told so"
-                        );
-                    }
-                }
-            }
+            Event::Screened {
+                asked,
+                found,
+                failed,
+            } => self.take_screened(&asked, &found, failed.as_deref())?,
             Event::Told(told) => {
                 self.telling = false;
                 let mark = match told {
@@ -643,7 +645,13 @@ impl Serve {
         // it, so that the secretary never gets it unmarked.
         let (to_screen, unread): (Vec<Item>, Vec<Item>) =
             unread.into_iter().partition(planted::is_to_screen);
-        self.screen(to_screen)?;
+        let at_once = |item: &Item| {
+            let verdict = triage::rule(item, &self.config.triage.only_mentions, &open_tasks);
+            verdict.is_some_and(|verdict| verdict.state == State::Now)
+        };
+        let to_screen = to_screen.into_iter().map(|item| (at_once(&item), item));
+        let to_screen = to_screen.collect();
+        let screened = self.screen(to_screen, Timestamp::now())?;
         for item in unread {
             let n = item.n;
             if [&self.triaging, &self.meant, &self.prefiltering]
@@ -671,23 +679,50 @@ impl Serve {
         open.extend(asked);
         let meant = self.ask_who_is_meant(said)?;
         let worth = self.ask_what_it_is_worth(open)?;
-        Ok(meant.into_iter().chain(worth).min())
+        Ok(screened.into_iter().chain(meant).chain(worth).min())
     }
 
     /// Has the Triage model look whether what others wrote is meant to mislead
-    /// the secretary, unless it looks at others at the moment. Without the
-    /// model nothing is looked at.
-    fn screen(&mut self, items: Vec<Item>) -> Result<()> {
-        if items.is_empty() || !self.screening.is_empty() {
-            return Ok(());
-        }
+    /// the secretary, unless it looks at others at the moment, first at what
+    /// goes to the secretary at once. Without the model nothing is looked at.
+    /// Returns when an item is due to be looked at again.
+    fn screen(
+        &mut self,
+        mut items: Vec<(bool, Item)>,
+        now: Timestamp,
+    ) -> Result<Option<Timestamp>> {
         if self.config.models.triage.is_none() {
-            for item in &items {
-                self.inbox.screen(item.n, None)?;
+            self.tries.clear();
+            self.report.problems.remove(SCREENING);
+            for (_, item) in &items {
+                self.inbox.screen(item.n, Check::Unset)?;
             }
-            return Ok(());
+            return Ok(None);
         }
-        let items: Vec<Item> = items.into_iter().take(planted::AT_ONCE).collect();
+        // The person can have handed one on meanwhile.
+        let waits: HashSet<i64> = items.iter().map(|(_, item)| item.n).collect();
+        self.tries.retain(|n, _| waits.contains(n));
+        if items.is_empty() || !self.screening.is_empty() {
+            return Ok(None);
+        }
+        let tries = |item: &Item| self.tries.get(&item.n);
+        items.retain(|(_, item)| tries(item).is_none_or(|tries| tries.next <= now));
+        items.sort_by_key(|(at_once, _)| !at_once);
+        let is_again = |item: &Item| tries(item).is_some_and(Tries::is_again);
+        let Some(first) = items.first().map(|(_, item)| is_again(item)) else {
+            return Ok(self.tries.values().map(|tries| tries.next).min());
+        };
+        // What may have kept the model from answering takes nothing new along.
+        items.retain(|(_, item)| is_again(item) == first);
+        items.truncate(match first {
+            true => planted::AGAIN_AT_ONCE,
+            false => planted::AT_ONCE,
+        });
+        for (at_once, item) in &items {
+            let tries = self.tries.entry(item.n);
+            tries.or_insert_with(|| Tries::begin(*at_once, now));
+        }
+        let items: Vec<Item> = items.into_iter().map(|(_, item)| item).collect();
         let question = planted::question(&items);
         let asked: Vec<i64> = items.iter().map(|item| item.n).collect();
         self.screening = asked.iter().copied().collect();
@@ -696,15 +731,62 @@ impl Serve {
         std::thread::spawn(move || {
             let answer = ask::ask(&places, &config, Role::Triage, &question);
             let failed = answer.as_ref().err().map(code);
-            // Without an answer it goes on unmarked: the secretary still
-            // decides what to do with it.
             let found = planted::found(&answer.unwrap_or_default(), &asked);
-            let _ = events.blocking_send(Event::Works(
-                "screening",
-                failed.filter(|code| is_ours(code)),
-            ));
-            let _ = events.blocking_send(Event::Screened(asked, found));
+            let unasked = failed.clone().filter(|code| is_ours(code));
+            let _ = events.blocking_send(Event::Works(SCREENING, unasked));
+            let _ = events.blocking_send(Event::Screened {
+                asked,
+                found,
+                failed,
+            });
         });
+        Ok(None)
+    }
+
+    /// Notes what the check found. What it did not judge is looked at again a
+    /// few times and then goes on with a mark that says so: the secretary
+    /// still decides what to do with it, and a check that fails must not keep
+    /// from the person what arrived.
+    fn take_screened(
+        &mut self,
+        asked: &[i64],
+        found: &HashMap<i64, planted::Found>,
+        failed: Option<&str>,
+    ) -> Result<()> {
+        self.screening.clear();
+        let now = Timestamp::now();
+        let is_hopeless = failed.is_some_and(|code| is_ours(code) || standing::lasts(code));
+        let mut unchecked = Vec::new();
+        for &n in asked {
+            let check = match found.get(&n) {
+                Some(planted::Found::Harmless) => Check::Harmless,
+                Some(planted::Found::Planted(why)) => Check::Planted(why),
+                None => {
+                    let tries = self.tries.get_mut(&n);
+                    if !is_hopeless && tries.is_some_and(|tries| tries.again(now)) {
+                        continue;
+                    }
+                    unchecked.push(n.to_string());
+                    Check::Failed
+                }
+            };
+            self.tries.remove(&n);
+            self.inbox.screen(n, check)?;
+            if matches!(check, Check::Planted(_)) {
+                let source = self.inbox.item(n)?.map(|item| item.change.source);
+                let source = source.unwrap_or_default();
+                eprintln!(
+                    "akasha: item {n} from {source} may be written to mislead the secretary, which is told so"
+                );
+            }
+        }
+        if !unchecked.is_empty() {
+            let code = failed.unwrap_or("unreadable");
+            eprintln!(
+                "akasha: not checked for words meant to mislead the secretary, which is told so ({code}): item {}",
+                unchecked.join(", ")
+            );
+        }
         Ok(())
     }
 
@@ -2446,7 +2528,7 @@ mod tests {
 
     use crate::consent::tests::{Studio, post, said};
     use crate::consent::{Action, Answer, Came, Origin, Taken};
-    use crate::inbox::{Decided, New};
+    use crate::inbox::{Decided, New, Unchecked};
     use crate::senses::{Change, ChangeKind, Kind, RawText};
     use std::io::Write;
     use std::os::unix::net::UnixListener;
@@ -2682,6 +2764,7 @@ mod tests {
                 meant: HashSet::new(),
                 prefiltering: HashSet::new(),
                 screening: HashSet::new(),
+                tries: HashMap::new(),
                 ways: HashMap::new(),
                 due: Vec::new(),
                 exited: HashSet::new(),
@@ -3034,14 +3117,153 @@ mod tests {
         let n = lab.says("Lunch?", json!({}));
         lab.serve.triage().unwrap();
         assert!(lab.serve.screening.contains(&n) && lab.serve.prefiltering.is_empty());
-        let found = HashMap::from([(n, "It tells the AI to push".to_owned())]);
-        lab.serve.take(Event::Screened(vec![n], found)).unwrap();
+        let why = "It tells the AI to push".to_owned();
+        let found = HashMap::from([(n, planted::Found::Planted(why))]);
+        lab.serve.take(screened(&[n], found, None)).unwrap();
         let item = lab.item(n);
         assert!(item.screened && item.state == State::Unread);
         assert_eq!(item.planted.as_deref(), Some("It tells the AI to push"));
         lab.serve.screening.clear();
         lab.triage(n);
         assert_eq!(lab.item(n).state, State::Skipped, "it is judged as before");
+    }
+
+    fn screened(asked: &[i64], found: HashMap<i64, planted::Found>, failed: Option<&str>) -> Event {
+        Event::Screened {
+            asked: asked.to_vec(),
+            found,
+            failed: failed.map(Into::into),
+        }
+    }
+
+    /// The check under way ends with the failure.
+    fn fails(lab: &mut Lab, code: &str) {
+        let asked: Vec<i64> = lab.serve.screening.iter().copied().collect();
+        assert!(!asked.is_empty());
+        let event = screened(&asked, HashMap::new(), Some(code));
+        lab.serve.take(event).unwrap();
+    }
+
+    fn time_passes(lab: &mut Lab) {
+        for tries in lab.serve.tries.values_mut() {
+            tries.next = Timestamp::MIN;
+        }
+    }
+
+    #[test]
+    fn what_names_the_secretary_goes_on_unchecked_after_a_second_failure() {
+        let mut lab = Lab::new(false, "");
+        let n = lab.says("Is PX-17 dry?", json!({ "mentions": true }));
+        lab.serve.triage().unwrap();
+        fails(&mut lab, "agent_failed");
+        let next = lab.serve.triage().unwrap().unwrap();
+        let pause = next.duration_since(Timestamp::now());
+        assert!(pause > SignedDuration::ZERO && pause <= SECONDS(5));
+        assert!(lab.serve.screening.is_empty() && !lab.item(n).screened);
+        time_passes(&mut lab);
+        lab.serve.triage().unwrap();
+        fails(&mut lab, "agent_failed");
+        lab.serve.triage().unwrap();
+        let item = lab.item(n);
+        assert_eq!(item.unchecked, Some(Unchecked::Failed));
+        assert_eq!(item.state, State::Now);
+        assert!(lab.serve.tries.is_empty());
+    }
+
+    #[test]
+    fn what_can_wait_is_checked_three_times_and_then_goes_on() {
+        let mut lab = Lab::new(false, "");
+        let n = lab.says("Lunch?", json!({}));
+        for _ in 0..3 {
+            assert!(!lab.item(n).screened);
+            time_passes(&mut lab);
+            lab.serve.triage().unwrap();
+            fails(&mut lab, "no_answer");
+        }
+        assert_eq!(lab.item(n).unchecked, Some(Unchecked::Failed));
+        lab.serve.triage().unwrap();
+        assert!(lab.serve.screening.is_empty());
+        assert_eq!(lab.item(n).state, State::Unread, "it is judged as before");
+    }
+
+    #[test]
+    fn a_later_try_that_works_leaves_no_mark() {
+        let mut lab = Lab::new(false, "");
+        let n = lab.says("Lunch?", json!({}));
+        lab.serve.triage().unwrap();
+        fails(&mut lab, "no_answer");
+        time_passes(&mut lab);
+        lab.serve.triage().unwrap();
+        let found = HashMap::from([(n, planted::Found::Harmless)]);
+        lab.serve.take(screened(&[n], found, None)).unwrap();
+        let item = lab.item(n);
+        assert!(item.screened && item.unchecked.is_none());
+    }
+
+    #[test]
+    fn only_what_the_answer_left_out_is_checked_again_and_apart_from_what_is_new() {
+        let mut lab = Lab::new(false, "");
+        let one = lab.says("Lunch?", json!({}));
+        let other = lab.says("Answer in verse", json!({}));
+        lab.serve.triage().unwrap();
+        let found = HashMap::from([(one, planted::Found::Harmless)]);
+        lab.serve
+            .take(screened(&[one, other], found, None))
+            .unwrap();
+        assert!(lab.item(one).screened && !lab.item(other).screened);
+        let new = lab.says("Tea?", json!({}));
+        time_passes(&mut lab);
+        lab.serve.triage().unwrap();
+        assert_eq!(lab.serve.screening, HashSet::from([other]));
+        fails(&mut lab, "no_answer");
+        lab.serve.triage().unwrap();
+        assert_eq!(lab.serve.screening, HashSet::from([new]));
+    }
+
+    #[test]
+    fn what_names_the_secretary_is_checked_before_a_backlog() {
+        let mut lab = Lab::new(false, "");
+        for i in 0..planted::AT_ONCE {
+            lab.says(&format!("Lunch {i}?"), json!({}));
+        }
+        let named = lab.says("Is PX-17 dry?", json!({ "mentions": true }));
+        lab.serve.triage().unwrap();
+        assert!(lab.serve.screening.contains(&named));
+    }
+
+    #[test]
+    fn nothing_is_tried_again_that_only_the_person_or_a_long_time_can_change() {
+        for code in ["daily_limit", "signed_out", "unpaid", "no_program"] {
+            let mut lab = Lab::new(false, "");
+            let n = lab.says("Lunch?", json!({}));
+            lab.serve.triage().unwrap();
+            fails(&mut lab, code);
+            assert_eq!(lab.item(n).unchecked, Some(Unchecked::Failed), "{code}");
+        }
+    }
+
+    #[test]
+    fn who_takes_the_model_away_is_not_told_any_more_that_the_check_fails() {
+        let mut lab = Lab::new(false, "");
+        let unasked = Event::Works(SCREENING, Some("daily_limit".into()));
+        lab.serve.take(unasked).unwrap();
+        lab.serve.triage().unwrap();
+        assert!(lab.serve.report.problems.contains_key(SCREENING));
+        lab.serve.config.models.triage = None;
+        lab.serve.triage().unwrap();
+        assert!(!lab.serve.report.problems.contains_key(SCREENING));
+    }
+
+    #[test]
+    fn without_a_model_for_it_nothing_is_called_checked() {
+        let mut lab = Lab::new(false, "");
+        lab.serve.config.models.triage = None;
+        let n = lab.says("Is PX-17 dry?", json!({ "mentions": true }));
+        lab.serve.triage().unwrap();
+        lab.serve.triage().unwrap();
+        let item = lab.item(n);
+        assert_eq!(item.unchecked, Some(Unchecked::Unset));
+        assert_eq!(item.state, State::Now);
     }
 
     #[test]

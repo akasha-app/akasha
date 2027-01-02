@@ -5,6 +5,7 @@ import {
   askedStates,
   type Call,
   callTitle,
+  checkWords,
   deadline,
   decidedWords,
   type Entry,
@@ -61,6 +62,30 @@ test("what arrived is called by who said what, or by the thing it is about", () 
   );
   const note = item({ service: null, entity: "Paper", source: "notes" });
   expect(itemTitle(note)).toBe("Paper");
+});
+
+test("what was not checked is told quietly and is not called a doubt", () => {
+  const said = item({ who: "mika", text: "Is it dry?" });
+  expect(checkWords(said)).toBe("");
+  expect(itemLine({ ...said, unchecked: "failed" })).toBe(
+    "New · studio · not checked",
+  );
+  const failed = checkWords({ ...said, unchecked: "failed" });
+  expect(failed).toContain("could not be checked");
+  expect(failed).toContain("says nothing against it");
+  const unknown = { ...said, unchecked: "unknown" as const };
+  expect(itemLine(unknown)).toBe(itemLine(said));
+  expect(checkWords(unknown)).not.toBe("");
+  // The settings tell it once, and not each item.
+  const unset = { ...said, unchecked: "unset" as const };
+  expect(itemLine(unset)).toBe(itemLine(said));
+  expect(checkWords(unset)).toBe("");
+});
+
+test("why something may be written to mislead the secretary is told", () => {
+  const told = (planted: string) => checkWords(item({ planted }));
+  expect(told("It gives orders")).toContain("It gives orders");
+  expect(told("")).toContain("may be written to mislead");
 });
 
 test("an address names the states of the Inbox to see", () => {

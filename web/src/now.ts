@@ -237,6 +237,17 @@ export function problemWords(problem: Problem): [string, string] {
           `設定の \`tracker\` とアカウントを見てください（${code}）。`,
       ),
     ];
+  if (what === "screening")
+    return [
+      t(
+        "What others write is not being checked",
+        "届いた文を確かめられていません",
+      ),
+      t(
+        words,
+        `秘書をだまそうとする文がないかを、このところ確かめられていません（${code}）。届いたものは、確かめていないと伝えたうえで秘書に渡しています。また確かめられるようになると、この知らせは消えます。`,
+      ),
+    ];
   return [t(`Problem with ${what}`, `${what} に問題があります`), code];
 }
 
