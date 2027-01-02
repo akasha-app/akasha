@@ -1,0 +1,293 @@
+/* What goes along with the reader. It floats over the page, as wide as a sheet
+   is. */
+:root {
+  --light: light-dark(#2f8a5b, #6fc79a);
+}
+.ribbon {
+  position: fixed;
+  z-index: 10;
+  bottom: 12px;
+  left: calc(var(--window) / 2);
+  width: calc(var(--window) - 40px);
+  max-width: calc(var(--measure) + 2 * var(--pad));
+  padding-bottom: env(safe-area-inset-bottom);
+  translate: -50% 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: 0 8px 32px -8px light-dark(rgb(16 28 40 / 0.3), rgb(0 0 0 / 0.7));
+  font-variant-numeric: tabular-nums;
+}
+.ribbon-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: var(--ribbon);
+  padding-inline: 8px 10px;
+}
+.ribbon-row > :not(nav),
+.ribbon-pages > a {
+  flex: none;
+  white-space: nowrap;
+}
+/* Its first and its last sign stand on the edges of the column. */
+@media (min-width: 992px) {
+  .ribbon-row {
+    padding-inline: calc(var(--pad) - 14px) calc(var(--pad) - 12px);
+  }
+}
+
+/* ---- Pages: a sign over its name. The place one is at has a frame. Its words
+   keep their weight, or the ones beside them would move from page to page. */
+.ribbon-pages {
+  display: flex;
+  gap: 2px;
+  margin-right: auto;
+}
+.ribbon-pages > a {
+  position: relative;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  min-width: 52px;
+  min-height: 48px;
+  padding: 2px 6px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.ribbon .gear {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-left: -8px;
+}
+/* A state: a light and a word. */
+.ribbon .at-work {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding-inline: 12px;
+  font-size: var(--size-small);
+}
+.at-work::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--light);
+}
+.at-work.stuck::before {
+  background: var(--red);
+}
+.at-work.idle::before {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--edge);
+}
+.ribbon :is(.ribbon-pages > a, .at-work, .gear) {
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.ribbon :is(.ribbon-pages > a, .at-work, .gear):hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ribbon :is(.ribbon-pages > a, .at-work, .gear)[aria-current] {
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1.5px var(--act);
+  color: var(--act);
+}
+.ribbon :is(.ribbon-pages, .gear) mark {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 6px);
+  min-width: 16px;
+  margin-inline: -0.1em;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--red);
+  color: var(--sheet);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* ---- What to do next, and the finder */
+.ribbon button.next {
+  padding-inline: 18px;
+  border: 0;
+  background: var(--act);
+  color: var(--on-act);
+}
+.ribbon button.next:hover {
+  background: color-mix(in oklab, var(--act) 85%, var(--ground));
+}
+.ribbon button.next > mark {
+  margin-inline: 10px -0.1em;
+  background: none;
+  color: inherit;
+}
+/* Once there is an answer to send, that is the one thing to press. */
+body:has(.held) .ribbon button.next {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--edge);
+  color: inherit;
+}
+.ribbon .none {
+  color: var(--ink-2);
+  font-size: 14px;
+}
+/* It opens over the page, and so looks like no link to another. */
+button.find {
+  justify-content: start;
+  width: 148px;
+  background: var(--inset);
+  color: var(--ink-2);
+}
+button.find > kbd {
+  min-width: 26px;
+  margin-left: auto;
+  padding: 0 7px;
+  font: 13px / 24px var(--told);
+  text-align: center;
+}
+@media (hover: none) {
+  button.find > kbd {
+    display: none;
+  }
+}
+@media (min-width: 861px) {
+  .ribbon-row:has(button.next) {
+    gap: 8px;
+  }
+  .ribbon-row:has(button.next) > .find {
+    width: auto;
+    padding-inline: 12px;
+  }
+  .ribbon-row:has(button.next) > .find > kbd {
+    display: none;
+  }
+}
+
+/* ---- What came in while one read */
+.slips:not(:empty) {
+  width: min(var(--measure), calc(100% - 48px));
+  margin-inline: auto;
+}
+.ribbon .slip {
+  display: flex;
+  justify-content: start;
+  gap: 14px;
+  width: 100%;
+  margin-top: 8px;
+  padding-block: 8px;
+  background: var(--act);
+  color: var(--on-act);
+  text-align: start;
+}
+.slip > strong {
+  flex: none;
+}
+.ribbon .slip.calm {
+  background: var(--pressed);
+  color: var(--ink);
+}
+
+@media (max-width: 860px) {
+  .ribbon {
+    bottom: 8px;
+    width: calc(100% - 16px);
+  }
+  .ribbon-row {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+  .ribbon-pages {
+    flex: 1;
+    gap: 0;
+  }
+  .ribbon-pages > a {
+    flex: 1 0 auto;
+    min-width: 0;
+    padding-inline: 2px;
+    font-size: 10.5px;
+  }
+  .ribbon .ribbon-pages mark {
+    left: calc(50% + 1px);
+  }
+  /* The sign of the runs has the light of what is at work. */
+  .ribbon :is(.at-work, .none) {
+    display: none;
+  }
+  .ribbon-pages > .busy > .sign::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    left: calc(50% + 9px);
+    box-sizing: content-box;
+    width: 8px;
+    height: 8px;
+    border: 2px solid var(--sheet);
+    border-radius: 50%;
+    background: var(--light);
+  }
+  .ribbon .gear {
+    width: 40px;
+    margin-left: -2px;
+  }
+  button.find {
+    justify-content: center;
+    width: 42px;
+    padding: 0;
+  }
+  button.find > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  button.find > kbd {
+    display: none;
+  }
+  /* The pages need the whole width, so what to do next has a row of its own,
+     which covers nothing at the end of the page. */
+  :root:has(.ribbon button.next):not(:has(.held)) {
+    --ribbon: 108px;
+  }
+  .ribbon-row:has(button.next) {
+    flex-wrap: wrap;
+    align-content: center;
+  }
+  .ribbon button.next {
+    flex: 1 0 100%;
+    order: -1;
+  }
+  .ribbon button.next > mark {
+    margin-left: 8px;
+  }
+  body:has(.held) .ribbon button.next {
+    display: none;
+  }
+  main:has(~ .ribbon button.next) {
+    margin-bottom: 52px;
+  }
+  .slips:not(:empty) {
+    width: auto;
+    padding-inline: 20px;
+  }
+}
+@media (max-width: 359px) {
+  /* The long names take their room from the short ones. */
+  .ribbon-pages > a {
+    font-size: 10px;
+  }
+  .ribbon .ribbon-pages mark {
+    left: calc(50% - 2px);
+  }
+}

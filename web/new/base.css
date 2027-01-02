@@ -37,7 +37,10 @@ fieldset {
 p {
   text-wrap: pretty;
 }
-:is(code, pre) {
+strong {
+  font-weight: 600;
+}
+:is(code, pre, .mono) {
   font-family: var(--typed);
   font-size: 0.9em;
 }
@@ -59,6 +62,9 @@ a:hover {
   outline: 2px solid var(--focus);
   outline-offset: 3px;
 }
+time {
+  font-variant-numeric: tabular-nums;
+}
 .icon {
   display: block;
   flex: none;
@@ -69,6 +75,11 @@ a:hover {
   stroke-width: 1.75px;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.sign {
+  display: inline-flex;
+  flex: none;
+  vertical-align: -0.22em;
 }
 /* Read aloud, and not seen. */
 .hush {
@@ -108,7 +119,7 @@ a:hover {
   background: color-mix(in oklab, var(--act) 88%, var(--ground));
 }
 :is(button, button.go):disabled {
-  border-color: var(--rule);
+  border: 1px solid var(--rule);
   background: none;
   color: var(--ink-2);
   font-weight: 400;
