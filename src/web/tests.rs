@@ -365,6 +365,33 @@ fn settings_that_cannot_be_read_still_leave_a_page_that_says_so() {
 }
 
 #[test]
+fn what_ran_is_told_without_titles_where_the_tasks_cannot_be_opened() {
+    let site = Site::new();
+    let token = site.enter();
+    site.tasks(
+        "add",
+        json!({ "title": "Sort", "brief": true, "at": "now" }),
+    );
+    let places = &site.page.places;
+    let job = Job::Task {
+        task: 1,
+        hold: "1.1".into(),
+        items: Vec::new(),
+    };
+    let now = Timestamp::now();
+    Records::open(places).unwrap().create(&job, now).unwrap();
+    assert_eq!(site.told(&token, "journal")["tasks"]["1"], "Sort");
+
+    std::fs::remove_dir_all(places.tasks()).unwrap();
+    std::fs::write(places.tasks(), "no directory").unwrap();
+    for page in ["journal", "journal/1"] {
+        let told = site.told(&token, page);
+        assert_eq!(told["tasks"], json!({}), "{page}");
+    }
+    assert_eq!(site.told(&token, "journal")["runs"][0]["run"], 1);
+}
+
+#[test]
 fn what_runs_and_waits_is_told_with_its_names() {
     let site = Site::new();
     let token = site.enter();

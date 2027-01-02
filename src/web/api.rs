@@ -107,11 +107,13 @@ impl Visit<'_> {
             wishes.insert(id.to_string(), wish);
             names.tasks.insert(errand.wish.task);
         }
-        let mut tasks = self.open_tasks()?;
+        // A title only goes beside what the page is about, which stays without it.
+        let mut tasks = self.open_tasks().ok();
         let mut titles = Map::new();
         for id in names.tasks {
             // One that was erased has none any more.
-            if let Ok(shown) = tasks.ask("show", json!({ "task": id.to_string(), "log": 1 })) {
+            let asked = json!({ "task": id.to_string(), "log": 1 });
+            if let Some(Ok(shown)) = tasks.as_mut().map(|tasks| tasks.ask("show", asked)) {
                 titles.insert(id.to_string(), shown["task"]["title"].clone());
             }
         }
