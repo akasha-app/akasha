@@ -65,7 +65,9 @@ import { go, goInstead, one, page } from "./route.ts";
 import { askPlace, returning, tracesOf } from "./settled.ts";
 import { onDay } from "./story.ts";
 import { Chapter, Matter, type Records, Story } from "./telling.tsx";
+import { troubles } from "./troubles.ts";
 import { Line, Opens, Sign, Told } from "./ui.tsx";
+import { Problems } from "./unable.tsx";
 import { Urgent } from "./urgent.tsx";
 
 // The sheet that lies open: the latest report. It stays as it is while it is
@@ -812,6 +814,7 @@ export const TodayPage = (props: { now?: Now }) => {
                     <DayHead day={clock()} at={brief()?.planned}>
                       <Sheets day={clock()} of={of()} open={brief()?.id} />
                     </DayHead>
+                    <Problems of={troubles(props.now, desk())} />
                     <Gist
                       isCalm={!asks().urgent.waits.length}
                       isGone={isGone()}

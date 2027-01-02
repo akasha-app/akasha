@@ -135,28 +135,34 @@ const CallInPlace = (props: { call: Call }) => (
 );
 
 /** The whole of a run, which goes on while it is looked at. */
-export const RunInPlace = (props: { run: number }) => {
+export const RunInPlace = (props: {
+  run: number;
+  /** What stands above it in place of its number. It is then only glanced at,
+   * and that says itself how the run stands. */
+  head?: () => JSX.Element;
+}) => {
   const reading = createReading<OneRun>({
     path: () => `/api/journal/${props.run}`,
   });
   let box: HTMLDivElement | undefined;
   return (
     <div class="run-in-place" ref={box}>
-      <header>
-        <Ref kind="journal" of={props.run} />
-      </header>
+      <header>{props.head?.() ?? <Ref kind="journal" of={props.run} />}</header>
       <Told from={reading}>
         {(of) => (
           <Transcript
             run={props.run}
             entries={of().entries}
+            isGlance={!!props.head}
             foot={
-              of().run.outcome
-                ? t("The run is over.", "この実行は終わりました。")
-                : t(
-                    "What comes next is added here.",
-                    "続きが出ると、ここに足されます。",
-                  )
+              props.head
+                ? ""
+                : of().run.outcome
+                  ? t("The run is over.", "この実行は終わりました。")
+                  : t(
+                      "What comes next is added here.",
+                      "続きが出ると、ここに足されます。",
+                    )
             }
             height={(height) =>
               box?.style.setProperty("--told-height", `${height}px`)

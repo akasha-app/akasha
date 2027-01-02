@@ -45,10 +45,7 @@ button.danger {
   gap: 6px 24px;
   padding-block: 10px;
 }
-.lines > li + li {
-  border-top: 1px solid var(--rule);
-}
-.inline > input[type="text"] {
+.inline > input[type="text"]:not(.mono) {
   flex: 1;
   min-width: 220px;
 }

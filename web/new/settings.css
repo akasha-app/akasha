@@ -1,0 +1,147 @@
+/* ---- The parts of the settings */
+.sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: -12px;
+}
+.sections > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.sections > a:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.sections > a[aria-current] {
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1.5px var(--act);
+  color: var(--act);
+}
+.sections + * {
+  margin-top: 40px;
+}
+.grid {
+  width: 100%;
+  border-collapse: collapse;
+}
+.grid :is(th, td) {
+  padding: 10px 16px 10px 0;
+  border-bottom: 1px solid var(--rule);
+  font-weight: 400;
+  text-align: start;
+  vertical-align: top;
+}
+.grid thead > tr > * {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+.grid tbody th {
+  font-weight: 600;
+}
+.grid .read {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+
+/* ---- The keys of the keyboard */
+.keys {
+  margin-top: 14px;
+}
+.keys > div {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 0 20px;
+  padding-block: 4px;
+}
+.keys dt {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.keys kbd {
+  min-width: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  font: 13px / 24px var(--told);
+  text-align: center;
+}
+.filter + .hint {
+  margin-top: 12px;
+}
+
+/* ---- When the reports are written */
+.times {
+  margin-top: 10px;
+}
+.times > .none {
+  margin-bottom: 12px;
+}
+.times > ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 32px;
+  margin-bottom: 12px;
+}
+.times li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.times input {
+  width: 9em;
+}
+.to-keep {
+  /* Clear of the ribbon, which itself stands 12px above the edge. */
+  position: sticky;
+  bottom: calc(var(--ribbon) + 20px + env(safe-area-inset-bottom));
+  margin-top: 28px;
+  padding: 14px 18px 16px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: 0 8px 32px -8px light-dark(rgb(16 28 40 / 0.3), rgb(0 0 0 / 0.7));
+}
+/* What gets the focus must not lie behind it. */
+:root:has(.to-keep) {
+  scroll-padding-bottom: calc(var(--ribbon) + 240px);
+}
+.to-keep > .bar {
+  margin-top: 10px;
+}
+.to-keep + .hint {
+  margin-top: 20px;
+}
+
+/* ---- A code that lets one more device in */
+.given {
+  margin-block: 16px;
+  padding: 16px 24px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+}
+.given > p {
+  margin-top: 4px;
+}
+.code {
+  font: 28px / 1.5 var(--typed);
+}
+@media (max-width: 860px) {
+  .sections {
+    gap: 0 4px;
+  }
+  .sections > a {
+    min-height: 44px;
+  }
+  .keys > div {
+    grid-template-columns: 110px 1fr;
+  }
+}

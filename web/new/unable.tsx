@@ -15,6 +15,33 @@ const Trouble = (props: { title: string; children: JSX.Element }) => (
   </div>
 );
 
+/** What does not work as it should, where the person comes to read. */
+export const Problems = (props: {
+  of: [what: string, more: string, to?: string][];
+}) => (
+  <Show when={props.of.length}>
+    <div class="problems" role="alert">
+      <For each={props.of} keyed={([what, more]) => what + more}>
+        {(one) => (
+          <Trouble title={one()[0]}>
+            <Words of={one()[1]} />
+            <Show when={one()[2]}>
+              {(to) => (
+                <>
+                  {" "}
+                  <a class="goes" href={to()}>
+                    {t("See the rules", "決めごとを見る")}
+                  </a>
+                </>
+              )}
+            </Show>
+          </Trouble>
+        )}
+      </For>
+    </div>
+  </Show>
+);
+
 /** That Akasha or a helper of it cannot work, above every page. */
 export const Unable = (props: { now?: Now; lost: boolean }) => (
   <div class="problems" role="alert">

@@ -38,7 +38,7 @@ const places: Record<keyof Findable, string> = {
   ais: "/api/ais",
 };
 
-const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
+export const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
 // On a Mac, Control and K remove the rest of a line that is being written.
 const isOurs = (event: KeyboardEvent) =>
   isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;

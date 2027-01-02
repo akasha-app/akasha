@@ -1,8 +1,9 @@
 import { For, Show } from "solid-js";
 import { t } from "../src/language.ts";
 import type { Now } from "../src/now.ts";
+import { atWork } from "./busy.ts";
 import { FindButton, pressNext } from "./finder.tsx";
-import { ledger, records, settings } from "./places.ts";
+import { ledger, partAt, records } from "./places.ts";
 import { isToday, isWritten, one, page } from "./route.ts";
 import { left, Slips } from "./today.tsx";
 import { Icon, Sign } from "./ui.tsx";
@@ -48,13 +49,13 @@ const Pages = (props: { running: number }) => (
 );
 
 const Gear = () => {
-  const isIn = () => settings.some(({ to }) => to === `/${page()}`);
+  const isIn = () => page() === "settings" || partAt(page());
   return (
     <a
       href="/settings"
       class="gear"
       title={t("Settings", "設定")}
-      aria-current={isAt("/settings") ?? (isIn() ? "true" : undefined)}
+      aria-current={isIn() ? "true" : undefined}
     >
       <Icon name="settings" />
       <span class="hush">{t("Settings", "設定")}</span>
@@ -87,29 +88,22 @@ const Next = () => {
 /** What goes along with the reader: the pages, and what is at work. */
 export const Ribbon = (props: { now?: Now }) => {
   const running = () => props.now?.running.length ?? 0;
-  const atWork = () => running() - left().held;
-  const words = () =>
-    [
-      atWork() > 0 && t(`${atWork()} at work`, `動作中 ${atWork()}`),
-      left().held > 0 && t(`${left().held} held`, `返事待ち ${left().held}`),
-    ]
-      .filter(Boolean)
-      .join(t(", ", "・")) || t("Idle", "待機中");
+  const busy = () => running() - left().held;
   return (
     <div class="ribbon">
       <Slips />
       <div class="ribbon-row">
-        <Pages running={atWork()} />
+        <Pages running={busy()} />
         <a
           href="/now"
           class={{
             "at-work": true,
-            stuck: atWork() <= 0 && !!running(),
+            stuck: busy() <= 0 && !!running(),
             idle: !running(),
           }}
           aria-current={isAt("/now")}
         >
-          {words()}
+          {atWork(running(), left().held) || t("Idle", "待機中")}
         </a>
         <Show when={isToday()}>
           <Next />
