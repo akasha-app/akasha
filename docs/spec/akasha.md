@@ -22,7 +22,7 @@ message holds text of a person.
 | `akasha diary` | The days of which the secretary [wrote in its diary](#the-diary), and with a day what it wrote. In the run that dreams, what it can write of. Any other run is refused |
 | `akasha web login` | A code that opens the Web page once. With `--forget-passkeys` it first removes every passkey and ends every login, for a person who lost them all |
 | `akasha erase` | Removing a text for good |
-| `akasha agent` | Signing the agent of a role in. The secretary has a login of its own; `triage` and `gate` share one where they have the same kind of agent |
+| `akasha agent` | Signing the agent of a role in. The secretary has a login of its own; `triage` and `gate` share one where they have the same kind of agent. A number after the role, as in `akasha agent triage 2`, names one of several models by its place |
 | `akasha check` | Trying the ways out of the confinement, and whether the components work in it |
 | `akasha install service`, `akasha uninstall service` | [Starting `akasha serve` at login](#starting-at-login), or no more |
 | `akasha install skills` | The skills of a secretary |
@@ -35,6 +35,14 @@ there while what others write cannot be checked for words meant to mislead the
 secretary: `failing` when the latest few items could not be, or the code of why
 the model is not even asked. `unanswered` counts
 the person's messages to the secretary that wait for an answer.
+
+Where a role has several models, `models` lists them in the order they are
+tried: the `role`, the `place` from 1 on, the `model` as the settings name it,
+how often it was asked today as `used`, and its `limit`. One that is passed over
+has `passed_over` with the `code`, `since` when, and the time `until` which it is
+not tried again. That is no problem of the role, which is in `problems` and
+`unable` only when none could answer. `today` counts all of them together, and
+has a `limit` only where each has one.
 
 `status`, `task` and `inbox` take `--text` for a person. `log` always prints
 text.
@@ -163,8 +171,8 @@ everybody there all do:
 - What the Triage model gives no verdict on stays `unread` and is asked about
   again for about twenty minutes. What somebody typed then wakes the secretary,
   with a `why` that says that nothing could judge it, and everything else waits
-  for the next reading. Once `models.triage.per_day` is used up, all of it waits
-  for that.
+  for the next reading. Once `models.triage.per_day` is used up, of each model
+  where there are several, all of it waits for that.
 
 What the person typed in a conversation counts as their words, marked whether
 it mentioned the secretary. Their words in the direct conversation, or that
@@ -249,9 +257,11 @@ that changed, by its account and its ID there.
 | `during` | The run that may have caused it |
 | `state` | `unread`, `now`, `later`, `kept`, `running`, `skipped`, `done` or `given_up` |
 | `why`, `decided` | The reason of the verdict, and whether a `rule`, the `model`, the `prefilter` on this computer or the `person` gave it |
+| `model` | Which model gave it, where one did, as the settings name it |
 | `said` | What the person said about the verdict |
 | `planted` | Why the check before the secretary found that somebody else wrote it to mislead the secretary. An erased item keeps the mark without the reason |
 | `unchecked` | Why nobody knows whether somebody else wrote it to mislead the secretary: `failed` when the check failed each time it was tried, `unset` when `triage` names no model for it, `unknown` when nothing tells, such as for what an earlier version stored. It is no suspicion. Left out while the check is still to come, and when it judged the item |
+| `checked_by` | Which model that check was made by, where one answered |
 
 An item is done when a turn that had it ended well. Otherwise it waits for
 another turn. After several it is given up, and a task asks the person about

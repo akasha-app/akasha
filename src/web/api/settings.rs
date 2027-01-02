@@ -125,13 +125,18 @@ impl Visit<'_> {
 
     pub(super) fn settings(&self) -> Result<Value> {
         let places = &self.page.places;
-        let models = Role::ALL.iter().map(|&role| {
-            let agent = self.config.models.of(role);
-            json!({
-                "role": role.name(),
-                "kind": agent.map(|agent| agent.kind.name()),
-                "model": agent.and_then(|agent| agent.model.as_deref()),
-                "per_day": agent.and_then(|agent| agent.per_day),
+        let models = Role::ALL.iter().flat_map(|&role| {
+            let agents = self.config.models.of(role);
+            // A role without a model is told of as well.
+            (0..agents.len().max(1)).map(move |place| {
+                let agent = agents.get(place);
+                json!({
+                    "role": role.name(),
+                    "place": (agents.len() > 1).then_some(place + 1),
+                    "kind": agent.map(|agent| agent.kind.name()),
+                    "model": agent.and_then(|agent| agent.model.as_deref()),
+                    "per_day": agent.and_then(|agent| agent.per_day),
+                })
             })
         });
         let crew = self.config.models.crew.as_ref();

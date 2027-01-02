@@ -6,6 +6,7 @@ use crate::components::answer;
 use crate::config::{Agent, AgentKind, Config, Role};
 use crate::confine::{self, Policy, prepare, temporary};
 use crate::error::{Error, Result};
+use crate::order;
 use crate::places::Places;
 use crate::program;
 use crate::proxy::{Desk, Hosts, Proxy};
@@ -33,86 +34,101 @@ pub const LIMIT: Duration = Duration::from_secs(120);
 /// How much longer the process around it may take to end.
 const MARGIN: Duration = Duration::from_secs(20);
 
-fn failed(role: Role, code: &str) -> Error {
+/// The day has no call of the model left.
+pub(crate) const SPENT: &str = "daily_limit";
+/// The model answered with what is no text.
+pub(crate) const UNREADABLE: &str = "unreadable";
+
+/// What a model said, and which one it was.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    pub text: String,
+    pub by: String,
+}
+
+pub(crate) fn failed(role: Role, code: &str) -> Error {
     Error::Component {
         command: format!("the {} model", role.name()),
         code: code.into(),
     }
 }
 
-/// The answer of the role's model to the question. It counts as a call of
-/// the role, whatever comes of it, and the records tell whether the model can
-/// be asked at all.
-pub fn ask(places: &Places, config: &Config, role: Role, question: &str) -> Result<String> {
+/// The answer to the question of the role's model, or of the first of several
+/// that can give one. It counts as a call of the model, whatever comes of it,
+/// and the records tell whether the role can be served at all.
+pub fn ask(places: &Places, config: &Config, role: Role, question: &str) -> Result<Answer> {
     ask_within(places, config, role, question, LIMIT)
 }
 
-/// As `ask`, for an answer that may take no longer than `limit`.
+/// As `ask`, for an answer for which no model may take longer than `limit`.
 pub fn ask_within(
     places: &Places,
     config: &Config,
     role: Role,
     question: &str,
     limit: Duration,
-) -> Result<String> {
-    let agent = config
-        .models
-        .of(role)
-        .ok_or_else(|| failed(role, "not_set"))?;
-    if !count(&Records::open(places)?, agent, role)? {
-        return Err(failed(role, "daily_limit"));
-    }
-    put_and_note(places, config, role, question, limit)
-}
-
-/// Counts one call of the role, unless the day has none left.
-pub fn count(records: &Records, agent: &Agent, role: Role) -> Result<bool> {
-    let limit = agent.per_day.unwrap_or(u32::MAX);
-    records.call(role, limit, midnight(), Timestamp::now())
-}
-
-/// Whether the day has no call of the role left.
-pub fn is_spent(records: &Records, agent: &Agent, role: Role) -> Result<bool> {
-    let used = match role {
-        Role::Secretary => records.created_since(midnight())?,
-        Role::Triage | Role::Gate => records.calls_since(role, midnight())?,
-    };
-    Ok(agent.per_day.is_some_and(|limit| used >= limit))
-}
-
-/// As `ask`, for a call that was counted already.
-pub fn ask_counted(places: &Places, config: &Config, role: Role, question: &str) -> Result<String> {
-    put_and_note(places, config, role, question, LIMIT)
-}
-
-fn put_and_note(
-    places: &Places,
-    config: &Config,
-    role: Role,
-    question: &str,
-    limit: Duration,
-) -> Result<String> {
-    let agent = config
-        .models
-        .of(role)
-        .ok_or_else(|| failed(role, "not_set"))?;
+) -> Result<Answer> {
     let records = Records::open(places)?;
     let began = Timestamp::now();
-    let answer = put(places, agent, role, question, limit);
-    let now = Timestamp::now();
-    match &answer {
-        Ok(_) => records.note_works(role.name(), began, now)?,
-        Err(error) => {
-            records.note_failure(role.name(), &crate::serve::code(error), began, now)?;
+    let answer = match config.models.of(role) {
+        [] => return Err(failed(role, "not_set")),
+        [only] => {
+            if !count(&records, only, role)? {
+                return Err(failed(role, SPENT));
+            }
+            put(places, role, only, question, limit).map(|text| Answer {
+                text,
+                by: only.name(),
+            })
         }
-    }
+        _ => order::ask(places, config, role, question, limit),
+    };
+    note(&records, role, began, &answer)?;
     answer
 }
 
-fn put(
+/// Counts one call of this model of the role's, unless the day has none left.
+pub fn count(records: &Records, agent: &Agent, role: Role) -> Result<bool> {
+    let limit = agent.per_day.unwrap_or(u32::MAX);
+    let model = standing::digest_of(agent);
+    records.call(role, &model, limit, midnight(), Timestamp::now())
+}
+
+/// Whether the day has no call left of any model of Triage.
+pub fn is_spent(records: &Records, config: &Config) -> Result<bool> {
+    for agent in &config.models.triage {
+        let used = records.calls_since(Role::Triage, &standing::digest_of(agent), midnight())?;
+        if agent.per_day.is_none_or(|limit| used < limit) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Asks the secretary's model, for a call that was counted already.
+pub fn ask_secretary(places: &Places, config: &Config, question: &str) -> Result<String> {
+    let records = Records::open(places)?;
+    let (role, began) = (Role::Secretary, Timestamp::now());
+    let answer = put(places, role, &config.models.secretary, question, LIMIT);
+    note(&records, role, began, &answer)?;
+    answer
+}
+
+fn note<T>(records: &Records, role: Role, began: Timestamp, answer: &Result<T>) -> Result<()> {
+    let now = Timestamp::now();
+    match answer.as_ref().map_err(crate::serve::code) {
+        Ok(_) => records.note_works(role.name(), began, now),
+        // That it was not asked says nothing of it.
+        Err(code) if code == SPENT => Ok(()),
+        Err(code) => records.note_failure(role.name(), &code, began, now),
+    }
+}
+
+/// Asks this model of the role's, in a process of its own.
+pub(crate) fn put(
     places: &Places,
-    agent: &Agent,
     role: Role,
+    agent: &Agent,
     question: &str,
     limit: Duration,
 ) -> Result<String> {
@@ -122,6 +138,7 @@ fn put(
     command
         .arg("__ask")
         .arg(role.name())
+        .arg(standing::digest_of(agent))
         .arg(outer.path())
         .arg(limit.as_millis().to_string())
         .env_clear()
@@ -134,7 +151,7 @@ fn put(
     let done = answer(command.spawn()?, question, limit + MARGIN);
     crate::process::end(&confine::recorded(&outer.path().join(PROCESSES)));
     let (well, out) = done.ok_or_else(|| failed(role, "no_answer"))?;
-    let out = String::from_utf8(out).map_err(|_| failed(role, "unreadable"))?;
+    let out = String::from_utf8(out).map_err(|_| failed(role, UNREADABLE))?;
     match well {
         true => Ok(out),
         // It is the code of an error and nothing the model wrote.
@@ -144,10 +161,11 @@ fn put(
 
 const PROCESSES: &str = "processes";
 
-/// Answers the question on stdin, in the process made for it. A failure
-/// leaves its code where the answer would be.
-pub fn answer_here(role: &str, outer: &Path, limit: Duration) -> bool {
-    let (well, text) = match carry_out(role, outer, limit) {
+/// Answers the question on stdin as the model of the role that has this digest,
+/// in the process made for it. A failure leaves its code where the answer would
+/// be.
+pub fn answer_here(role: &str, model: &str, outer: &Path, limit: Duration) -> bool {
+    let (well, text) = match carry_out(role, model, outer, limit) {
         Ok(text) => (true, text),
         Err(error) => (false, error.code().into()),
     };
@@ -156,11 +174,11 @@ pub fn answer_here(role: &str, outer: &Path, limit: Duration) -> bool {
     well && written.is_ok()
 }
 
-fn carry_out(role: &str, outer: &Path, limit: Duration) -> Result<String> {
+fn carry_out(role: &str, model: &str, outer: &Path, limit: Duration) -> Result<String> {
     let places = Places::from_env()?;
     let config = Config::read(&places.config())?;
     let role = Role::parse(role).ok_or_else(|| Error::Malformed("no such role".into()))?;
-    let agent = config.models.of(role).ok_or(Error::Unknown("role"))?;
+    let agent = chosen(&config, role, model)?;
     let mut question = String::new();
     std::io::stdin().read_to_string(&mut question)?;
 
@@ -200,6 +218,14 @@ fn carry_out(role: &str, outer: &Path, limit: Duration) -> Result<String> {
         Ok(None) => Err(Error::Agent("no answer in time".into())),
         Err(error) => Err(standing::error_of(&error)),
     }
+}
+
+/// The settings may have changed since the model was chosen, and another one
+/// must not answer in its name.
+fn chosen<'a>(config: &'a Config, role: Role, model: &str) -> Result<&'a Agent> {
+    let mut agents = config.models.of(role).iter();
+    let found = agents.find(|agent| standing::digest_of(agent) == model);
+    found.ok_or(Error::Unknown("model"))
 }
 
 struct Question {
@@ -307,6 +333,24 @@ mod tests {
         for wrong in ["", "{", "} {", "no", "[1]", "{a}"] {
             assert!(object(wrong).is_none(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn the_model_that_was_chosen_answers_also_where_the_list_changed_since() {
+        let of = |triage: &str| {
+            let text = format!("[models]\nsecretary.kind = \"claude\"\ntriage = [{triage}]");
+            Config::parse(&text).unwrap()
+        };
+        let (near, far) = (
+            r#"{ kind = "pi", model = "near" }"#,
+            r#"{ kind = "claude" }"#,
+        );
+        let before = of(&format!("{near}, {far}"));
+        let model = standing::digest_of(&before.models.triage[1]);
+        let turned = of(&format!("{far}, {near}"));
+        let found = chosen(&turned, Role::Triage, &model).unwrap();
+        assert_eq!(found.kind, AgentKind::Claude);
+        assert!(chosen(&of(near), Role::Triage, &model).is_err());
     }
 
     /// Tells how much of a window is spent and answers.

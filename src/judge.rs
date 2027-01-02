@@ -34,13 +34,13 @@ pub fn judge(
         }
     }
     let question = question(request, policy, &memories);
-    let times = config.models.of(Role::Gate).map_or(1, Agent::times);
+    let times = config.models.gate.as_ref().map_or(1, Agent::times);
     let began = Instant::now();
     each_time(
         times,
         ask::LIMIT,
         || began.elapsed(),
-        |left| ask::ask_within(places, config, Role::Gate, &question, left),
+        |left| ask::ask_within(places, config, Role::Gate, &question, left).map(|one| one.text),
     )
 }
 

@@ -95,7 +95,8 @@ but a view of memories and documents, in one direction. See
 
 ## Models
 
-The person chooses for each role which agent and which model serve it. All go through acp-adapter, so Claude Code, Codex and
+The person chooses for each role which agent and which model serve it, and for
+Triage [several](#several-models-for-a-role) if they like. All go through acp-adapter, so Claude Code, Codex and
 Pi serve every role.
 
 | Role | Sees | Can do |
@@ -116,6 +117,42 @@ run, with nothing opened but its own login. It is also started without what
 an agent is usually told and no answer needs, such as how to program and
 which skills there are. That was most of what a short question cost. Pi is
 still started with its own instructions.
+
+### Several models for a role
+
+A model on a computer at home is asleep at times, and a plan can be spent. So
+the person can name several models for Triage, in the order they prefer. Each
+other role has one. Nothing but this list says what is asked: no kind of agent
+is preferred, and none is added that the person did not name.
+
+- **An answer settles the question, whatever it says.** That holds for one that
+  cannot be read as well. Otherwise whoever writes what arrives could write it
+  so that a careful model stumbles and a careless one judges.
+- **The next one is asked only when this one cannot answer at all.** A missing
+  login, an ended plan, a spent usage limit, a missing program and a used up
+  number of calls say so themselves. Every other failure, such as no answer in
+  time, can come of the question. So the model is then asked something short and
+  fixed. When it answers that, the question counts as one nobody judged and is
+  asked again [a little later](starting-and-finishing.md#triage). When it says
+  nothing within half a minute, the next one gets the question.
+- **One that cannot answer is passed over for a while**, so that not every
+  question waits for it: for five minutes, then ten, twenty and thirty, and for
+  an hour where its login, its plan or its usage limit is the reason. Where it
+  is the login or the plan, those that certainly use the same login are passed
+  over with it. A usage limit can be that of one model alone. A new login ends
+  that sooner, and other settings begin anew.
+- **No question tries out whether it is back.** The first one after that time
+  goes to the model that works, and the short one goes to the other beside it.
+  Once that is answered, the next question goes there again. While nothing
+  arrives, nothing is asked.
+- **Each gets two minutes, and all of them five.**
+- **What is counted is counted for each model**, wherever it stands in the
+  list, the short question too.
+
+Words that keep a model busy for long could still make it miss the short
+question as well. That is why each model in the list has to be one the person
+would let judge alone. Each item tells [which model](../spec/akasha.md#items)
+judged it.
 
 ## Where to read on
 

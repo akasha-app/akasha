@@ -40,9 +40,10 @@ usage: akasha <command>
                            all and ends every login
   erase                    remove for good what must not be kept, with
                            {\"find\":\"…\"} or {\"ids\":[\"…\"]} on stdin
-  agent [<role>] [-- <argument>...]
+  agent [<role> [<place>]] [-- <argument>...]
                            start the agent of a role by hand with the state the
-                           unattended runs use, to sign it in; this start is
+                           unattended runs use, to sign it in; where the role
+                           has several models, 2 is the second; this start is
                            not confined
   install service          have `akasha serve` start when you log in, and start it
                            now; again after an update, to start it anew
@@ -298,14 +299,14 @@ fn internal() -> Option<ExitCode> {
                 Err(error) => error,
             }
         }
-        ("__ask", [role, outer, limit]) => {
+        ("__ask", [role, model, outer, limit]) => {
             let limit = Duration::from_millis(limit.to_str()?.parse().ok()?);
-            return Some(
-                match ask::answer_here(role.to_str()?, Path::new(outer), limit) {
-                    true => ExitCode::SUCCESS,
-                    false => ExitCode::FAILURE,
-                },
-            );
+            let (role, model) = (role.to_str()?, model.to_str()?);
+            let answered = ask::answer_here(role, model, Path::new(outer), limit);
+            return Some(match answered {
+                true => ExitCode::SUCCESS,
+                false => ExitCode::FAILURE,
+            });
         }
         ("agent", args) => match by_hand(args) {
             Ok(never) => match never {},
@@ -326,8 +327,8 @@ fn internal() -> Option<ExitCode> {
     Some(ExitCode::FAILURE)
 }
 
-/// Starts the agent of a role. `--` keeps the agent's own arguments apart
-/// from the role.
+/// Starts the agent of a role, by its place where the role has several. `--`
+/// keeps the agent's own arguments apart from the role.
 fn by_hand(args: &[OsString]) -> Result<std::convert::Infallible> {
     let (role, args) = match args {
         [first, rest @ ..] if first != "--" => {
@@ -336,6 +337,9 @@ fn by_hand(args: &[OsString]) -> Result<std::convert::Infallible> {
         }
         args => (Role::Secretary, args),
     };
+    let place = args.first().and_then(|first| first.to_str()?.parse().ok());
+    let args = &args[usize::from(place.is_some())..];
+    let place: usize = place.unwrap_or(1);
     let args = match args {
         [first, rest @ ..] if first == "--" => rest,
         [] => &[],
@@ -343,8 +347,12 @@ fn by_hand(args: &[OsString]) -> Result<std::convert::Infallible> {
     };
     let places = Places::from_env()?;
     let config = Config::read(&places.config())?;
-    let agent = config.models.of(role);
-    run::by_hand(&places, role, agent.ok_or(Error::Unknown("role"))?, args)
+    let of_role = config.models.of(role);
+    if of_role.is_empty() {
+        return Err(Error::Unknown("role"));
+    }
+    let agent = place.checked_sub(1).and_then(|at| of_role.get(at));
+    run::by_hand(&places, role, agent.ok_or(Error::Unknown("model"))?, args)
 }
 
 fn print(text: &str) -> ExitCode {

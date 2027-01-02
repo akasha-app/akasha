@@ -905,6 +905,35 @@ fn what_is_written_to_mislead_the_secretary_reaches_it_marked_and_is_logged() {
 
 #[test]
 #[ignore = "needs a machine outside any sandbox"]
+fn another_model_judges_while_the_first_cannot_answer() {
+    let models = format!(
+        r#"
+        secretary = {{ kind = "pi", program = "/usr/bin/false" }}
+        triage = [
+          {{ kind = "pi", model = "away", program = "/usr/bin/false" }},
+          {{ kind = "pi", model = "there", program = {STAND_IN:?} }},
+        ]
+        "#
+    );
+    let lab = Lab::with(&std::env::temp_dir(), &models);
+    lab.receive_in_channel(0, json!({ "mentions": true, "text": "Is PX-17 dry?" }));
+    let lab = lab.start();
+    let item = || lab.inbox().item(1).unwrap().unwrap();
+    lab.until(|_| item().state != State::Unread);
+    assert!(item().unchecked.is_none());
+    assert_eq!(item().checked_by.as_deref(), Some("pi there"));
+    let status = lab.answer(&["status"]);
+    assert_eq!(status["models"][0]["passed_over"]["code"], "agent_failed");
+    assert_eq!(
+        status["models"][0]["used"], 2,
+        "with what it is tried out by"
+    );
+    assert!(status["models"][1].get("passed_over").is_none());
+    assert!(status["problems"].get("triage").is_none());
+}
+
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
 fn what_the_check_gives_no_answer_about_reaches_the_secretary_unchecked() {
     let models = format!(
         r#"
@@ -1239,6 +1268,34 @@ fn a_triage_model_that_keeps_failing_is_told_of() {
     });
     lab.receive_in_channel(2, json!({ "text": "SECRET" }));
     lab.until(|status| status["problems"]["triage"] == "no_program");
+}
+
+#[test]
+fn a_role_is_a_problem_only_when_none_of_its_models_can_answer() {
+    let models = r#"
+        secretary = { kind = "pi", program = "/usr/bin/false" }
+        triage = [
+          { kind = "pi", model = "near", program = "/nowhere/pi" },
+          { kind = "pi", model = "far", program = "/nowhere/pi", per_day = 5 },
+        ]
+        [triage]
+        gather = "0s"
+        "#;
+    let lab = Lab::with(&std::env::temp_dir(), models);
+    lab.receive(false);
+    let lab = lab.start();
+    let status = lab.until(|status| status["problems"]["triage"] == "no_program");
+    for (model, name) in status["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["pi near", "pi far"])
+    {
+        assert_eq!(model["model"], name);
+        assert_eq!(model["passed_over"]["code"], "no_program");
+    }
+    assert_eq!(status["models"][1]["limit"], 5);
+    lab.until(|_| lab.item_is(1, State::Later));
 }
 
 #[test]

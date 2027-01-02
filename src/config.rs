@@ -5,8 +5,11 @@ use crate::prefilter::Endpoint;
 use crate::senses;
 use crate::tasks;
 use jiff::civil::Time;
+use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
+use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
+use std::fmt;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::os::unix::ffi::OsStrExt;
@@ -47,13 +50,14 @@ pub struct Config {
 }
 
 /// Who serves each role. Without a model for Triage everything waits until
-/// later, and without one for Gate every question goes to the person.
+/// later, and without one for Gate every question goes to the person. Several
+/// stand in the order in which they are tried.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Models {
     pub secretary: Agent,
-    #[serde(default)]
-    pub triage: Option<Agent>,
+    #[serde(default, deserialize_with = "one_or_more")]
+    pub triage: Vec<Agent>,
     #[serde(default)]
     pub gate: Option<Agent>,
     /// Without one the secretary hands no work to others.
@@ -89,11 +93,11 @@ impl Role {
 }
 
 impl Models {
-    pub fn of(&self, role: Role) -> Option<&Agent> {
+    pub fn of(&self, role: Role) -> &[Agent] {
         match role {
-            Role::Secretary => Some(&self.secretary),
-            Role::Triage => self.triage.as_ref(),
-            Role::Gate => self.gate.as_ref(),
+            Role::Secretary => std::slice::from_ref(&self.secretary),
+            Role::Triage => &self.triage,
+            Role::Gate => self.gate.as_slice(),
         }
     }
 }
@@ -163,11 +167,46 @@ impl Agent {
             .unwrap_or_else(|| self.kind.name().into())
     }
 
+    /// What the person calls it in the settings.
+    pub fn name(&self) -> String {
+        match &self.model {
+            Some(model) => format!("{} {model}", self.kind.name()),
+            None => self.kind.name().into(),
+        }
+    }
+
     pub fn hosts(&self) -> Vec<String> {
         let mut hosts: Vec<String> = self.kind.hosts().iter().map(|h| (*h).into()).collect();
         hosts.extend(self.hosts.iter().cloned());
         hosts
     }
+}
+
+/// One table, or a list of them that is not empty.
+fn one_or_more<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Agent>, D::Error> {
+    struct Listed;
+
+    impl<'de> Visitor<'de> for Listed {
+        type Value = Vec<Agent>;
+
+        fn expecting(&self, to: &mut fmt::Formatter) -> fmt::Result {
+            to.write_str("a model or a list of models")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Vec<Agent>, A::Error> {
+            Agent::deserialize(MapAccessDeserializer::new(map)).map(|one| vec![one])
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Vec<Agent>, A::Error> {
+            let all = Vec::<Agent>::deserialize(SeqAccessDeserializer::new(seq))?;
+            match all.is_empty() {
+                true => Err(A::Error::invalid_length(0, &self)),
+                false => Ok(all),
+            }
+        }
+    }
+
+    from.deserialize_any(Listed)
 }
 
 /// The person's own agent, which the secretary hands work to. It runs as the
@@ -501,7 +540,7 @@ impl Config {
                 return wrong("triage.prefilter.said must lie between 0 and 1");
             }
         }
-        let has_times = |role| self.models.of(role).is_some_and(|one| one.times.is_some());
+        let has_times = |role| self.models.of(role).iter().any(|one| one.times.is_some());
         if has_times(Role::Secretary) || has_times(Role::Triage) {
             return wrong("times belongs to models.gate alone");
         }
@@ -541,6 +580,12 @@ fn gone(text: &str) -> Option<&'static str> {
         return Some(
             "runs.stay is no longer read: clerks wait for what arrives as [clerks] sets; remove it",
         );
+    }
+    let models = table.get("models").and_then(toml::Value::as_table);
+    let lists =
+        |role: &str| models.is_some_and(|all| all.get(role).is_some_and(|of| of.is_array()));
+    if ["secretary", "gate", "crew"].into_iter().any(lists) {
+        return Some("only models.triage takes a list of models; name one for each other role");
     }
     let triage = table.get("triage")?.as_table()?;
     if triage.contains_key("gather_attended") {
@@ -861,7 +906,7 @@ mod tests {
             ["api.anthropic.com", "platform.claude.com"]
         );
         assert_eq!(secretary.per_day, None, "its usage limits hold it");
-        assert!(config.models.of(Role::Triage).is_none());
+        assert!(config.models.of(Role::Triage).is_empty());
         assert!(config.folders.write.is_empty());
         assert_eq!(config.web.origin(), "http://localhost:4173");
         let senses = config.senses();
@@ -878,9 +923,9 @@ mod tests {
             gate = { kind = "pi" }
         "#;
         let models = Config::parse(text).unwrap().models;
-        let triage = models.of(Role::Triage).unwrap();
+        let triage = &models.of(Role::Triage)[0];
         assert_eq!((triage.kind, triage.per_day), (AgentKind::Codex, Some(7)));
-        let gate = models.of(Role::Gate).unwrap();
+        let gate = &models.of(Role::Gate)[0];
         assert_eq!((gate.kind, gate.per_day), (AgentKind::Pi, None));
     }
 
@@ -888,7 +933,7 @@ mod tests {
     fn only_the_gate_model_is_asked_more_than_once_and_within_reason() {
         let gate = |times: &str| {
             let config = with(&format!("models.gate = {{ kind = \"pi\"{times} }}"))?;
-            Ok::<_, Error>(config.models.of(Role::Gate).unwrap().times())
+            Ok::<_, Error>(config.models.of(Role::Gate)[0].times())
         };
         assert_eq!(gate("").unwrap(), 1);
         for (times, asked) in [(", times = 1", 1), (", times = 5", 5)] {
@@ -903,6 +948,36 @@ mod tests {
         }
         let secretary = "models.secretary = { kind = \"claude\", times = 2 }";
         assert!(Config::parse(secretary).is_err());
+    }
+
+    #[test]
+    fn triage_takes_several_models_in_their_order() {
+        let of = |text: &str| {
+            let config = Config::parse(&format!("models.secretary.kind = \"claude\"\n{text}"));
+            let models = config.unwrap().models;
+            let names = models.triage.iter().map(Agent::name);
+            names.collect::<Vec<_>>()
+        };
+        let in_line =
+            r#"models.triage = [{ kind = "pi", model = "near/small" }, { kind = "claude" }]"#;
+        let apart = "[[models.triage]]\nkind = \"pi\"\nmodel = \"near/small\"\n[[models.triage]]\nkind = \"claude\"";
+        for text in [in_line, apart] {
+            assert_eq!(of(text), ["pi near/small", "claude"]);
+        }
+        assert_eq!(of("models.triage.kind = \"codex\""), ["codex"]);
+    }
+
+    #[test]
+    fn a_list_of_models_that_cannot_be_followed_is_an_error() {
+        let wrong = |text: &str| with(text).unwrap_err().to_string();
+        assert!(wrong("models.triage = []").contains("line 2"));
+        assert!(wrong("models.triage = [{ kind = \"pi\", modell = \"x\" }]").contains("line 2"));
+        for role in ["gate", "crew"] {
+            let error = wrong(&format!("models.{role} = [{{ kind = \"pi\" }}]"));
+            assert!(error.contains("only models.triage"), "{error}");
+        }
+        let secretary = Config::parse("[[models.secretary]]\nkind = \"claude\"").unwrap_err();
+        assert!(secretary.to_string().contains("only models.triage"));
     }
 
     #[test]

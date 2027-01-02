@@ -11,7 +11,7 @@ use crate::variables;
 use acp_adapter::acp::{self, ErrorCode};
 use jiff::Timestamp;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::time::SystemTime;
@@ -117,12 +117,11 @@ fn is_over(
     config: &Config,
     standings: &[Standing],
 ) -> bool {
-    let of_login = [Error::SignedOut.code(), Error::Unpaid.code()];
-    if !of_login.contains(&failure.code.as_str()) {
-        // A login is written anew each time it is renewed, which gives no
-        // further usage. Another key does.
-        let is_of_key = failure.code == Error::UsageLimit.code();
-        return is_of_key && login.has_new_variables(places, failure.last);
+    if login.is_renewed(places, &failure.code, failure.last) {
+        return true;
+    }
+    if !needs_login(&failure.code) {
+        return false;
     }
     // One that is set for `akasha serve` alone is not seen by `akasha status`,
     // and so is not counted on.
@@ -132,7 +131,35 @@ fn is_over(
         login_of_standing(config, other).is_some_and(|other| other.is(login, has_token))
             && other.worked.is_some_and(|at| at > failure.last)
     };
-    standings.iter().any(works) || login.is_new(places, failure.last)
+    standings.iter().any(works)
+}
+
+/// Whether a login that was renewed or paid for changes it.
+pub(crate) fn needs_login(code: &str) -> bool {
+    [Error::SignedOut.code(), Error::Unpaid.code()].contains(&code)
+}
+
+/// Whether the login, or what its plan gives, is the reason.
+pub(crate) fn is_of_login(code: &str) -> bool {
+    needs_login(code) || code == Error::UsageLimit.code()
+}
+
+/// Whether the login or key of the model changed since it failed with the
+/// code, where that can be the reason.
+pub(crate) fn is_renewed(
+    places: &Places,
+    role: Role,
+    agent: &Agent,
+    code: &str,
+    since: Timestamp,
+) -> bool {
+    Login::Ours(role, std::slice::from_ref(agent)).is_renewed(places, code, since)
+}
+
+/// Whether both models of the role certainly use the same login.
+pub(crate) fn share_login(role: Role, one: &Agent, other: &Agent) -> bool {
+    let login = |agent| Login::Ours(role, std::slice::from_ref(agent));
+    login(one).is(&login(other), false)
 }
 
 /// Forgets the failures that are over though the agent itself did not work
@@ -166,7 +193,7 @@ const TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 
 /// Whose login an agent uses: one of Akasha's, or the person's own.
 enum Login<'a> {
-    Ours(Role, &'a Agent),
+    Ours(Role, &'a [Agent]),
     Persons,
 }
 
@@ -175,7 +202,8 @@ fn login_of<'a>(config: &'a Config, who: &str) -> Option<Login<'a>> {
         return config.models.crew.as_ref().map(|_| Login::Persons);
     }
     let role = Role::parse(who)?;
-    config.models.of(role).map(|agent| Login::Ours(role, agent))
+    let agents = config.models.of(role);
+    (!agents.is_empty()).then_some(Login::Ours(role, agents))
 }
 
 /// Nothing where the agent was started by other settings than it is now.
@@ -194,46 +222,83 @@ fn settings_of(config: &Config, who: &str) -> Option<String> {
         let crew = config.models.crew.as_ref()?;
         json!([crew.kind.name(), crew.program(), crew.model])
     } else {
-        let agent = config.models.of(Role::parse(who)?)?;
-        json!([agent.kind.name(), agent.program(), agent.model, agent.env])
+        let told =
+            |agent: &Agent| json!([agent.kind.name(), agent.program(), agent.model, agent.env]);
+        match config.models.of(Role::parse(who)?) {
+            [] => return None,
+            [only] => told(only),
+            several => several.iter().map(told).collect(),
+        }
     };
-    let digest = Sha256::digest(all.to_string());
-    Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    Some(digest(&all))
+}
+
+/// Tells one model of a role apart from the others, wherever it stands among
+/// them.
+pub(crate) fn digest_of(agent: &Agent) -> String {
+    let Agent {
+        kind, model, env, ..
+    } = agent;
+    digest(&json!([
+        kind.name(),
+        agent.program(),
+        model,
+        env,
+        agent.hosts
+    ]))
+}
+
+fn digest(value: &Value) -> String {
+    let digest = Sha256::digest(value.to_string());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl Login<'_> {
-    /// Whether both certainly use the same one. A variable can hold another
+    /// Whether all of these certainly use one of the others. A variable can hold another
     /// key, and Pi has one for each provider, which the model names. Who
     /// judges is signed in apart from the secretary, unless both are given the
     /// token that Claude Code prefers to a login.
     fn is(&self, other: &Self, has_token: bool) -> bool {
-        let (Self::Ours(role, one), Self::Ours(as_role, other)) = (self, other) else {
+        let (Self::Ours(role, ones), Self::Ours(as_role, others)) = (self, other) else {
             return false;
         };
         let is_judge = |role: &Role| *role != Role::Secretary;
-        let is_told = one.kind == AgentKind::Claude && one.env.iter().any(|name| name == TOKEN);
-        one.kind == other.kind
-            && (is_judge(role) == is_judge(as_role) || (has_token && is_told))
-            && one.env == other.env
-            && (one.kind != AgentKind::Pi || one.model == other.model)
+        let is_same = |one: &Agent, other: &Agent| {
+            let is_told = one.kind == AgentKind::Claude && one.env.iter().any(|name| name == TOKEN);
+            one.kind == other.kind
+                && (is_judge(role) == is_judge(as_role) || (has_token && is_told))
+                && one.env == other.env
+                && (one.kind != AgentKind::Pi || one.model == other.model)
+        };
+        let is_among = |one: &Agent| others.iter().any(|other| is_same(one, other));
+        ones.iter().all(is_among)
+    }
+
+    fn is_renewed(&self, places: &Places, code: &str, since: Timestamp) -> bool {
+        // A login is written anew each time it is renewed, which gives no
+        // further usage. Another key does.
+        (needs_login(code) && self.is_new(places, since))
+            || (is_of_login(code) && self.has_new_variables(places, since))
     }
 
     fn is_new(&self, places: &Places, since: Timestamp) -> bool {
-        let Self::Ours(role, agent) = self else {
+        let Self::Ours(role, agents) = self else {
             return false;
         };
-        let state = places.agent(*role, agent.kind);
-        let mut files = [".credentials.json", "auth.json"].iter();
-        files.any(|name| is_newer(&state.join(name), since))
-            || self.has_new_variables(places, since)
+        let is_new = |agent: &Agent| {
+            let state = places.agent(*role, agent.kind);
+            let mut files = [".credentials.json", "auth.json"].iter();
+            files.any(|name| is_newer(&state.join(name), since))
+        };
+        agents.iter().any(is_new)
     }
 
     /// Whether the variables changed, one of which can hold its key.
     fn has_new_variables(&self, places: &Places, since: Timestamp) -> bool {
-        let Self::Ours(_, agent) = self else {
+        let Self::Ours(_, agents) = self else {
             return false;
         };
-        !agent.env.is_empty() && is_newer(&places.variables(), since)
+        agents.iter().any(|agent| !agent.env.is_empty()) && is_newer(&places.variables(), since)
     }
 }
 
