@@ -477,6 +477,11 @@ ones mixed, nor a page that is missing:
   libraries that the program holds. They ship no letters of their own.
 - A text whose frame stays silent is shown as it was typed, so a question can
   always be read and answered.
+- A run is drawn as a chat in a second frame like it, which may also start the
+  program that it carries to read Markdown. Nothing can be typed there, and an
+  address that is pressed in it is shown whole before it opens.
+- What drawing a text hides is told of by the page, above the frame. Whoever
+  wrote the text can neither take that away nor write another.
 - A frame tells its height only once it has drawn, and what stands below it
   moves then. For a moment after that, a press of the pointer there is dropped,
   as it may have been meant for another button. The keyboard is never held.

@@ -1,14 +1,23 @@
 import type { JSX } from "@solidjs/web";
-import { createEffect, createSignal, flush, onCleanup, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  flush,
+  onCleanup,
+  Show,
+} from "solid-js";
 import { Modal } from "../src/dialog.tsx";
 import { t } from "../src/language.ts";
 import { look } from "../src/look.ts";
 import { isMarked } from "./body.ts";
+import { Caution, Original } from "./caution.tsx";
 import type { ReaderShows } from "./frame/protocol.ts";
 import { Frame } from "./frame.tsx";
 import { isOneOf, pacing, WITHIN } from "./heard.ts";
+import { type Found, inspect } from "./hidden.ts";
 
-const openOut = (to: string) =>
+export const openOut = (to: string) =>
   window.open(to, "_blank", "noopener,noreferrer");
 
 /** Of all texts together, so that two frames cannot take turns. */
@@ -20,7 +29,7 @@ const figuresIn = (html: string) =>
     .querySelectorAll(".preprocessed-mermaid").length;
 
 /** Turns between what a text looks like and what was written. */
-const Views = (props: {
+export const Views = (props: {
   raw: boolean;
   turn: (raw: boolean) => void;
   copy?: string;
@@ -123,9 +132,12 @@ interface Written {
   keepsLines?: boolean;
   /** Whether it is about to leave: nothing of it may go unseen. */
   goesOut?: boolean;
+  /** Whether the secretary, the crew or the person wrote it. They may well
+   * speak to an AI in plain sight. */
+  isOurs?: boolean;
 }
 
-const Drawn = (props: Written & { html: string }) => {
+const Drawn = (props: Written & { found: Found; plain: () => JSX.Element }) => {
   const [isRaw, setRaw] = createSignal(false);
   const [isLate, setLate] = createSignal(false);
   const [isThere, setThere] = createSignal(false);
@@ -134,13 +146,14 @@ const Drawn = (props: Written & { html: string }) => {
   let release: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(release));
   const enlarge = (figure: number) => {
-    if (!isOneOf(figure, figuresIn(props.html))) return;
+    if (!isOneOf(figure, figuresIn(props.html ?? ""))) return;
     if (pace.take(performance.now())) setLarge(figure);
     else if (!isHeld()) {
       setHeld(true);
       release = setTimeout(() => setHeld(false), WITHIN);
     }
   };
+  let marked = -1;
   let box: HTMLDivElement | undefined;
   let drawn: HTMLDivElement | undefined;
   let sheet: HTMLDivElement | undefined;
@@ -148,44 +161,69 @@ const Drawn = (props: Written & { html: string }) => {
     show: "text",
     look: look(),
     text: props.text,
-    html: props.html,
+    html: props.html ?? "",
     isLead: props.lead,
     isOwn: props.own,
     keepsLines: props.keepsLines,
     goesOut: props.goesOut,
     only,
   });
-  createEffect(isThere, (there) => {
-    if (there) return;
-    // A frame that is out of sight tells no height, and lacks nothing.
-    const timer = setInterval(
-      () => box?.checkVisibility() && setLate(true),
-      PATIENCE,
-    );
-    return () => clearInterval(timer);
-  });
+  createEffect(
+    () => isThere() || !props.html,
+    (there) => {
+      if (there) return;
+      // A frame that is out of sight tells no height, and lacks nothing.
+      const timer = setInterval(
+        () => box?.checkVisibility() && setLate(true),
+        PATIENCE,
+      );
+      return () => clearInterval(timer);
+    },
+  );
   const turn = (raw: boolean) => {
     const head = box?.querySelector(".views");
     if (box && head) holding(head, box, () => setRaw(raw));
   };
+  const toMark = () => {
+    if (!isRaw()) {
+      turn(true);
+      marked = -1;
+    }
+    const marks = box?.querySelectorAll<HTMLElement>(".typed mark") ?? [];
+    marked = (marked + 1) % Math.max(1, marks.length);
+    marks[marked]?.scrollIntoView({ block: "center" });
+    marks[marked]?.focus({ preventScroll: true });
+  };
   return (
     <div class="prose" ref={box}>
       <Views raw={isRaw()} turn={turn} copy={props.text} />
-      <div class="drawn" ref={drawn} hidden={isRaw()}>
-        <Frame
-          title={t("The text", "本文")}
-          shows={shows()}
-          height={(height) => {
-            // Not an attribute: the policy of the page lets no style be
-            // written into it, and the script may still set one.
-            drawn?.style.setProperty("height", `${height}px`);
-            setThere(true);
-          }}
-          isLate={isLate() && !isThere()}
-          open={openOut}
-          enlarge={enlarge}
-        />
-      </div>
+      <Caution
+        of={props.found}
+        isRaw={isRaw()}
+        look={toMark}
+        isWhole={props.goesOut}
+      />
+      <Show
+        when={props.html}
+        fallback={<div hidden={isRaw()}>{props.plain()}</div>}
+      >
+        <div class="drawn" ref={drawn} hidden={isRaw()}>
+          <Frame
+            name="reader"
+            title={t("The text", "本文")}
+            shows={shows()}
+            height={(height) => {
+              // Not an attribute: the policy of the page lets no style be
+              // written into it, and the script may still set one.
+              drawn?.style.setProperty("height", `${height}px`);
+              setThere(true);
+            }}
+            isLate={isLate() && !isThere()}
+            open={openOut}
+            enlarge={enlarge}
+          />
+        </div>
+      </Show>
       <p class="held-off" role="status">
         {isHeld()
           ? t(
@@ -199,8 +237,17 @@ const Drawn = (props: Written & { html: string }) => {
         close={() => setLarge(undefined)}
         title={t("Figure", "図")}
       >
+        <Caution
+          of={props.found}
+          isRaw={false}
+          look={() => {
+            setLarge(undefined);
+            toMark();
+          }}
+        />
         <div class="enlarged" ref={sheet}>
           <Frame
+            name="reader"
             title={t("Figure", "図")}
             shows={shows(large())}
             height={(height) =>
@@ -216,8 +263,8 @@ const Drawn = (props: Written & { html: string }) => {
           </button>
         </div>
       </Modal>
-      <Show when={isRaw() || (isLate() && !isThere())}>
-        <pre class="typed">{props.text}</pre>
+      <Show when={isRaw() || (!!props.html && isLate() && !isThere())}>
+        <Original text={props.text} of={props.found} />
       </Show>
     </div>
   );
@@ -230,16 +277,16 @@ export const Prose = (
     plain?: JSX.Element;
   },
 ) => {
+  const found = createMemo(() =>
+    inspect(props.text, props.html, props.isOurs || props.own),
+  );
+  const plain = () =>
+    props.plain ?? (
+      <p class={["as-typed", { lead: !!props.lead }]}>{props.text}</p>
+    );
   return (
-    <Show
-      when={isMarked(props.html) && props.html}
-      fallback={
-        props.plain ?? (
-          <p class={["as-typed", { lead: !!props.lead }]}>{props.text}</p>
-        )
-      }
-    >
-      {(html) => <Drawn {...props} html={html()} />}
+    <Show when={isMarked(props.html) || found().level} fallback={plain()}>
+      <Drawn {...props} found={found()} plain={plain} />
     </Show>
   );
 };

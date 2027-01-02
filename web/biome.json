@@ -1,6 +1,6 @@
 {
   "files": {
-    "includes": ["**", "!dist", "!dist-new", "!src/icons.ts"]
+    "includes": ["**", "!dist", "!dist-new", "!src/icons.ts", "!new/icons.ts"]
   },
   "formatter": {
     "indentStyle": "space"

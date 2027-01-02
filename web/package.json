@@ -5,13 +5,15 @@
   "packageManager": "bun@1.4.5",
   "scripts": {
     "build": "bun --bun vite build",
-    "build:new": "bun --bun vite build -c vite.new.config.ts && bun --bun vite build -c vite.new.config.ts --mode reader",
+    "build:new": "bun --bun vite build -c vite.new.config.ts && bun --bun vite build -c vite.new.config.ts --mode reader && bun --bun vite build -c vite.new.config.ts --mode chat",
     "check": "tsc --noEmit",
     "format": "biome check --write .",
     "lint": "biome ci --error-on-warnings .",
     "test": "bun test"
   },
   "dependencies": {
+    "@adroit-app/chat-core": "0.34.0",
+    "@adroit-app/chat-ui": "0.34.0",
     "@arto-app/markdown": "0.51.2",
     "@kobalte/core": "2.2.0",
     "@solidjs/vite-plugin": "3.0.1",
