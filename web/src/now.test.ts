@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  isBelow,
   type Now,
   outcomeWords,
   problemWords,
@@ -73,6 +74,18 @@ test("agents that cannot work are told of by reason, with what waits", () => {
   expect(all[1]?.why).toContain("agent_failed");
   expect(all[1]?.why).not.toContain("wait for an answer");
   expect(warnings(now())).toEqual([]);
+});
+
+test("a question of the Mac that holds Gate up is told of above each page", () => {
+  const asks = { what: "gate", code: "asks_for_key", words: "" };
+  const starts = { ...asks, code: "starting" };
+  const unable = [{ who: "crew", code: "unpaid", since: started }];
+  const all = warnings(now({ problems: [asks], unable }));
+  expect(all).toHaveLength(2);
+  expect(all[0]?.title).toContain("Answer the question");
+  expect(all[0]?.why).toContain("nothing reaches you");
+  expect(warnings(now({ problems: [starts] }))).toEqual([]);
+  expect([asks, starts].filter(isBelow)).toEqual([starts]);
 });
 
 test("each agent is signed in by a command of its own", () => {

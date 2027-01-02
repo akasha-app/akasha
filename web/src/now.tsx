@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import { span, t, time } from "./language.ts";
 import {
+  isBelow,
   type Now,
   outcomeWords,
   problemWords,
@@ -87,7 +88,7 @@ export function NowPage(props: { now: Now }) {
     <article class="now">
       <h1>{t("Now", "いま")}</h1>
       <p class="lead">{summary(props.now)}</p>
-      <Problems of={props.now.problems.map(problemWords)} />
+      <Problems of={props.now.problems.filter(isBelow).map(problemWords)} />
       <div class="columns">
         <div>
           <Show when={waits(props.now)}>

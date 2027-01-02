@@ -144,7 +144,7 @@ function Status() {
   );
 }
 
-/** That the secretary or a helper of it cannot work, above every page. */
+/** What keeps Akasha from its work until the person acts, above every page. */
 const Unable = () => (
   <div class="warnings" role="alert">
     <For each={warningsNow()} keyed={(one) => one.title}>

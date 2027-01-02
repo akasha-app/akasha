@@ -32,7 +32,7 @@ import {
 } from "./desk.ts";
 import { Confirm } from "./dialog.tsx";
 import { t, time } from "./language.ts";
-import { problemWords } from "./now.ts";
+import { isBelow, problemWords } from "./now.ts";
 import { signed } from "./passkey.ts";
 import type { Task } from "./records.ts";
 import { go, one } from "./route.ts";
@@ -799,7 +799,9 @@ const Trouble = (props: { desk: Desk }) => (
   <>
     <Problems
       of={[
-        ...(props.desk.gate ? [problemWords(props.desk.gate)] : []),
+        ...(props.desk.gate && isBelow(props.desk.gate)
+          ? [problemWords(props.desk.gate)]
+          : []),
         ...(props.desk.stops
           ? [
               [

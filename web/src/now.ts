@@ -179,6 +179,16 @@ const gate: Record<string, () => [string, string]> = {
       "パソコンが「Akasha に鍵を使わせるか」を聞いているかもしれません。",
     ),
   ],
+  asks_for_key: () => [
+    t(
+      "Answer the question on the screen of your Mac",
+      "Mac の画面に出ている確認に答えてください",
+    ),
+    t(
+      "It is probably asking whether Akasha may use the key of Gate. With “Always Allow” it does not ask again before the next update.",
+      "Akasha に Gate の鍵を使わせてよいか、Mac が聞いているようです。「常に許可」を選ぶと、次の更新まで聞かれません。",
+    ),
+  ],
   part_ended: () => [
     t("A part of Gate ended", "Gate の一部が止まりました"),
     t("Start `akasha serve` again.", "`akasha serve` を始め直してください。"),
@@ -281,6 +291,12 @@ const reasons: Record<string, (who: string) => [string, string]> = {
   ],
 };
 
+const holdsUp = ({ what, code }: Problem) =>
+  what === "gate" && code === "asks_for_key";
+
+/** Whether a page tells of it, since the warnings above each page do not. */
+export const isBelow = (problem: Problem) => !holdsUp(problem);
+
 export interface Warning {
   title: string;
   why: string;
@@ -296,7 +312,15 @@ export function warnings(now: Now): Warning[] {
     const key = needsOwn ? `${one.code} ${one.who}` : one.code;
     byReason.set(key, [...(byReason.get(key) ?? []), one]);
   }
-  return [...byReason.values()].map((all) => {
+  const held = now.problems.filter(holdsUp).map((problem) => {
+    const [title, what] = problemWords(problem);
+    const why = t(
+      "Until then nothing reaches you from outside and nothing goes out.",
+      "答えるまで、外からは何も届かず、何も送れません。",
+    );
+    return { title, why, what };
+  });
+  const unable = [...byReason.values()].map((all) => {
     const [{ code, who }] = all as [Unable];
     const since = all.map((one) => one.since).sort()[0] as string;
     const names = all.map((one) => unableRoles[one.who]?.() ?? one.who);
@@ -335,6 +359,7 @@ export function warnings(now: Now): Warning[] {
       what: `${what}${again}`,
     };
   });
+  return [...held, ...unable];
 }
 
 /** The page in one sentence. */
