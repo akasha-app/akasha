@@ -26,6 +26,9 @@ struct Plans {
     port: u16,
     issues: Arc<Mutex<Vec<Value>>>,
     mails: Arc<Mutex<Vec<Value>>>,
+    notifications: Arc<Mutex<Vec<Value>>>,
+    /// What it answers in place of the notifications, and whether as an error.
+    instead: Arc<Mutex<Option<(&'static str, bool)>>>,
 }
 
 impl Plans {
@@ -60,6 +63,9 @@ impl Plans {
         match tool {
             "list_issues" => json!({ "issues": *issues }),
             "search_threads" => json!({ "threads": *self.mails.lock().unwrap() }),
+            "ListInboxNotifications" => {
+                listed("notifications", &self.notifications.lock().unwrap())
+            }
             "ListTeams" => {
                 let team = json!({ "id": TEAM, "name": "Studio", "key": "STU" });
                 listed("teams", &[team])
@@ -147,11 +153,16 @@ async fn answer(State(plans): State<Plans>, method: Method, uri: Uri, body: Byte
                 let refused = linear_tools::refused(tool, given.as_object().unwrap());
                 assert_eq!(refused, None);
             }
-            let made = plans.call(tool, given);
-            let text = made
-                .as_str()
-                .map_or_else(|| made.to_string(), str::to_owned);
-            json!({ "isError": false, "content": [{ "type": "text", "text": text }] })
+            let instead = *plans.instead.lock().unwrap();
+            let (text, is_error) = match instead.filter(|_| tool == "ListInboxNotifications") {
+                Some((text, is_error)) => (text.to_owned(), is_error),
+                None => {
+                    let made = plans.call(tool, given);
+                    let text = made.as_str().map(str::to_owned);
+                    (text.unwrap_or_else(|| made.to_string()), false)
+                }
+            };
+            json!({ "isError": is_error, "content": [{ "type": "text", "text": text }] })
         }
         other => panic!("nobody asks for {other}"),
     };
@@ -329,6 +340,103 @@ fn a_team_of_linear_is_allowed_only_as_it_was_named() {
     assert_eq!(plans.titles(), made);
 }
 
+/// The account as the Desk shows it, once it is so.
+fn account_once(desk: &Browser, name: &str, is_so: impl Fn(&Value) -> bool) -> Value {
+    until("the account is so", || {
+        let accounts = desk.open("/api/accounts").body;
+        let accounts: Value = serde_json::from_str(&accounts).ok()?;
+        let mut accounts = accounts["accounts"].as_array()?.iter();
+        let account = accounts.find(|one| one["name"] == name)?;
+        is_so(account).then(|| account.clone())
+    })
+}
+
+/// Linear gives more than it is asked for, and anybody can have written that.
+fn notification(n: u8, kind: &str) -> Value {
+    json!({
+        "id": format!("00000000-0000-4000-8000-{n:012}"), "type": kind,
+        "createdAt": jiff::Timestamp::now().to_string(),
+        "inboxUrl": format!("https://linear.example/inbox/{n}"),
+        "title": "Mika wrote to you", "subtitle": "Glaze the bowls",
+    })
+}
+
+fn beside_linear() -> (Lab, Browser, Plans) {
+    let linear = Plans::open();
+    linear
+        .notifications
+        .lock()
+        .unwrap()
+        .push(notification(1, "issueAssignedToYou"));
+    let service = Beside::Described {
+        service: "linear",
+        port: linear.port,
+    };
+    let lab = Lab::beside("", &[service]);
+    let desk = lab.desk();
+    account_once(&desk, "linear", |one| one["listening"] == true);
+    (lab, desk, linear)
+}
+
+/// The kinds and links of what reached the Inbox, once it is so much.
+fn told_of(lab: &Lab, most: usize) -> Vec<(String, String)> {
+    let inbox = Inbox::open(&lab.places.inbox()).unwrap();
+    let all = until("it is there", || {
+        let all = inbox.latest(&[], 9).unwrap();
+        (all.len() >= most).then_some(all)
+    });
+    let told = all.iter().map(|one| {
+        let arrival = one.change.arrival.as_ref().unwrap();
+        assert!(!json!(arrival).to_string().contains("Mika"), "{arrival}");
+        assert!(!json!(arrival).to_string().contains("Glaze"), "{arrival}");
+        assert!(!one.person, "nobody knows who did it");
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        (text(&arrival["item"]["title"]), text(&arrival["link"]))
+    });
+    let mut told: Vec<_> = told.collect();
+    told.sort();
+    told
+}
+
+#[test]
+fn a_notification_of_linear_reaches_the_inbox_without_what_anybody_wrote() {
+    let (lab, _desk, linear) = beside_linear();
+    let new = notification(2, "issueMention");
+    linear.notifications.lock().unwrap().insert(0, new);
+    let expected = ("issueMention", "https://linear.example/inbox/2");
+    let expected = (expected.0.to_owned(), expected.1.to_owned());
+    assert_eq!(told_of(&lab, 1), [expected], "what was there is no news");
+}
+
+/// An account that cannot be looked at is no account that is signed out.
+#[test]
+fn a_look_at_linear_that_fails_asks_for_no_sign_in_and_loses_nothing() {
+    let (lab, desk, linear) = beside_linear();
+    let fails = [
+        ("Nothing is new.", false),
+        (
+            "page:\n count: 1\nnotifications:\n -\n  id: a\n  type: issueMention",
+            false,
+        ),
+        ("The server is busy.", true),
+    ];
+    for (n, instead) in (2..).zip(fails) {
+        *linear.instead.lock().unwrap() = Some(instead);
+        let account = account_once(&desk, "linear", |one| one["listening"] == false);
+        let tells = ["in_doubt", "signed_out", "tells_news"].map(|name| account[name] == true);
+        assert_eq!(tells, [true, false, true], "{account}");
+        assert!(account["trouble"].is_null(), "{account}");
+        let waits: Value = serde_json::from_str(&desk.open("/api/desk").body).unwrap();
+        assert_eq!(waits["signed_out"], json!([]), "{instead:?}");
+
+        let new = notification(n, "issueNewComment");
+        linear.notifications.lock().unwrap().insert(0, new);
+        *linear.instead.lock().unwrap() = None;
+        account_once(&desk, "linear", |one| one["listening"] == true);
+        assert_eq!(told_of(&lab, usize::from(n) - 1).len(), usize::from(n) - 1);
+    }
+}
+
 #[test]
 fn a_mail_that_comes_reaches_the_inbox() {
     let mailbox = Plans::open();
@@ -348,13 +456,7 @@ fn a_mail_that_comes_reaches_the_inbox() {
     };
     let lab = Lab::beside("", &[service]);
     let desk = lab.desk();
-    until("Gate looks there", || {
-        let accounts = desk.open("/api/accounts").body;
-        let accounts: Value = serde_json::from_str(&accounts).ok()?;
-        let accounts = accounts["accounts"].as_array()?;
-        let mail = accounts.iter().find(|one| one["name"] == "gmail")?;
-        (mail["listening"] == true).then_some(())
-    });
+    account_once(&desk, "gmail", |mail| mail["listening"] == true);
     // To forbid one of its tools says nothing of what may come in.
     let rule = "[[rule]]\naccount = \"gmail\"\naction = \"save_issue\"\nto = [\"*\"]\ndecision = \"never\"\n";
     std::fs::write(lab.places.rules(), rule).unwrap();

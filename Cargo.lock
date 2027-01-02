@@ -160,7 +160,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=f311ea6d1dba76fef35ba4c8ab5d4da59baf4062#f311ea6d1dba76fef35ba4c8ab5d4da59baf4062"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=41d86670c65d9c7f45e8bd544bbaceb6eb1d654f#41d86670c65d9c7f45e8bd544bbaceb6eb1d654f"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-connector-described",
@@ -181,7 +181,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=f311ea6d1dba76fef35ba4c8ab5d4da59baf4062#f311ea6d1dba76fef35ba4c8ab5d4da59baf4062"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=41d86670c65d9c7f45e8bd544bbaceb6eb1d654f#41d86670c65d9c7f45e8bd544bbaceb6eb1d654f"
 dependencies = [
  "jiff 1.1.1",
  "reqwest",
@@ -196,7 +196,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-described"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=f311ea6d1dba76fef35ba4c8ab5d4da59baf4062#f311ea6d1dba76fef35ba4c8ab5d4da59baf4062"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=41d86670c65d9c7f45e8bd544bbaceb6eb1d654f#41d86670c65d9c7f45e8bd544bbaceb6eb1d654f"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-connector-mcp",
@@ -204,6 +204,7 @@ dependencies = [
  "getrandom 0.4.4",
  "jiff 1.1.1",
  "reqwest",
+ "saphyr-parser",
  "serde",
  "serde_json",
  "sha2",
@@ -214,7 +215,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-github"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=f311ea6d1dba76fef35ba4c8ab5d4da59baf4062#f311ea6d1dba76fef35ba4c8ab5d4da59baf4062"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=41d86670c65d9c7f45e8bd544bbaceb6eb1d654f#41d86670c65d9c7f45e8bd544bbaceb6eb1d654f"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-connector-mcp",
@@ -231,7 +232,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-mcp"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=f311ea6d1dba76fef35ba4c8ab5d4da59baf4062#f311ea6d1dba76fef35ba4c8ab5d4da59baf4062"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=41d86670c65d9c7f45e8bd544bbaceb6eb1d654f#41d86670c65d9c7f45e8bd544bbaceb6eb1d654f"
 dependencies = [
  "akasha-gate-connector",
  "futures-util",
@@ -245,7 +246,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-connector-slack"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=f311ea6d1dba76fef35ba4c8ab5d4da59baf4062#f311ea6d1dba76fef35ba4c8ab5d4da59baf4062"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=41d86670c65d9c7f45e8bd544bbaceb6eb1d654f#41d86670c65d9c7f45e8bd544bbaceb6eb1d654f"
 dependencies = [
  "akasha-gate-connector",
  "futures-util",
@@ -261,7 +262,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-core"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=f311ea6d1dba76fef35ba4c8ab5d4da59baf4062#f311ea6d1dba76fef35ba4c8ab5d4da59baf4062"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=41d86670c65d9c7f45e8bd544bbaceb6eb1d654f#41d86670c65d9c7f45e8bd544bbaceb6eb1d654f"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-vault",
@@ -281,7 +282,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-vault"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=f311ea6d1dba76fef35ba4c8ab5d4da59baf4062#f311ea6d1dba76fef35ba4c8ab5d4da59baf4062"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=41d86670c65d9c7f45e8bd544bbaceb6eb1d654f#41d86670c65d9c7f45e8bd544bbaceb6eb1d654f"
 dependencies = [
  "age",
  "akasha-gate-connector",
@@ -295,7 +296,7 @@ dependencies = [
 [[package]]
 name = "akasha-gate-web"
 version = "0.0.0"
-source = "git+https://github.com/akasha-app/akasha-gate?rev=f311ea6d1dba76fef35ba4c8ab5d4da59baf4062#f311ea6d1dba76fef35ba4c8ab5d4da59baf4062"
+source = "git+https://github.com/akasha-app/akasha-gate?rev=41d86670c65d9c7f45e8bd544bbaceb6eb1d654f#41d86670c65d9c7f45e8bd544bbaceb6eb1d654f"
 dependencies = [
  "akasha-gate-connector",
  "akasha-gate-core",
@@ -351,6 +352,12 @@ checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
 dependencies = [
  "rustversion",
 ]
+
+[[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 
 [[package]]
 name = "arto-markdown"
@@ -3169,6 +3176,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "saphyr-parser"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27fbff2b37a9ac0b496eff9046f702203a77d64c5364f7ada7191ed0d02d9b07"
+dependencies = [
+ "arraydeque",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

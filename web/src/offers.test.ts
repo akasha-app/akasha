@@ -50,10 +50,11 @@ test("the person is told of what arrives and of what Gate does not know", () => 
     "beginning of its latest message arrives",
   );
   expect(words("google_calendar", "sign-in")).toContain("next seven days");
-  for (const service of ["linear", "clickup", "slite", "mcp"]) {
+  expect(words("linear", "sign-in")).toContain("without what anybody wrote");
+  for (const service of ["clickup", "slite", "mcp"])
     expect(words(service, "sign-in")).toContain("Nothing that happens there");
+  for (const service of ["linear", "clickup", "slite", "mcp"])
     expect(words(service, "sign-in")).toContain("asked about each call");
-  }
   expect(words("github", "keys")).toContain("merge, push and delete");
   expect(words("github", "keys")).toContain("`repo` and `project`");
 });

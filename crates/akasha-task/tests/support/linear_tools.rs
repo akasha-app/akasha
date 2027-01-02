@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value};
 
-/// The tools a tracker calls, each with its `name`, whether it only `reads`, and
+/// The tools a tracker and the watch of Gate call, each with its `name`, whether it only `reads`, and
 /// the schema of what it `takes`.
 pub fn tools() -> Vec<Value> {
     serde_json::from_str(include_str!("linear-tools.json")).unwrap()

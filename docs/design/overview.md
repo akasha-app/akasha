@@ -141,7 +141,7 @@ still started with its own instructions.
 | The crew | Built; tried with a stand-in for the agent, never with a real one |
 | Confined runs of Claude Code, Codex and Pi | Built. Claude Code and Codex ran signed in |
 | Gate with Slack and GitHub | Built in Gate, and tried there against stand-ins for both. For GitHub it hands on the tools of GitHub's own MCP server, which was tried with a real account by hand, through Gate alone. A real Slack was tried briefly with an earlier version |
-| Gmail, Google Calendar, Linear, ClickUp, Slite, and any service with an MCP server, as accounts | Built in Gate and connected on the Accounts page; tried with stand-ins only, and what arrives with one for Gmail |
+| Gmail, Google Calendar, Linear, ClickUp, Slite, and any service with an MCP server, as accounts | Built in Gate and connected on the Accounts page; tried with stand-ins only, and what arrives with those for Gmail and Linear. What the inbox of Linear answers to what Gate asks for was not seen yet |
 | Cortex, Archive | Released as previews that can read [another record](several-secretaries.md) |
 | Changing settings on the Web page | Only the times of the reports, which the server takes and the page has no form for yet |
 | Installing the components together | Built as the [Homebrew formula](releasing.md#homebrew) |
