@@ -60,6 +60,10 @@ pub(crate) struct Task {
     /// nowhere in here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<Linked>,
+    /// The ends somebody gave the work while nobody knows yet whether its item
+    /// gets there, the latest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub finishing: Vec<Finishing>,
     pub created: Timestamp,
     pub updated: Timestamp,
 }
@@ -93,6 +97,22 @@ pub(crate) struct Begun {
     pub digest: String,
     /// Names the key of the request.
     pub key: String,
+}
+
+/// A request to finish a task, whose item the tracker may move to done after
+/// whoever made it is gone.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Finishing {
+    /// The key of the request.
+    pub key: String,
+    /// The request as its receipt names it.
+    pub request: String,
+    pub report: Option<String>,
+    /// Until when reading the report is of use.
+    pub until: Option<Deadline>,
+    pub by: Option<String>,
+    pub hold: Option<String>,
+    pub note: Option<String>,
 }
 
 impl Linked {
@@ -296,6 +316,7 @@ impl Task {
             flow: None,
             untold: Vec::new(),
             item: None,
+            finishing: Vec::new(),
             created: now,
             updated: now,
         }
@@ -335,6 +356,7 @@ impl Task {
     pub fn reopen_there(&mut self) {
         self.closed = None;
         self.hold = None;
+        self.finishing.clear();
         self.moved();
         if let Some(item) = &mut self.item {
             item.ended = false;

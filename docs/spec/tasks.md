@@ -95,9 +95,12 @@ Then:
   `akasha serve` reads the board the next time. That holds for every open item
   when the board is first set. Pull requests on it and what is archived are
   left out.
-- An item that is done or gone on the board ends its task. A report can still
-  be given to it once. An item that is open again after the task was done
-  reopens the task.
+- An item that is done or gone on the board ends its task. If a `done` of the
+  task still waited there, or nobody knew what became of it, that `done` is
+  completed with its report, and repeating it returns the same answer. Of
+  several, the latest gives the report. Where none waited, a report can still be
+  given to the ended task once. An item that is open again after the task was
+  done reopens the task.
 - When somebody changes what the item says, the task gets a new version as soon
   as it is read, so that nobody goes by what it said before.
 
@@ -485,5 +488,5 @@ request. With `--text` it goes to stderr instead.
 An error of a tracker also has the `call` Gate knows the step by, where there is
 one, and the `key` of the request. After a step that waited was decided, the same
 request under that key goes on from there: what was done is not done again. A
-step that failed, was refused or is unknown stays so under its key. Nothing is
-written here before the tracker did all its steps.
+step that failed, was refused or is unknown stays so under its key. Nothing that
+can be read is written here before the tracker did all its steps.

@@ -606,3 +606,18 @@ fn a_change_that_was_made_meanwhile_is_the_callers_own() {
     assert!(f.there.only().description.starts_with("* it dried"));
     f.change("edit", edit);
 }
+
+#[test]
+fn a_report_that_waited_for_the_person_is_given_once_the_issue_is_done() {
+    let mut f = Fixture::new();
+    let task = f.add();
+    f.there.next(Came::Waiting);
+    let done = json!({ "task": task["ref"], "report": "Thursday at ten" });
+    assert_eq!(f.code("done", done), "waiting");
+    f.there.carry_out();
+    f.now = "2026-12-21T09:05+09:00".parse().unwrap();
+    assert!(f.follow().unwrap().is_changed);
+    let task = f.change("show", json!({ "task": "1" }));
+    assert_eq!(task["state"], "done");
+    assert_eq!(task["unread"][0]["text"], "Thursday at ten");
+}
