@@ -95,6 +95,8 @@ an item to the secretary.
 The process that runs the secretary or the crew receives everything the agent reports
 and writes it down: thoughts, messages, each tool with its start and end,
 requests for permission and their answers, hosts that were refused, and use.
+The end of a tool names the entry of its start as `call`, since tools can work at
+once. Entries written before that have no `call` and are read all the same.
 The secretary can neither write nor remove it. Entries stay for 30 days,
 also for runs that went well, because what went wrong often shows later.
 
