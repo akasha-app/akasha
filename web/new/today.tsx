@@ -75,8 +75,14 @@ import { Urgent } from "./urgent.tsx";
 
 /** What was written while the page was read. */
 const [news, setNews] = createSignal<{ report?: Brief; daily?: Brief }>({});
-/** What waits for an answer on the sheet, and what stands still until then. */
-const [left, setLeft] = createSignal({ urgent: 0, rest: 0, held: 0 });
+/** What waits for an answer on the sheet, what stands still until then, and the
+ * accounts whose sign-in ended. */
+const [left, setLeft] = createSignal({
+  urgent: 0,
+  rest: 0,
+  held: 0,
+  signedOut: 0,
+});
 
 export { left };
 
@@ -796,6 +802,7 @@ export const TodayPage = (props: { now?: Now }) => {
           (asks()?.brief.waits.length ?? 0) +
           (asks()?.next.waits.length ?? 0),
         held: held.length,
+        signedOut: waiting?.signed_out.length ?? 0,
       };
     },
     (left) => void setLeft(left),

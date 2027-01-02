@@ -1,0 +1,82 @@
+/* ---- The accounts and what may be done with their tools */
+.how-to {
+  padding-left: 1.5em;
+  list-style: decimal;
+}
+.how-to > li + li {
+  margin-top: 8px;
+}
+.tool-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 24px;
+  padding-block: 10px;
+}
+.tool-list > li > div:first-child > * {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.tools {
+  margin-top: 12px;
+}
+.tools > p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink-2);
+}
+.tools li {
+  padding-block: 4px;
+}
+.tools .hint {
+  display: block;
+}
+.find-in {
+  margin-block: 12px;
+}
+.single-body > .folder.part {
+  margin-top: 24px;
+}
+.folder.part.open > h3 {
+  margin: 0;
+}
+.address-box {
+  margin-bottom: 48px;
+  padding: 18px 24px;
+  border-radius: var(--radius);
+  background: var(--sheet);
+}
+.address-box > p + p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 10px;
+}
+.sheet.broad {
+  width: min(680px, calc(100vw - 48px));
+}
+.sections mark {
+  margin-left: 6px;
+}
+:is(.sections, .gear) mark {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--red);
+  color: var(--sheet);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+.gear {
+  position: relative;
+}
+.gear > mark {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
