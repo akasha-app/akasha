@@ -5,13 +5,23 @@ import type { FrameSays } from "./frame/protocol.ts";
 //
 //   ready    the frame is handed the text it is to show
 //   height   its own box becomes that tall, within bounds
+//   open     opens a new tab at an https address that was just pressed, which
+//            stands beside the words that lead there
+//   enlarge  one figure of the same text opens in a frame as closed off as
+//            this one, in a dialog the page draws, after a press, while no
+//            other dialog is open, and only so often
+//   close    the dialog of that figure closes, and no other
 //
 // Whoever adds to it lets a stranger's text reach further into the page. Ask
 // the person who keeps the project first.
 
-const SHAPES: Record<FrameSays["says"], Record<string, "number">> = {
+type Kind = "number" | "string";
+const SHAPES: Record<FrameSays["says"], Record<string, Kind>> = {
   ready: {},
   height: { height: "number" },
+  open: { to: "string" },
+  enlarge: { figure: "number" },
+  close: {},
 };
 
 /** What was said, when it has the very shape of one of those above. */
@@ -21,7 +31,40 @@ export function heardAs(said: unknown): FrameSays | undefined {
   if (typeof says !== "string" || !Object.hasOwn(SHAPES, says)) return;
   const shape = SHAPES[says as FrameSays["says"]];
   if (Object.keys(rest).length !== Object.keys(shape).length) return;
-  for (const [name, kind] of Object.entries(shape))
-    if (!Object.hasOwn(rest, name) || typeof rest[name] !== kind) return;
+  for (const [name, kind] of Object.entries(shape)) {
+    const value = Object.hasOwn(rest, name) ? rest[name] : undefined;
+    if (typeof value !== kind) return;
+    if (kind === "number" && !Number.isFinite(value)) return;
+  }
   return said as FrameSays;
+}
+
+/** Whether a text with so many figures has one of this number. */
+export const isOneOf = (figure: number, figures: number) =>
+  Number.isInteger(figure) && figure >= 0 && figure < figures;
+
+/** How many figures may open within `WITHIN`, and how long none does after. One
+ * who looks at each for two seconds does not come to it. */
+export const MOST = 5;
+export const WITHIN = 10_000;
+
+/** Keeps a frame that is no longer ours from opening a figure anew each time
+ * the person closes it: the press that closes one counts as a press, too. */
+export function pacing() {
+  let opened: number[] = [];
+  let heldUntil = 0;
+  return {
+    /** Whether one more may open now. */
+    take(now: number): boolean {
+      if (now < heldUntil) return false;
+      opened = opened.filter((at) => now - at < WITHIN);
+      if (opened.length >= MOST) {
+        heldUntil = now + WITHIN;
+        opened = [];
+        return false;
+      }
+      opened.push(now);
+      return true;
+    },
+  };
 }

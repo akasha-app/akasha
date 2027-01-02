@@ -24,7 +24,8 @@ pub fn html(text: &str) -> Option<String> {
     let options = RenderOptions {
         raw_html: RawHtml::Escape,
         html_embed: false,
-        math: false,
+        // The pages of today would show the source of a formula in pieces.
+        math: cfg!(feature = "new-pages"),
         wiki_links: false,
         superscript: false,
         subscript: false,
@@ -47,6 +48,13 @@ mod tests {
         assert!(drawn.contains("<strong>Two</strong>"), "{drawn}");
         assert!(drawn.contains("&lt;button&gt;"), "{drawn}");
         assert!(!drawn.contains("<button"), "{drawn}");
+    }
+
+    #[test]
+    fn a_formula_is_marked_only_where_the_page_can_set_it() {
+        let drawn = html("It holds that $a^2$.").unwrap();
+        let is_marked = drawn.contains("preprocessed-math");
+        assert_eq!(is_marked, cfg!(feature = "new-pages"), "{drawn}");
     }
 
     #[test]

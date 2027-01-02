@@ -1,0 +1,245 @@
+import type { JSX } from "@solidjs/web";
+import { createEffect, createSignal, flush, onCleanup, Show } from "solid-js";
+import { Modal } from "../src/dialog.tsx";
+import { t } from "../src/language.ts";
+import { look } from "../src/look.ts";
+import { isMarked } from "./body.ts";
+import type { ReaderShows } from "./frame/protocol.ts";
+import { Frame } from "./frame.tsx";
+import { isOneOf, pacing, WITHIN } from "./heard.ts";
+
+const openOut = (to: string) =>
+  window.open(to, "_blank", "noopener,noreferrer");
+
+/** Of all texts together, so that two frames cannot take turns. */
+const pace = pacing();
+
+const figuresIn = (html: string) =>
+  new DOMParser()
+    .parseFromString(html, "text/html")
+    .querySelectorAll(".preprocessed-mermaid").length;
+
+/** Turns between what a text looks like and what was written. */
+const Views = (props: {
+  raw: boolean;
+  turn: (raw: boolean) => void;
+  copy?: string;
+}) => {
+  const [copied, setCopied] = createSignal("");
+  const copy = async () => {
+    setCopied(
+      (await put(props.copy ?? ""))
+        ? t("Copied", "コピーしました")
+        : t("Could not be copied", "コピーできませんでした"),
+    );
+    setTimeout(() => setCopied(""), 2_000);
+  };
+  return (
+    <fieldset class="views" aria-label={t("How it is shown", "見せ方")}>
+      <Show when={props.raw && props.copy}>
+        <button type="button" onClick={copy}>
+          {t("Copy", "コピー")}
+        </button>
+        <span role="status">{copied()}</span>
+      </Show>
+      <button
+        type="button"
+        aria-pressed={props.raw ? "false" : "true"}
+        onClick={() => props.turn(false)}
+      >
+        {t("Drawn", "表示")}
+      </button>
+      <button
+        type="button"
+        aria-pressed={props.raw ? "true" : "false"}
+        onClick={() => props.turn(true)}
+      >
+        {t("Original", "原文")}
+      </button>
+    </fieldset>
+  );
+};
+
+/** A browser lets a page that came over plain HTTP reach no clipboard, and may
+ * refuse it to any other, but it still copies what is selected. Says whether
+ * it was copied. */
+async function put(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return copySelected(text);
+  }
+}
+
+function copySelected(text: string): boolean {
+  const copied = (event: ClipboardEvent) => {
+    event.preventDefault();
+    event.clipboardData?.setData("text/plain", text);
+  };
+  document.addEventListener("copy", copied);
+  const isCopied = document.execCommand("copy");
+  document.removeEventListener("copy", copied);
+  return isCopied;
+}
+
+/** What moves when `of` is moved. */
+function scrollerOf(of: Element): Element {
+  for (let at = of.parentElement; at; at = at.parentElement)
+    if (
+      at.scrollHeight > at.clientHeight &&
+      /auto|scroll/.test(getComputedStyle(at).overflowY)
+    )
+      return at;
+  return document.documentElement;
+}
+
+/** Changes what stands below `head` while `head` stays where it is. */
+function holding(head: Element, box: HTMLElement, change: () => void) {
+  const before = head.getBoundingClientRect().top;
+  box.style.minHeight = "";
+  change();
+  flush();
+  const scroller = scrollerOf(head);
+  const moved = () => head.getBoundingClientRect().top - before;
+  scroller.scrollTop += moved();
+  const short = moved();
+  // The page became too short to be scrolled as far as it was.
+  if (short > 1) {
+    box.style.minHeight = `${box.offsetHeight + short}px`;
+    scroller.scrollTop += moved();
+  }
+}
+
+/** How long a frame may say nothing before the text is shown without it. */
+const PATIENCE = 4_000;
+
+interface Written {
+  text: string;
+  html?: string | null;
+  lead?: boolean;
+  own?: boolean;
+  /** Whether each line stays one. */
+  keepsLines?: boolean;
+  /** Whether it is about to leave: nothing of it may go unseen. */
+  goesOut?: boolean;
+}
+
+const Drawn = (props: Written & { html: string }) => {
+  const [isRaw, setRaw] = createSignal(false);
+  const [isLate, setLate] = createSignal(false);
+  const [isThere, setThere] = createSignal(false);
+  const [large, setLarge] = createSignal<number>();
+  const [isHeld, setHeld] = createSignal(false);
+  let release: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(release));
+  const enlarge = (figure: number) => {
+    if (!isOneOf(figure, figuresIn(props.html))) return;
+    if (pace.take(performance.now())) setLarge(figure);
+    else if (!isHeld()) {
+      setHeld(true);
+      release = setTimeout(() => setHeld(false), WITHIN);
+    }
+  };
+  let box: HTMLDivElement | undefined;
+  let drawn: HTMLDivElement | undefined;
+  let sheet: HTMLDivElement | undefined;
+  const shows = (only?: number): ReaderShows => ({
+    show: "text",
+    look: look(),
+    text: props.text,
+    html: props.html,
+    isLead: props.lead,
+    isOwn: props.own,
+    keepsLines: props.keepsLines,
+    goesOut: props.goesOut,
+    only,
+  });
+  createEffect(isThere, (there) => {
+    if (there) return;
+    // A frame that is out of sight tells no height, and lacks nothing.
+    const timer = setInterval(
+      () => box?.checkVisibility() && setLate(true),
+      PATIENCE,
+    );
+    return () => clearInterval(timer);
+  });
+  const turn = (raw: boolean) => {
+    const head = box?.querySelector(".views");
+    if (box && head) holding(head, box, () => setRaw(raw));
+  };
+  return (
+    <div class="prose" ref={box}>
+      <Views raw={isRaw()} turn={turn} copy={props.text} />
+      <div class="drawn" ref={drawn} hidden={isRaw()}>
+        <Frame
+          title={t("The text", "本文")}
+          shows={shows()}
+          height={(height) => {
+            // Not an attribute: the policy of the page lets no style be
+            // written into it, and the script may still set one.
+            drawn?.style.setProperty("height", `${height}px`);
+            setThere(true);
+          }}
+          isLate={isLate() && !isThere()}
+          open={openOut}
+          enlarge={enlarge}
+        />
+      </div>
+      <p class="held-off" role="status">
+        {isHeld()
+          ? t(
+              "Many were opened in a row. Please wait about ten seconds.",
+              "続けて開いたので、10秒ほど待ってください。",
+            )
+          : ""}
+      </p>
+      <Modal
+        open={large() !== undefined}
+        close={() => setLarge(undefined)}
+        title={t("Figure", "図")}
+      >
+        <div class="enlarged" ref={sheet}>
+          <Frame
+            title={t("Figure", "図")}
+            shows={shows(large())}
+            height={(height) =>
+              sheet?.style.setProperty("height", `${height}px`)
+            }
+            open={openOut}
+            close={() => setLarge(undefined)}
+          />
+        </div>
+        <div class="modal-bar">
+          <button type="button" onClick={() => setLarge(undefined)}>
+            {t("Close", "閉じる")}
+          </button>
+        </div>
+      </Modal>
+      <Show when={isRaw() || (isLate() && !isThere())}>
+        <pre class="typed">{props.text}</pre>
+      </Show>
+    </div>
+  );
+};
+
+/** A text of somebody else, or of the AI. */
+export const Prose = (
+  props: Written & {
+    /** What stands for a text without marks. */
+    plain?: JSX.Element;
+  },
+) => {
+  return (
+    <Show
+      when={isMarked(props.html) && props.html}
+      fallback={
+        props.plain ?? (
+          <p class={["as-typed", { lead: !!props.lead }]}>{props.text}</p>
+        )
+      }
+    >
+      {(html) => <Drawn {...props} html={html()} />}
+    </Show>
+  );
+};

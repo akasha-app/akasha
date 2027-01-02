@@ -473,6 +473,13 @@ ones mixed, nor a page that is missing:
 - What others and the AIs wrote stands there in a frame. Its policy gives it no
   origin and lets it reach nothing, and the page hears only the few things that
   `web/new/heard.ts` names.
+- Diagrams, formulas and coloured code are drawn in that frame as well, by
+  libraries that the program holds. They ship no letters of their own.
+- A text whose frame stays silent is shown as it was typed, so a question can
+  always be read and answered.
+- A frame tells its height only once it has drawn, and what stands below it
+  moves then. For a moment after that, a press of the pointer there is dropped,
+  as it may have been meant for another button. The keyboard is never held.
 
 ### Texts in Markdown
 

@@ -383,7 +383,14 @@ fn the_frame_of_a_text_shares_nothing_and_reaches_nothing() {
     ] {
         assert!(said.contains(&needed), "{needed}: {policy_of_frame}");
     }
-    for file in ["/frame/reader.js", "/frame/reader.css"] {
+    for file in [
+        "/frame/arto.js",
+        "/frame/hljs-common.js",
+        "/frame/math.js",
+        "/frame/mermaid.js",
+        "/frame/reader.js",
+        "/frame/reader.css",
+    ] {
         assert_eq!(site.get("", file).status, StatusCode::OK, "{file}");
     }
     // A page holds no frame but those, and is never held itself.

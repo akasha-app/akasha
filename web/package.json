@@ -12,6 +12,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@arto-app/markdown": "0.51.2",
     "@kobalte/core": "2.2.0",
     "@solidjs/vite-plugin": "3.0.1",
     "@solidjs/web": "2.0.6",
