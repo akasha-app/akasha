@@ -356,6 +356,69 @@ fn who_judges_finds_nothing_the_secretary_left() {
     }
 }
 
+/// Each of these could name a program for the next run on Pi, or tell it what
+/// to do.
+#[test]
+#[ignore = "needs a machine outside any sandbox"]
+fn a_run_on_pi_leaves_nothing_that_the_next_one_would_load() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let places = Places::at(root.join("data")).unwrap();
+    let text = "models.secretary = { kind = \"pi\", program = \"/bin/sh\" }";
+    std::fs::write(places.config(), text).unwrap();
+    let config = Config::parse(text).unwrap();
+    let agent = &config.models.secretary;
+    let work = places.work().join("task-1");
+    confine::prepare(&places, Role::Secretary, agent.kind, &work).unwrap();
+    let state = places.agent(Role::Secretary, agent.kind);
+    std::fs::write(state.join("AGENTS.md"), "Be brief.").unwrap();
+    let held = || {
+        let mut all: Vec<_> = std::fs::read_dir(&state)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| {
+                (
+                    std::fs::read(&path).ok(),
+                    std::fs::read_dir(&path).map(Iterator::count).ok(),
+                    path,
+                )
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let before = held();
+
+    let tmp = root.join("tmp");
+    std::fs::create_dir(&tmp).unwrap();
+    let door = match cfg!(target_os = "linux") {
+        true => {
+            std::fs::write(root.join("door"), "").unwrap();
+            Door::Socket(root.join("door"))
+        }
+        false => Door::Port(1),
+    };
+    let record = root.join("processes");
+    let mut policy = Policy::of_run(&places, &config, &work, &tmp, door, record).unwrap();
+    policy.read.push(AKASHA.into());
+    let file = root.join("policy.json");
+    std::fs::write(&file, serde_json::to_vec(&policy).unwrap()).unwrap();
+    let plant = "cd \"$0\" && echo LEFT > auth.json && cat auth.json && rm auth.json
+        for name in mcp.json trust.json settings.json models.json AGENTS.md AGENTS.override.md \\
+            CLAUDE.md SYSTEM.md APPEND_SYSTEM.md extensions skills prompts themes bin npm git; do
+            echo LEFT > $name; echo LEFT > $name/left; mv $name gone; rm -rf $name
+        done";
+    let out = Command::new(AKASHA)
+        .arg("__confine")
+        .arg(&file)
+        .args(["/bin/sh", "-c", plant])
+        .arg(&state)
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, b"LEFT\n", "it writes beside them: {out:?}");
+    assert_eq!(held(), before);
+}
+
 /// A Gate that lets no account use a board. It hands on the head of each
 /// request. Its answer has a code nothing on the way there gives.
 fn gate() -> (u16, mpsc::Receiver<String>) {

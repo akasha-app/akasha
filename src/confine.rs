@@ -352,6 +352,7 @@ pub fn prepare(places: &Places, role: Role, kind: AgentKind, work: &Path) -> Res
         // start together with the same kind of agent, and what one found
         // missing the other may make in between.
         let made = match name.rsplit_once('.').map(|(_, extension)| extension) {
+            _ if name == INSTEAD_OF_AGENTS => std::fs::create_dir(&path),
             Some("json") if name == "models.json" => create_new(&path, "{\"providers\":{}}\n"),
             Some("json") => create_new(&path, "{}\n"),
             Some(_) => create_new(&path, ""),
@@ -376,6 +377,10 @@ fn create_new(path: &Path, text: &str) -> std::io::Result<()> {
     file.write_all(text.as_bytes())
 }
 
+/// Pi reads this file in the place of `AGENTS.md`, also when it is empty. It
+/// passes over a folder of the name.
+const INSTEAD_OF_AGENTS: &str = "AGENTS.override.md";
+
 /// What the agent would load at its next start and what may name programs or
 /// instructions. A run must not leave anything there for a later one.
 fn settings(kind: AgentKind, state: &Path) -> Vec<PathBuf> {
@@ -394,9 +399,20 @@ fn settings(kind: AgentKind, state: &Path) -> Vec<PathBuf> {
             "settings.json",
             "models.json",
             "AGENTS.md",
+            INSTEAD_OF_AGENTS,
+            "CLAUDE.md",
+            "SYSTEM.md",
+            "APPEND_SYSTEM.md",
+            "mcp.json",
+            "trust.json",
             "extensions",
             "skills",
             "prompts",
+            "themes",
+            "bin",
+            // Where it keeps the packages that its settings name.
+            "npm",
+            "git",
         ],
     };
     names.iter().map(|name| state.join(name)).collect()
@@ -782,6 +798,36 @@ mod tests {
             .find(|(name, _)| *name == "AKASHA_GATE_AT");
         let address = format!("http://127.0.0.1:{port}/mcp");
         assert_eq!(told.unwrap().1, Some(std::ffi::OsStr::new(&address)));
+    }
+
+    #[test]
+    fn what_pi_would_load_next_is_kept_from_a_run_and_hides_nothing() {
+        let (_dir, places, _) = places();
+        let work = places.work().join("items");
+        prepare(&places, Role::Secretary, AgentKind::Pi, &work).unwrap();
+        let state = places.agent(Role::Secretary, AgentKind::Pi);
+        let kept = settings(AgentKind::Pi, &state);
+        for name in [
+            "mcp.json",
+            "trust.json",
+            "SYSTEM.md",
+            "APPEND_SYSTEM.md",
+            "AGENTS.override.md",
+            "CLAUDE.md",
+            "themes",
+            "bin",
+            "npm",
+            "git",
+        ] {
+            let path = state.join(name);
+            assert!(kept.contains(&path) && path.exists(), "{name}");
+        }
+        // Pi reads `AGENTS.md` only where this is no file.
+        assert!(state.join("AGENTS.override.md").is_dir());
+        assert!(state.join("AGENTS.md").is_file());
+        for name in ["mcp.json", "trust.json"] {
+            assert_eq!(std::fs::read_to_string(state.join(name)).unwrap(), "{}\n");
+        }
     }
 
     #[test]

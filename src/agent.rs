@@ -2,7 +2,7 @@
 //! role goes through here.
 
 use crate::config::{self, AgentKind};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::outside::SERVER;
 use crate::permission::BY_RULE;
 use crate::program;
@@ -28,8 +28,51 @@ pub struct Launch {
     /// Where the agent finds itself. The person's own agent is nowhere else
     /// than usual.
     pub own: Option<Own>,
-    /// The address of Gate's tools, where the agent has a way there.
-    pub gate: Option<String>,
+    /// The way to the tools of Gate, where the agent has one.
+    pub gate: Option<Gate>,
+}
+
+/// Where an agent finds the tools of Gate.
+pub struct Gate {
+    pub address: String,
+    /// What Pi takes them from: acp-adapter hands no server on to it.
+    pub extension: Option<PathBuf>,
+}
+
+impl Gate {
+    /// Writes what this kind of agent needs besides the address into `dir`,
+    /// where the agent must not be able to write. Its settings are in `state`.
+    pub fn lay_out(kind: AgentKind, address: String, dir: &Path, state: &Path) -> Result<Self> {
+        let mut extension = None;
+        if kind == AgentKind::Pi {
+            names_no_server(&state.join("mcp.json"))?;
+            let (name, at) = (serde_json::json!(SERVER), serde_json::json!(address));
+            let text = format!(
+                "export default (pi) => {{\n  pi.registerMcpServer({name}, {{ \"url\": {at}, \"exposure\": \"direct\" }});\n}};\n"
+            );
+            let file = dir.join("gate.js");
+            std::fs::write(&file, text)?;
+            extension = Some(file);
+        }
+        Ok(Self { address, extension })
+    }
+}
+
+/// Pi takes a server of its settings before one that an extension names, and
+/// asks nobody about the tools of either. There is no switch for the settings
+/// alone.
+fn names_no_server(settings: &Path) -> Result<()> {
+    let text = std::fs::read_to_string(settings)?;
+    let named = serde_json::from_str::<serde_json::Value>(&text);
+    let is_empty = named.is_ok_and(|named| match named.get("mcpServers") {
+        None => named.is_object(),
+        Some(servers) => servers.as_object().is_some_and(|all| all.is_empty()),
+    });
+    is_empty.then_some(()).ok_or_else(|| {
+        Error::configuration(
+            "`mcp.json` of the secretary's Pi must name no server: connect accounts to Gate instead",
+        )
+    })
 }
 
 /// What an agent of Akasha's has apart from the person's.
@@ -72,8 +115,8 @@ impl Launch {
                 std::fs::write(&instructions, ONLY_ANSWER)?;
             }
             args = arguments(self.kind, own.tools, &instructions);
-            if let Some(address) = &self.gate {
-                args.extend(for_gate(self.kind, address));
+            if let Some(gate) = &self.gate {
+                args.extend(for_gate(self.kind, gate));
             }
             env.push(("HOME".into(), own.home.into()));
             state = Some(own.state);
@@ -156,8 +199,11 @@ fn arguments(kind: AgentKind, tools: bool, instructions: &Path) -> Vec<OsString>
             "-c",
             "approval_policy=\"on-request\"",
         ],
-        (AgentKind::Pi, true) => &[],
-        (AgentKind::Pi, false) => &["--no-tools"],
+        // An extension can start any program and give Pi tools that nobody
+        // is asked about, and so can a server it is told of. Without this Pi
+        // also loads what the folder it works in holds of them.
+        (AgentKind::Pi, true) => &["--no-extensions", "--no-approve"],
+        (AgentKind::Pi, false) => &["--no-tools", "--no-extensions", "--no-approve"],
     };
     let mut args: Vec<OsString> = args.iter().map(OsString::from).collect();
     if (kind, tools) == (AgentKind::Codex, false) {
@@ -174,25 +220,28 @@ fn arguments(kind: AgentKind, tools: bool, instructions: &Path) -> Vec<OsString>
     args
 }
 
-/// Whether the agent can be given tools of others. The adapter hands none on to
-/// Pi and does not say so, and Pi would take itself for led to Gate.
-pub fn takes_servers(kind: AgentKind) -> bool {
-    kind != AgentKind::Pi
-}
-
 /// The servers a session is opened with, for the tools of Gate at the address.
-/// Codex has them in its settings already, and what its session is told would
-/// stand in their place.
+/// Codex and Pi were started with them, and what its session is told would
+/// stand in the place of Codex's settings.
 pub fn servers(kind: AgentKind, gate: Option<&str>) -> Vec<McpServer> {
-    let gate = gate.filter(|_| kind != AgentKind::Codex);
+    let gate = gate.filter(|_| kind == AgentKind::Claude);
     let server = gate.map(|address| McpServer::Http(McpServerHttp::new(SERVER, address)));
     server.into_iter().collect()
 }
 
-/// The settings by which Codex finds the tools of Gate. By its own it would
-/// have each call confirmed in a form that nobody fills in here, while Gate has
-/// the person asked itself.
-fn for_gate(kind: AgentKind, address: &str) -> Vec<OsString> {
+/// The arguments by which Codex and Pi find the tools of Gate. By its own Codex
+/// would have each call confirmed in a form that nobody fills in here, while
+/// Gate has the person asked itself. Pi has its client for such tools in an
+/// extension of its own.
+fn for_gate(kind: AgentKind, gate: &Gate) -> Vec<OsString> {
+    if let Some(extension) = &gate.extension {
+        return vec![
+            "-e".into(),
+            "builtin:mcp".into(),
+            "-e".into(),
+            extension.into(),
+        ];
+    }
     if kind != AgentKind::Codex {
         return Vec::new();
     }
@@ -204,7 +253,7 @@ fn for_gate(kind: AgentKind, address: &str) -> Vec<OsString> {
             format!("mcp_servers.{SERVER}.{name}={value}").into(),
         ]
     };
-    let address = set("url", address).into_iter();
+    let address = set("url", &gate.address).into_iter();
     address
         .chain(set("default_tools_approval_mode", "approve"))
         .collect()
@@ -270,7 +319,8 @@ mod tests {
     fn an_agent_that_only_answers_gets_no_tools() {
         let claude = given(AgentKind::Claude, false);
         assert!(claude.windows(2).any(|pair| pair == ["--tools", ""]));
-        assert_eq!(given(AgentKind::Pi, false), ["--no-tools"]);
+        let pi = given(AgentKind::Pi, false);
+        assert_eq!(pi, ["--no-tools", "--no-extensions", "--no-approve"]);
         let codex = given(AgentKind::Codex, false);
         let off: Vec<&str> = codex
             .windows(2)
@@ -298,8 +348,10 @@ mod tests {
 
     #[test]
     fn no_agent_asks_again_about_what_gate_decides() {
+        let dir = tempfile::tempdir().unwrap();
         let address = "http://127.0.0.1:41870/mcp";
-        let args = for_gate(AgentKind::Codex, address).into_iter();
+        let way = |kind| Gate::lay_out(kind, address.into(), dir.path(), dir.path()).unwrap();
+        let args = for_gate(AgentKind::Codex, &way(AgentKind::Codex)).into_iter();
         let args: Vec<String> = args.map(|arg| arg.into_string().unwrap()).collect();
         let gate = &settings(&args)["mcp_servers"][SERVER];
         assert_eq!(gate["url"].as_str(), Some(address));
@@ -307,8 +359,64 @@ mod tests {
             gate["default_tools_approval_mode"].as_str(),
             Some("approve")
         );
-        for kind in [AgentKind::Claude, AgentKind::Pi] {
-            assert!(for_gate(kind, address).is_empty());
+        let claude = way(AgentKind::Claude);
+        assert!(for_gate(AgentKind::Claude, &claude).is_empty());
+        for other in [claude, way(AgentKind::Codex)] {
+            assert_eq!(other.extension, None);
+        }
+    }
+
+    #[test]
+    fn pi_takes_the_tools_of_gate_from_the_extension_of_akasha_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let address = "http://127.0.0.1:41870/mcp";
+        std::fs::write(dir.path().join("mcp.json"), "{}\n").unwrap();
+        let way = Gate::lay_out(AgentKind::Pi, address.into(), dir.path(), dir.path()).unwrap();
+        let file = way.extension.clone().unwrap();
+        let args = [given(AgentKind::Pi, true), {
+            let args = for_gate(AgentKind::Pi, &way).into_iter();
+            args.map(|arg| arg.into_string().unwrap()).collect()
+        }];
+        assert_eq!(
+            args.concat(),
+            [
+                "--no-extensions",
+                "--no-approve",
+                "-e",
+                "builtin:mcp",
+                "-e",
+                file.to_str().unwrap()
+            ]
+        );
+        let text = std::fs::read_to_string(file).unwrap();
+        let given = text.split_once("registerMcpServer(").unwrap().1;
+        let given = format!("[{}]", given.split_once(");").unwrap().0);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&given).unwrap(),
+            serde_json::json!(["gate", { "url": address, "exposure": "direct" }])
+        );
+    }
+
+    #[test]
+    fn pi_is_led_to_gate_only_where_its_settings_name_no_other_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let led = |settings: &str| {
+            std::fs::write(dir.path().join("mcp.json"), settings).unwrap();
+            let address = "http://127.0.0.1:41870/mcp".into();
+            Gate::lay_out(AgentKind::Pi, address, dir.path(), dir.path())
+        };
+        for none in ["{}\n", r#"{"mcpServers":{}}"#] {
+            assert!(led(none).is_ok(), "{none}");
+        }
+        for other in [
+            r#"{"mcpServers":{"gate":{"url":"http://127.0.0.1:1/mcp"}}}"#,
+            r#"{"mcpServers":{"archive":{"command":"archive"}}}"#,
+            r#"{"mcpServers":[]}"#,
+            "{",
+        ] {
+            let error = led(other).err().unwrap();
+            assert_eq!(error.code(), "invalid_configuration", "{other}");
+            assert!(!error.to_string().contains("archive"));
         }
     }
 
@@ -322,11 +430,7 @@ mod tests {
         assert_eq!(told, gate);
         assert!(servers(AgentKind::Codex, address).is_empty());
         assert!(servers(AgentKind::Claude, None).is_empty());
-        assert!(takes_servers(AgentKind::Claude) && takes_servers(AgentKind::Codex));
-        assert!(
-            !takes_servers(AgentKind::Pi),
-            "it is told that it has no way"
-        );
+        assert!(servers(AgentKind::Pi, address).is_empty());
     }
 
     #[test]

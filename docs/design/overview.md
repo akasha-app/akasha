@@ -185,7 +185,7 @@ judged it.
 | Installing the components together | Built as the [Homebrew formula](releasing.md#homebrew) |
 | Starting at login | [Built](../spec/akasha.md#starting-at-login); tried on disposable machines with real launchd and real systemd, never with a new login on macOS |
 | `akasha erase` asking Cortex, Archive and Gate | Built; tried with stand-ins for Cortex and Archive, and with Gate itself |
-| Gate inside `akasha serve`, asking Akasha as a hook; the way of a run to it; accounts on the Desk | Built. Claude Code and Codex listed and called its tools, unconfined and with a stand-in for the model. Whole calls were tried with a stand-in for the agent and one for the service, never with a real account |
+| Gate inside `akasha serve`, asking Akasha as a hook; the way of a run to it; accounts on the Desk | Built. Claude Code and Codex listed and called its tools, unconfined and with a stand-in for the model, and so did Pi 0.99.0, 1.4.0 and 1.12.0, confined on macOS. Whole calls were tried with a stand-in for the agent and one for the service, never with a real account |
 | Showing what a run does, and telling a conversation what waits | [Built](talking.md#what-it-does-at-the-moment). Tried with a stand-in for the service, never with a real one |
 | Interrupting the person for [what cannot wait](desk.md#what-cannot-wait) | Built; tried with a stand-in for the service, never with a real one. The page has no buttons yet to set something aside |
 | [Reports and daily reports](desk.md#reports-and-daily-reports) at set times | Built; the words of the secretary tried with Claude Code on made-up days only, the message tried with a stand-in for the service, never with a real one |
