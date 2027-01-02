@@ -8,7 +8,7 @@ look when they wonder what it is doing.
 | Kind | Comes from | The person can |
 | --- | --- | --- |
 | An action that needs consent | [Gate](gate.md#consent) | Send it, change it and send it, or drop it |
-| A question about work | Tasks | Answer, or drop the task. A question nobody answers stays |
+| A question about work | Tasks | Answer, or drop the task. A question nobody answers stays, also once the time came at which the task is looked at again without an answer |
 | What the crew asks while it works | Crew | Choose one of its options, or stop the errand |
 | The report of work that has ended and that no conversation told | Tasks | Say that they read it |
 

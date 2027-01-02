@@ -3,10 +3,13 @@ import { t, time } from "./language.ts";
 import { createLimit, createOpen } from "./list.ts";
 import {
   byWords,
+  deadline,
   type Errand,
   errandState,
   eventWords,
   groupTasks,
+  isClosed,
+  isUnanswered,
   type Noted,
   type OneTask,
   type Task,
@@ -33,9 +36,6 @@ import {
   Told,
 } from "./ui.tsx";
 
-const isClosed = (task: Task) =>
-  task.state === "done" || task.state === "dropped";
-
 export function Answer(props: { task: Task; done?: () => void }) {
   const [text, setText] = createSignal("");
   // What was asked when the person last wrote, so that an answer never goes to
@@ -52,6 +52,7 @@ export function Answer(props: { task: Task; done?: () => void }) {
   return (
     <form class="answer" onSubmit={answer}>
       <p class="question as-typed">{props.task.question}</p>
+      <Show when={deadline(props.task)}>{(words) => <p>{words()}</p>}</Show>
       <textarea
         rows="3"
         required
@@ -155,7 +156,7 @@ const TaskView = (props: { of: OneTask }) => {
       bar={
         !isClosed(task()) && (
           <>
-            <Show when={task().state !== "asking"}>
+            <Show when={!isUnanswered(task())}>
               <button
                 type="button"
                 onClick={() =>
@@ -179,7 +180,7 @@ const TaskView = (props: { of: OneTask }) => {
         )
       }
     >
-      <Show when={task().state === "asking"}>
+      <Show when={isUnanswered(task())}>
         <Answer task={task()} />
       </Show>
       <Facts
@@ -187,12 +188,19 @@ const TaskView = (props: { of: OneTask }) => {
           [t("Why", "理由"), task().why],
           [t("Next", "次にすること"), task().next],
           [t("Waits for", "待っているもの"), task().waits_for],
+          [
+            t("Wanted by", "返事の期限"),
+            !isUnanswered(task()) &&
+              task().until &&
+              time(task().until as string),
+          ],
+          [t("Because", "期限の理由"), !isUnanswered(task()) && task().because],
           [t("Comes up", "始める時"), task().at && time(task().at as string)],
           [t("Repeats", "くり返し"), task().every?.rule],
           [t("Held by", "進めている人"), task().hold?.by],
           [
             t("Question", "聞いたこと"),
-            task().state !== "asking" && task().question,
+            !isUnanswered(task()) && task().question,
           ],
           [t("Answer", "返事"), task().answer],
         ]}

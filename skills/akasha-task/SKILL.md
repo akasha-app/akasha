@@ -32,6 +32,14 @@ EOF
   Left out, the task is due at once. A task that waits for someone needs a
   time too, since nothing here notices their reply: choose when you would
   ask again, usually a day or two, and well before any deadline.
+- `until` with `because` is until when an answer of the user is of use, as in
+  `"until": "2026-12-21T17:00", "because": "The courier leaves at six"`. It is
+  not `at`, and nothing comes up by it. Give it only for what is fixed: an
+  appointment, a promise, a time after which the answer changes nothing, or the
+  time by which the user said they wait for it. Somebody writing “urgent” or
+  “today, please” is no reason by itself: find out what happens if the answer
+  comes later. When you do not know of any, leave it out; the question is shown
+  to the user all the same.
 - For repeating work add `every`: `day`, `2 weeks`, `month`, `mon,thu`. `at`
   is then the first time.
 - An appointment belongs in the user's calendar, not here.
@@ -95,7 +103,9 @@ happened without other progress. If you cannot get on, ask.
 A report stands before the user until they say that they read it. Write it for
 somebody who forgot the details: the outcome first, then what they have to
 know, with links. It is plain text. Give none for routine work or for what you
-told them already. `akasha task list --unread` shows what they have not read.
+told them already. News that is of use only until some time, such as a train
+that was cancelled, has its own `--until` and `--because` with `done`.
+`akasha task list --unread` shows what they have not read.
 Never mark one as read for them.
 
 A task that came from a conversation keeps its report as `untold` instead,
@@ -107,7 +117,11 @@ there, and the report becomes unread.
 ## Questions
 
 Write a question the user can answer without looking anything up, with the
-choices and what you recommend. Tell the user that it waits.
+choices and what you recommend. Tell the user that it waits. Where the answer
+is of use only until some time, give the task its `until` and `because` with
+the question: `akasha task ask 12@4 "Matte or gloss?" --until 2026-12-21T17:00
+--because "The courier leaves at six"`. Take away one that no longer holds with
+`--until never`.
 
 When the user decides, record what they said with `akasha task answer 12@5
 "Matte"`. Never answer for them.

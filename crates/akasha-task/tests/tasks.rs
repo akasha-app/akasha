@@ -2,6 +2,8 @@
 
 #[path = "tasks/changes.rs"]
 mod changes;
+#[path = "tasks/deadlines.rs"]
+mod deadlines;
 #[path = "tasks/due.rs"]
 mod due;
 #[path = "tasks/entries.rs"]

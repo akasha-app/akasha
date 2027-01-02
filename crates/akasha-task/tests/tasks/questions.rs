@@ -119,3 +119,39 @@ fn a_task_that_is_done_has_no_question_left_to_answer_when_it_is_reopened() {
     assert_eq!(f.code("answer", answer), "no_question");
     assert_eq!(f.log(&open)[1]["text"], "Now?");
 }
+
+#[test]
+fn a_question_is_listed_as_unanswered_until_somebody_answers_it() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({}));
+    f.add(json!({ "title": "Another" }));
+    let unanswered = |now: &str, f: &mut Fixture| {
+        f.clock(now);
+        let tasks = f.ok("list", json!({ "unanswered": true }))["tasks"].take();
+        let tasks = tasks.as_array().unwrap().clone();
+        let told = tasks
+            .iter()
+            .map(|task| crate::fixture::text(&task["state"]));
+        told.collect::<Vec<_>>()
+    };
+    let asked = json!({ "task": task["ref"], "question": "Which day?", "at": "+3d" });
+    let asked = f.change("ask", asked);
+    assert_eq!(unanswered("2026-12-21T09:00+09:00", &mut f), ["asking"]);
+    assert_eq!(unanswered("2026-12-25T09:00+09:00", &mut f), ["due"]);
+    let held = f.hold(&asked, "+1h");
+    assert_eq!(unanswered("2026-12-25T09:00+09:00", &mut f), ["held"]);
+    f.change("answer", json!({ "task": held["ref"], "answer": "Friday" }));
+    assert!(unanswered("2026-12-25T09:00+09:00", &mut f).is_empty());
+}
+
+#[test]
+fn a_question_of_a_dropped_task_waits_for_nobody() {
+    let mut f = Fixture::new();
+    let task = f.add(json!({}));
+    let asked = f.change("ask", json!({ "task": task["ref"], "question": "Now?" }));
+    f.change("drop", json!({ "task": asked["ref"] }));
+    let all = json!({ "unanswered": true, "state": "all" });
+    for request in [json!({ "unanswered": true }), all] {
+        assert_eq!(f.ok("list", request)["tasks"], json!([]));
+    }
+}

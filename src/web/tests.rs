@@ -616,6 +616,19 @@ fn an_answer_reaches_the_task_that_asked() {
     assert!(none_waits(&site.desk(&token)));
 }
 
+/// A question can name a time to come back to it unanswered.
+#[test]
+fn a_question_whose_time_came_still_waits_for_the_person() {
+    let site = Site::new();
+    let token = site.enter();
+    site.tasks("add", json!({ "title": "Cover", "brief": true }));
+    let asked = json!({ "task": "1@1", "question": "Blue?", "at": "now" });
+    let asked = site.tasks("ask", asked);
+    assert_eq!(asked["task"]["state"], "due");
+    let asking = site.desk(&token)["asking"].take();
+    assert_eq!(asking[0]["question"], "Blue?");
+}
+
 /// Whether the Desk has nothing for the person to answer or to read.
 fn none_waits(desk: &Value) -> bool {
     let lists = ["signed_out", "actions", "asking", "crew", "reports"];
@@ -632,7 +645,10 @@ fn a_report_stays_on_the_desk_until_the_person_read_it() {
         site.tasks("add", add);
     }
     let report = "Two boxes are left.\n<b>Order</b> on Friday.";
-    site.tasks("done", json!({ "task": "1@1", "report": report }));
+    let done = json!({
+        "task": "1@1", "report": report, "until": "+2h", "because": "The shop closes",
+    });
+    site.tasks("done", done);
     site.tasks("done", json!({ "task": "2@1", "note": "As always" }));
     for _ in 0..2 {
         let reports = site.desk(&token)["reports"].take();
@@ -641,6 +657,8 @@ fn a_report_stays_on_the_desk_until_the_person_read_it() {
         assert_eq!(told["text"], report);
         assert_eq!(told["title"], "Count the <b>paper</b>");
         assert_eq!(told["task"], 1);
+        assert!(told["until"].is_string());
+        assert_eq!(told["because"], "The shop closes");
         let html = told["html"].as_str().unwrap();
         assert!(html.contains("&lt;b&gt;Order"), "{html}");
     }

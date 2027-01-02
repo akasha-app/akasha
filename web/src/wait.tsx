@@ -34,7 +34,7 @@ import { Confirm } from "./dialog.tsx";
 import { t, time } from "./language.ts";
 import { isBelow, problemWords } from "./now.ts";
 import { signed } from "./passkey.ts";
-import type { Task } from "./records.ts";
+import { deadline, type Task } from "./records.ts";
 import { go, one } from "./route.ts";
 import { createReading, send } from "./server.ts";
 import { Answer } from "./tasks.tsx";
@@ -621,6 +621,7 @@ const ReportView = (props: Settles & { report: Report }) => (
     <p class="refs">
       <Ref kind="tasks" of={props.report.task} />
     </p>
+    <Show when={deadline(props.report)}>{(words) => <p>{words()}</p>}</Show>
     <Prose text={props.report.text} html={props.report.html} />
   </Detail>
 );

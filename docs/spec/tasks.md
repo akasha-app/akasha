@@ -18,6 +18,14 @@ It can also say what the work waits for, such as a reply from somebody.
 This is for the reader. Akasha does not see the reply here, so the task comes up
 only at the time the caller gives it, or never if the caller says so.
 
+A task can say **until** when something of the person is of use, and because of
+what, in one line: an answer after the courier left helps nobody. It is the
+time of the matter itself and no wish to be served first, and a time without
+its reason is refused. It makes nothing come up and is no movement. It holds
+for every question the task asks and stays through holds and answers, until
+somebody moves it or the work is done. Whoever shows what waits judges by it
+what cannot wait.
+
 A task can name the **flow** it came from, such as the thread a person asked
 in. It is given when the task is added and never changes.
 
@@ -182,9 +190,10 @@ before its first command.
 
 A task holds one question at a time. With a question open it is not due,
 unless the caller also gave a time at which to come back to it unanswered.
-The answer makes the task due, and the question and answer stay readable
-until the task is done or asks something else. A caller that gives up on a
-task asks the person about it in the same way.
+Until it is answered it waits for the person, also while the task is due at that
+time or a run holds it. The answer makes the task due, and the question and
+answer stay readable until the task is done or asks something else. A caller
+that gives up on a task asks the person about it in the same way.
 
 The command cannot tell who answers. Recording as an answer what the person did
 not say is a mistake on the caller's side.
@@ -196,6 +205,9 @@ person to read. Each occurrence of a repeating task leaves its own. The
 history keeps every report. Work that ends without one tells the person
 nothing. Whether they wait for the outcome, and whether they were already
 told, is for the caller to judge.
+
+A report can say until when reading it is of use, and because of what. That of
+the task does not pass to it, since that was for the work.
 
 A report of a task that names no flow is **unread** until the person says that
 they read it, whatever becomes of the task.
@@ -265,21 +277,21 @@ akasha task <operation> - < request.json
 
 | Operation | Arguments | Options |
 | --- | --- | --- |
-| `add` | `title` | `why`, `next`, `waits-for`, `at`, `every`, `zone`, `brief`, `flow`, and the common ones |
-| `list` | | `state`, `unread`, `untold`, `limit` |
+| `add` | `title` | `why`, `next`, `waits-for`, `until`, `because`, `at`, `every`, `zone`, `brief`, `flow`, and the common ones |
+| `list` | | `state`, `unread`, `untold`, `unanswered`, `limit` |
 | `due` | | |
 | `show` | `task` | `log` |
-| `edit` | `task` | `title`, `why`, `next`, `waits-for`, `at`, `every`, `zone`, `hold`, `stage`, and the common ones |
+| `edit` | `task` | `title`, `why`, `next`, `waits-for`, `until`, `because`, `at`, `every`, `zone`, `hold`, `stage`, and the common ones |
 | `comment` | `task`, `text` | the common ones |
 | `hold` | `task` | `until`, `hold`, and the common ones |
-| `release` | `task` | `hold`, `next`, `waits-for`, `at`, `zone`, and the common ones |
-| `ask` | `task`, `question` | `hold`, `next`, `waits-for`, `at`, `zone`, and the common ones |
+| `release` | `task` | `hold`, `next`, `waits-for`, `until`, `because`, `at`, `zone`, and the common ones |
+| `ask` | `task`, `question` | `hold`, `next`, `waits-for`, `until`, `because`, `at`, `zone`, and the common ones |
 | `answer` | `task`, `answer` | the common ones |
-| `done` | `task` | `hold`, `report`, and the common ones |
+| `done` | `task` | `hold`, `report`, `until`, `because`, `zone`, and the common ones |
 | `read` | `report` | the common ones |
 | `told` | `task` | `unreached`, and the common ones |
 | `drop` | `task` | the common ones |
-| `reopen` | `task` | `next`, `at`, `zone`, and the common ones |
+| `reopen` | `task` | `next`, `until`, `because`, `at`, `zone`, and the common ones |
 
 The common options are `note`, `by`, which names the caller in the
 history, and `key`. `--text` with any operation prints the answer for a
@@ -287,7 +299,7 @@ person instead of as JSON.
 
 With `-` in place of the arguments, the request is one JSON object on
 stdin. Its fields are the arguments and options above, spelled with `_` for
-`-`. `brief`, `unread`, `untold` and `unreached` are booleans, `limit` and `log` are numbers and the
+`-`. `brief`, `unread`, `untold`, `unanswered` and `unreached` are booleans, `limit` and `log` are numbers and the
 others are strings. A field the operation does not know is refused.
 
 A `task` is written as its number, `12`, to read it, and with the version
@@ -300,6 +312,11 @@ need it while the task is held. `edit` does not, but refuses one that is
 no longer in force. `hold` with the current `hold` prolongs it
 and returns a new one.
 
+Of `hold`, `until` is the end of the hold. Anywhere else it is the
+[deadline](#what-a-task-says), which has to lie ahead and needs a `because`
+unless the task has one. `never` takes both away. With `done` the two belong to
+the `report` and need one.
+
 `stage` is `not_started` or `in_progress`, for an item that lives elsewhere.
 `comment` takes the number of the task alone and gives it no new version. For a
 task whose item lives here the comment goes into the history.
@@ -307,8 +324,9 @@ task whose item lives here the comment goes into the history.
 `list` shows open tasks, those that are due first. `state` narrows it to
 one of the states below, or `all`. `unread` leaves only tasks with an unread
 report, in any state unless `state` names one, and `untold` in the same way
-only tasks with an untold report. `list` returns at most 100 unless `limit`
-says otherwise, and `more` tells whether some were left out. `show`
+only tasks with an untold report. `unanswered` leaves only open tasks with a
+question nobody answered, whatever else they are at. `list` returns at most 100
+unless `limit` says otherwise, and `more` tells whether some were left out. `show`
 returns the latest 20 entries of the history, or as many as `log` says, and
 `log_more` in the same way. `due` always returns every due task.
 
@@ -323,9 +341,9 @@ returns the latest 20 entries of the history, or as many as `log` says, and
 | `2026-12-21` | The start of that day in the zone |
 | `+30m`, `+2h`, `+3d`, `+1w` | So long from now |
 | `now` | At once; only `at` |
-| `never` | No time; only `at` |
+| `never` | No time; only `at`, and `until` of a deadline |
 
-`zone` is an IANA name such as `Asia/Tokyo` and goes with an `at`. Without
+`zone` is an IANA name such as `Asia/Tokyo` and goes with an `at` or a deadline. Without
 it, the zone of the machine counts. Returned times are in UTC.
 
 `every` takes a number and a unit, such as `day`, `2 weeks`, `month` or
@@ -350,23 +368,25 @@ elsewhere, `show` also returns the latest `comments`, each with `by`, `at` and
 | `title`, `why`, `next`, `waits_for` | Text; all but the title can be null, and for an item elsewhere the title too where it was not read |
 | `item` | Null when it lives here, or `tracker`, `id`, `url`, the `stage` and, where it could not be read, the `problem` as a code below or `item_not_open` |
 | `question`, `answer` | Text or null |
+| `until`, `because` | Until when an answer is of use and why, or null |
 | `at` | When to look again, or null |
 | `every` | Null, or `rule`, `zone`, `first` and the `next` step each occurrence starts with |
 | `hold` | Null, or `id`, `by` and `until`; also shown after it ran out |
 | `due` | Null, or `id`, `reason` and `since` |
-| `unread` | The reports the person has not read, oldest first, each with `id`, `at` and `text` |
+| `unread` | The reports the person has not read, oldest first, each with `id`, `at`, `text`, and `until` and `because` or null |
 | `flow` | The flow it came from, or null |
 | `untold` | The reports nobody told in that flow yet, in the same way |
 | `attempts` | Holds since the task last moved |
 | `postponed` | Releases to a later time, or to none, since then without any other movement |
 | `created`, `updated` | Times |
 
-`asking` is a task with an unanswered question, `later` one whose time is
+`asking` is a task with an unanswered question that is not due or held, `later` one whose time is
 still to come, and `parked` one without a time. The `reason` is `time`,
 `answered` or `hold_expired`.
 
 A log entry has `at`, `event`, which names the operation, `by`, `hold`
-with the hold the request named, `text` with the question, answer or report, `note`
+with the hold the request named, `text` with the question, answer or report,
+`until` and `because` of a report or null, `note`
 and `before` with the fields the change replaced and their earlier values.
 
 `due` returns:

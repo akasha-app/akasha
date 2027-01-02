@@ -4,15 +4,18 @@ import {
   askedStates,
   type Call,
   callTitle,
+  deadline,
   decidedWords,
   type Entry,
   groupTasks,
   type Item,
+  isUnanswered,
   itemChoices,
   itemLine,
   itemTitle,
   showEntry,
   type Task,
+  taskLine,
 } from "./records.ts";
 
 const item = (with_: Partial<Item>) =>
@@ -83,6 +86,28 @@ test("every task is in one group, and no group is empty", () => {
   const groups = groupTasks(tasks);
   expect(groups.flatMap((group) => group.of).length).toBe(tasks.length);
   expect(groupTasks(tasks.slice(1, 2)).length).toBe(1);
+});
+
+test("until when something is of use is told with the reason", () => {
+  expect(deadline({ until: null, because: null })).toBeNull();
+  const words = deadline({
+    until: "2027-01-05T17:00:00",
+    because: "The courier leaves",
+  });
+  expect(words).toContain("17:00");
+  expect(words).toContain("The courier leaves");
+});
+
+test("a question waits for its answer whatever else its task is at", () => {
+  const task = (state: string, answer: string | null) =>
+    ({ state, question: "Blue?", answer, next: "Order" }) as unknown as Task;
+  for (const state of ["asking", "due", "held"]) {
+    expect(isUnanswered(task(state, null))).toBe(true);
+    expect(taskLine(task(state, null))).toBe("Blue?");
+  }
+  expect(isUnanswered(task("due", "Yes"))).toBe(false);
+  expect(taskLine(task("due", "Yes"))).toBe("Order");
+  expect(isUnanswered(task("dropped", null))).toBe(false);
 });
 
 test("what went wrong in a run is marked", () => {

@@ -1613,7 +1613,7 @@ impl Serve {
     /// Counts what waits for the person, and tells them once when something
     /// begins to that they do not learn of where they asked for it.
     fn tell_waiting(&mut self) {
-        let asking = self.ask_tasks("list", json!({ "state": "asking" }));
+        let asking = self.ask_tasks("list", json!({ "unanswered": true }));
         let asking = asking.map(|answer| answer["tasks"].as_array().map_or(0, Vec::len));
         let Some(asking) = self.note("tasks", asking) else {
             return;
@@ -2701,6 +2701,17 @@ mod tests {
         lab.asks(3);
         lab.count();
         assert_eq!(lab.told.all(), ["waits ja", "takes back D1/1", "waits ja"]);
+    }
+
+    #[test]
+    fn a_question_whose_time_came_goes_on_waiting_for_the_person() {
+        let mut lab = Lab::new(false, "");
+        lab.asks(1);
+        assert_eq!(lab.count(), Some(1));
+        let comes_up = json!({ "task": "1@2", "at": "now" });
+        lab.serve.ask_tasks("edit", comes_up).unwrap();
+        assert_eq!(lab.count(), Some(1));
+        assert_eq!(lab.told.all(), ["waits -"]);
     }
 
     #[test]
