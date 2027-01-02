@@ -72,7 +72,7 @@ One in Linear also takes:
 
 | Setting | Is |
 | --- | --- |
-| `team` | The name of the team, its key such as `STU`, or its id. Teams below it count as part of it |
+| `team` | The name of the team, its key such as `STU`, or its id. The issues of teams below it are left out |
 | `project` | Only the issues of this project are meant, and new ones are put into it |
 | `states` | The states issues are moved to: `{ not_started = "Todo", in_progress = "In Progress", done = "Done" }`. Each can be left out. A new issue then begins where the team has its new ones begin, and one that moves goes to the state Linear takes for that kind |
 
