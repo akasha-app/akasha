@@ -1,16 +1,18 @@
 //! The issues of a team in Linear, through the tools of Linear's own MCP server.
 
-use super::calls::{COMMENTS, Calls, PAGES, gone, step, text, unreadable};
+mod answers;
+mod layout;
+
+use super::calls::{COMMENTS, Calls, PAGES, gone, step, unknown_answer, unreadable};
 use super::error::Result;
 use super::tracker::{Comment, Edit, Item, Stage, Tracker};
+use answers::{id, is_id, window};
+use layout::Said;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::OnceCell;
 
 pub const LINEAR: &str = "linear";
-
-/// The most Linear gives at once.
-const PAGE: usize = 250;
 
 /// The team as the person set it.
 #[derive(Debug, Clone)]
@@ -33,13 +35,17 @@ pub struct States {
 }
 
 impl States {
-    fn of(&self, stage: Stage) -> &str {
+    /// The state as a call names it.
+    fn of(&self, stage: Stage) -> Value {
         let (name, kind) = match stage {
             Stage::NotStarted => (&self.not_started, "unstarted"),
             Stage::InProgress => (&self.in_progress, "started"),
             Stage::Done => (&self.done, "completed"),
         };
-        name.as_deref().unwrap_or(kind)
+        match name {
+            Some(name) => json!({ "name": name }),
+            None => json!({ "type": kind }),
+        }
     }
 }
 
@@ -64,91 +70,146 @@ impl Linear {
         }
     }
 
-    fn call(&self, tool: &str, arguments: Value, key: Option<String>) -> Result<Value> {
+    fn ask(&self, tool: &str, arguments: Value, key: Option<String>) -> Result<Said> {
         let Value::Object(arguments) = arguments else {
             return Err(unreadable());
         };
-        self.calls.call(tool, arguments, key.as_deref())
+        match self.calls.call(tool, arguments, key.as_deref())? {
+            Value::String(answer) => Said::parse(&answer),
+            _ => Err(unknown_answer()),
+        }
     }
 
-    /// A name that fits nothing gives an empty list of issues instead of an
-    /// error, and every task would end. So it is looked up first.
+    /// Everything a tool lists under this name. Its pages are counted from the start, so that one
+    /// that goes meanwhile moves the next ones past the reader. So each page
+    /// begins with the last of the one before, or all is read anew.
+    fn all(&self, tool: &str, name: &str, mut asked: Value) -> Result<Vec<Said>> {
+        asked["limit"] = answers::PAGE.into();
+        let mut found: Vec<Said> = Vec::new();
+        for _ in 0..PAGES {
+            let from = found.len().saturating_sub(1);
+            asked["skip"] = from.into();
+            let page = self.ask(tool, asked.clone(), None)?;
+            let (items, has_more) = window(&page, name, from)?;
+            let new = match found.last() {
+                None => items,
+                Some(last) => match items.split_first() {
+                    Some((first, new)) if id(first)? == id(last)? => new,
+                    _ => {
+                        found.clear();
+                        continue;
+                    }
+                },
+            };
+            if has_more && new.is_empty() {
+                break;
+            }
+            found.extend_from_slice(new);
+            if !has_more {
+                return Ok(found);
+            }
+        }
+        Err(unreadable())
+    }
+
+    /// The one entity with this id, with these of its fields.
+    fn retrieve(&self, kind: &str, id: &str, select: Value) -> Result<Said> {
+        let asked = json!({
+            "entities": [{ "type": kind, "id": id }],
+            "selectByType": { kind: select },
+        });
+        let shown = self.ask("RetrieveEntities", asked, None)?;
+        answers::entity(&shown, id)?.cloned().ok_or_else(gone)
+    }
+
+    /// Nothing says what a list of a team that is not there looks like, and an
+    /// empty one would end every task. So both are looked up first.
     fn found(&self) -> Result<&Found> {
         if self.found.get().is_none() {
-            let id = |tool: &str, name: &str| {
-                let shown = self.call(tool, json!({ "query": name }), None)?;
-                let id = text(&shown, "id").filter(|id| !id.is_empty());
-                id.map(str::to_owned).ok_or_else(unreadable)
-            };
+            let team = self.find_team(&self.team.team)?;
             let project = self.team.project.as_deref();
+            let project = project.map(|name| self.find_project(&team, name));
             let _ = self.found.set(Found {
-                team: id("get_team", &self.team.team)?,
-                project: project.map(|name| id("get_project", name)).transpose()?,
+                project: project.transpose()?,
+                team,
             });
         }
         self.found.get().ok_or_else(unreadable)
     }
 
-    fn save(&self, id: &str, edit: &Edit, key: String) -> Result<()> {
-        let state = edit.stage.map(|stage| self.team.states.of(stage));
-        let mut asked = json!({ "id": id });
-        let given = [
-            ("title", edit.title.as_deref()),
-            ("description", edit.body.as_deref()),
-            ("state", state),
-        ];
-        for (name, value) in given {
-            if let Some(value) = value {
-                asked[name] = value.into();
+    fn find_team(&self, name: &str) -> Result<String> {
+        // Teams are looked for by name and by key only.
+        if is_id(name) {
+            let team = self.retrieve("Team", name, answers::of_a_team());
+            return Ok(id(&team?)?.to_owned());
+        }
+        let select = answers::of_a_team();
+        let teams = self.all(
+            "ListTeams",
+            "teams",
+            json!({ "query": name, "select": select }),
+        )?;
+        let mut named = Vec::new();
+        for team in &teams {
+            let (its_name, key) = answers::team(team)?;
+            if key.eq_ignore_ascii_case(name) {
+                return Ok(id(team)?.to_owned());
+            }
+            if its_name == name {
+                named.push(id(team)?);
             }
         }
-        self.call("save_issue", asked, Some(key)).map(drop)
+        only(&named)
     }
 
+    fn find_project(&self, team: &str, name: &str) -> Result<String> {
+        let projects = json!({
+            "view": { "type": "Team", "teamId": team },
+            "orderBy": "createdAt", "orderDirection": "ASC",
+            "select": answers::of_a_project(),
+        });
+        let projects = self.all("ListProjects", "projects", projects)?;
+        let mut named = Vec::new();
+        for project in &projects {
+            let id = id(project)?;
+            if answers::project(project)? == name || id == name {
+                named.push(id);
+            }
+        }
+        only(&named)
+    }
+
+    /// The latest comments, and whether there are more. Nothing says in which
+    /// order they come.
     fn comments(&self, id: &str) -> Result<(Vec<Comment>, bool)> {
-        let asked = json!({ "issueId": id, "limit": PAGE, "orderBy": "createdAt" });
-        let shown = self.call("list_comments", asked, None)?;
-        let all = shown["comments"].as_array().ok_or_else(unreadable)?;
-        let mut found: Vec<Comment> = all
-            .iter()
-            .map(|one| Comment {
-                by: text(&one["author"], "name").map(str::to_owned),
-                at: text(one, "createdAt").map(str::to_owned),
-                text: text(one, "body").unwrap_or_default().to_owned(),
-            })
-            .collect();
-        found.sort_by(|a, b| a.at.cmp(&b.at));
-        let more = found.len().saturating_sub(COMMENTS);
-        let has_more = more > 0 || shown["hasNextPage"] == true;
-        Ok((found.split_off(more), has_more))
+        let mut found: Vec<Comment> = Vec::new();
+        let mut from = 0;
+        let mut lacks_some = false;
+        for _ in 0..PAGES {
+            let shown = self.retrieve("Issue", id, answers::of_its_comments(from))?;
+            let read = answers::comments(&shown, from)?;
+            if read.has_more && read.threads == 0 {
+                break;
+            }
+            lacks_some |= read.lacks_replies;
+            from += read.threads;
+            found.extend(read.all);
+            if !read.has_more {
+                found.sort_by(|a, b| a.at.cmp(&b.at));
+                let more = found.len().saturating_sub(COMMENTS);
+                return Ok((found.split_off(more), more > 0 || lacks_some));
+            }
+        }
+        Err(unreadable())
     }
 }
 
-/// An issue without its text, which a list shortens. Its number changes with its
-/// team, so it goes by the id that never does.
-fn item(shown: &Value) -> Result<Item> {
-    let field = |name| text(shown, name).map(str::to_owned).ok_or_else(unreadable);
-    Ok(Item {
-        id: field("uuid")?,
-        url: text(shown, "url").map(str::to_owned),
-        title: field("title")?,
-        body: None,
-        stage: match field("statusType")?.as_str() {
-            "triage" | "backlog" | "unstarted" => Stage::NotStarted,
-            "completed" | "canceled" | "duplicate" => Stage::Done,
-            _ => Stage::InProgress,
-        },
-        takes_words: true,
-        comments: Vec::new(),
-        comments_more: false,
-    })
-}
-
-fn whole_item(shown: &Value) -> Result<Item> {
-    Ok(Item {
-        body: Some(text(shown, "description").unwrap_or_default().to_owned()),
-        ..item(shown)?
-    })
+/// The one id there is. Names can be there twice.
+fn only(named: &[&str]) -> Result<String> {
+    match named {
+        [one] => Ok((*one).to_owned()),
+        _ => Err(unreadable()),
+    }
 }
 
 /// The line with one mark for emphasis and without escapes. An underscore
@@ -178,44 +239,35 @@ impl Tracker for Linear {
         let Found { team, project } = self.found()?;
         // An issue that changes while the pages are read keeps its place only in
         // the order they were made in.
-        let mut asked = json!({
-            "team": team, "limit": PAGE, "orderBy": "createdAt",
-            "fields": ["uuid", "title", "url", "statusType"],
+        let asked = json!({
+            "view": { "type": "Team", "teamId": team, "facet": "all",
+                      "includeSubTeams": false },
+            "filter": answers::open_ones(project.as_deref()),
+            "orderBy": "createdAt", "orderDirection": "ASC",
+            "select": answers::of_a_listed_issue(),
         });
-        if let Some(project) = project {
-            asked["project"] = project.as_str().into();
+        let shown = self.all("ListIssues", "issues", asked)?;
+        // An issue of another project would come up as a task.
+        let is_meant =
+            |one: &Said| project.is_none() || answers::project_of(one) == project.as_deref();
+        if !shown.iter().all(is_meant) {
+            return Err(unknown_answer());
         }
-        let mut found = Vec::new();
-        for _ in 0..PAGES {
-            let page = self.call("list_issues", asked.clone(), None)?;
-            for shown in page["issues"].as_array().ok_or_else(unreadable)? {
-                found.push(item(shown)?);
-            }
-            match page["hasNextPage"].as_bool().ok_or_else(unreadable)? {
-                true => asked["cursor"] = text(&page, "cursor").ok_or_else(unreadable)?.into(),
-                false => {
-                    found.retain(|item| item.stage != Stage::Done);
-                    return Ok(found);
-                }
-            }
-        }
-        Err(unreadable())
+        let items = shown.iter().map(answers::listed_issue);
+        let mut items = items.collect::<Result<Vec<_>>>()?;
+        items.retain(|item| item.stage != Stage::Done);
+        Ok(items)
     }
 
     fn read(&self, id: &str, comments: bool) -> Result<Item> {
-        let fields = [
-            "uuid",
-            "title",
-            "description",
-            "url",
-            "statusType",
-            "archivedAt",
-        ];
-        let shown = self.call("get_issue", json!({ "id": id, "fields": fields }), None)?;
-        if !shown["archivedAt"].is_null() {
+        let shown = self.retrieve("Issue", id, answers::of_its_state())?;
+        if answers::is_gone(&shown)? {
             return Err(gone());
         }
-        let mut item = whole_item(&shown)?;
+        let words = self.retrieve("Issue", id, answers::of_its_words())?;
+        let (title, body) = answers::words(&words)?;
+        let mut item = answers::item(&shown, title)?;
+        item.body = Some(body.to_owned());
         if comments {
             (item.comments, item.comments_more) = self.comments(id)?;
         }
@@ -224,22 +276,34 @@ impl Tracker for Linear {
 
     fn create(&self, title: &str, body: &str, key: &str) -> Result<Item> {
         let Found { team, project } = self.found()?;
-        let mut asked = json!({ "title": title, "team": team });
+        let mut asked = json!({ "title": title, "team": { "id": team } });
         if !body.is_empty() {
             asked["description"] = body.into();
         }
-        // Without one the team puts it where its new issues begin.
-        let state = &self.team.states.not_started;
-        for (name, value) in [("project", project), ("state", state)] {
-            if let Some(value) = value {
-                asked[name] = value.as_str().into();
-            }
+        if let Some(project) = project {
+            asked["project"] = json!({ "id": project });
         }
-        whole_item(&self.call("save_issue", asked, Some(step(key, "issue")))?)
+        // Without one the team puts it where its new issues begin.
+        if self.team.states.not_started.is_some() {
+            asked["state"] = self.team.states.of(Stage::NotStarted);
+        }
+        let made = self.ask("CreateIssue", asked, Some(step(key, "issue")))?;
+        self.read(answers::made(&made)?, false)
     }
 
     fn once_there(&self, edit: Edit) -> Edit {
         edit
+    }
+
+    /// Nothing says that a long description is not cut. One that was asked for in
+    /// part said so in lines of its own, which a text can hold as well, and no such
+    /// line tells whether another one came whole.
+    fn reads_whole(&self) -> bool {
+        false
+    }
+
+    fn respells(&self) -> bool {
+        true
     }
 
     /// Linear writes the Markdown anew from a form of its own: with other marks
@@ -258,12 +322,22 @@ impl Tracker for Linear {
     }
 
     fn change(&self, id: &str, edit: &Edit, key: &str) -> Result<()> {
-        self.save(id, edit, step(key, "issue"))
+        let mut asked = json!({ "issue": { "id": id } });
+        for (name, value) in [("title", &edit.title), ("description", &edit.body)] {
+            if let Some(value) = value {
+                asked[name] = value.as_str().into();
+            }
+        }
+        if let Some(stage) = edit.stage {
+            asked["state"] = self.team.states.of(stage);
+        }
+        let answer = self.ask("UpdateIssue", asked, Some(step(key, "issue")))?;
+        answers::changed(&answer, id)
     }
 
     fn comment(&self, id: &str, text: &str, key: &str) -> Result<()> {
-        let asked = json!({ "issueId": id, "body": text });
-        self.call("save_comment", asked, Some(step(key, "comment")))
-            .map(drop)
+        let asked = json!({ "target": { "type": "Issue", "id": id }, "body": text });
+        let answer = self.ask("PostComment", asked, Some(step(key, "comment")))?;
+        answers::commented(&answer)
     }
 }

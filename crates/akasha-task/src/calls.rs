@@ -30,6 +30,11 @@ pub(crate) fn unreadable() -> TaskError {
     TaskError::tracker(Trouble::Failed)
 }
 
+/// The answer came in a form that nobody here knows.
+pub(crate) fn unknown_answer() -> TaskError {
+    TaskError::tracker(Trouble::UnknownAnswer)
+}
+
 pub(crate) fn gone() -> TaskError {
     TaskError::tracker(Trouble::Gone)
 }

@@ -124,6 +124,9 @@ pub enum Trouble {
     Waiting,
     Refused,
     Failed,
+    /// It answered in another form than is known, so that nobody can tell what it
+    /// said. A change can have been made.
+    UnknownAnswer,
     /// The account lacks the permission, and nothing was tried.
     NotAllowed,
     Unknown,
@@ -137,6 +140,7 @@ impl Trouble {
             Self::Waiting => "waiting",
             Self::Refused => "refused",
             Self::Failed => "tracker_failed",
+            Self::UnknownAnswer => "unknown_answer",
             Self::NotAllowed => "missing_permission",
             Self::Unknown => "outcome_unknown",
             Self::Gone => "item_gone",
@@ -153,6 +157,9 @@ impl Trouble {
             }
             Self::Refused => "a step at the board was refused",
             Self::Failed => "the board did not do a step; look at the item before trying again",
+            Self::UnknownAnswer => {
+                "the board answered in a form this version does not know; look at the item before trying again"
+            }
             Self::NotAllowed => {
                 "the account may not use the board; once the person signed in to it again, repeat the same request under the same key"
             }

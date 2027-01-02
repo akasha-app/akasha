@@ -21,6 +21,18 @@ pub trait Tracker {
     /// foreseen looks like one, and whoever goes on has to read the item again.
     fn once_there(&self, edit: Edit) -> Edit;
 
+    /// Whether the body that is read is surely all there is. If not, it is never
+    /// written back: a part of it would take the place of the whole.
+    fn reads_whole(&self) -> bool {
+        true
+    }
+
+    /// Whether a body can read back in other words than `compared` leaves out. Then
+    /// it has to be read again once it was written.
+    fn respells(&self) -> bool {
+        false
+    }
+
     /// What tells one body from another. A service can spell the same text in
     /// another way than it was given.
     fn compared(&self, body: &str) -> String {

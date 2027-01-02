@@ -61,6 +61,9 @@ and `next` you write go to the board, everything else stays here.
   moves it to done; `drop` leaves it on the board as it is.
 - `akasha task comment 12 "..."` adds a comment there. Use it only for what the
   others on the board should read.
+- On `unsupported_by_item` the item cannot take the words, such as a new `why`
+  or `next` for an issue in Linear that has a text. Nothing was changed. Repeat
+  the request without them, and put them into a `--note`.
 - `title` is null and `item.problem` says why when the board could not be read.
   Outside a run of the secretary it never can: give the user the `url`.
 
@@ -135,7 +138,7 @@ When the user decides, record what they said with `akasha task answer 12@5
 | `closed` | The user or another run ended it. Stop |
 | `waiting` | A change on the board waits for the user. Go on with something else, or `release` the task with a time to look again. After the decision, repeat exactly the same request with the `key` in the error |
 | `refused` | The user or a rule does not want it. Do not try it in other words |
-| `tracker_failed`, `outcome_unknown` | Under the same key it stays so. Look at the item, and for `add` also whether the issue was made. If nothing was done, try once more with a new key. If a part was, tell the user what is missing |
+| `tracker_failed`, `unknown_answer`, `outcome_unknown` | Under the same key it stays so. Look at the item, and for `add` also whether the issue was made. If nothing was done, try once more with a new key. If a part was, tell the user what is missing |
 | `missing_permission` | The account may not use the board. Tell the user to sign in to it again on the Accounts page. This step was not done, and the same request goes on under the `key` in the error afterwards |
 | `unknown_board`, `several_boards` | The settings name no open board, or the owner has several of that title. Nothing was done. Tell the user |
 | `tracker_unreachable` | The board cannot be reached from here. What is kept here can still be changed |

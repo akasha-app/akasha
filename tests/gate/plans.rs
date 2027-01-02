@@ -14,8 +14,13 @@ use serde_json::{Value, json};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-/// What stands in for a server of tools that asks nobody to sign in. Its tools
-/// are some of those of Linear, for one team.
+#[path = "../../crates/akasha-task/tests/support/linear_tools.rs"]
+mod linear_tools;
+
+const TEAM: &str = "00000000-0000-4000-8000-00000000000a";
+
+/// What stands in for a server of tools that asks nobody to sign in. It has some
+/// of its own, and those of Linear that the home of tasks calls, for one team.
 #[derive(Clone, Default)]
 struct Plans {
     port: u16,
@@ -53,26 +58,54 @@ impl Plans {
     fn call(&self, tool: &str, given: &Value) -> Value {
         let mut issues = self.issues.lock().unwrap();
         match tool {
-            "get_team" => json!({ "id": "t1", "name": "Studio" }),
-            "CreateIssue" => {
-                issues.push(json!({ "title": given["title"] }));
-                json!({ "issue": { "id": "1" } })
-            }
-            "list_issues" => json!({ "issues": *issues, "hasNextPage": false }),
+            "list_issues" => json!({ "issues": *issues }),
             "search_threads" => json!({ "threads": *self.mails.lock().unwrap() }),
-            "save_issue" => {
+            "ListTeams" => {
+                let team = json!({ "id": TEAM, "name": "Studio", "key": "STU" });
+                listed("teams", &[team])
+            }
+            "ListIssues" => {
+                assert_eq!(given["view"]["teamId"], TEAM);
+                let shown: Vec<_> = issues
+                    .iter()
+                    .map(|one| picked(one, &given["select"]))
+                    .collect();
+                listed("issues", &shown)
+            }
+            "RetrieveEntities" => {
+                let is_it = |one: &&Value| one["id"] == given["entities"][0]["id"];
+                let select = &given["selectByType"]["Issue"];
+                let found = issues.iter().filter(is_it);
+                let found: Value = found.map(|one| picked(one, select)).collect();
+                linear_tools::said(&json!({ "entities": found }))
+            }
+            "save_issue" | "CreateIssue" => {
                 let n = issues.len() + 1;
                 let issue = json!({
-                    "id": format!("STU-{n}"), "uuid": format!("u{n}"), "title": given["title"],
-                    "description": given["description"], "status": "Backlog",
-                    "statusType": "backlog", "url": format!("https://linear.example/issue/STU-{n}"),
+                    "id": format!("00000000-0000-4000-8000-{n:012}"), "title": given["title"],
+                    "description": given["description"], "statusType": "backlog",
+                    "url": format!("https://linear.example/issue/STU-{n}"),
                 });
                 issues.push(issue.clone());
-                issue
+                let made = json!({ "issue": { "id": issue["id"], "title": issue["title"],
+                                              "identifier": format!("STU-{n}") } });
+                linear_tools::said(&made)
             }
             other => panic!("nobody calls {other}"),
         }
     }
+}
+
+/// The id and each field that is asked for, also one without a value.
+fn picked(issue: &Value, select: &Value) -> Value {
+    let asked = select.as_object().unwrap().keys().map(String::as_str);
+    let fields = asked.chain(["id"]);
+    fields.map(|name| (name, issue[name].clone())).collect()
+}
+
+fn listed(name: &str, all: &[Value]) -> Value {
+    let page = json!({ "offset": 0, "count": all.len(), "hasMore": false });
+    linear_tools::said(&json!({ "page": page, name: all }))
 }
 
 fn tools() -> Value {
@@ -83,18 +116,16 @@ fn tools() -> Value {
         json!({ "name": name, "annotations": { "readOnlyHint": reads },
                 "inputSchema": { "type": "object", "properties": takes } })
     };
-    json!([
-        tool("get_team", true, &["query"]),
+    let own = [
         tool("list_issues", true, &["team"]),
         tool("search_threads", true, &["query", "pageSize", "view"]),
         tool("save_issue", false, &["title", "team", "description"]),
-        json!({ "name": "CreateIssue", "annotations": { "readOnlyHint": false },
-                "inputSchema": { "type": "object", "properties": {
-                    "title": { "type": "string" },
-                    "team": { "anyOf": [
-                        { "type": "object", "properties": { "id": { "type": "string" } } },
-                        { "type": "object", "properties": { "key": { "type": "string" } } } ] } } } }),
-    ])
+    ];
+    let of_linear = linear_tools::tools().into_iter().map(|one| {
+        json!({ "name": one["name"], "annotations": { "readOnlyHint": one["reads"] },
+                "inputSchema": one["takes"] })
+    });
+    own.into_iter().chain(of_linear).collect()
 }
 
 async fn answer(State(plans): State<Plans>, method: Method, uri: Uri, body: Bytes) -> Response {
@@ -111,8 +142,16 @@ async fn answer(State(plans): State<Plans>, method: Method, uri: Uri, body: Byte
         "tools/list" => json!({ "tools": tools() }),
         "tools/call" => {
             let params = &sent["params"];
-            let made = plans.call(params["name"].as_str().unwrap(), &params["arguments"]);
-            json!({ "isError": false, "content": [{ "type": "text", "text": made.to_string() }] })
+            let (tool, given) = (params["name"].as_str().unwrap(), &params["arguments"]);
+            if linear_tools::tools().iter().any(|one| one["name"] == tool) {
+                let refused = linear_tools::refused(tool, given.as_object().unwrap());
+                assert_eq!(refused, None);
+            }
+            let made = plans.call(tool, given);
+            let text = made
+                .as_str()
+                .map_or_else(|| made.to_string(), str::to_owned);
+            json!({ "isError": false, "content": [{ "type": "text", "text": text }] })
         }
         other => panic!("nobody asks for {other}"),
     };

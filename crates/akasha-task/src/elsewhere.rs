@@ -289,8 +289,11 @@ impl Tasks {
         if self.notice(task, &item, Some(key), clock)? {
             self.rehearse(op, request, clock, &went)?;
         }
-        let edit = plan(op, request, &item)?;
+        let mut edit = plan(op, request, &item)?;
         let tracker = self.tracker(task)?;
+        if !tracker.reads_whole() {
+            keep_text(tracker, &item, &mut edit)?;
+        }
         let there = tracker.once_there(edit.clone());
         let (title, body) = (
             there.title.as_ref().unwrap_or(&item.title),
@@ -322,6 +325,14 @@ impl Tasks {
         item.title = there.title.unwrap_or(item.title);
         item.body = there.body.or(item.body);
         item.stage = there.stage.unwrap_or(item.stage);
+        if edit.body.is_some() && tracker.respells() {
+            // The change is made, whether or not it can be read now.
+            if let Ok(now) = tracker.read(&link.id, false) {
+                let body = now.body.as_deref().map(|body| tracker.compared(body));
+                went.digest = body.map(|body| digest(&now.title, &body));
+                item = now;
+            }
+        }
         let mut answer = self.here(op, request, clock, Some(&went))?;
         fill(&mut answer["task"], &item);
         Ok(answer)
@@ -473,6 +484,21 @@ fn plan(op: &str, request: &Request, item: &Item) -> Result<Edit> {
         ));
     }
     Ok(edit)
+}
+
+/// Leaves the text of an item alone that may be longer than what was read of it.
+fn keep_text(tracker: &dyn Tracker, item: &Item, edit: &mut Edit) -> Result<()> {
+    let before = item.body.as_deref().unwrap_or_default();
+    match &edit.body {
+        Some(after) if tracker.compared(after) == tracker.compared(before) => edit.body = None,
+        Some(_) if !before.is_empty() => {
+            return Err(TaskError::Unsupported(
+                "its text may be longer than what can be read of it, so why and next stay as they are; write a note or a comment instead",
+            ));
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn fill(task: &mut Value, item: &Item) {

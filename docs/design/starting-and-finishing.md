@@ -468,12 +468,34 @@ stays here. See the
   GitHub's tools clean the text they hand out, so a change of either writes back
   the whole text as it was handed out.
 - **New items are issues.** GitHub's tools can neither make nor edit a draft.
-- **A name that fits nothing ends nothing.** Linear lists no issues for a team it
-  does not know, as it does for an empty one, and every task would end. So the
-  team and the project are looked up before each reading.
+- **A name that fits nothing ends nothing.** A list of a team that is not there
+  could look like that of an empty one, and every task would end. So the team and
+  the project are looked up before each reading.
+- **A list that moves is read anew.** Linear counts its pages from the start. An
+  issue that goes while they are read moves the ones after it, and the one that
+  slips through would end its task. So each page begins with the last issue of the
+  one before, which shows that nothing moved.
 - **Linear spells a text anew.** It hands Markdown out with marks of its own for
   lists and emphasis. The digest leaves those out, so that only other words count
-  as a change.
+  as a change. It also makes other Markdown of some lines, such as a heading of a
+  line above a lone dash. So a text that was written is read again, and what
+  stands there then is the one to compare with.
+- **A team is that team alone.** The issues of its sub-teams are no tasks. Linear
+  would list them unless told otherwise.
+- **A text that may be cut is not written back.** Nothing says whether Linear hands
+  out a long description whole. Asked for a part of one it adds lines that say which
+  part, but the text can hold such lines too, and that none came does not show that
+  all did. What was read of it would take the place of all of it, so `why` and
+  `next` of an issue that has a text stay as they are, and the request is refused
+  as `unsupported_by_item`.
+- **What people wrote cannot pass for a state.** Linear's tools answer in words that
+  look like YAML, with titles, texts and comments unquoted among the ids and
+  states. An answer is read only if every line fits, each name comes once, a list
+  holds as many as it says and nothing comes that was not asked for. The title and
+  the text of an issue are asked for apart from its state. Anything else is an
+  error, `unknown_answer`. A lenient reader would let whoever can write a comment
+  end somebody's task, or speak in another person's name. What answers a change is
+  read as strictly, so a task does not end by a change that was not told of.
 
 ### Reports
 

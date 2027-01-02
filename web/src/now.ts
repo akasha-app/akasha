@@ -207,6 +207,8 @@ const board: Record<string, () => string> = {
   waiting: () => "あなたの返事を待っています。",
   missing_permission: () =>
     "ボードを読む許可がないままつながれています。設定のアカウントから、もう一度ログインしてください。",
+  unknown_answer: () =>
+    "この版の Akasha が知らない形で答えが返りました。直すには新しい版が要ります。",
   unknown_board: () =>
     "設定に書かれた名前の、開いているボードがありません。`tracker` の `board` と `owner` を見てください。",
   several_boards: () =>
