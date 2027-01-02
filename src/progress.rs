@@ -184,9 +184,15 @@ impl Progress {
 
     fn at(pace: Pace, show: impl FnMut(Option<&Line>) + Send + 'static) -> Self {
         let (events, received) = channel();
+        let board = Board::new(pace, Instant::now(), show);
+        let thread = std::thread::spawn(move || keep(&received, board));
+        Self::telling(events, Some(thread))
+    }
+
+    fn telling(events: Sender<Event>, thread: Option<JoinHandle<()>>) -> Self {
         let mut progress = Self {
             events: Some(events),
-            thread: Some(std::thread::spawn(move || keep(&received, pace, show))),
+            thread,
             calls: HashMap::new(),
             said: String::new(),
             line: None,
@@ -293,41 +299,75 @@ impl Drop for Progress {
     }
 }
 
-fn keep(events: &Receiver<Event>, pace: Pace, mut show: impl FnMut(Option<&Line>)) {
-    let mut next: Option<Line> = None;
-    let mut standing: Option<Line> = None;
-    let mut until = Instant::now();
+fn keep(events: &Receiver<Event>, mut board: Board<impl FnMut(Option<&Line>)>) {
     loop {
-        let event = match next {
-            Some(_) => events.recv_timeout(until.saturating_duration_since(Instant::now())),
+        let event = match board.due() {
+            Some(due) => events.recv_timeout(due.saturating_duration_since(Instant::now())),
             None => events.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match event {
-            Ok(Event::Does(line)) => next = (standing.as_ref() != Some(&line)).then_some(line),
-            Ok(Event::Answered) => {
-                if standing.is_some() {
-                    show(None);
-                }
-                (next, standing) = (None, None);
-                until = Instant::now() + pace.answer;
-            }
+            Ok(event) => board.hears(event, Instant::now),
             Err(RecvTimeoutError::Disconnected) => return,
-            Err(RecvTimeoutError::Timeout) => {
-                let Some(line) = next.take() else { continue };
-                show(Some(&line));
-                until = Instant::now()
-                    + match line.words {
-                        Some(_) => pace.words,
-                        None => pace.phrase,
-                    };
-                if line.doing == Doing::Answer {
-                    // Gate carries out at once what needs no decision.
-                    next = Some(Line::of(Doing::Decision));
-                    until = Instant::now() + pace.answer;
+            Err(RecvTimeoutError::Timeout) => board.turns(Instant::now),
+        }
+    }
+}
+
+/// What is shown and what comes next. It is told the time, and asks for it
+/// again after showing, which can take a while.
+struct Board<S> {
+    pace: Pace,
+    show: S,
+    next: Option<Line>,
+    standing: Option<Line>,
+    until: Instant,
+}
+
+impl<S: FnMut(Option<&Line>)> Board<S> {
+    fn new(pace: Pace, now: Instant, show: S) -> Self {
+        Self {
+            pace,
+            show,
+            next: None,
+            standing: None,
+            until: now,
+        }
+    }
+
+    /// When the next line takes its place, if there is one.
+    fn due(&self) -> Option<Instant> {
+        self.next.as_ref().map(|_| self.until)
+    }
+
+    fn hears(&mut self, event: Event, now: impl Fn() -> Instant) {
+        match event {
+            Event::Does(line) => {
+                self.next = (self.standing.as_ref() != Some(&line)).then_some(line);
+            }
+            Event::Answered => {
+                if self.standing.is_some() {
+                    (self.show)(None);
                 }
-                standing = Some(line);
+                (self.next, self.standing) = (None, None);
+                self.until = now() + self.pace.answer;
             }
         }
+    }
+
+    fn turns(&mut self, now: impl Fn() -> Instant) {
+        let Some(line) = self.next.take() else { return };
+        (self.show)(Some(&line));
+        let stands = match (line.doing, &line.words) {
+            (Doing::Answer, _) => self.pace.answer,
+            (_, Some(_)) => self.pace.words,
+            (_, None) => self.pace.phrase,
+        };
+        self.until = now() + stands;
+        if line.doing == Doing::Answer {
+            // Gate carries out at once what needs no decision.
+            self.next = Some(Line::of(Doing::Decision));
+        }
+        self.standing = Some(line);
     }
 }
 
@@ -446,7 +486,8 @@ mod tests {
         }
     }
 
-    use std::sync::{Arc, Mutex};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
 
     const SHORT: Pace = Pace {
         phrase: Duration::from_millis(60),
@@ -454,27 +495,58 @@ mod tests {
         answer: Duration::from_millis(60),
     };
 
+    type Show = Box<dyn FnMut(Option<&Line>)>;
+
+    /// Keeps a time of its own, so that no test depends on how busy the
+    /// computer is.
     struct Screen {
-        lines: Arc<Mutex<Vec<(Line, Instant)>>>,
+        now: Rc<Cell<Instant>>,
+        lines: Rc<RefCell<Vec<(Line, Instant)>>>,
         /// How often the last line was taken away.
-        taken: Arc<Mutex<usize>>,
+        taken: Rc<Cell<usize>>,
+        events: Receiver<Event>,
+        board: Board<Show>,
         progress: Progress,
     }
 
     impl Screen {
         fn new(pace: Pace) -> Self {
-            let lines = Arc::new(Mutex::new(Vec::new()));
-            let taken = Arc::new(Mutex::new(0));
-            let (shown, took) = (lines.clone(), taken.clone());
-            let progress = Progress::at(pace, move |line| match line {
-                Some(line) => shown.lock().unwrap().push((line.clone(), Instant::now())),
-                None => *took.lock().unwrap() += 1,
-            });
+            let now = Rc::new(Cell::new(Instant::now()));
+            let lines = Rc::new(RefCell::new(Vec::new()));
+            let taken = Rc::new(Cell::new(0));
+            let show = {
+                let (now, lines, taken) = (now.clone(), lines.clone(), taken.clone());
+                move |line: Option<&Line>| match line {
+                    Some(line) => lines.borrow_mut().push((line.clone(), now.get())),
+                    None => taken.set(taken.get() + 1),
+                }
+            };
+            let (tell, events) = channel();
             Self {
+                board: Board::new(pace, now.get(), Box::new(show)),
+                now,
                 lines,
                 taken,
-                progress,
+                events,
+                progress: Progress::telling(tell, None),
             }
+        }
+
+        fn waits(&mut self, time: Duration) {
+            let now = self.now.clone();
+            for event in self.events.try_iter() {
+                self.board.hears(event, || now.get());
+            }
+            let end = now.get() + time;
+            while let Some(due) = self.board.due().filter(|due| *due <= end) {
+                now.set(now.get().max(due));
+                self.board.turns(|| now.get());
+            }
+            now.set(end);
+        }
+
+        fn pause(&mut self) {
+            self.waits(Duration::from_millis(250));
         }
 
         fn says(&mut self, text: &str) {
@@ -522,23 +594,19 @@ mod tests {
         }
 
         fn doings(&self) -> Vec<Doing> {
-            let lines = self.lines.lock().unwrap();
+            let lines = self.lines.borrow();
             lines.iter().map(|(line, _)| line.doing).collect()
         }
 
         fn last(&self) -> Line {
-            self.lines.lock().unwrap().last().unwrap().0.clone()
+            self.lines.borrow().last().unwrap().0.clone()
         }
-    }
-
-    fn pause() {
-        std::thread::sleep(Duration::from_millis(250));
     }
 
     #[test]
     fn it_follows_what_the_secretary_does() {
         let mut screen = Screen::new(SHORT);
-        pause();
+        screen.pause();
         assert_eq!(screen.doings(), [Doing::Thinking]);
         for (n, (command, doing)) in [
             ("/bin/zsh -lc 'akasha-cortex recall x'", Doing::Memory),
@@ -550,21 +618,21 @@ mod tests {
         .enumerate()
         {
             screen.runs(&n.to_string(), command);
-            pause();
+            screen.pause();
             assert_eq!(screen.last(), Line::of(doing), "{command}");
             screen.ends(&n.to_string());
         }
         let url = json!({ "url": "https://me:pass@Paper.example:8080/a?q=SECRET" });
         screen.calls("w", ToolKind::Fetch, url);
-        pause();
+        screen.pause();
         assert_eq!(screen.last(), Line::of(Doing::Web));
         screen.runs("t", "akasha task list");
-        pause();
+        screen.pause();
         screen.calls("q", ToolKind::Fetch, json!({ "query": "SECRET" }));
-        pause();
+        screen.pause();
         assert_eq!(screen.last(), Line::of(Doing::Web));
         screen.thinks("SECRET");
-        pause();
+        screen.pause();
         assert_eq!(screen.last(), Line::of(Doing::Thinking));
     }
 
@@ -573,21 +641,21 @@ mod tests {
         let mut screen = Screen::new(SHORT);
         screen.says("I look up ");
         screen.says("PX-17. Then I answer.");
-        pause();
+        screen.pause();
         assert_eq!(screen.doings(), [Doing::Thinking]);
         screen.runs("1", "akasha-archive search PX-17");
         screen.thinks("hm");
-        pause();
+        screen.pause();
         assert_eq!(screen.last().words.as_deref(), Some("I look up PX-17."));
         screen.ends("1");
         screen.says("I see what is open.");
         screen.runs("2", "akasha task list");
-        pause();
+        screen.pause();
         let last = screen.last();
         assert_eq!(last.words.as_deref(), Some("I see what is open."));
         screen.ends("2");
         screen.says("Answered.");
-        pause();
+        screen.pause();
         assert_eq!(screen.last(), last);
     }
 
@@ -597,21 +665,21 @@ mod tests {
         screen.says("I look up PX-17.");
         screen.runs("1", "akasha-archive search PX-17");
         screen.ends("1");
-        pause();
+        screen.pause();
         let line = screen.last();
         assert!(line.words.is_some());
         screen.runs("2", "akasha task list");
         screen.ends("2");
         screen.thinks("hm");
         screen.posts("3", "mcp__gate__studio__message_post");
-        pause();
+        screen.pause();
         assert_eq!(screen.last(), line);
-        assert_eq!(*screen.taken.lock().unwrap(), 0);
+        assert_eq!(screen.taken.get(), 0);
         screen.ends("3");
-        pause();
-        assert_eq!(*screen.taken.lock().unwrap(), 1);
+        screen.pause();
+        assert_eq!(screen.taken.get(), 1);
         screen.runs("4", "akasha task list");
-        pause();
+        screen.pause();
         assert_eq!(screen.last(), Line::of(Doing::Tasks));
     }
 
@@ -621,10 +689,10 @@ mod tests {
             phrase: Duration::from_secs(60),
             ..SHORT
         });
-        pause();
+        screen.pause();
         screen.posts("1", "gate.studio__message_post");
         screen.ends("1");
-        pause();
+        screen.pause();
         assert_eq!(
             screen.doings(),
             [Doing::Thinking],
@@ -633,16 +701,13 @@ mod tests {
 
         let mut screen = Screen::new(SHORT);
         screen.posts("1", "gate.studio__message_post");
-        pause();
+        screen.pause();
         screen.ends("1");
         // The answer took the status away, so the same one is shown again.
         screen.posts("2", "mcp__gate__studio__message_post");
-        pause();
-        // It may be seen thinking before the tool is known.
-        let mut doings = screen.doings();
-        doings.retain(|doing| *doing != Doing::Thinking);
+        screen.pause();
         let once = [Doing::Answer, Doing::Decision];
-        assert_eq!(doings, once.repeat(2));
+        assert_eq!(screen.doings(), once.repeat(2));
 
         let mut screen = Screen::new(SHORT);
         for (n, other) in ["gate.studio__messages_list", "mcp__docs__message_post"]
@@ -650,7 +715,7 @@ mod tests {
             .enumerate()
         {
             screen.posts(&n.to_string(), other);
-            pause();
+            screen.pause();
             assert!(!screen.doings().contains(&Doing::Answer), "{other}");
         }
     }
@@ -666,10 +731,10 @@ mod tests {
         for n in 0..50 {
             let command = ["akasha-cortex x", "akasha task x"][n % 2];
             screen.runs(&n.to_string(), command);
-            std::thread::sleep(Duration::from_millis(10));
+            screen.waits(Duration::from_millis(10));
         }
-        std::thread::sleep(pace * 2);
-        let lines = screen.lines.lock().unwrap();
+        screen.waits(pace * 2);
+        let lines = screen.lines.borrow();
         for two in lines.windows(2) {
             assert!(two[1].1 - two[0].1 >= pace);
         }
@@ -680,19 +745,42 @@ mod tests {
         );
     }
 
+    /// Long enough for a computer under any load.
+    const LONG: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn a_line_comes_by_itself_once_the_one_before_stood_long_enough() {
+        let (show, shown) = channel();
+        let mut progress = Progress::at(SHORT, move |line| {
+            let _ = show.send((line.cloned(), Instant::now()));
+        });
+        let (first, begun) = shown.recv_timeout(LONG).unwrap();
+        assert_eq!(first, Some(Line::of(Doing::Thinking)));
+        let call = ToolCall::new("1", "x").raw_input(json!({ "command": "akasha task list" }));
+        progress.update(&SessionUpdate::ToolCall(call));
+        let (next, then) = shown.recv_timeout(LONG).unwrap();
+        assert_eq!(next, Some(Line::of(Doing::Tasks)));
+        assert!(then - begun >= SHORT.phrase);
+    }
+
     #[test]
     fn nothing_is_shown_after_the_end() {
-        let mut screen = Screen::new(Pace {
-            phrase: Duration::from_secs(60),
+        let (show, shown) = channel();
+        let pace = Pace {
+            phrase: LONG * 60,
             ..SHORT
+        };
+        let mut progress = Progress::at(pace, move |line| {
+            let _ = show.send(line.cloned());
         });
-        pause();
-        screen.runs("1", "akasha task list");
-        let lines = screen.lines.clone();
+        let first = shown.recv_timeout(LONG).unwrap();
+        assert_eq!(first, Some(Line::of(Doing::Thinking)));
+        let call = ToolCall::new("1", "x").raw_input(json!({ "command": "akasha task list" }));
+        progress.update(&SessionUpdate::ToolCall(call));
         let begun = Instant::now();
-        drop(screen);
-        assert!(begun.elapsed() < Duration::from_secs(5));
-        assert_eq!(lines.lock().unwrap().len(), 1);
+        drop(progress);
+        assert!(begun.elapsed() < LONG);
+        assert_eq!(shown.iter().count(), 0);
     }
 
     #[test]
