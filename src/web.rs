@@ -23,7 +23,7 @@ use crate::serve::{Event, Events};
 use crate::tasks::{Moment, Tasks};
 use crate::{erase, serve};
 use axum::Router;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, HttpBody};
 use axum::http::{self, HeaderMap, StatusCode, header};
 use doors::{By, Doors, Passkey, digest, hex, proof, random, unhex};
 use jiff::Timestamp;
@@ -32,6 +32,7 @@ use request::Form;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tower::ServiceExt;
@@ -167,24 +168,49 @@ async fn answer(page: Arc<Page>, request: http::Request<Body>) -> http::Response
                 answered
             }
             None => {
-                // A connection closed on something unread is reset, and whoever
-                // sent it may not see the answer.
-                let heard = to_bytes(request.into_body(), LONGEST);
-                let _ = tokio::time::timeout(COURTESY, heard).await;
+                hear_out(request.into_body()).await;
                 Reply::words(StatusCode::SERVICE_UNAVAILABLE, "Gate does not run").into_response()
             }
         };
     }
     let (parts, body) = request.into_parts();
-    let answered = match to_bytes(body, LONGEST).await {
+    let answered = match read(body).await {
         // It asks databases and Gate, and waits for them.
-        Ok(body) => tokio::task::spawn_blocking(move || page.answer(&parts, &body)).await,
-        Err(_) => Ok(Reply::words(StatusCode::PAYLOAD_TOO_LARGE, "Too long")),
+        Some(body) => tokio::task::spawn_blocking(move || page.answer(&parts, &body)).await,
+        None => Ok(Reply::words(StatusCode::PAYLOAD_TOO_LARGE, "Too long")),
     };
     let reply = answered.unwrap_or_else(|_| {
         Reply::words(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong")
     });
     reply.into_response()
+}
+
+/// What was sent, unless it is too long or breaks off.
+async fn read(mut body: Body) -> Option<Vec<u8>> {
+    let mut form = Vec::new();
+    while let Some(part) = next(&mut body).await {
+        let part = part.ok()?;
+        if form.len() + part.len() > LONGEST {
+            hear_out(body).await;
+            return None;
+        }
+        form.extend_from_slice(&part);
+    }
+    Some(form)
+}
+
+/// Takes in what nobody wants and keeps none of it. A connection closed on
+/// something unread is reset, and whoever sent it may not see the answer.
+async fn hear_out(mut body: Body) {
+    let all = async { while let Some(Ok(_)) = next(&mut body).await {} };
+    let _ = tokio::time::timeout(COURTESY, all).await;
+}
+
+/// The next part of what is being sent.
+async fn next(body: &mut Body) -> Option<std::result::Result<Bytes, axum::Error>> {
+    let frame = std::future::poll_fn(|context| Pin::new(&mut *body).poll_frame(context)).await?;
+    // What is no data is a trailer, which nobody here asks for.
+    Some(frame.map(|frame| frame.into_data().unwrap_or_default()))
 }
 
 /// What a page answers with.
