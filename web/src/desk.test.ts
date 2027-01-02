@@ -107,6 +107,12 @@ test("who is asked again is told what was lost since they agreed", () => {
   expect(why({ ...more, undo_lost: false })).not.toContain("undone");
 });
 
+test("who let the like of it pass is told that this goes further", () => {
+  const why = askedWhy(action("1", { why: "beyond_consent" }));
+  expect(why).toContain("until this work is over");
+  expect(why).toContain("this one alone");
+});
+
 test("a rule is named once for actions that are alike", () => {
   const elsewhere = { target: { id: "C2", name: "#proofs" } };
   const those = [action("1"), action("2"), action("3", elsewhere)];

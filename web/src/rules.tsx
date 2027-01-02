@@ -1,4 +1,5 @@
 import { createSignal, For, Match, Show, Switch } from "solid-js";
+import { stillAsked } from "./desk.ts";
 import { Confirm } from "./dialog.tsx";
 import { t } from "./language.ts";
 import { createOpen } from "./list.ts";
@@ -160,6 +161,7 @@ const GrantedView = (props: { one: Granted }) => (
         "この仕事が終わるまで、聞かずに進めます。終わると、また聞きます。",
       )}
     </p>
+    <p>{stillAsked()}</p>
     <Facts
       of={[
         [t("Task", "仕事"), <Ref kind="tasks" of={props.one.task} />],

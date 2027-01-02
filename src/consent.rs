@@ -32,7 +32,7 @@ use crate::judge::Judgment;
 use crate::outside::SignedOut;
 use crate::places::Places;
 use carried::Before;
-use granted::Work;
+use granted::{Says, Work};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -360,7 +360,7 @@ pub struct Consent {
 
 impl Consent {
     pub fn open(places: &Places, limits: Limits) -> Result<Self> {
-        let connection = Connection::open(places.consent())?;
+        let mut connection = Connection::open(places.consent())?;
         connection.busy_timeout(PATIENCE)?;
         connection.pragma_update(None, "secure_delete", true)?;
         create_schema(&connection, SCHEMA)?;
@@ -368,6 +368,7 @@ impl Consent {
         create_schema(&connection, carried::SCHEMA)?;
         create_schema(&connection, notices::SCHEMA)?;
         create_schema(&connection, granted::SCHEMA)?;
+        granted::complete(&mut connection)?;
         Ok(Self {
             connection,
             rules: places.rules(),
@@ -860,7 +861,8 @@ impl Consent {
         Ok(true)
     }
 
-    /// Lets the like of an action pass until the task it is for ends. It is
+    /// Lets the like of an action pass until the task it is for ends, as long as
+    /// it goes no further than this one. It is
     /// refused where a rule would have the person asked all the same.
     pub fn allow_for_task(
         &mut self,
@@ -1590,6 +1592,7 @@ fn first(
             rule: rule.describe(),
         })
     };
+    let granted = granted::says(tx, action, work, now)?;
     match (rule, refusal(tx, subject, &digest)?) {
         (Some(rule), _) if rule.decision == Decision::Never => {
             asked.put(State::Refused, Some("rule"), by_rule(&rule));
@@ -1616,12 +1619,15 @@ fn first(
         }
         (Some(rule), None) => asked.put(State::Passed, None, by_rule(&rule)),
         (None, None) if !asks => asked.put(State::Passed, None, Some(Decided::Class)),
-        (None, None) if granted::lets_pass(tx, action, work, now)? => {
+        (None, None) if granted == Says::Pass => {
             asked.put(State::Passed, None, Some(Decided::Task));
         }
         // The person agreed to something else, and no model speaks for them.
         (None, None) if anew.worse.is_some() => {
             asked.put(State::Waiting, anew.worse, None);
+        }
+        (None, None) if granted == Says::Beyond => {
+            asked.put(State::Waiting, Some("beyond_consent"), None);
         }
         // The model compares with what was said to the secretary, and that is
         // no consent for another AI.
@@ -1676,7 +1682,7 @@ fn again(
         // What the person allows beforehand holds whatever the action does.
         let is_allowed = match &rule {
             Some(rule) => rule.decision == Decision::Allow,
-            None => granted::lets_pass(tx, action, work, now)?,
+            None => granted::says(tx, action, work, now)? == Says::Pass,
         };
         worse = worse.filter(|_| !is_allowed);
     }

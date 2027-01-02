@@ -241,6 +241,19 @@ looked at, or the tool alone where nobody knows the target.
   task. It ends when the task is done or dropped, each time of one that repeats,
   and does not come back when the task is opened again. The Desk lists it and
   takes it back.
+- It goes as far as the person saw. Where the like of it has become public, more
+  people from outside see it, somebody else is told, it goes out in another name,
+  or nobody knows one of these any more, the person is asked and no model. One
+  more of their own who sees it is no reason to ask. A rule has no such end: in
+  it the person names a place, and here they looked at one action.
+- Their answer to that settles the one action, and the consent stays as it was.
+  Where they let the like of it pass once more, it holds for both, each by
+  itself.
+- Consent of a version that kept nothing of what the person saw goes as far as
+  all the actions of its like went that were asked about for that task. It was
+  given with one of these, and nobody knows which. Where they have nothing in
+  common, or a record does not tell any more, it ends, and the person is asked
+  once.
 - It counts after every rule, so one that asks or forbids holds against it. It
   has a number per day like a rule, counted for that task.
 - It is for the secretary alone. What nobody but the person sees and nothing can
@@ -454,9 +467,9 @@ sequenceDiagram
    another name, or it does more. The same holds when it cannot be undone any
    more, or nobody knows that any more, and the Desk says so. What nobody knew
    when they agreed counts once it turns out not to be harmless. A rule that
-   allows it, or consent for the rest of the task, still lets a question asked
-   anew pass: both name the account, the action and the targets, and not who
-   sees it there.
+   allows it still lets a question asked anew pass: it names the account, the
+   action and the targets, and not who sees it there. So does consent for the
+   rest of the task, as far as it goes.
 6. **Act once.** See [below](#acting-once).
 7. **Report.** The outcome comes back as an arrival, and the task that waited
    for it goes on.

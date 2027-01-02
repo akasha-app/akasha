@@ -25,8 +25,7 @@ impl Consent {
             found.push(format!("said:{said}"));
         }
         for one in granted::all(&tx)? {
-            let names: Vec<&str> = one.to.iter().map(|place| place.name.as_str()).collect();
-            if holds(&json!(names), text) {
+            if holds(&json!(one.texts()), text) {
                 found.push(format!("granted:{}", one.id));
             }
         }
@@ -108,6 +107,15 @@ impl Asked {
             self.doubt,
             self.agreed_to.as_ref().map(Agreed::texts),
         ])
+    }
+
+    /// Whether it may have been erased, and not only forgotten. Of one that was
+    /// forgotten nobody can tell that from what was never known.
+    pub(super) fn is_erased(&self) -> bool {
+        let Action {
+            reach, notifies, ..
+        } = &self.action;
+        self.forgotten && reach.is_none() && notifies.is_none()
     }
 
     fn erase_texts(&mut self) {
