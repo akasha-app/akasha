@@ -82,6 +82,19 @@ const isHeld = (one: Element) =>
     ([frame, hold]) => hold.isHeld(performance.now()) && isBelow(one, frame),
   );
 
+/** So long, what comes in the place of something settled takes no press: a
+ * second one was meant for what stood there before. */
+const PAUSE = 500;
+/** Around what is asked. */
+const ASKED = "[data-asks]";
+let pausedUntil = 0;
+export const isPaused = () => performance.now() < pausedUntil;
+/** Lets no press land on what is asked, be it of the keyboard. */
+export function pause() {
+  listen();
+  pausedUntil = performance.now() + PAUSE;
+}
+
 let down: { on: Element | null; isDropped: boolean } | undefined;
 
 function drop(event: Event) {
@@ -92,6 +105,11 @@ function drop(event: Event) {
 
 function heard(event: Event) {
   const on = pressedOf(event);
+  if (on?.closest(ASKED) && isPaused()) {
+    down = undefined;
+    drop(event);
+    return;
+  }
   if (event.type === "pointerdown") {
     down = { on, isDropped: !!on && isHeld(on) };
     if (down.isDropped) drop(event);
@@ -108,12 +126,17 @@ function heard(event: Event) {
   } else if (isDropped) drop(event);
 }
 
+let isListening = false;
+function listen() {
+  if (isListening) return;
+  isListening = true;
+  for (const type of ["pointerdown", "mousedown", "pointerup", "click"])
+    addEventListener(type, heard, true);
+}
+
 /** Lets no press land below `frame` just after it moved what stands there. */
 export function keepStill(frame: Element) {
-  if (!frames.size) {
-    for (const type of ["pointerdown", "mousedown", "pointerup", "click"])
-      addEventListener(type, heard, true);
-  }
+  listen();
   const hold = holding(page);
   frames.set(frame, hold);
   return {

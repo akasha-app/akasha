@@ -1,15 +1,22 @@
-/* That something does not work, above every page. */
-.problems > div {
+/* That something does not work, above every page, and what to look out for
+   beside the thing itself. */
+:is(.warn, .problems > div) {
   display: flex;
   gap: 12px;
   margin-block: 16px;
   padding: 12px 24px;
   border-radius: var(--radius);
-  background: var(--red-ground);
-  color: var(--red);
+  background: var(--inset);
   line-height: 1.65;
 }
-.problems .icon {
+:is(.warn.bad, .problems > div) {
+  background: var(--red-ground);
+  color: var(--red);
+}
+.warn.bad {
+  font-weight: 600;
+}
+:is(.warn > .icon, .problems .icon) {
   margin-top: 3px;
 }
 .problems strong {

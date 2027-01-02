@@ -403,9 +403,7 @@ export const Recorded = (props: {
     );
   };
   const runs = () =>
-    props.since
-      ? failedIn(props.of.runs, props.since, props.until)
-      : props.of.runs;
+    props.since ? failedIn(props.of.runs, props.until) : props.of.runs;
   const isNothing = () => {
     const { done, runs, arrived, sent } = props.of;
     return !(done.length + runs.length + arrived.length + sent.length);

@@ -149,6 +149,12 @@ select {
   color: var(--ink-3);
   opacity: 1;
 }
+:is([type="radio"], [type="checkbox"]) {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  accent-color: var(--ink);
+}
 .field {
   display: grid;
   gap: 6px;

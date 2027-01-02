@@ -74,21 +74,23 @@ impl Visit<'_> {
 
     /// One report, with what was recorded in the time it tells of.
     pub(super) fn one_brief(&self, id: i64) -> Result<Value> {
-        let report = self.written()?.one(id)?.ok_or(Error::Unknown("report"))?;
+        let written = self.written()?;
+        let report = written.one(id)?.ok_or(Error::Unknown("report"))?;
         // It tells of what came after the one before it, up to itself.
         let just_after = |at: Timestamp| at + SignedDuration::from_millis(1);
-        let (from, to) = (just_after(report.since), just_after(report.at));
+        let from = match written.goes_on(&report)? {
+            true => just_after(report.since),
+            false => report.since,
+        };
+        let to = just_after(report.at);
         let (mut told, names) = self.recorded(from, to)?;
         // What was done in the second of the one before it is in only one of them.
         let done = report.body.done.iter();
         told["done"] = done
             .map(|step| json!({ "task": step.task, "at": step.at }))
             .collect();
-        if self
-            .written()?
-            .last(Kind::Report)?
-            .is_some_and(|last| last.id == id)
-        {
+        let last = written.last(Kind::Report)?;
+        if last.is_some_and(|last| last.id == id) {
             told["after"] = self.came_since(report.at)?;
         }
         self.tell_reports(&[report], names, &mut told)?;

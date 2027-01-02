@@ -418,6 +418,14 @@ impl Reports {
         Ok(self.find(which, [kind.name()])?.pop())
     }
 
+    /// Whether it begins where one before it ended, which told of that moment.
+    pub fn goes_on(&self, of: &Written) -> Result<bool> {
+        let which = "WHERE kind=?1 AND at=?2 AND id<?3";
+        let since = of.since.as_millisecond();
+        let before = self.find(which, params![of.kind.name(), since, of.id])?;
+        Ok(!before.is_empty())
+    }
+
     /// Those planned from `from` on and before `to`, the first one first.
     pub fn planned_within(&self, from: Timestamp, to: Timestamp) -> Result<Vec<Written>> {
         let which = "WHERE planned>=?1 AND planned<?2 ORDER BY planned, id";

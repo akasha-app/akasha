@@ -33,6 +33,8 @@ export function Confirm(props: {
   /** Whether an earlier answer still holds for it. */
   holds?: boolean;
   go: string;
+  /** Whether the person still has to choose something here. */
+  unchosen?: boolean;
   /** What is told below the buttons, after what is said of the passkey. */
   hint?: string;
   /** Throws what the person is told here. */
@@ -94,7 +96,7 @@ export function Confirm(props: {
           <button
             type="button"
             class="go"
-            disabled={isBusy()}
+            disabled={isBusy() || props.unchosen}
             onClick={() => void act()}
           >
             {isBusy() ? t("One moment…", "確かめています…") : props.go}

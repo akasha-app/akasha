@@ -301,3 +301,24 @@ export const Out = (props: { link: Link }) => (
     {t(`Open at ${props.link.host}`, `${props.link.host} で開く`)}
   </a>
 );
+
+// ---- What one has to know before one decides
+
+export const Warn = (props: { bad?: boolean; children: JSX.Element }) => (
+  <div class={["warn", { bad: !!props.bad }]}>
+    <Icon name="alert" />
+    <p>{props.children}</p>
+  </div>
+);
+
+/** Warns of what the eye misses in a text the person decides by. */
+export const Unseen = (props: { of: string[] }) => (
+  <Show when={props.of.length}>
+    <Warn bad>
+      {t(
+        `It holds characters that cannot be seen: ${props.of.join(", ")}`,
+        `目に見えない文字が混ざっています（${props.of.join("、")}）。`,
+      )}
+    </Warn>
+  </Show>
+);

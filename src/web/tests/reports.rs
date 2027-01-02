@@ -266,6 +266,47 @@ fn a_report_comes_with_what_was_recorded_in_its_time() {
 }
 
 #[test]
+fn a_moment_is_told_by_the_report_it_ends_and_by_the_first_one_it_begins() {
+    let site = Site::new();
+    let token = site.enter();
+    let records = Records::open(&site.page.places).unwrap();
+    let mut reports = Reports::open(&site.page.places).unwrap();
+    let mut write = |at: Timestamp| {
+        let facts = crate::reports::Facts {
+            waits: vec![format!("question:{at}")],
+            ..Default::default()
+        };
+        let written = reports.write(Kind::Report, at, &facts, at, &TimeZone::UTC);
+        written.unwrap().expect("worth it")
+    };
+    let at = |hour: i64| {
+        let midnight = "2027-01-02T00:00:00Z".parse::<Timestamp>().unwrap();
+        midnight + SignedDuration::from_hours(hour)
+    };
+    let (first, second) = (write(at(8)), write(at(12)));
+    let job = Job::Conversation {
+        conversation: "studio/C1/1.5".into(),
+        items: Vec::new(),
+        person: false,
+        reports: Vec::new(),
+    };
+    let [midnight, morning] = [0, 8].map(|hour| {
+        let id = records.create(&job, at(hour)).unwrap();
+        let ended = Ended::with(Outcome::Finished);
+        records.end(id, &ended, at(hour)).unwrap();
+        id
+    });
+    let runs = |id: i64| {
+        let told = site.told(&token, &format!("briefs/{id}"))["runs"].take();
+        let told = told.as_array().unwrap().iter();
+        told.map(|run| run["run"].as_i64().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(runs(first), [midnight, morning].into());
+    assert_eq!(runs(second), [].into());
+}
+
+#[test]
 fn the_times_of_the_reports_are_changed_on_the_page() {
     let site = Site::new();
     let token = site.enter();

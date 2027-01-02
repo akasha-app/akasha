@@ -1,5 +1,12 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { type Desk, heldWords } from "../src/desk.ts";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Show,
+  untrack,
+} from "solid-js";
+import { type Desk, heldWords, isNamed, type Wait } from "../src/desk.ts";
 import { t, time } from "../src/language.ts";
 import {
   type Now,
@@ -12,6 +19,7 @@ import {
 } from "../src/now.ts";
 import { type Task, taskLine } from "../src/records.ts";
 import { clock, createReading } from "../src/server.ts";
+import { AskedMatter, answerByKeys } from "./asked.tsx";
 import { beside, dayName, dayOf } from "./days.ts";
 import {
   DayHead,
@@ -22,6 +30,16 @@ import {
   type Turn,
   Turns,
 } from "./edition.tsx";
+import {
+  type Matter as AskedOf,
+  askKey,
+  asksOf,
+  carries,
+  gather,
+  hold,
+  type Place,
+  placeOf,
+} from "./matters.ts";
 import {
   type Brief,
   type Briefs,
@@ -35,8 +53,9 @@ import {
   type Stretch,
 } from "./reports.ts";
 import { go, one, page } from "./route.ts";
+import { askPlace } from "./settled.ts";
 import { onDay } from "./story.ts";
-import { Chapter, Matter, Story } from "./telling.tsx";
+import { Chapter, Matter, type Records, Story } from "./telling.tsx";
 import { Line, Opens, Sign, Told } from "./ui.tsx";
 
 // The sheet that lies open: the latest report. It stays as it is while it is
@@ -120,6 +139,96 @@ const signs: Record<Task["state"], string> = {
 
 const list = t(", ", "、");
 const quoted = (words: string) => t(`“${words}”`, `「${words}」`);
+
+interface Asked {
+  waits: Wait[];
+  matters: AskedOf[];
+}
+interface Asks extends Record<Place, Asked> {
+  /** The report they belong to. */
+  id?: number;
+  /** What was asked in a report before. */
+  carried: string[];
+}
+
+const OneAsked = (props: {
+  matter: AskedOf;
+  of: Asked;
+  desk: Desk;
+  until: Date;
+  since?: Date;
+  records: Records;
+}) => (
+  <AskedMatter
+    matter={props.matter}
+    waits={props.of.waits}
+    desk={props.desk}
+    until={props.until}
+    since={props.since}
+    records={props.records}
+  />
+);
+
+const Urgent = (props: {
+  of: Asked;
+  desk: Desk;
+  until: Date;
+  records: Records;
+}) => (
+  <Show when={props.of.matters.length}>
+    <section class="chapter urgent" aria-labelledby="urgent">
+      <h2 id="urgent">
+        <Sign name="flag" />
+        {t("Urgent", "急ぎの確認")}
+      </h2>
+      <For each={props.of.matters} keyed={(one) => one.key}>
+        {(matter) => <OneAsked {...props} matter={matter()} />}
+      </For>
+    </section>
+  </Show>
+);
+
+/** What the report asks, and what it asks again. */
+const Calm = (props: {
+  of: Asked;
+  carried: string[];
+  desk: Desk;
+  until: Date;
+  since: Date;
+  records: Records;
+}) => {
+  const isCarried = ({ asks }: AskedOf) =>
+    asks.every((ask) => props.carried.includes(ask));
+  const fresh = () => props.of.matters.filter((one) => !isCarried(one));
+  const carried = () => props.of.matters.filter(isCarried);
+  return (
+    <Show when={props.of.matters.length}>
+      <section class="chapter calm" aria-labelledby="calm">
+        <h2 id="calm">
+          <Sign name="ask" />
+          {t("Not urgent, but there is this too", "急ぎではない確認")}
+        </h2>
+        <p class="quiet">
+          {t(
+            "What you leave open is asked again in the next report.",
+            "答えなければ、次の報告でもう一度聞きます。",
+          )}
+        </p>
+        <For each={fresh()} keyed={(one) => one.key}>
+          {(matter) => <OneAsked {...props} matter={matter()} />}
+        </For>
+        <Show when={carried().length}>
+          <div class="carried">
+            <h3>{t("Still waiting from before", "前から待っているもの")}</h3>
+            <For each={carried()} keyed={(one) => one.key}>
+              {(matter) => <OneAsked {...props} matter={matter()} />}
+            </For>
+          </div>
+        </Show>
+      </section>
+    </Show>
+  );
+};
 
 const Gist = (props: { of: Briefs; now?: Now }) => (
   <div class="gist">
@@ -221,35 +330,57 @@ const MadeOf = (props: { brief: Brief }) => (
   </p>
 );
 
-/** What came after the report. It is told of in the next. */
+/** What came after the report. It can wait for the next, and need not. */
 const NextTime = (props: {
   of: Briefs;
-  after: NonNullable<Stretch["after"]>;
+  after: Stretch["after"];
+  asked: Asked;
+  desk: Desk;
+  until: Date;
+  records: Records;
 }) => {
   const next = () => props.of.next.find(isReport);
   const parts = () => {
-    const { done, arrived } = props.after;
+    const { done, arrived } = props.after ?? { done: 0, arrived: 0 };
+    const asks = props.asked.waits.length;
     return [
+      asks && t(`${asks} to answer`, `確認 ${asks}件`),
       done && t(`${done} finished`, `終えたこと ${done}件`),
       arrived && t(`${arrived} arrived`, `届いたもの ${arrived}件`),
     ].filter(Boolean);
   };
   return (
-    <Show when={next()}>
-      {(next) => (
-        <section class="next-time">
-          <p>
-            {t(
-              `For the ${briefName(next()).toLowerCase()}, about ${time(next().planned, clock())}: `,
-              `${briefName(next())}（${time(next().planned, clock())} ごろ）に載せるもの：`,
-            )}
-            {parts().length
-              ? parts().join(list)
-              : t("nothing so far", "まだありません")}
-            {t(".", "。")}
-          </p>
-        </section>
-      )}
+    <Show when={next() || props.asked.matters.length}>
+      <section class={["next-time", { open: !!props.asked.matters.length }]}>
+        <p>
+          <Show
+            when={next()}
+            fallback={t("For the next report: ", "次の報告に載せるもの：")}
+          >
+            {(next) =>
+              t(
+                `For the ${briefName(next()).toLowerCase()}, about ${time(next().planned, clock())}: `,
+                `${briefName(next())}（${time(next().planned, clock())} ごろ）に載せるもの：`,
+              )
+            }
+          </Show>
+          {parts().length
+            ? parts().join(list)
+            : t("nothing so far", "まだありません")}
+          {t(".", "。")}
+        </p>
+        <For each={props.asked.matters} keyed={(one) => one.key}>
+          {(matter) => (
+            <OneAsked
+              matter={matter()}
+              of={props.asked}
+              desk={props.desk}
+              until={props.until}
+              records={props.records}
+            />
+          )}
+        </For>
+      </section>
     </Show>
   );
 };
@@ -295,6 +426,7 @@ const Report = (props: {
   of: Stretch;
   tasks: Task[];
   desk: Desk;
+  asks: Asks;
 }) => {
   const from = () => new Date(props.brief.since);
   const until = () => new Date(props.brief.at);
@@ -302,6 +434,14 @@ const Report = (props: {
     <>
       <Lead id="edition" brief={props.brief} names={props.of} />
       <MadeOf brief={props.brief} />
+      <Calm
+        of={props.asks.brief}
+        carried={props.asks.carried}
+        desk={props.desk}
+        since={from()}
+        until={until()}
+        records={props.of}
+      />
       <Recorded
         of={props.of}
         since={from()}
@@ -310,7 +450,7 @@ const Report = (props: {
           tasks: props.tasks.map(({ id }) => id),
           Shown: () => (
             <GoesOn
-              tasks={props.tasks}
+              tasks={props.tasks.filter(({ id }) => !isAsked(props.asks, id))}
               desk={props.desk}
               since={from()}
               until={until()}
@@ -324,8 +464,17 @@ const Report = (props: {
   );
 };
 
+/** What is asked above is told of there. */
+const isAsked = ({ urgent, brief }: Asks, id: number) =>
+  [...urgent.matters, ...brief.matters].some(({ task }) => task === id);
+
 /** Before there is any report, the records of the day so far. */
-const NoReport = (props: { day: Stretch; tasks: Task[]; desk: Desk }) => {
+const NoReport = (props: {
+  day: Stretch;
+  tasks: Task[];
+  desk: Desk;
+  asks: Asks;
+}) => {
   const until = () => dayOf(props.day.date) ?? clock();
   return (
     <>
@@ -342,7 +491,7 @@ const NoReport = (props: { day: Stretch; tasks: Task[]; desk: Desk }) => {
           tasks: props.tasks.map(({ id }) => id),
           Shown: () => (
             <GoesOn
-              tasks={props.tasks}
+              tasks={props.tasks.filter(({ id }) => !isAsked(props.asks, id))}
               desk={props.desk}
               until={until()}
               records={props.day}
@@ -377,6 +526,45 @@ const turnsOf = (briefs: Brief[], brief?: Brief): { to: Turn; day?: Turn } => {
     : { to: day };
 };
 
+/** What is asked, by where it is asked. It stays there until another report
+ * lies open. */
+function askedNow(
+  had: Asks | undefined,
+  desk: Desk,
+  of: Briefs,
+  id: number | undefined,
+): Asks {
+  const brief = of.briefs.find((one) => one.id === id);
+  const before = had?.id === id ? had : undefined;
+  const placed = asksOf(desk).map((wait) => ({
+    wait,
+    place: placeOf(wait, of, brief),
+  }));
+  const at = (place: Place): Asked => {
+    const here = placed.filter((one) => one.place === place);
+    const elsewhere = placed.filter((one) => one.place !== place);
+    const waits = here.map(({ wait }) => wait);
+    return {
+      waits,
+      matters: hold(
+        before?.[place].matters ?? [],
+        gather(desk, waits),
+        elsewhere.map(({ wait }) => askKey(wait)),
+      ),
+    };
+  };
+  const asked = at("brief");
+  // What was answered is not among what waits any more.
+  const live = asked.waits.map(askKey);
+  const carried = [
+    ...(before?.carried.filter((ask) => !live.includes(ask)) ?? []),
+    ...asked.waits.filter((wait) => brief && carries(brief, wait)).map(askKey),
+  ];
+  return { id, urgent: at("urgent"), brief: asked, next: at("next"), carried };
+}
+
+const NO_RECORDS: Records = { arrived: [], sent: [], runs: [] };
+
 export const TodayPage = (props: { now?: Now }) => {
   const briefs = createReading<Briefs>({ path: () => "/api/briefs" });
   const desk = createReading<Desk>({ path: () => "/api/desk" });
@@ -404,8 +592,32 @@ export const TodayPage = (props: { now?: Now }) => {
   const brief = () => reading.told()?.briefs[0];
   // The clock goes on with each answer, and the day it tells only at midnight.
   const now = createMemo(() => dayName(clock()));
+  const asks = createMemo((had?: Asks) => {
+    const [of, waiting] = [briefs.told(), desk.told()];
+    return of && waiting ? askedNow(had, waiting, of, held()?.id) : had;
+  });
+  const isLate = () =>
+    !!asks() &&
+    !!(asks()?.urgent.matters.length || asks()?.next.matters.length);
   const day = createReading<Stretch>({
-    path: () => (briefs.told() && !held() ? `/api/day/${now()}` : undefined),
+    path: () =>
+      briefs.told() && (!held() || isLate()) ? `/api/day/${now()}` : undefined,
+  });
+  const dayEnd = createMemo(() => dayOf(now()) ?? new Date());
+  answerByKeys();
+
+  /** The chat leads to what waits by an address of its own. */
+  const target = createMemo(() => {
+    if (page() !== "wait" || (held() && !reading.told())) return undefined;
+    const waiting = desk.told();
+    const wait =
+      asks() && waiting && asksOf(waiting).find((wait) => isNamed(wait, one()));
+    return wait && askPlace(askKey(wait));
+  });
+  const arrival = createMemo(() => target() && one());
+  createEffect(arrival, (arrival) => {
+    const to = untrack(target);
+    return arrival && to ? keepAt(to) : undefined;
   });
 
   createEffect(
@@ -437,53 +649,70 @@ export const TodayPage = (props: { now?: Now }) => {
       {(of) => (
         <Told from={desk}>
           {(desk) => (
-            <article class="report">
-              <div class="above">
-                <DayHead day={clock()} at={brief()?.planned}>
-                  <Sheets day={clock()} of={of()} open={brief()?.id} />
-                </DayHead>
-                <Gist of={of()} now={props.now} />
-              </div>
-              <Show
-                when={held()}
-                fallback={
-                  <Told from={day}>
-                    {(day) => (
-                      <NoReport
-                        day={day()}
-                        tasks={open.told()?.tasks ?? []}
-                        desk={desk()}
-                      />
-                    )}
-                  </Told>
-                }
-              >
-                <Told from={reading}>
-                  {(stretch) => (
-                    <Show when={stretch().briefs[0]}>
-                      {(brief) => (
-                        <>
-                          <Report
-                            brief={brief()}
-                            of={stretch()}
+            <Show when={asks()}>
+              {(asks) => (
+                <article class="report">
+                  <div class="above">
+                    <DayHead day={clock()} at={brief()?.planned}>
+                      <Sheets day={clock()} of={of()} open={brief()?.id} />
+                    </DayHead>
+                    <Gist of={of()} now={props.now} />
+                    <Urgent
+                      of={asks().urgent}
+                      desk={desk()}
+                      until={dayEnd()}
+                      records={day.told() ?? NO_RECORDS}
+                    />
+                  </div>
+                  <Show
+                    when={held()}
+                    fallback={
+                      <Told from={day}>
+                        {(day) => (
+                          <NoReport
+                            day={day()}
                             tasks={open.told()?.tasks ?? []}
                             desk={desk()}
+                            asks={asks()}
                           />
-                          <Close now={props.now} />
-                          <Show when={stretch().after}>
-                            {(after) => <NextTime of={of()} after={after()} />}
-                          </Show>
-                        </>
+                        )}
+                      </Told>
+                    }
+                  >
+                    <Told from={reading}>
+                      {(stretch) => (
+                        <Show when={stretch().briefs[0]}>
+                          {(brief) => (
+                            <>
+                              <Report
+                                brief={brief()}
+                                of={stretch()}
+                                tasks={open.told()?.tasks ?? []}
+                                desk={desk()}
+                                asks={asks()}
+                              />
+                              <Close now={props.now} />
+                            </>
+                          )}
+                        </Show>
                       )}
-                    </Show>
-                  )}
-                </Told>
-              </Show>
-              <Turns
-                before={turnsOf(inOrder(of().briefs), brief()).to}
-                day={turnsOf(inOrder(of().briefs), brief()).day}
-              />
-            </article>
+                    </Told>
+                  </Show>
+                  <NextTime
+                    of={of()}
+                    after={reading.told()?.after}
+                    asked={asks().next}
+                    desk={desk()}
+                    until={dayEnd()}
+                    records={day.told() ?? NO_RECORDS}
+                  />
+                  <Turns
+                    before={turnsOf(inOrder(of().briefs), brief()).to}
+                    day={turnsOf(inOrder(of().briefs), brief()).day}
+                  />
+                </article>
+              )}
+            </Show>
           )}
         </Told>
       )}

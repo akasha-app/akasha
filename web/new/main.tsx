@@ -5,7 +5,7 @@ import { spoken, t } from "../src/language.ts";
 import { look, wear } from "../src/look.ts";
 import type { Now } from "../src/now.ts";
 import type { OneItem, OneRun, OneTask } from "../src/records.ts";
-import { createReading } from "../src/server.ts";
+import { createReading, notice } from "../src/server.ts";
 import { FailedPage, KeysPage, onlyHere } from "./alone.tsx";
 import { LoginPage } from "./login.tsx";
 import { DayPage, ReportPage } from "./past.tsx";
@@ -123,6 +123,9 @@ function App() {
           </Match>
         </Switch>
       </main>
+      <div class={["toast", { bad: !!notice()?.bad }]} role="status">
+        {notice()?.words}
+      </div>
       <Ribbon now={reading.told()} />
     </>
   );
