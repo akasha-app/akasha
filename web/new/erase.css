@@ -1,0 +1,54 @@
+/* ---- What is marked, and removed for good */
+button.danger {
+  border-color: var(--red);
+  color: var(--red);
+}
+.check {
+  position: relative;
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  align-items: start;
+  gap: 12px;
+}
+.check-input {
+  position: absolute;
+}
+.check-box {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 4px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-small);
+  background: var(--sheet);
+}
+.check-box[data-checked] {
+  background: var(--ink);
+  color: var(--ground);
+}
+.check-box .icon {
+  stroke-width: 3px;
+}
+.check label {
+  cursor: pointer;
+}
+.check:has(:focus-visible) > .check-box {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.lines > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 24px;
+  padding-block: 10px;
+}
+.lines > li + li {
+  border-top: 1px solid var(--rule);
+}
+.inline > input[type="text"] {
+  flex: 1;
+  min-width: 220px;
+}

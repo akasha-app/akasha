@@ -15,6 +15,20 @@ export const records: Place[] = [
   { to: "/now", icon: "now", name: t("Now", "いま") },
 ];
 
+/** What Gate wrote down is another way to look at what was sent. */
+export const ledger: Place = {
+  to: "/ledger",
+  icon: "sent",
+  name: t("What Gate did", "Gate の記録"),
+};
+
+/** What is found below the settings. */
+export const erasing: Place = {
+  to: "/settings/erase",
+  icon: "trash",
+  name: t("Erase", "残った言葉を消す"),
+};
+
 /** What the person sets. */
 export const settings: Place[] = [
   { to: "/settings", icon: "settings", name: t("Settings", "設定") },

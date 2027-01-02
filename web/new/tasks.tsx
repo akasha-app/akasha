@@ -52,6 +52,14 @@ const Asked = (props: { desk: Desk; waits: Wait[] }) => {
   );
 };
 
+/** The way to a task, by its name. */
+export const OfTask = (props: { task: number }) => {
+  const reading = createReading<OneTask>({
+    path: () => `/api/tasks/${props.task}`,
+  });
+  return <Ref kind="tasks" of={props.task} name={reading.told()?.task.title} />;
+};
+
 const ErrandView = (props: { errand: Errand }) => {
   const state = () => errandState(props.errand);
   const end = (what: "stop" | "drop", done: string) =>

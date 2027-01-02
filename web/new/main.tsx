@@ -4,38 +4,25 @@ import "./app.css";
 import { spoken, t } from "../src/language.ts";
 import { look, wear } from "../src/look.ts";
 import type { Now } from "../src/now.ts";
-import type { OneRun } from "../src/records.ts";
 import { createReading, notice } from "../src/server.ts";
 import { FailedPage, KeysPage, onlyHere } from "./alone.tsx";
+import { EraseView } from "./erase.tsx";
+import type { Thing } from "./finder.ts";
+import { Finder } from "./finder.tsx";
 import { InboxPage } from "./inbox.tsx";
-import { opened } from "./index.tsx";
+import { Index, opened } from "./index.tsx";
 import { LoginPage } from "./login.tsx";
 import { DayPage, ReportPage } from "./past.tsx";
-import { type Place, records, settings } from "./places.ts";
+import { erasing, ledger, type Place, records, settings } from "./places.ts";
 import { Ribbon } from "./ribbon.tsx";
 import { follow, isToday, isWritten, one, page } from "./route.ts";
+import { RunsPage } from "./runs.tsx";
+import { LedgerPage, SentPage } from "./sent.tsx";
 import { skyOf } from "./sky.ts";
 import { TasksPage } from "./tasks.tsx";
 import { TodayPage } from "./today.tsx";
-import { Transcript } from "./transcript.tsx";
 import { Sign } from "./ui.tsx";
 import { Unable } from "./unable.tsx";
-
-/** The run of the address, where there is no page for it yet. */
-function Run() {
-  const reading = createReading<OneRun>({
-    path: () => `/api/journal/${encodeURIComponent(one() ?? "")}`,
-  });
-  return (
-    <Show when={reading.told()}>
-      {(of) => (
-        <div ref={(box) => box.style.setProperty("height", "75vh")}>
-          <Transcript run={of().run.run} entries={of().entries} foot="" />
-        </div>
-      )}
-    </Show>
-  );
-}
 
 const reading = createReading<Now>({
   // Nobody is let in yet, or something else stands in place of the pages.
@@ -45,18 +32,32 @@ const reading = createReading<Now>({
       : "/api/now",
 });
 
+/** What the finder can go to beside the things. */
+const findable = (): Thing[] =>
+  [report, ...records, ledger, ...settings, erasing].map((place) => ({
+    ...place,
+    kind: t("Page", "画面"),
+  }));
+
 /** Those that say by themselves where one is. */
-const own = () => ["tasks", "inbox"].includes(page());
+const own = () =>
+  ["tasks", "inbox", "journal", "sent", "ledger"].includes(page()) ||
+  isErasing();
+const isErasing = () => `/${page()}/${one()}` === erasing.to;
 
 const report: Place = { to: "/", icon: "report", name: t("Report", "報告") };
 const here = () =>
   isToday() || isWritten()
     ? report
-    : ([...records, ...settings].find(({ to }) => to === `/${page()}`) ?? {
-        to: location.pathname,
-        icon: "file",
-        name: "Akasha",
-      });
+    : isErasing()
+      ? erasing
+      : ([...records, ledger, ...settings].find(
+          ({ to }) => to === `/${page()}`,
+        ) ?? {
+          to: location.pathname,
+          icon: "file",
+          name: "Akasha",
+        });
 
 function App() {
   createEffect(
@@ -94,25 +95,36 @@ function App() {
           <Match when={page() === "inbox"}>
             <InboxPage />
           </Match>
+          <Match when={page() === "journal"}>
+            <RunsPage />
+          </Match>
+          <Match when={page() === "sent"}>
+            <SentPage />
+          </Match>
+          <Match when={page() === "ledger"}>
+            <LedgerPage />
+          </Match>
+          <Match when={isErasing()}>
+            <Index
+              title={erasing.name}
+              sign={erasing.icon}
+              to={erasing.to}
+              isOpen={false}
+              list={<EraseView />}
+            />
+          </Match>
           <Match when={!isToday()}>
             <section class="index" aria-label={here().name}>
               <h1 class="title">
                 <Sign name={here().icon} />
                 {here().name}
               </h1>
-              <Show
-                when={page() === "journal" && one()}
-                fallback={
-                  <p>
-                    {t(
-                      "This page is not there yet.",
-                      "このページはまだありません。",
-                    )}
-                  </p>
-                }
-              >
-                <Run />
-              </Show>
+              <p>
+                {t(
+                  "This page is not there yet.",
+                  "このページはまだありません。",
+                )}
+              </p>
             </section>
           </Match>
         </Switch>
@@ -121,6 +133,7 @@ function App() {
         {notice()?.words}
       </div>
       <Ribbon now={reading.told()} />
+      <Finder pages={findable()} />
     </>
   );
 }

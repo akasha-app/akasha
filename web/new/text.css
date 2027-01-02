@@ -116,6 +116,9 @@
 .single-body > .views {
   margin: -24px 0 8px;
 }
+.single-body > .views:not(:first-child) {
+  margin-top: 12px;
+}
 .text > .prose > .views {
   margin-top: -12px;
 }

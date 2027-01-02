@@ -12,7 +12,6 @@ import {
   itemTitle,
   judgeWords,
   type OneItem,
-  type OneTask,
   remarkWords,
 } from "../src/records.ts";
 import { clock, createReading, send } from "../src/server.ts";
@@ -30,16 +29,9 @@ import {
 import { createLimit } from "./list.ts";
 import { Prose } from "./prose.tsx";
 import { asked, one, show } from "./route.ts";
+import { OfTask } from "./tasks.tsx";
 import { headOf, isPlanted, isSaid } from "./things.ts";
 import { Empty, Fold, Out, Ref, signOf, Told, Warn } from "./ui.tsx";
-
-/** The way to the task something led to, by its name. */
-const OfTask = (props: { task: number }) => {
-  const reading = createReading<OneTask>({
-    path: () => `/api/tasks/${props.task}`,
-  });
-  return <Ref kind="tasks" of={props.task} name={reading.told()?.task.title} />;
-};
 
 const ItemView = (props: { of: OneItem }) => {
   const act = (what: "now" | "needless" | "missed", done: string) =>

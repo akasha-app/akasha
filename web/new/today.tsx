@@ -73,6 +73,11 @@ import { Urgent } from "./urgent.tsx";
 
 /** What was written while the page was read. */
 const [news, setNews] = createSignal<{ report?: Brief; daily?: Brief }>({});
+/** What waits for an answer on the sheet, and what stands still until then. */
+const [left, setLeft] = createSignal({ urgent: 0, rest: 0, held: 0 });
+
+export { left };
+
 /** Counts how often the person let a new report in. */
 const [turn, setTurn] = createSignal(0);
 /** The latest day report the person knows of. */
@@ -775,6 +780,23 @@ export const TodayPage = (props: { now?: Now }) => {
             : undefined,
       });
     },
+  );
+  createEffect(
+    () => {
+      const waiting = desk.told();
+      const held = (props.now?.running ?? []).filter(({ run }) =>
+        waiting?.crew.some((question) => question.run === run),
+      );
+      return {
+        urgent: asks()?.urgent.waits.length ?? 0,
+        rest:
+          (waiting ? Math.min(1, newsOf(waiting).length) : 0) +
+          (asks()?.brief.waits.length ?? 0) +
+          (asks()?.next.waits.length ?? 0),
+        held: held.length,
+      };
+    },
+    (left) => void setLeft(left),
   );
   createEffect(turn, (turn) => (turn ? keepAt("edition") : undefined));
 
