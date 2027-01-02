@@ -22,7 +22,7 @@ message holds text of a person.
 | `akasha diary` | The days of which the secretary [wrote in its diary](#the-diary), and with a day what it wrote. In the run that dreams, what it can write of. Any other run is refused |
 | `akasha web login` | A code that opens the Web page once. With `--forget-passkeys` it first removes every passkey and ends every login, for a person who lost them all |
 | `akasha erase` | Removing a text for good |
-| `akasha agent` | Signing the agent of a role in |
+| `akasha agent` | Signing the agent of a role in. The secretary has a login of its own; `triage` and `gate` share one where they have the same kind of agent |
 | `akasha check` | Trying the ways out of the confinement, and whether the components work in it |
 | `akasha install service`, `akasha uninstall service` | [Starting `akasha serve` at login](#starting-at-login), or no more |
 | `akasha install skills` | The skills of a secretary |

@@ -3,7 +3,7 @@
 //! system says nothing about the next.
 
 use crate::components::Components;
-use crate::config::Config;
+use crate::config::{Config, Role};
 use crate::confine::{Policy, open, prepare, temporary};
 use crate::error::{Error, Result};
 use crate::places::{Places, make_private};
@@ -48,7 +48,7 @@ type Tried = BTreeMap<String, bool>;
 /// would have worked, without the confinement.
 pub fn check(places: &Places, config: &Config) -> Result<Value> {
     let work = places.work().join("check");
-    prepare(places, config.models.secretary.kind, &work)?;
+    prepare(places, Role::Secretary, config.models.secretary.kind, &work)?;
     // SAFETY: nothing else runs in this process yet.
     unsafe { program::settle()? };
     let components = Components::new(places);

@@ -7,6 +7,7 @@ use crate::config::{Agent, AgentKind, Config, Role};
 use crate::error::{Error, Result};
 use crate::places::Places;
 use crate::records::{Failure, Records, Standing};
+use crate::variables;
 use acp_adapter::acp::{self, ErrorCode};
 use jiff::Timestamp;
 use serde::Serialize;
@@ -123,8 +124,12 @@ fn is_over(
         let is_of_key = failure.code == Error::UsageLimit.code();
         return is_of_key && login.has_new_variables(places, failure.last);
     }
+    // One that is set for `akasha serve` alone is not seen by `akasha status`,
+    // and so is not counted on.
+    let kept = variables::read(places).unwrap_or_default();
+    let has_token = kept.get(TOKEN).is_some_and(|token| !token.is_empty());
     let works = |other: &Standing| {
-        login_of_standing(config, other).is_some_and(|other| other.is(login))
+        login_of_standing(config, other).is_some_and(|other| other.is(login, has_token))
             && other.worked.is_some_and(|at| at > failure.last)
     };
     standings.iter().any(works) || login.is_new(places, failure.last)
@@ -157,9 +162,11 @@ pub fn forget_over(places: &Places, config: &Config, records: &Records) -> Resul
     Ok(())
 }
 
+const TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+
 /// Whose login an agent uses: one of Akasha's, or the person's own.
 enum Login<'a> {
-    Ours(&'a Agent),
+    Ours(Role, &'a Agent),
     Persons,
 }
 
@@ -167,7 +174,8 @@ fn login_of<'a>(config: &'a Config, who: &str) -> Option<Login<'a>> {
     if who == CREW {
         return config.models.crew.as_ref().map(|_| Login::Persons);
     }
-    config.models.of(Role::parse(who)?).map(Login::Ours)
+    let role = Role::parse(who)?;
+    config.models.of(role).map(|agent| Login::Ours(role, agent))
 }
 
 /// Nothing where the agent was started by other settings than it is now.
@@ -195,21 +203,26 @@ fn settings_of(config: &Config, who: &str) -> Option<String> {
 
 impl Login<'_> {
     /// Whether both certainly use the same one. A variable can hold another
-    /// key, and Pi has one for each provider, which the model names.
-    fn is(&self, other: &Self) -> bool {
-        let (Self::Ours(one), Self::Ours(other)) = (self, other) else {
+    /// key, and Pi has one for each provider, which the model names. Who
+    /// judges is signed in apart from the secretary, unless both are given the
+    /// token that Claude Code prefers to a login.
+    fn is(&self, other: &Self, has_token: bool) -> bool {
+        let (Self::Ours(role, one), Self::Ours(as_role, other)) = (self, other) else {
             return false;
         };
+        let is_judge = |role: &Role| *role != Role::Secretary;
+        let is_told = one.kind == AgentKind::Claude && one.env.iter().any(|name| name == TOKEN);
         one.kind == other.kind
+            && (is_judge(role) == is_judge(as_role) || (has_token && is_told))
             && one.env == other.env
             && (one.kind != AgentKind::Pi || one.model == other.model)
     }
 
     fn is_new(&self, places: &Places, since: Timestamp) -> bool {
-        let Self::Ours(agent) = self else {
+        let Self::Ours(role, agent) = self else {
             return false;
         };
-        let state = places.agent(agent.kind);
+        let state = places.agent(*role, agent.kind);
         let mut files = [".credentials.json", "auth.json"].iter();
         files.any(|name| is_newer(&state.join(name), since))
             || self.has_new_variables(places, since)
@@ -217,7 +230,7 @@ impl Login<'_> {
 
     /// Whether the variables changed, one of which can hold its key.
     fn has_new_variables(&self, places: &Places, since: Timestamp) -> bool {
-        let Self::Ours(agent) = self else {
+        let Self::Ours(_, agent) = self else {
             return false;
         };
         !agent.env.is_empty() && is_newer(&places.variables(), since)
@@ -252,11 +265,20 @@ mod tests {
         records: Records,
     }
 
+    /// Long ago, since a change of the file lets what failed be tried anew.
+    fn write_token(places: &Places) {
+        std::fs::write(places.variables(), "CLAUDE_CODE_OAUTH_TOKEN=made-up").unwrap();
+        let mut options = std::fs::File::options();
+        let file = options.append(true).open(places.variables()).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    }
+
     impl Lab {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let places = Places::at(dir.path()).unwrap();
-            let models = "[models]\nsecretary.kind = \"claude\"\ntriage.kind = \"claude\"\ngate.kind = \"codex\"\ncrew.kind = \"claude\"";
+            write_token(&places);
+            let models = "[models]\nsecretary = { kind = \"claude\", env = [\"CLAUDE_CODE_OAUTH_TOKEN\"] }\ntriage = { kind = \"claude\", env = [\"CLAUDE_CODE_OAUTH_TOKEN\"] }\ngate.kind = \"codex\"\ncrew.kind = \"claude\"";
             Self {
                 config: Config::parse(models).unwrap(),
                 records: Records::open(&places).unwrap(),
@@ -400,7 +422,7 @@ mod tests {
         assert_eq!(who(&lab), ["gate", "triage"]);
         lab.run(&errand, 5, 6, Some("usage_limit"));
         assert_eq!(who(&lab), ["crew", "gate", "triage"]);
-        // The secretary shares the login of Triage, but not that of Gate.
+        // The secretary shares the token of Triage, but not the login of Gate.
         lab.run(&talk(), 7, 8, None);
         assert_eq!(who(&lab), ["crew", "gate"]);
     }
@@ -420,7 +442,7 @@ mod tests {
 
     #[test]
     fn what_came_of_other_settings_says_nothing() {
-        let claude = r#"{ kind = "claude" }"#;
+        let claude = r#"{ kind = "claude", env = ["CLAUDE_CODE_OAUTH_TOKEN"] }"#;
         let codex = r#"{ kind = "codex" }"#;
         let config = |secretary: &str, triage: &str| {
             let config = format!("[models]\nsecretary = {secretary}\ntriage = {triage}");
@@ -449,6 +471,43 @@ mod tests {
         let later = Timestamp::now().as_second() + 10;
         lab.run(&talk(), later, later + 1, Some("unpaid"));
         assert_eq!(lab.unable(), one("secretary", "unpaid", later + 1));
+    }
+
+    #[test]
+    fn that_who_judges_is_signed_in_says_nothing_of_the_secretary() {
+        for kind in ["claude", "codex", "pi"] {
+            let mut lab = Lab::new();
+            let config = format!(
+                "[models]\nsecretary.kind = {kind:?}\ntriage.kind = {kind:?}\ngate.kind = {kind:?}"
+            );
+            lab.config = Config::parse(&config).unwrap();
+            lab.run(&talk(), 1, 2, Some("signed_out"));
+            lab.records.note_works("triage", at(5), at(5)).unwrap();
+            let state = lab
+                .places
+                .agent(Role::Triage, lab.config.models.secretary.kind);
+            std::fs::create_dir_all(&state).unwrap();
+            std::fs::write(state.join("auth.json"), "{}").unwrap();
+            assert_eq!(lab.unable(), one("secretary", "signed_out", 2), "{kind}");
+
+            lab.records
+                .note_failure("gate", "signed_out", at(3), at(4))
+                .unwrap();
+            assert_eq!(
+                lab.unable(),
+                one("secretary", "signed_out", 2),
+                "Triage has its login"
+            );
+        }
+    }
+
+    #[test]
+    fn a_token_that_is_named_and_not_there_is_no_login_they_share() {
+        let lab = Lab::new();
+        std::fs::remove_file(lab.places.variables()).unwrap();
+        lab.run(&talk(), 1, 2, Some("signed_out"));
+        lab.records.note_works("triage", at(5), at(5)).unwrap();
+        assert_eq!(lab.unable(), one_of("signed_out"));
     }
 
     #[test]
@@ -483,7 +542,7 @@ mod tests {
     fn a_new_login_ends_the_warning_before_the_next_run() {
         let lab = Lab::new();
         lab.run(&talk(), 1, 2, Some("signed_out"));
-        let state = lab.places.agent(AgentKind::Claude);
+        let state = lab.places.agent(Role::Secretary, AgentKind::Claude);
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(state.join(".credentials.json"), "{}").unwrap();
         assert_eq!(lab.unable(), []);
@@ -493,6 +552,7 @@ mod tests {
     fn a_new_key_among_the_variables_ends_the_warning_of_who_gets_one() {
         for code in ["unpaid", "usage_limit"] {
             let mut lab = Lab::new();
+            lab.config = Config::parse("models.secretary.kind = \"claude\"").unwrap();
             lab.run(&talk(), 1, 2, Some(code));
             std::fs::write(lab.places.variables(), "KEY=x").unwrap();
             assert_eq!(lab.unable(), one_of(code));
@@ -506,7 +566,7 @@ mod tests {
     fn a_login_that_was_renewed_gives_no_further_usage() {
         let lab = Lab::new();
         lab.run(&talk(), 1, 2, Some("usage_limit"));
-        let state = lab.places.agent(AgentKind::Claude);
+        let state = lab.places.agent(Role::Secretary, AgentKind::Claude);
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(state.join(".credentials.json"), "{}").unwrap();
         assert_eq!(lab.unable(), one_of("usage_limit"));
