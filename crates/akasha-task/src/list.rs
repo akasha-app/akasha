@@ -76,6 +76,12 @@ impl Tasks {
         })
     }
 
+    /// Which tasks were done from the time on and when, each time of one that
+    /// repeats among them. What was taken up again since then is not done.
+    pub fn done_since(&mut self, from: Timestamp) -> Result<Vec<(i64, Timestamp)>> {
+        self.store.read(|session| session.done_since(from))
+    }
+
     /// Every task with a report the person has not read, however many.
     pub fn unread(&mut self, now: Timestamp) -> Result<Vec<Value>> {
         self.store.read(|session| {

@@ -7,8 +7,11 @@ use crate::tasks;
 use jiff::civil::Time;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
+use std::io::Write;
 use std::net::SocketAddr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// What the person set. An unknown key is an error: a limit that was
@@ -30,6 +33,8 @@ pub struct Config {
     pub runs: Runs,
     #[serde(default)]
     pub clerks: Clerks,
+    #[serde(default)]
+    pub reports: Times,
     #[serde(default)]
     pub web: Web,
     /// Where the items of tasks live.
@@ -283,6 +288,28 @@ impl Triage {
             None => Duration::from_secs(300),
         };
         self.gather_channels.unwrap_or(unset)
+    }
+}
+
+/// When the person is told of the work, and asked about what can wait.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Times {
+    /// Of the reports, which ask. None of them where there is no time.
+    #[serde(with = "clocks")]
+    pub at: Vec<Time>,
+    /// Of the daily reports, which tell of the day.
+    #[serde(with = "clocks")]
+    pub daily: Vec<Time>,
+}
+
+impl Default for Times {
+    fn default() -> Self {
+        let at = |hour, minute| Time::constant(hour, minute, 0, 0);
+        Self {
+            at: vec![at(8, 30), at(12, 30), at(18, 0)],
+            daily: vec![at(21, 0)],
+        }
     }
 }
 
@@ -602,7 +629,7 @@ mod clock {
         parse(&text).ok_or_else(|| D::Error::custom("not a time such as 08:00"))
     }
 
-    fn parse(text: &str) -> Option<Time> {
+    pub(super) fn parse(text: &str) -> Option<Time> {
         let (hour, minute) = text.split_once(':')?;
         let digits = |part: &str| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit());
         if !digits(hour) || !digits(minute) {
@@ -612,13 +639,200 @@ mod clock {
     }
 }
 
+/// Several of them, in their order and each once.
+mod clocks {
+    use jiff::civil::Time;
+    use serde::{Deserialize, Deserializer, de::Error};
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Time>, D::Error> {
+        let texts = Vec::<String>::deserialize(from)?;
+        let times = super::times_of(texts.iter().map(String::as_str));
+        times.ok_or_else(|| D::Error::custom("not times such as 08:00"))
+    }
+}
+
+/// Times of the day as people write them, in their order and each once.
+pub fn times_of<'a>(texts: impl Iterator<Item = &'a str>) -> Option<Vec<Time>> {
+    let mut times: Vec<Time> = texts.map(clock::parse).collect::<Option<_>>()?;
+    times.sort();
+    times.dedup();
+    Some(times)
+}
+
+/// The text of the settings with other times for the reports. Everything else
+/// in it, the comments included, stays as the person wrote it.
+fn with_times(text: &str, times: &Times) -> Result<String> {
+    use toml_edit::{Array, DocumentMut, Item, Table, Value};
+    let wrong = || Error::configuration("the times could not be put into the settings");
+    let mut written: DocumentMut = text.parse().map_err(|_| wrong())?;
+    let reports = written.entry("reports");
+    let reports = reports.or_insert_with(|| Item::Table(Table::new()));
+    let reports = reports.as_table_like_mut().ok_or_else(wrong)?;
+    for (name, of) in [("at", &times.at), ("daily", &times.daily)] {
+        let of: Array = of.iter().map(written_time).collect();
+        let mut new = Value::from(of);
+        if let Some(Item::Value(old)) = reports.get(name) {
+            new.decor_mut().clone_from(old.decor());
+        }
+        match reports.get_mut(name) {
+            Some(there) => *there = Item::Value(new),
+            None => drop(reports.insert(name, Item::Value(new))),
+        }
+    }
+    let written = written.to_string();
+    match Config::parse(&written)?.reports == *times {
+        true => Ok(written),
+        false => Err(wrong()),
+    }
+}
+
+/// A time of the day as it stands in the settings.
+pub fn written_time(at: &Time) -> String {
+    at.strftime("%H:%M").to_string()
+}
+
+/// Whether Akasha can change the settings. They can come from a store that
+/// nobody writes, such as that of Nix.
+pub fn is_writable(path: &Path) -> bool {
+    let may_write = |path: &Path| {
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes());
+        // SAFETY: the path is a string that ends, and lives until the call is over.
+        path.is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0)
+    };
+    let real = std::fs::canonicalize(path);
+    real.is_ok_and(|real| may_write(&real) && real.parent().is_some_and(may_write))
+}
+
+/// Writes other times for the reports into the settings. False, and nothing is
+/// written, where they are not those the person read any more, by `is_read`.
+pub fn set_times(path: &Path, is_read: impl Fn(&str) -> bool, times: &Times) -> Result<bool> {
+    // Every change from the page comes through here.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _alone = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    // Written beside a link, they would take its place.
+    let real = std::fs::canonicalize(path)?;
+    let text = std::fs::read_to_string(&real)?;
+    if !is_read(&text) {
+        return Ok(false);
+    }
+    let new = with_times(&text, times)?;
+    let mut staged = tempfile::NamedTempFile::new_in(real.parent().unwrap_or(Path::new(".")))?;
+    staged.write_all(new.as_bytes())?;
+    let permissions = std::fs::metadata(&real)?.permissions();
+    staged.as_file().set_permissions(permissions)?;
+    staged.as_file().sync_all()?;
+    // An editor does not wait for the lock.
+    if std::fs::read_to_string(&real)? != text {
+        return Ok(false);
+    }
+    staged.persist(&real).map_err(|error| error.error)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn at(at: &[&str], daily: &[&str]) -> Times {
+        let of = |times: &[&str]| times_of(times.iter().copied()).unwrap();
+        Times {
+            at: of(at),
+            daily: of(daily),
+        }
+    }
+
+    #[test]
+    fn other_times_leave_the_rest_of_the_settings_as_it_was_written() {
+        let secretary = "# Who works\nmodels.secretary.kind = \"claude\" # mine\n";
+        let new = at(&["07:15"], &[]);
+        let same = |before: &str, after: &str| {
+            let before = format!("{secretary}{before}");
+            let written = with_times(&before, &new).unwrap();
+            assert_eq!(written, format!("{secretary}{after}"));
+        };
+        same("", "\n[reports]\nat = [\"07:15\"]\ndaily = []\n");
+        same(
+            "\n[reports] # when\nat = [\"08:00\", \"12:00\"] # before work\n\n[web]\nport = 4180\n",
+            "\n[reports] # when\nat = [\"07:15\"] # before work\ndaily = []\n\n[web]\nport = 4180\n",
+        );
+        same(
+            "reports.daily = [\"22:00\"]\nweb.port = 4180\n",
+            "reports.daily = []\nreports.at = [\"07:15\"]\nweb.port = 4180\n",
+        );
+        same(
+            "reports = { daily = [\"22:00\"] }\n",
+            "reports = { daily = [] , at = [\"07:15\"] }\n",
+        );
+    }
+
+    #[test]
+    fn times_are_written_through_a_link_and_only_over_what_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (real, link) = (dir.path().join("real.toml"), dir.path().join("link.toml"));
+        let text = "models.secretary.kind = \"claude\"\n";
+        std::fs::write(&real, text).unwrap();
+        let private = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+        std::fs::set_permissions(&real, private).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let new = at(&["07:15"], &["12:00", "22:00"]);
+        assert!(is_writable(&link));
+        assert!(!set_times(&link, |_| false, &new).unwrap());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), text);
+        assert!(set_times(&link, |read| read == text, &new).unwrap());
+        assert_eq!(Config::read(&real).unwrap().reports, new);
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(&real).unwrap().permissions(),
+        );
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn what_an_editor_saves_while_the_times_are_written_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "models.secretary.kind = \"claude\"\n").unwrap();
+        let theirs = "models.secretary.kind = \"codex\"\n";
+        let saved_meanwhile = |_: &str| std::fs::write(&file, theirs).is_ok();
+        assert!(!set_times(&file, saved_meanwhile, &at(&["07:15"], &[])).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+    }
+
+    #[test]
+    fn settings_nobody_may_write_are_known_as_such() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!is_writable(&dir.path().join("config.toml")), "not there");
+        let file = dir.path().join("fixed.toml");
+        std::fs::write(&file, "").unwrap();
+        let fixed = std::os::unix::fs::PermissionsExt::from_mode(0o444);
+        std::fs::set_permissions(&file, fixed).unwrap();
+        assert!(!is_writable(&file));
+    }
+
     /// A configuration with these settings besides the smallest ones.
     fn with(rest: &str) -> Result<Config> {
         Config::parse(&format!("models.secretary.kind = \"claude\"\n{rest}"))
+    }
+
+    #[test]
+    fn reports_come_at_any_number_of_times() {
+        let times = |rest: &str| {
+            let times = with(rest).unwrap().reports;
+            let of = |times: Vec<Time>| {
+                let times = times.iter().map(|at| at.strftime("%H:%M").to_string());
+                times.collect::<Vec<_>>().join(" ")
+            };
+            (of(times.at), of(times.daily))
+        };
+        let own = ("08:30 12:30 18:00".to_owned(), "21:00".to_owned());
+        assert_eq!(times(""), own);
+        assert_eq!(times("reports.at = []"), (String::new(), own.1.clone()));
+        let many =
+            "reports = { at = [\"19:00\", \"07:00\", \"19:00\"], daily = [\"12:00\", \"22:00\"] }";
+        assert_eq!(times(many), ("07:00 19:00".into(), "12:00 22:00".into()));
+        for wrong in ["reports.at = [\"25:00\"]", "reports.evening = []"] {
+            assert!(with(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

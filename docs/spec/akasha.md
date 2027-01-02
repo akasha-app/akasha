@@ -337,6 +337,24 @@ What arrives is taken by clerks, and a task is carried out by a worker. In
   `akasha serve` is stopped, after its turn where it has one. Where that ended
   by itself, it waits half a minute for it to come back.
 
+## Reports and daily reports
+
+| Setting | Without it | Meaning |
+| --- | --- | --- |
+| `reports.at` | `["08:30", "12:30", "18:00"]` | When a report is written, which asks about what waits for the person |
+| `reports.daily` | `["21:00"]` | When a daily report is written, which asks nothing |
+
+Each is a list of any length of times of the day, as `HH:MM` in the time zone of
+the computer. The order does not matter, and the same time twice is once. `[]`
+means that there is none. A change holds within seconds, without a new start, and
+a time that was over by then is not made up for.
+
+- One is written only if it has something to say that the last one did not.
+- The person is told of it in their direct conversation, without what it says.
+- What is of use until later than an hour after the next report waits for that
+  report. Where `reports.at` is `[]`, the person is told once when something
+  begins to wait.
+
 ## Dreaming
 
 The first time it serves, Akasha adds a task of its own, titled `Dream`, that

@@ -4,6 +4,7 @@ use super::{Outside, Up, connected};
 use crate::consent::{Came, Notice, Stands};
 use crate::error::{Error, Result};
 use crate::progress::is_japanese;
+use crate::reports::Kind;
 use akasha_gate::{Account, AccountId, CallId, Caller, Filter, Request, Said, State};
 use jiff::{Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
@@ -392,6 +393,19 @@ pub fn urgent(
     format!("{text}\n{link}")
 }
 
+/// Tells that reports of these kinds can be read.
+pub fn written(kinds: &[Kind], link: &str, language: Option<&str>) -> String {
+    let text = match (kinds, is_japanese(language)) {
+        ([Kind::Report], true) => "報告ができました。",
+        ([Kind::Report], false) => "Your report is ready.",
+        ([Kind::Daily], true) => "日報ができました。",
+        ([Kind::Daily], false) => "Your daily report is ready.",
+        (_, true) => "報告と日報ができました。",
+        (_, false) => "Your report and your daily report are ready.",
+    };
+    format!("{text}\n{link}")
+}
+
 /// How an action ended, as far as a conversation is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum End {
@@ -622,6 +636,35 @@ mod tests {
                 format!("{japanese}\n{link}")
             );
             assert_eq!(urgent(of, &now, link, None), format!("{english}\n{link}"));
+        }
+    }
+
+    #[test]
+    fn a_message_about_reports_says_which_kinds_there_are_and_nothing_of_them() {
+        let link = "https://desk.example";
+        let expected = [
+            (
+                &[Kind::Report][..],
+                "報告ができました。",
+                "Your report is ready.",
+            ),
+            (
+                &[Kind::Daily],
+                "日報ができました。",
+                "Your daily report is ready.",
+            ),
+            (
+                &Kind::ALL,
+                "報告と日報ができました。",
+                "Your report and your daily report are ready.",
+            ),
+        ];
+        for (kinds, japanese, english) in expected {
+            assert_eq!(
+                written(kinds, link, Some("ja")),
+                format!("{japanese}\n{link}")
+            );
+            assert_eq!(written(kinds, link, None), format!("{english}\n{link}"));
         }
     }
 

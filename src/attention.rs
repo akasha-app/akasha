@@ -7,6 +7,7 @@ use crate::crew::{self, Errand};
 use crate::error::Result;
 use crate::inbox::create_schema;
 use crate::places::Places;
+use crate::reports::{Kind, Written};
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -16,8 +17,6 @@ use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
-/// How far off a deadline is that the person is interrupted for.
-const SOON: SignedDuration = SignedDuration::from_hours(24);
 /// How long is waited for more before the person is told.
 const GATHERED: SignedDuration = SignedDuration::from_mins(1);
 /// How long a message has to itself, unless something is over before that.
@@ -60,6 +59,8 @@ pub struct Waits {
     pub heard: bool,
     /// Whether it asks something of them, and is not only to be read.
     pub asks: bool,
+    /// The last report, where that asks about it.
+    pub asked: Option<i64>,
 }
 
 /// One that cannot wait, as it is shown.
@@ -101,6 +102,24 @@ pub struct View {
     pub rest: usize,
 }
 
+/// What one message tells of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Topic {
+    /// What cannot wait.
+    Pressing,
+    /// The reports and daily reports.
+    Reports,
+}
+
+impl Topic {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Pressing => "pressing",
+            Self::Reports => "reports",
+        }
+    }
+}
+
 /// What is to be done about the one message that tells of it all. It comes
 /// again until it is noted what became of it.
 #[derive(Debug, PartialEq)]
@@ -136,6 +155,55 @@ impl Notice {
     fn begin_anew(&mut self) {
         (self.tries, self.again) = (0, None);
     }
+
+    fn draft(&self, of: Topic, text: String, now: Timestamp) -> Draft {
+        Draft {
+            // The time keeps it apart from those of a file that is gone.
+            key: format!("{}-{}-{}", of.name(), self.n, now.as_millisecond()),
+            text,
+            told: Vec::new(),
+            reminded: Vec::new(),
+            named: Vec::new(),
+            may_be_out: false,
+        }
+    }
+
+    /// What is next, where `draft` is a message that goes out now and `text`
+    /// what the one that stands is to say, if any is to.
+    fn go_on(&mut self, draft: Option<Draft>, text: Option<String>, now: Timestamp) -> Step {
+        if let Some(draft) = &mut self.draft {
+            draft.may_be_out = true;
+        } else {
+            self.draft = draft;
+        }
+        if let Some(draft) = &self.draft {
+            return Step::Tell {
+                key: draft.key.clone(),
+                text: draft.text.clone(),
+                may_be_out: draft.may_be_out,
+            };
+        }
+        if text.is_none() {
+            self.gone.extend(self.mark.take());
+        }
+        let text = text.unwrap_or_default();
+        if self.tries >= TRIES {
+            match self.gone.is_empty() {
+                true => self.text.clone_from(&text),
+                false => drop(self.gone.remove(0)),
+            }
+            self.begin_anew();
+        }
+        match (self.gone.first(), &self.mark) {
+            _ if self.again.is_some_and(|again| again > now) => Step::Nothing,
+            (Some(mark), _) => Step::TakeBack { mark: mark.clone() },
+            (None, Some(mark)) if self.text != text => Step::Reword {
+                mark: mark.clone(),
+                text,
+            },
+            _ => Step::Nothing,
+        }
+    }
 }
 
 /// The message that stands, and the one on its way.
@@ -149,6 +217,12 @@ struct Notice {
     at: Option<Timestamp>,
     /// Those that another took the place of.
     gone: Vec<String>,
+    /// The reports it tells of.
+    #[serde(default)]
+    named: Vec<i64>,
+    /// What those ask about is not noted as told yet.
+    #[serde(default)]
+    is_news: bool,
     /// How often the next change failed, and when it is tried again.
     tries: u32,
     again: Option<Timestamp>,
@@ -160,6 +234,8 @@ struct Draft {
     text: String,
     told: Vec<String>,
     reminded: Vec<String>,
+    #[serde(default)]
+    named: Vec<i64>,
     /// An earlier start can have sent it and ended before it learned what
     /// became of it.
     may_be_out: bool,
@@ -191,8 +267,9 @@ impl Row {
 }
 
 impl Waits {
-    fn presses(&self, row: &Row, now: Timestamp) -> bool {
-        let is_soon = |until| until > now && until < now + SOON;
+    /// What is over before `soon` cannot wait.
+    fn presses(&self, row: &Row, now: Timestamp, soon: Timestamp) -> bool {
+        let is_soon = |until| until > now && until < soon;
         !row.can_wait && (self.code.is_some() || self.until.is_some_and(is_soon))
     }
 
@@ -217,7 +294,7 @@ impl Waits {
     }
 }
 
-fn view(waits: &[Waits], rows: &HashMap<String, Row>, now: Timestamp) -> View {
+fn view(waits: &[Waits], rows: &HashMap<String, Row>, now: Timestamp, soon: Timestamp) -> View {
     let mut view = View::default();
     for one in waits {
         let fresh = Row {
@@ -231,7 +308,7 @@ fn view(waits: &[Waits], rows: &HashMap<String, Row>, now: Timestamp) -> View {
                 why: Aside::CanWait,
                 again: None,
             });
-        } else if !one.presses(row, now) {
+        } else if !one.presses(row, now, soon) {
             let is_known = one.heard || row.told.or(row.off).is_some();
             view.rest += usize::from(one.asks && !is_known);
         } else if let Some(at) = one.is_off_until(row, now) {
@@ -257,19 +334,20 @@ impl Attention {
         Ok(Self(connection))
     }
 
-    pub fn view(&self, waits: &[Waits], now: Timestamp) -> Result<View> {
-        Ok(view(waits, &rows(&self.0)?, now))
+    /// What is over before `soon` cannot wait.
+    pub fn view(&self, waits: &[Waits], now: Timestamp, soon: Timestamp) -> Result<View> {
+        Ok(view(waits, &rows(&self.0)?, now, soon))
     }
 
     /// The person wants to hear of them once more in time. False, and nothing
     /// is put off, where that cannot be for one: it has no deadline, it is too
     /// close, or they were reminded.
-    pub fn put_off(&mut self, chosen: &[&Waits], now: Timestamp) -> Result<bool> {
+    pub fn put_off(&mut self, chosen: &[&Waits], now: Timestamp, soon: Timestamp) -> Result<bool> {
         let tx = self.begin()?;
         let mut rows = rows(&tx)?;
         for one in chosen {
             let row = rows.remove(&one.id).unwrap_or_default();
-            if !one.presses(&row, now) || one.shown(&row, now).remind.is_none() {
+            if !one.presses(&row, now, soon) || one.shown(&row, now).remind.is_none() {
                 return Ok(false);
             }
             tx.execute(
@@ -301,10 +379,12 @@ impl Attention {
         &mut self,
         waits: &[Waits],
         now: Timestamp,
+        soon: Timestamp,
         words: impl Fn(usize, Option<Timestamp>) -> String,
     ) -> Result<Step> {
         let tx = self.begin()?;
         let mut rows = rows(&tx)?;
+        let mut reports = notice(&tx, Topic::Reports)?;
         for id in rows.keys() {
             if !waits.iter().any(|one| one.id == *id) {
                 tx.execute("DELETE FROM pressing WHERE id=?", [id])?;
@@ -316,23 +396,37 @@ impl Attention {
                 seen: now,
                 ..Row::default()
             });
-            if is_new && one.presses(row, now) {
+            if is_new && one.presses(row, now, soon) {
                 let sql = "INSERT INTO pressing(id,seen) VALUES(?1,?2)";
                 tx.execute(sql, params![one.id, row.seen.as_millisecond()])?;
             }
+            // Only once the message is out. A report that is written can still
+            // wait for another one, past the end of what it asks about.
+            let is_named = one.asked.is_some_and(|id| reports.named.contains(&id));
+            if let Some(told) = reports.at.filter(|_| reports.is_news && is_named)
+                && row.told.is_none()
+            {
+                tx.execute(
+                    "INSERT INTO pressing(id,seen,told) VALUES(?1,?2,?3)
+                     ON CONFLICT(id) DO UPDATE SET told=?3",
+                    params![one.id, row.seen.as_millisecond(), told.as_millisecond()],
+                )?;
+                row.told = Some(told);
+            }
             // Not written down: where the conversation cannot be told after
             // all, this has to ring.
-            if one.heard {
-                row.told = row.told.or(Some(row.seen));
-            }
+            let heard = one.heard.then_some(row.seen);
+            row.told = row.told.or(heard);
         }
-        let urgent = view(waits, &rows, now).urgent;
+        // What is gone and waits again was not asked about.
+        reports.is_news = false;
+        save(&tx, Topic::Reports, &reports)?;
+        let urgent = view(waits, &rows, now, soon).urgent;
         let first = urgent.iter().filter_map(|one| one.due).min();
         let text = words(urgent.len(), first);
-        let mut notice = notice(&tx)?;
-        if let Some(draft) = &mut notice.draft {
-            draft.may_be_out = true;
-        } else if rings(&urgent, &rows, notice.at, now) {
+        let mut notice = notice(&tx, Topic::Pressing)?;
+        let rings = notice.draft.is_none() && rings(&urgent, &rows, notice.at, now);
+        let draft = rings.then(|| {
             let is_untold =
                 |one: &&Pressing| rows[&one.wait].told.or(rows[&one.wait].off).is_none();
             let (untold, told): (Vec<&Pressing>, Vec<&Pressing>) =
@@ -345,51 +439,61 @@ impl Attention {
                 of.iter().map(|one| one.wait.clone()).collect()
             };
             let reminded: Vec<&Pressing> = told.iter().filter(is_due).copied().collect();
-            notice.draft = Some(Draft {
-                // The time keeps it apart from those of a file that is gone.
-                key: format!("pressing-{}-{}", notice.n, now.as_millisecond()),
-                text: text.clone(),
+            Draft {
                 told: names(&untold),
                 reminded: names(&reminded),
-                may_be_out: false,
-            });
-        }
-        let step = if let Some(draft) = &notice.draft {
-            Step::Tell {
-                key: draft.key.clone(),
-                text: draft.text.clone(),
-                may_be_out: draft.may_be_out,
+                ..notice.draft(Topic::Pressing, text.clone(), now)
             }
-        } else {
-            if urgent.is_empty() {
-                notice.gone.extend(notice.mark.take());
-            }
-            if notice.tries >= TRIES {
-                match notice.gone.is_empty() {
-                    true => notice.text.clone_from(&text),
-                    false => drop(notice.gone.remove(0)),
-                }
-                notice.begin_anew();
-            }
-            match (notice.gone.first(), &notice.mark) {
-                _ if notice.again.is_some_and(|again| again > now) => Step::Nothing,
-                (Some(mark), _) => Step::TakeBack { mark: mark.clone() },
-                (None, Some(mark)) if notice.text != text => Step::Reword {
-                    mark: mark.clone(),
-                    text,
-                },
-                _ => Step::Nothing,
-            }
+        });
+        let text = (!urgent.is_empty()).then_some(text);
+        let step = notice.go_on(draft, text, now);
+        save(&tx, Topic::Pressing, &notice)?;
+        tx.commit()?;
+        Ok(step)
+    }
+
+    /// The same for the reports, of which `written` holds the latest. Nobody is
+    /// told of one they read, nor while another `is_to_come` so soon after the
+    /// time of the first that both are told of together.
+    pub fn step_reports(
+        &mut self,
+        written: &[Written],
+        is_to_come: impl FnOnce(Timestamp) -> Result<bool>,
+        now: Timestamp,
+        words: impl Fn(&[Kind]) -> String,
+    ) -> Result<Step> {
+        let tx = self.begin()?;
+        let mut notice = notice(&tx, Topic::Reports)?;
+        let last = notice.named.iter().max().copied().unwrap_or_default();
+        let untold = written.iter().filter(|one| one.id > last && !one.is_read);
+        let untold: Vec<&Written> = untold.collect();
+        let first = untold.iter().map(|one| one.planned).min();
+        let first = first.filter(|_| notice.draft.is_none());
+        let rings = match first {
+            Some(first) => !is_to_come(first)?,
+            None => false,
         };
-        save(&tx, &notice)?;
+        let draft = rings.then(|| {
+            let is_among = |kind: &Kind| untold.iter().any(|one| one.kind == *kind);
+            let kinds: Vec<Kind> = Kind::ALL.into_iter().filter(is_among).collect();
+            Draft {
+                named: untold.iter().map(|one| one.id).collect(),
+                ..notice.draft(Topic::Reports, words(&kinds), now)
+            }
+        });
+        let is_unread = |id: &i64| written.iter().any(|one| one.id == *id && !one.is_read);
+        let stands = notice.named.iter().any(is_unread);
+        let text = stands.then(|| notice.text.clone());
+        let step = notice.go_on(draft, text, now);
+        save(&tx, Topic::Reports, &notice)?;
         tx.commit()?;
         Ok(step)
     }
 
     /// The message is out. Without a mark nobody can change it later.
-    pub fn note_told(&mut self, mark: Option<String>, now: Timestamp) -> Result<()> {
+    pub fn note_told(&mut self, of: Topic, mark: Option<String>, now: Timestamp) -> Result<()> {
         let tx = self.begin()?;
-        let mut notice = notice(&tx)?;
+        let mut notice = notice(&tx, of)?;
         let Some(draft) = notice.draft.take() else {
             return Ok(());
         };
@@ -405,37 +509,39 @@ impl Attention {
         notice.gone.extend(notice.mark.take());
         notice.mark = mark;
         notice.text = draft.text;
+        notice.is_news = !draft.named.is_empty();
+        notice.named = draft.named;
         notice.at = Some(now);
         notice.begin_anew();
-        save(&tx, &notice)?;
+        save(&tx, of, &notice)?;
         Ok(tx.commit()?)
     }
 
     /// Nothing was sent, not by an earlier try either.
-    pub fn note_unsent(&mut self) -> Result<()> {
-        self.change(|notice| {
+    pub fn note_unsent(&mut self, of: Topic) -> Result<()> {
+        self.change(of, |notice| {
             notice.draft = None;
         })
     }
 
     /// It certainly did not arrive. Its key stands for that, so the next one
     /// has another.
-    pub fn note_untold(&mut self) -> Result<()> {
-        self.change(|notice| {
+    pub fn note_untold(&mut self, of: Topic) -> Result<()> {
+        self.change(of, |notice| {
             notice.n += 1;
             notice.draft = None;
         })
     }
 
-    pub fn note_reworded(&mut self, text: &str) -> Result<()> {
-        self.change(|notice| {
+    pub fn note_reworded(&mut self, of: Topic, text: &str) -> Result<()> {
+        self.change(of, |notice| {
             notice.text = text.into();
             notice.begin_anew();
         })
     }
 
-    pub fn note_taken_back(&mut self, mark: &str) -> Result<()> {
-        self.change(|notice| {
+    pub fn note_taken_back(&mut self, of: Topic, mark: &str) -> Result<()> {
+        self.change(of, |notice| {
             notice.gone.retain(|one| one != mark);
             notice.begin_anew();
         })
@@ -443,18 +549,18 @@ impl Attention {
 
     /// The change failed. After several tries that count, the message is left
     /// as it is.
-    pub fn note_unchanged(&mut self, counts: bool, now: Timestamp) -> Result<()> {
-        self.change(|notice| {
+    pub fn note_unchanged(&mut self, of: Topic, counts: bool, now: Timestamp) -> Result<()> {
+        self.change(of, |notice| {
             notice.again = Some(now + AGAIN * 2_i32.pow(notice.tries));
             notice.tries += u32::from(counts);
         })
     }
 
-    fn change(&mut self, how: impl FnOnce(&mut Notice)) -> Result<()> {
+    fn change(&mut self, of: Topic, how: impl FnOnce(&mut Notice)) -> Result<()> {
         let tx = self.begin()?;
-        let mut notice = notice(&tx)?;
+        let mut notice = notice(&tx, of)?;
         how(&mut notice);
-        save(&tx, &notice)?;
+        save(&tx, of, &notice)?;
         Ok(tx.commit()?)
     }
 
@@ -501,23 +607,27 @@ fn rows(connection: &Connection) -> Result<HashMap<String, Row>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn notice(connection: &Connection) -> Result<Notice> {
-    let sql = "SELECT body FROM notices WHERE kind='pressing'";
-    let body: Option<String> = connection.query_row(sql, [], |row| row.get(0)).optional()?;
+fn notice(connection: &Connection, of: Topic) -> Result<Notice> {
+    let sql = "SELECT body FROM notices WHERE kind=?1";
+    let body: Option<String> = connection
+        .query_row(sql, [of.name()], |row| row.get(0))
+        .optional()?;
     Ok(body.map_or_else(|| Ok(Notice::default()), |body| serde_json::from_str(&body))?)
 }
 
-fn save(connection: &Connection, notice: &Notice) -> Result<()> {
+fn save(connection: &Connection, of: Topic, notice: &Notice) -> Result<()> {
     let body = serde_json::to_string(notice)?;
     // It is looked at every few seconds and seldom changes.
-    let sql = "INSERT INTO notices VALUES('pressing',?1)
-               ON CONFLICT(kind) DO UPDATE SET body=?1 WHERE body<>?1";
-    connection.execute(sql, [body])?;
+    let sql = "INSERT INTO notices VALUES(?1,?2)
+               ON CONFLICT(kind) DO UPDATE SET body=?2 WHERE body<>?2";
+    connection.execute(sql, [of.name(), &body])?;
     Ok(())
 }
 
 /// All that waits for the person, from where it is kept.
 pub struct Found {
+    /// The last one that asked about what waits.
+    pub report: Option<Written>,
     /// The open tasks.
     pub open: Vec<Value>,
     /// Those with a report nobody read, open or not.
@@ -596,7 +706,15 @@ impl Found {
             }
         });
         let all = accounts.chain(actions).chain(crew);
-        all.chain(questions).chain(reports).collect()
+        let mut all: Vec<Waits> = all.chain(questions).chain(reports).collect();
+        if let Some(report) = &self.report {
+            for one in &mut all {
+                let body = &report.body;
+                let is_asked = body.waits.contains(&one.id) || body.carried.contains(&one.id);
+                one.asked = is_asked.then_some(report.id);
+            }
+        }
+        all
     }
 
     /// That of an open task.

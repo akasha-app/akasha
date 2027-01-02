@@ -5,6 +5,8 @@ struct Bench {
     attention: Attention,
     now: Timestamp,
     waits: Vec<Waits>,
+    /// The reports to come, if the person has any.
+    reports: Vec<Timestamp>,
     /// What the person heard, with when.
     rung: Vec<(String, String)>,
     /// What stands in the chat.
@@ -29,9 +31,17 @@ impl Bench {
             dir,
             now: at("09:00"),
             waits: Vec::new(),
+            reports: Vec::new(),
             rung: Vec::new(),
             stands: Vec::new(),
         }
+    }
+
+    fn soon(&self) -> Timestamp {
+        let next = self.reports.iter().find(|at| **at > self.now);
+        next.map_or(self.now + SignedDuration::from_hours(24), |at| {
+            *at + SignedDuration::from_hours(1)
+        })
     }
 
     fn restarts(&mut self) {
@@ -54,7 +64,9 @@ impl Bench {
     }
 
     fn look(&mut self) -> Step {
-        self.attention.step(&self.waits, self.now, words).unwrap()
+        self.attention
+            .step(&self.waits, self.now, self.soon(), words)
+            .unwrap()
     }
 
     /// Does everything there is to do now.
@@ -66,16 +78,22 @@ impl Bench {
                     let when = self.now.strftime("%H:%M").to_string();
                     self.rung.push((when, text.clone()));
                     self.stands.push((key.clone(), text));
-                    self.attention.note_told(Some(key), self.now).unwrap();
+                    self.attention
+                        .note_told(Topic::Pressing, Some(key), self.now)
+                        .unwrap();
                 }
                 Step::Reword { mark, text } => {
                     let one = self.stands.iter_mut().find(|one| one.0 == mark);
                     one.expect("it stands").1.clone_from(&text);
-                    self.attention.note_reworded(&text).unwrap();
+                    self.attention
+                        .note_reworded(Topic::Pressing, &text)
+                        .unwrap();
                 }
                 Step::TakeBack { mark } => {
                     self.stands.retain(|one| one.0 != mark);
-                    self.attention.note_taken_back(&mark).unwrap();
+                    self.attention
+                        .note_taken_back(Topic::Pressing, &mark)
+                        .unwrap();
                 }
             }
         }
@@ -114,11 +132,16 @@ impl Bench {
 
     fn puts_off(&mut self, id: &str) -> bool {
         let one = self.one(id);
-        self.attention.put_off(&[&one], self.now).unwrap()
+        self.attention
+            .put_off(&[&one], self.now, self.soon())
+            .unwrap()
     }
 
     fn urgent(&self) -> Vec<String> {
-        let view = self.attention.view(&self.waits, self.now).unwrap();
+        let view = self
+            .attention
+            .view(&self.waits, self.now, self.soon())
+            .unwrap();
         view.urgent.into_iter().map(|one| one.wait).collect()
     }
 }
@@ -157,7 +180,10 @@ fn nobody_is_interrupted_for_what_can_wait() {
     bench.waits[1].id = "far".into();
     bench.until("12:00");
     assert_eq!(bench.rung(), []);
-    let view = bench.attention.view(&bench.waits, bench.now).unwrap();
+    let view = bench
+        .attention
+        .view(&bench.waits, bench.now, bench.soon())
+        .unwrap();
     assert_eq!((view.urgent, view.rest), (vec![], 2));
 }
 
@@ -236,7 +262,10 @@ fn what_was_put_off_is_out_of_sight_until_it_is_told_once_more() {
     assert!(bench.puts_off("a"));
     bench.acts();
     assert_eq!(bench.stands(), [""; 0]);
-    let view = bench.attention.view(&bench.waits, bench.now).unwrap();
+    let view = bench
+        .attention
+        .view(&bench.waits, bench.now, bench.soon())
+        .unwrap();
     assert_eq!((view.urgent, view.rest), (vec![], 0));
     let later = Later {
         wait: "a".into(),
@@ -250,7 +279,10 @@ fn what_was_put_off_is_out_of_sight_until_it_is_told_once_more() {
         bench.rung(),
         [("09:01", "1 by 15:00"), ("14:00", "1 by 15:00")]
     );
-    let view = bench.attention.view(&bench.waits, bench.now).unwrap();
+    let view = bench
+        .attention
+        .view(&bench.waits, bench.now, bench.soon())
+        .unwrap();
     assert!(view.urgent[0].again);
     assert_eq!(view.urgent[0].remind, None);
     assert!(!bench.puts_off("a"), "only once");
@@ -360,7 +392,7 @@ fn a_message_nobody_knows_of_is_sent_again_as_the_same() {
         may_be_out: true,
     };
     assert_eq!(bench.look(), again);
-    bench.attention.note_untold().unwrap();
+    bench.attention.note_untold(Topic::Pressing).unwrap();
     let Step::Tell {
         key: anew, text, ..
     } = bench.look()
@@ -378,7 +410,7 @@ fn what_was_never_sent_is_written_anew_and_what_may_be_out_is_looked_for() {
     bench.look();
     bench.now = at("09:01");
     assert!(matches!(bench.look(), Step::Tell { .. }));
-    bench.attention.note_unsent().unwrap();
+    bench.attention.note_unsent(Topic::Pressing).unwrap();
     bench.settles("a");
     assert_eq!(bench.look(), Step::Nothing, "it was settled meanwhile");
 
@@ -401,7 +433,7 @@ fn what_was_never_sent_is_written_anew_and_what_may_be_out_is_looked_for() {
         looked_for,
         "an earlier start may have sent it"
     );
-    bench.attention.note_unsent().unwrap();
+    bench.attention.note_unsent(Topic::Pressing).unwrap();
     assert_eq!(bench.look(), Step::Nothing);
 }
 
@@ -417,7 +449,10 @@ fn a_message_that_cannot_be_changed_is_tried_less_and_less_and_then_left() {
         for minute in 0..for_minutes {
             if let Step::Reword { .. } = bench.look() {
                 tried.push(minute);
-                bench.attention.note_unchanged(counts, bench.now).unwrap();
+                bench
+                    .attention
+                    .note_unchanged(Topic::Pressing, counts, bench.now)
+                    .unwrap();
             }
             bench.now += SignedDuration::from_mins(1);
         }
@@ -428,7 +463,10 @@ fn a_message_that_cannot_be_changed_is_tried_less_and_less_and_then_left() {
     // The next change has tries of its own.
     bench.settles("b");
     assert!(matches!(bench.look(), Step::TakeBack { .. }));
-    bench.attention.note_unchanged(true, bench.now).unwrap();
+    bench
+        .attention
+        .note_unchanged(Topic::Pressing, true, bench.now)
+        .unwrap();
     assert_eq!(bench.look(), Step::Nothing);
     bench.until("10:30");
     assert_eq!(bench.stands(), [""; 0]);
@@ -555,6 +593,7 @@ fn everything_takes_the_deadline_of_the_work_it_belongs_to() {
     let report =
         |id: &str, until: Option<&str>| serde_json::json!({ "id": id, "until": until.map(at) });
     let found = Found {
+        report: None,
         open: vec![task(1, Some("15:00"), true), task(2, None, false)],
         reported: vec![serde_json::json!({
             "unread": [report("7.1", Some("10:00")), report("7.2", None)],
@@ -590,4 +629,163 @@ fn everything_takes_the_deadline_of_the_work_it_belongs_to() {
         "report:7.2 - to read",
     ];
     assert_eq!(told, expected);
+}
+
+#[test]
+fn what_can_wait_for_the_next_report_does_not_ring() {
+    let mut bench = Bench::new();
+    bench.reports = vec![at("12:30"), at("18:00"), at("23:00")];
+    bench.asks("a", "13:30");
+    bench.asks("b", "13:00");
+    bench.until("09:05");
+    assert_eq!(bench.rung(), [("09:01", "1 by 13:00")]);
+    bench.settles("b");
+    bench.until("12:30");
+    assert_eq!(bench.rung().len(), 1);
+    // The report asked, and the next one comes too late.
+    bench.reads_of_reports(1);
+    bench.until("12:55");
+    assert_eq!(bench.rung().len(), 1, "it was just asked about");
+    assert_eq!(bench.urgent(), ["a"]);
+    bench.until("13:30");
+    assert_eq!(bench.rung()[1..], [("13:00", "1 by 13:30")]);
+}
+
+impl Bench {
+    /// The person is told that there is this report, which asks about the first
+    /// of what waits.
+    fn reads_of_reports(&mut self, id: i64) {
+        self.waits[0].asked = Some(id);
+        let all: Vec<Written> = (written(&[Kind::Report; 9]).into_iter())
+            .filter(|one| one.id == id)
+            .collect();
+        let told = self
+            .attention
+            .step_reports(&all, |_| Ok(false), self.now, named);
+        assert!(matches!(told, Ok(Step::Tell { .. })));
+        self.attention
+            .note_told(Topic::Reports, None, self.now)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_report_the_person_was_not_told_of_yet_silences_nothing() {
+    let mut bench = Bench::new();
+    bench.reports = vec![at("20:45"), at("23:00")];
+    bench.sleeps_until("20:44");
+    bench.asks("a", "20:55");
+    // It is written and waits for the daily report at nine.
+    bench.waits[0].asked = Some(1);
+    bench.until("20:55");
+    assert_eq!(bench.rung(), [("20:45", "1 by 20:55")]);
+}
+
+#[test]
+fn what_a_report_asked_about_and_comes_again_rings_again() {
+    let mut bench = Bench::new();
+    let silent = Waits {
+        id: "account:hub".into(),
+        code: Some("signed_out"),
+        asks: true,
+        ..Waits::default()
+    };
+    bench.waits.push(silent.clone());
+    bench.reads_of_reports(1);
+    bench.until("10:00");
+    assert_eq!(bench.rung(), [], "the report asked about it");
+    bench.restarts();
+    bench.settles("account:hub");
+    bench.until("10:30");
+    bench.waits.push(Waits {
+        asked: Some(1),
+        ..silent
+    });
+    bench.until("11:00");
+    assert_eq!(bench.rung(), [("10:31", "1 by -")]);
+}
+
+/// Reports with these kinds, numbered from one.
+fn written(kinds: &[Kind]) -> Vec<Written> {
+    let all = (1..).zip(kinds);
+    let all = all.map(|(id, kind)| Written {
+        id,
+        kind: *kind,
+        planned: at("08:30"),
+        since: at("00:00"),
+        at: at("08:30"),
+        body: crate::reports::Body::default(),
+        is_read: false,
+    });
+    all.collect()
+}
+
+fn named(kinds: &[Kind]) -> String {
+    let names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
+    names.join(" and ")
+}
+
+#[test]
+fn reports_are_told_of_once_and_together_when_they_come_close() {
+    let mut bench = Bench::new();
+    let now = bench.now;
+    let attention = &mut bench.attention;
+    let two = written(&[Kind::Report, Kind::Daily]);
+    let waits = attention
+        .step_reports(&two[..1], |_| Ok(true), now, named)
+        .unwrap();
+    assert_eq!(waits, Step::Nothing);
+    let told = attention
+        .step_reports(&two, |_| Ok(false), now, named)
+        .unwrap();
+    let Step::Tell { key, text, .. } = told else {
+        panic!("{told:?}");
+    };
+    assert_eq!(text, "report and daily");
+    // Gate was away, so the same is tried again under its key.
+    attention.note_unsent(Topic::Reports).unwrap();
+    let again = attention
+        .step_reports(&two, |_| Ok(false), now, named)
+        .unwrap();
+    assert!(matches!(again, Step::Tell { key: again, .. } if again == key));
+    attention
+        .note_told(Topic::Reports, Some("m1".into()), now)
+        .unwrap();
+    bench.restarts();
+    let attention = &mut bench.attention;
+    let quiet = attention
+        .step_reports(&two, |_| Ok(false), now, named)
+        .unwrap();
+    assert_eq!(quiet, Step::Nothing);
+}
+
+#[test]
+fn a_message_about_reports_goes_when_they_were_read_or_others_are_told_of() {
+    let mut bench = Bench::new();
+    let now = bench.now;
+    let attention = &mut bench.attention;
+    let mut all = written(&[Kind::Report, Kind::Daily, Kind::Report]);
+    let tell = |attention: &mut Attention, of: &[Written], mark: &str| {
+        let told = attention
+            .step_reports(of, |_| Ok(false), now, named)
+            .unwrap();
+        assert!(matches!(told, Step::Tell { .. }), "{told:?}");
+        attention
+            .note_told(Topic::Reports, Some(mark.into()), now)
+            .unwrap();
+    };
+    let back = |mark: &str| Step::TakeBack { mark: mark.into() };
+    tell(attention, &all[..1], "m1");
+    tell(attention, &all[..2], "m2");
+    let next = attention.step_reports(&all[..2], |_| Ok(false), now, named);
+    assert_eq!(next.unwrap(), back("m1"));
+    attention.note_taken_back(Topic::Reports, "m1").unwrap();
+    // The first was never read, but another message took its place.
+    all[1].is_read = true;
+    let next = attention.step_reports(&all[..2], |_| Ok(false), now, named);
+    assert_eq!(next.unwrap(), back("m2"));
+    attention.note_taken_back(Topic::Reports, "m2").unwrap();
+    all[2].is_read = true;
+    let next = attention.step_reports(&all, |_| Ok(false), now, named);
+    assert_eq!(next.unwrap(), Step::Nothing, "it was read before");
 }

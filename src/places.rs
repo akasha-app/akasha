@@ -97,6 +97,11 @@ impl Places {
         self.root.join("data/attention.sqlite3")
     }
 
+    /// The reports and daily reports that were written.
+    pub fn reports(&self) -> PathBuf {
+        self.root.join("data/reports.sqlite3")
+    }
+
     /// The variables the person sets for the agents, with their tokens.
     pub fn variables(&self) -> PathBuf {
         self.root.join(".env")

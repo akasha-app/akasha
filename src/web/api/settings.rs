@@ -1,13 +1,14 @@
 //! What the person set: their rules and policy, and what is changed on the
 //! computer alone.
 
-use crate::config::Role;
-use crate::error::Result;
+use crate::config::{self, Config, Role, Times};
+use crate::error::{Error, Result};
 use crate::folders::{self, WITH_REFERENCES};
 use crate::markdown;
 use crate::web::doors::Doors;
 use crate::web::pages::unseen;
-use crate::web::{Visit, digest};
+use crate::web::{Reply, Visit, digest};
+use jiff::civil::Time;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -90,6 +91,38 @@ impl Visit<'_> {
         }))
     }
 
+    /// Puts other times for the reports in the place of all there are, unless
+    /// the settings changed since the person saw them.
+    pub(in crate::web) fn set_times(&self, version: &str) -> Result<Reply> {
+        let of = |kind| {
+            let times = config::times_of(self.form.all(kind).into_iter());
+            times.ok_or_else(|| Error::Malformed("a time is written such as 08:00".into()))
+        };
+        let times = Times {
+            at: of("report")?,
+            daily: of("daily")?,
+        };
+        let is_read = |text: &str| digest(text) == version;
+        match config::set_times(&self.page.places.config(), is_read, &times)? {
+            true => Ok(Reply::go("/settings")),
+            false => Err(Error::Unknown("version of the settings any more")),
+        }
+    }
+
+    fn times(&self) -> Result<Value> {
+        let path = self.page.places.config();
+        // The times are those of the very text the version names.
+        let text = std::fs::read_to_string(&path)?;
+        let times = Config::parse(&text)?.reports;
+        let of = |times: &[Time]| times.iter().map(config::written_time).collect::<Vec<_>>();
+        Ok(json!({
+            "report": of(&times.at),
+            "daily": of(&times.daily),
+            "version": digest(&text),
+            "writable": config::is_writable(&path),
+        }))
+    }
+
     pub(super) fn settings(&self) -> Result<Value> {
         let places = &self.page.places;
         let models = Role::ALL.iter().map(|&role| {
@@ -120,6 +153,7 @@ impl Visit<'_> {
             })
         });
         Ok(json!({
+            "times": self.times()?,
             "models": models.chain([crew]).collect::<Vec<_>>(),
             "files": files.collect::<Vec<_>>(),
         }))

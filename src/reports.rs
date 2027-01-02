@@ -1,0 +1,448 @@
+//! The reports and the daily reports: when each is written, and what of the
+//! records goes into it. They name tasks and what waits by number, so no
+//! word of anybody is kept here. The time is an argument.
+
+use crate::alarm::next_reading;
+use crate::config::Times;
+use crate::error::Result;
+use crate::inbox::create_schema;
+use crate::places::Places;
+use jiff::civil::Time;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// How much later than planned one counts as missed.
+const MISSED: SignedDuration = SignedDuration::from_mins(10);
+/// One that was missed is left to the next if that comes so soon.
+const SOON: SignedDuration = SignedDuration::from_hours(1);
+/// Those planned so close to each other are told of together.
+const TOGETHER: SignedDuration = SignedDuration::from_mins(30);
+/// How long the person and the secretary need to act on a report.
+const TO_ACT: SignedDuration = SignedDuration::from_hours(1);
+/// How near a deadline is that cannot wait where no report will ask.
+const NEAR: SignedDuration = SignedDuration::from_hours(24);
+
+const SCHEMA: &str = "
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS plans(
+  kind TEXT PRIMARY KEY,
+  times TEXT NOT NULL,
+  settled INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS reports(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  planned INTEGER NOT NULL,
+  since INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  read INTEGER);
+CREATE TABLE IF NOT EXISTS asked(
+  id TEXT PRIMARY KEY);
+";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// Asks about what waits, and tells what was done since the last one.
+    Report,
+    /// Tells what was done on the day and what comes next. It asks nothing.
+    Daily,
+}
+
+impl Kind {
+    pub const ALL: [Self; 2] = [Self::Report, Self::Daily];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Report => "report",
+            Self::Daily => "daily",
+        }
+    }
+
+    fn times(self, of: &Times) -> &[Time] {
+        match self {
+            Self::Report => &of.at,
+            Self::Daily => &of.daily,
+        }
+    }
+}
+
+/// One thing that was or will be done, with when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub task: i64,
+    pub at: Timestamp,
+    /// Whether the one before told of it already.
+    #[serde(default)]
+    pub seen: bool,
+}
+
+/// What the records tell at the moment.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    /// The tasks that were done and when, at least since `Reports::since`.
+    pub done: Vec<(i64, Timestamp)>,
+    /// All that waits for an answer, by its name.
+    pub waits: Vec<String>,
+    /// The open tasks that come up at a time.
+    pub planned: Vec<(i64, Timestamp)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Body {
+    pub done: Vec<Step>,
+    /// What is asked about for the first time, and what was asked before.
+    pub waits: Vec<String>,
+    pub carried: Vec<String>,
+    /// Of a daily report: what comes on the next day, and what comes at any
+    /// other time.
+    pub tomorrow: Vec<Step>,
+    pub ahead: Vec<Step>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Written {
+    pub id: i64,
+    pub kind: Kind,
+    pub planned: Timestamp,
+    /// What it tells of was done after this.
+    pub since: Timestamp,
+    pub at: Timestamp,
+    pub body: Body,
+    pub is_read: bool,
+}
+
+pub struct Reports(Connection);
+
+/// The first of the times after `after`.
+fn next(times: &[Time], after: Timestamp, zone: &TimeZone) -> Option<Timestamp> {
+    times.iter().map(|at| next_reading(after, *at, zone)).min()
+}
+
+/// The last of the times that is over at `now`.
+fn last(times: &[Time], now: Timestamp, zone: &TimeZone) -> Option<Timestamp> {
+    let today = now.to_zoned_datetime(zone.clone()).date();
+    let days = [Some(today), today.yesterday().ok()];
+    let all = days.into_iter().flatten().flat_map(|day| {
+        let at = move |time: &Time| day.to_datetime(*time).to_zoned_datetime(zone.clone());
+        times.iter().filter_map(move |time| at(time).ok())
+    });
+    all.map(|at| at.timestamp()).filter(|at| *at <= now).max()
+}
+
+fn midnight(of: Timestamp, zone: &TimeZone) -> Timestamp {
+    let day = of.to_zoned_datetime(zone.clone()).start_of_day();
+    day.map_or(of, |day| day.timestamp())
+}
+
+/// What is over before this cannot wait to be asked about in a report. A daily
+/// report asks nothing, so it does not count.
+pub fn cannot_wait_until(times: &Times, now: Timestamp, zone: &TimeZone) -> Timestamp {
+    match next(&times.at, now, zone) {
+        Some(next) => next + TO_ACT,
+        None => now + NEAR,
+    }
+}
+
+/// Of each kind what is still to be written today, or else the first after
+/// today.
+pub fn upcoming(times: &Times, now: Timestamp, zone: &TimeZone) -> Vec<(Kind, Timestamp)> {
+    let day = |at: Timestamp| at.to_zoned_datetime(zone.clone()).date();
+    let mut all = Vec::new();
+    for kind in Kind::ALL {
+        let times = kind.times(times).iter();
+        let of: Vec<Timestamp> = times.map(|time| next_reading(now, *time, zone)).collect();
+        let first = of.iter().min().copied();
+        let is_near = |at: &Timestamp| day(*at) == day(now) || Some(*at) == first;
+        all.extend(of.into_iter().filter(is_near).map(|at| (kind, at)));
+    }
+    all.sort_by_key(|(_, at)| *at);
+    all.dedup();
+    all
+}
+
+fn body(facts: &Facts, before: Option<&Written>, asked: &BTreeSet<String>, of: &Plan) -> Body {
+    let told = |task, at| {
+        let mut told = before.iter().flat_map(|before| &before.body.done);
+        told.any(|step| step.task == task && step.at == at)
+    };
+    let done = facts.done.iter().filter(|(_, at)| *at >= of.since);
+    let done = done.map(|&(task, at)| Step {
+        task,
+        at,
+        seen: told(task, at),
+    });
+    let mut body = Body::default();
+    match of.kind {
+        Kind::Report => {
+            body.done = done.filter(|step| !step.seen).collect();
+            let waits = facts.waits.iter().cloned();
+            (body.carried, body.waits) = waits.partition(|one| asked.contains(one));
+        }
+        Kind::Daily => {
+            body.done = done.collect();
+            let day = of.planned.to_zoned_datetime(of.zone.clone()).date();
+            let mut planned = facts.planned.clone();
+            planned.retain(|(_, at)| *at > of.now);
+            planned.sort_by_key(|(task, at)| (*at, *task));
+            let steps = planned.into_iter().map(|(task, at)| Step {
+                task,
+                at,
+                seen: false,
+            });
+            let is_next = |step: &Step| {
+                let at = step.at.to_zoned_datetime(of.zone.clone()).date();
+                day.tomorrow().is_ok_and(|next| at == next)
+            };
+            (body.tomorrow, body.ahead) = steps.partition(is_next);
+        }
+    }
+    body
+}
+
+/// Whether there is anything in it that the one before did not say.
+fn is_worth_it(body: &Body, before: Option<&Written>, of: &Plan) -> bool {
+    let is_new = body.done.iter().any(|step| !step.seen) || !body.waits.is_empty();
+    let day = |at: Timestamp| midnight(at, &of.zone);
+    let is_first = before.is_none_or(|before| day(before.planned) != day(of.planned));
+    let told = |step: &Step| {
+        let before = before.iter().map(|before| &before.body);
+        let mut steps = before.flat_map(|body| body.tomorrow.iter().chain(&body.ahead));
+        steps.any(|other| other == step)
+    };
+    let mut comes = body.tomorrow.iter().chain(&body.ahead);
+    // What comes tomorrow is told again on the evening before.
+    let comes = (is_first && !body.tomorrow.is_empty()) || comes.any(|step| !told(step));
+    is_new || comes
+}
+
+/// One that is being written.
+struct Plan {
+    kind: Kind,
+    planned: Timestamp,
+    since: Timestamp,
+    now: Timestamp,
+    zone: TimeZone,
+}
+
+impl Reports {
+    pub fn open(places: &Places) -> Result<Self> {
+        let connection = Connection::open(places.reports())?;
+        connection.busy_timeout(PATIENCE)?;
+        create_schema(&connection, SCHEMA)?;
+        Ok(Self(connection))
+    }
+
+    /// The time for which one is to be written now. Whatever number was missed,
+    /// it is one, and the times before the person set them do not count.
+    pub fn due(
+        &self,
+        kind: Kind,
+        times: &Times,
+        now: Timestamp,
+        zone: &TimeZone,
+    ) -> Result<Option<Timestamp>> {
+        let times = kind.times(times);
+        let written: Vec<String> = times.iter().map(Time::to_string).collect();
+        let written = written.join(",");
+        let known = self.plan(kind)?;
+        let settled = match known {
+            // One from the future was settled before the clock was set back.
+            Some((known, settled)) if known == written && settled <= now => settled,
+            _ => {
+                self.0.execute(
+                    "INSERT INTO plans VALUES(?1,?2,?3)
+                     ON CONFLICT(kind) DO UPDATE SET times=?2, settled=?3",
+                    params![kind.name(), written, now.as_millisecond()],
+                )?;
+                return Ok(None);
+            }
+        };
+        let Some(planned) = last(times, now, zone).filter(|last| *last > settled) else {
+            return Ok(None);
+        };
+        let is_missed = now.duration_since(planned) > MISSED;
+        let is_soon = next(times, now, zone).is_some_and(|next| next < now + SOON);
+        Ok((!is_missed || !is_soon).then_some(planned))
+    }
+
+    /// From when on one that is planned for then tells.
+    pub fn since(&self, kind: Kind, planned: Timestamp, zone: &TimeZone) -> Result<Timestamp> {
+        let before = self.last(kind)?.map(|before| before.at);
+        let midnight = midnight(planned, zone);
+        Ok(match (kind, before) {
+            // Nothing was worth telling until then.
+            (_, None) => {
+                let settled = self.plan(kind)?.map(|(_, settled)| settled);
+                settled.map_or(midnight, |settled| settled.min(midnight))
+            }
+            (Kind::Report, Some(before)) => before,
+            // What was done late in the evening is in no other.
+            (Kind::Daily, Some(before)) => before.min(midnight),
+        })
+    }
+
+    /// Writes the one that is due from the records, unless it would say nothing
+    /// new, and tells which it is.
+    pub fn write(
+        &mut self,
+        kind: Kind,
+        planned: Timestamp,
+        facts: &Facts,
+        now: Timestamp,
+        zone: &TimeZone,
+    ) -> Result<Option<i64>> {
+        let before = self.last(kind)?;
+        let plan = Plan {
+            kind,
+            planned,
+            since: self.since(kind, planned, zone)?,
+            now,
+            zone: zone.clone(),
+        };
+        let body = body(facts, before.as_ref(), &self.asked()?, &plan);
+        let is_worth_it = is_worth_it(&body, before.as_ref(), &plan);
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if is_worth_it {
+            tx.execute(
+                "INSERT INTO reports(kind,planned,since,at,body) VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    kind.name(),
+                    planned.as_millisecond(),
+                    plan.since.as_millisecond(),
+                    // The tasks tell the time in whole seconds.
+                    now.as_second() * 1000,
+                    serde_json::to_string(&body)?,
+                ],
+            )?;
+        }
+        let id = is_worth_it.then(|| tx.last_insert_rowid());
+        for one in &body.waits {
+            tx.execute("INSERT OR IGNORE INTO asked VALUES(?1)", [one])?;
+        }
+        tx.execute(
+            "UPDATE plans SET settled=?2 WHERE kind=?1",
+            params![kind.name(), planned.as_millisecond()],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Forgets what a report asked about and does not wait any more.
+    pub fn keep_asked(&mut self, waits: &[String]) -> Result<()> {
+        let asked = self.asked()?;
+        for gone in asked.iter().filter(|one| !waits.contains(one)) {
+            self.0.execute("DELETE FROM asked WHERE id=?1", [gone])?;
+        }
+        Ok(())
+    }
+
+    /// What a report asked about and still waits.
+    fn asked(&self) -> Result<BTreeSet<String>> {
+        let mut statement = self.0.prepare_cached("SELECT id FROM asked")?;
+        let asked = statement.query_map([], |row| row.get(0))?;
+        Ok(asked.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Whether another one comes so soon after one planned for then that both
+    /// are told of together.
+    pub fn is_more_to_come(
+        &self,
+        after: Timestamp,
+        times: &Times,
+        zone: &TimeZone,
+    ) -> Result<bool> {
+        for kind in Kind::ALL {
+            let settled = self.plan(kind)?.map(|(_, settled)| settled);
+            let next = settled.and_then(|settled| next(kind.times(times), settled, zone));
+            if next.is_some_and(|next| next <= after + TOGETHER) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The latest first.
+    pub fn latest(&self, limit: u32) -> Result<Vec<Written>> {
+        self.find("ORDER BY id DESC LIMIT ?1", [limit])
+    }
+
+    /// The latest, and those before them that nobody read. The latest first.
+    pub fn listed(&self, limit: u32) -> Result<Vec<Written>> {
+        let latest = "SELECT id FROM reports ORDER BY id DESC LIMIT ?1";
+        let which = format!("WHERE read IS NULL OR id IN ({latest}) ORDER BY id DESC");
+        self.find(&which, [limit])
+    }
+
+    pub fn last(&self, kind: Kind) -> Result<Option<Written>> {
+        let which = "WHERE kind=?1 ORDER BY id DESC LIMIT 1";
+        Ok(self.find(which, [kind.name()])?.pop())
+    }
+
+    /// Those planned from `from` on and before `to`, the first one first.
+    pub fn planned_within(&self, from: Timestamp, to: Timestamp) -> Result<Vec<Written>> {
+        let which = "WHERE planned>=?1 AND planned<?2 ORDER BY planned, id";
+        self.find(which, [from.as_millisecond(), to.as_millisecond()])
+    }
+
+    /// The person read it. Tells which it is, or nothing where there is none.
+    pub fn read(&mut self, id: i64, now: Timestamp) -> Result<Option<Written>> {
+        let sql = "UPDATE reports SET read=?2 WHERE id=?1 AND read IS NULL";
+        self.0.execute(sql, params![id, now.as_millisecond()])?;
+        Ok(self.find("WHERE id=?1", [id])?.pop())
+    }
+
+    fn plan(&self, kind: Kind) -> Result<Option<(String, Timestamp)>> {
+        let sql = "SELECT times,settled FROM plans WHERE kind=?1";
+        let plan = self
+            .0
+            .query_row(sql, [kind.name()], |row| Ok((row.get(0)?, time(row, 1)?)));
+        Ok(plan.optional()?)
+    }
+
+    fn find(&self, which: &str, values: impl rusqlite::Params) -> Result<Vec<Written>> {
+        let sql =
+            format!("SELECT id,kind,planned,since,at,body,read IS NOT NULL FROM reports {which}");
+        let mut statement = self.0.prepare_cached(&sql)?;
+        let rows = statement.query_map(values, |row| {
+            let kind: String = row.get(1)?;
+            let body: String = row.get(5)?;
+            let written = Written {
+                id: row.get(0)?,
+                kind: match kind == Kind::Daily.name() {
+                    true => Kind::Daily,
+                    false => Kind::Report,
+                },
+                planned: time(row, 2)?,
+                since: time(row, 3)?,
+                at: time(row, 4)?,
+                body: Body::default(),
+                is_read: row.get(6)?,
+            };
+            Ok((written, body))
+        })?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (written, body) = row?;
+            let body = serde_json::from_str(&body)?;
+            found.push(Written { body, ..written });
+        }
+        Ok(found)
+    }
+}
+
+fn time(row: &Row, at: usize) -> rusqlite::Result<Timestamp> {
+    Ok(Timestamp::from_millisecond(row.get(at)?).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests;

@@ -67,6 +67,8 @@ impl Lab {
             r#"
             web.port = 0
             runs = {{ retry = "0s", attempts = 2, limit = "30s", parallel = 1 }}
+            # None at some time of the day, whenever the tests run.
+            reports = {{ at = [], daily = [] }}
             [models]
             {models}
             "#

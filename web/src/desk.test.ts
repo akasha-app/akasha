@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test";
 import {
   type Action,
+  type Brief,
   type Desk,
   isNamed,
   likes,
+  outcomes,
   reachWords,
+  stillWaits,
   waiting,
+  waitLine,
   waitTitle,
 } from "./desk.ts";
 
@@ -13,6 +17,7 @@ const action = (id: string, with_: Partial<Action> = {}) =>
   ({
     id,
     ref: `${id}@1`,
+    wait: `action:${id}@1`,
     caller: { is: "secretary" },
     subject: "task:4",
     service: "slack",
@@ -91,4 +96,49 @@ test("who can see an action is told in words", () => {
     reachWords({ ...reach, kind: "wiki", public: true, people: 0, outside: 0 }),
   ).toBe("wiki, anybody can see it");
   expect(reachWords(null)).toBe("");
+});
+
+const brief = (with_: Partial<Brief>) =>
+  ({
+    id: 3,
+    kind: "report",
+    planned: "2026-12-21T09:00:00Z",
+    at: "2026-12-21T09:00:02Z",
+    plan: null,
+    ended: [],
+    waits: [],
+    carried: [],
+    read: false,
+    ...with_,
+  }) as Brief;
+
+test("a report waits to be read until it was", () => {
+  const briefs = [brief({ id: 4 }), brief({ read: true })];
+  const { asks, reads } = waiting(desk({}), briefs);
+  expect(asks).toEqual([]);
+  expect(reads.map((one) => one.id)).toEqual(["brief-4"]);
+});
+
+test("a report leads to what it asked about and still waits", () => {
+  const told = desk({ actions: [action("1"), action("2")] });
+  const waits = ["action:2@1", "question:9.9"];
+  const ids = stillWaits(told, waits).map((one) => one.id);
+  expect(ids).toEqual(["act-1"]);
+  const asked = brief({ waits, carried: ["crew:1"], ended: [4] });
+  const [wait] = waiting(told, [asked]).reads;
+  expect(wait && waitLine(told, wait)).toBe("1 done, 3 to answer");
+});
+
+test("a report holds how its tasks ended, and not what came later", () => {
+  const report = (task: number, at: string) =>
+    ({ id: `${task}.1`, task, at }) as Desk["reports"][number];
+  const told = desk({
+    reports: [
+      report(4, "2026-12-21T08:00:00Z"),
+      report(4, "2026-12-21T10:00:00Z"),
+      report(5, "2026-12-21T08:00:00Z"),
+    ],
+  });
+  const at = outcomes(told, brief({ ended: [4] })).map((one) => one.at);
+  expect(at).toEqual(["2026-12-21T08:00:00Z"]);
 });
