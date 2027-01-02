@@ -4,49 +4,24 @@ import "./app.css";
 import { spoken, t } from "../src/language.ts";
 import { look, wear } from "../src/look.ts";
 import type { Now } from "../src/now.ts";
-import type { OneItem, OneRun, OneTask } from "../src/records.ts";
+import type { OneRun } from "../src/records.ts";
 import { createReading, notice } from "../src/server.ts";
 import { FailedPage, KeysPage, onlyHere } from "./alone.tsx";
+import { InboxPage } from "./inbox.tsx";
+import { opened } from "./index.tsx";
 import { LoginPage } from "./login.tsx";
 import { DayPage, ReportPage } from "./past.tsx";
 import { type Place, records, settings } from "./places.ts";
-import { Prose } from "./prose.tsx";
 import { Ribbon } from "./ribbon.tsx";
 import { follow, isToday, isWritten, one, page } from "./route.ts";
 import { skyOf } from "./sky.ts";
+import { TasksPage } from "./tasks.tsx";
 import { TodayPage } from "./today.tsx";
 import { Transcript } from "./transcript.tsx";
 import { Sign } from "./ui.tsx";
 import { Unable } from "./unable.tsx";
 
-/** The one text of the address, where there is a page for none yet. */
-function Text() {
-  const reading = createReading<OneItem | OneTask>({
-    path: () =>
-      one() && ["inbox", "tasks"].includes(page())
-        ? `/api/${page()}/${encodeURIComponent(one() ?? "")}`
-        : undefined,
-  });
-  const text = () => {
-    const told = reading.told();
-    if (!told) return;
-    return "report" in told ? told.report : "html" in told ? told : undefined;
-  };
-  return (
-    <Show
-      when={text()}
-      fallback={
-        <p>
-          {t("This page is not there yet.", "このページはまだありません。")}
-        </p>
-      }
-    >
-      {(it) => <Prose text={it().text} html={it().html} />}
-    </Show>
-  );
-}
-
-/** The run of the address, as above. */
+/** The run of the address, where there is no page for it yet. */
 function Run() {
   const reading = createReading<OneRun>({
     path: () => `/api/journal/${encodeURIComponent(one() ?? "")}`,
@@ -70,6 +45,9 @@ const reading = createReading<Now>({
       : "/api/now",
 });
 
+/** Those that say by themselves where one is. */
+const own = () => ["tasks", "inbox"].includes(page());
+
 const report: Place = { to: "/", icon: "report", name: t("Report", "報告") };
 const here = () =>
   isToday() || isWritten()
@@ -82,7 +60,7 @@ const here = () =>
 
 function App() {
   createEffect(
-    () => here().name,
+    () => opened() || here().name,
     (name) => {
       document.title = name === "Akasha" ? name : `${name} · Akasha`;
     },
@@ -95,7 +73,7 @@ function App() {
         <div hidden={!isToday()}>
           <TodayPage now={reading.told()} />
         </div>
-        <Show when={!isToday() && !isWritten()}>
+        <Show when={!isToday() && !isWritten() && !own()}>
           <nav class="crumbs" aria-label={t("Where you are", "いまの場所")}>
             <a href="/">{report.name}</a>
             <Show when={one()}>
@@ -110,13 +88,29 @@ function App() {
           <Match when={page() === "report"}>
             <ReportPage />
           </Match>
+          <Match when={page() === "tasks"}>
+            <TasksPage />
+          </Match>
+          <Match when={page() === "inbox"}>
+            <InboxPage />
+          </Match>
           <Match when={!isToday()}>
             <section class="index" aria-label={here().name}>
               <h1 class="title">
                 <Sign name={here().icon} />
                 {here().name}
               </h1>
-              <Show when={page() === "journal" && one()} fallback={<Text />}>
+              <Show
+                when={page() === "journal" && one()}
+                fallback={
+                  <p>
+                    {t(
+                      "This page is not there yet.",
+                      "このページはまだありません。",
+                    )}
+                  </p>
+                }
+              >
                 <Run />
               </Show>
             </section>

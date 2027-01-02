@@ -69,7 +69,10 @@ export function go(to: string) {
   arrive();
 }
 
-/** The same, where the address that led here is of no use any more. */
+/** Has the page show something else of what it shows. */
+export const show = (asks: string) => go(location.pathname + asks);
+
+/** The same as `go`, where the address that led here is of no use any more. */
 export function goInstead(to: string) {
   history.replaceState(null, "", to);
   arrive();

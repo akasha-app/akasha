@@ -69,6 +69,9 @@ export const Ask = (props: {
   /** Why it cannot wait. */
   because?: () => JSX.Element;
   isAmongMore?: boolean;
+  /** It is asked on another page than the report, which stays in the window
+   * and has the address of it. */
+  isApart?: boolean;
 }) => {
   const as = <K extends Wait["kind"]>(kind: K) => {
     const { wait } = props;
@@ -93,7 +96,8 @@ export const Ask = (props: {
   return (
     <section
       class={["ask", { settled: !props.wait }]}
-      id={askPlace(props.ask)}
+      id={props.isApart ? undefined : askPlace(props.ask)}
+      data-ask={props.ask}
       data-asks
       tabindex="-1"
     >

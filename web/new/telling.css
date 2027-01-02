@@ -102,7 +102,7 @@
 .said ~ .said > .sign {
   display: none;
 }
-.quiet {
+p.quiet {
   max-width: var(--line-length);
   margin-top: 8px;
   color: var(--ink-2);
