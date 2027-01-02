@@ -49,6 +49,7 @@ pub mod standing;
 pub mod status;
 pub mod tasks;
 pub mod triage;
+mod tries;
 pub mod variables;
 pub mod wake;
 pub mod web;

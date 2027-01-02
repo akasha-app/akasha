@@ -7,7 +7,8 @@ use crate::changed::Changed;
 use crate::components::Memory;
 use crate::config;
 use crate::inbox::{Decided, Item, State, Verdict};
-use jiff::{Timestamp, ZonedDateTime};
+use crate::tries::Tries;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -18,7 +19,22 @@ pub const BATCH: usize = 20;
 /// The most text of one item in a question.
 const EXCERPT: usize = 1_500;
 
-const DOUBT: &str = "The model gave no usable verdict";
+/// How long after each failure the model is asked again what an item is worth.
+/// A model that is being started anew answers after the first, and one that is
+/// gone for longer keeps nobody waiting for more than half an hour.
+const PAUSES: [SignedDuration; 3] = [
+    SignedDuration::from_secs(60),
+    SignedDuration::from_secs(5 * 60),
+    SignedDuration::from_secs(15 * 60),
+];
+
+/// How long after the first failure it is asked again at all. Where many items
+/// wait and each question runs out of time, the pauses alone would not hold it.
+const PATIENCE: SignedDuration = SignedDuration::from_secs(25 * 60);
+
+pub fn tries(now: Timestamp) -> Tries {
+    Tries::new(&PAUSES, PATIENCE, now)
+}
 
 /// What an item says by itself, if that settles it. In the channels named in
 /// `only_mentions` nothing but the secretary's name wakes it. `open_tasks`
@@ -339,8 +355,8 @@ fn excerpt(text: &str) -> String {
     }
 }
 
-/// The verdict for every item. What the answer leaves out or says wrongly
-/// waits until later.
+/// The verdicts on the items. What the answer leaves out or says wrongly has
+/// none.
 pub fn verdicts(answer: &str, items: &[Item]) -> Vec<(i64, Verdict)> {
     #[derive(Deserialize)]
     struct One {
@@ -373,16 +389,29 @@ pub fn verdicts(answer: &str, items: &[Item]) -> Vec<(i64, Verdict)> {
     }
     items
         .iter()
-        .map(|item| {
-            let verdict = found.remove(&item.n);
-            (item.n, verdict.unwrap_or_else(|| later(DOUBT)))
-        })
+        .filter_map(|item| Some((item.n, found.remove(&item.n)?)))
         .collect()
 }
 
-/// For an item nobody could judge.
+/// For an item nobody judges.
 pub fn later(why: &str) -> Verdict {
     Verdict::rule(State::Later, why)
+}
+
+/// For an item that could not be judged however often that was tried. What
+/// somebody said may be urgent and is not held back without a word. The
+/// person's own files and what a service tells by itself can wait.
+pub fn unjudged(item: &Item, code: &str) -> Verdict {
+    let arrival = item.change.arrival.as_ref();
+    let is_said = arrival.is_some_and(|arrival| {
+        matches!(arrival["kind"].as_str(), Some("message" | "edit")) && arrival["by"].is_string()
+    });
+    let state = match is_said {
+        true => State::Now,
+        false => State::Later,
+    };
+    let why = format!("Nothing could judge what it is worth ({code})");
+    Verdict::rule(state, &why)
 }
 
 #[cfg(test)]
@@ -620,7 +649,8 @@ mod tests {
         let short: Vec<_> = verdicts.iter().map(|(n, v)| (*n, v.state)).collect();
         assert_eq!(
             short,
-            [(1, State::Now), (2, State::Skipped), (3, State::Later)]
+            [(1, State::Now), (2, State::Skipped)],
+            "the third has none"
         );
         assert_eq!(verdicts[0].1.why, "The pickup moved.");
     }
@@ -648,7 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_that_cannot_be_read_skips_nothing() {
+    fn an_answer_that_cannot_be_read_gives_no_verdict() {
         let items = [item(1, json!({}))];
         for answer in [
             "",
@@ -657,12 +687,28 @@ mod tests {
             r#"{"verdicts":"skip"}"#,
             "{\"verdicts\":[",
         ] {
-            assert_eq!(
-                verdicts(answer, &items)[0].1.state,
-                State::Later,
-                "{answer}"
-            );
+            assert!(verdicts(answer, &items).is_empty(), "{answer}");
         }
+    }
+
+    #[test]
+    fn only_what_somebody_said_goes_to_the_secretary_unjudged() {
+        let state = |with| unjudged(&item(1, with), "no_answer").state;
+        for kind in ["message", "edit"] {
+            for by in ["other", "person"] {
+                let arrival = json!({ "kind": kind, "by": by });
+                assert_eq!(state(json!({ "arrival": arrival })), State::Now);
+            }
+        }
+        // A program wrote it anew, a service tells of it, or nobody does.
+        for arrival in [
+            json!({ "kind": "message", "by": null }),
+            json!({ "kind": "change", "person": false }),
+            json!({ "kind": "delete", "by": "other" }),
+        ] {
+            assert_eq!(state(json!({ "arrival": arrival })), State::Later);
+        }
+        assert_eq!(state(json!({})), State::Later);
     }
 
     #[test]

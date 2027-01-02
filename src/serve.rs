@@ -17,7 +17,6 @@ use crate::inbox::{Check, Inbox, Item, Settled, State, Verdict};
 use crate::journal::Journal;
 use crate::outside::{self, Changing, Key, Outside, Posted, Posting, Settling, SignedOut, Tells};
 use crate::places::Places;
-use crate::planted::Tries;
 use crate::prefilter::{self, Server};
 use crate::process::Process;
 use crate::progress::{self, Doing, Line};
@@ -29,6 +28,7 @@ use crate::standing::{self, Unable};
 use crate::status::SCREENING;
 use crate::tasks::{Moment, TaskError, Tasks};
 use crate::triage::Gathered;
+use crate::tries::Tries;
 use crate::variables;
 use crate::wake::{
     self, Due, KeptOut, Seat, Situation, Untold, Waiting, Why, plan_errands, spent_until,
@@ -132,8 +132,16 @@ pub enum Event {
     Works(&'static str, Option<String>),
     /// Which accounts the person has to sign in to again.
     SignedOut(SignedOut),
-    /// What the model judged, and when it was asked.
-    Triaged(Vec<(i64, Verdict)>, Timestamp),
+    /// What the model judged.
+    Triaged {
+        asked: Vec<i64>,
+        /// Those among them that were judged.
+        verdicts: HashMap<i64, Verdict>,
+        /// The code of why there is no answer.
+        failed: Option<String>,
+        /// When it was asked.
+        at: Timestamp,
+    },
     /// What the secretary says to a report, or the code of why nothing.
     Worded(i64, Vec<Record>, std::result::Result<Vec<Passage>, String>),
     /// What the local model made of the messages it was asked about.
@@ -208,6 +216,11 @@ struct Serve {
     /// How often that was tried for the items it still looks at. Lost with a
     /// restart, which begins anew.
     tries: HashMap<i64, Tries>,
+    /// The same for what it is worth, of the items the model gave no verdict
+    /// on.
+    judging: HashMap<i64, Tries>,
+    /// Whether the last question was about such items.
+    judged_again: bool,
     /// Which way the local model sent the messages it did not skip. Kept
     /// only while they are unread, and lost with a restart, which has them
     /// asked again.
@@ -275,6 +288,8 @@ pub fn serve(places: &Places, key: Key, services: Vec<Connector>) -> Result<()> 
         prefiltering: HashSet::new(),
         screening: HashSet::new(),
         tries: HashMap::new(),
+        judging: HashMap::new(),
+        judged_again: false,
         ways: HashMap::new(),
         due: Vec::new(),
         exited: HashSet::new(),
@@ -379,15 +394,12 @@ impl Serve {
                 let worded = worded.and_then(|()| self.take_back_words(report, &seen));
                 self.note("reports", worded);
             }
-            Event::Triaged(verdicts, asked) => {
-                self.triaging.clear();
-
-                for (n, verdict) in verdicts {
-                    // Not the time of the answer: what can wait until the
-                    // reading the model was told of must not miss it.
-                    self.decide(n, verdict, asked)?;
-                }
-            }
+            Event::Triaged {
+                asked,
+                verdicts,
+                failed,
+                at,
+            } => self.take_judged(&asked, verdicts, failed.as_deref(), at)?,
             Event::Prefiltered(ways) => {
                 self.prefiltering.clear();
                 for (n, way) in ways {
@@ -638,6 +650,7 @@ impl Serve {
         let unread_numbers: HashSet<i64> = unread.iter().map(|item| item.n).collect();
         self.ways.retain(|n, _| unread_numbers.contains(n));
         self.unanswered.retain(|n| unread_numbers.contains(n));
+        self.judging.retain(|n, _| unread_numbers.contains(n));
         // What others wrote is looked at before anything else is decided of
         // it, so that the secretary never gets it unmarked.
         let (to_screen, unread): (Vec<Item>, Vec<Item>) =
@@ -717,7 +730,7 @@ impl Serve {
         });
         for (at_once, item) in &items {
             let tries = self.tries.entry(item.n);
-            tries.or_insert_with(|| Tries::begin(*at_once, now));
+            tries.or_insert_with(|| planted::tries(*at_once, now));
         }
         let items: Vec<Item> = items.into_iter().map(|(_, item)| item).collect();
         let question = planted::question(&items);
@@ -826,6 +839,9 @@ impl Serve {
     }
 
     /// Asks the model about what was gathered, and returns when that is due.
+    /// What it gave no verdict on before is asked about apart, a few at a time,
+    /// since one of them may be what keeps it from answering, and by turns with
+    /// what is new, so that neither holds the other up.
     fn ask_what_it_is_worth(&mut self, open: Vec<Item>) -> Result<Option<Timestamp>> {
         if open.is_empty() {
             return Ok(None);
@@ -837,13 +853,33 @@ impl Serve {
             }
             return Ok(None);
         }
+        let now = Timestamp::now();
+        let (again, new): (Vec<Item>, Vec<Item>) =
+            (open.into_iter()).partition(|item| self.judging.contains_key(&item.n));
+        let (late, mut again): (Vec<Item>, Vec<Item>) =
+            (again.into_iter()).partition(|item| self.judging[&item.n].is_over(now));
+        self.leave_unjudged(&late, "no_answer", now)?;
         if !self.triaging.is_empty() {
-            return Ok(None);
+            let ends = again.iter().map(|item| self.judging[&item.n].ends());
+            return Ok(ends.min());
         }
-        let open = match triage::gather(open, &self.config.triage, Timestamp::now()) {
-            Gathered::Ask(items) => items,
-            Gathered::Until(ready) => return Ok(Some(ready)),
+        again.sort_by_key(|item| self.judging[&item.n].next);
+        let next = again.first().map(|item| self.judging[&item.n].next);
+        again.retain(|item| self.judging[&item.n].next <= now);
+        again.truncate(planted::AGAIN_AT_ONCE);
+        let new = match new.is_empty() {
+            true => None,
+            false => Some(triage::gather(new, &self.config.triage, now)),
         };
+        let open = match new {
+            Some(Gathered::Ask(items)) if again.is_empty() || self.judged_again => items,
+            _ if !again.is_empty() => again,
+            Some(Gathered::Until(ready)) => {
+                return Ok(Some(next.map_or(ready, |next| next.min(ready))));
+            }
+            _ => return Ok(next),
+        };
+        self.judged_again = self.judging.contains_key(&open[0].n);
         let now = ZonedDateTime::now();
         let next = next_reading(now.timestamp(), self.config.triage.later, now.time_zone());
         let clues = triage::Clues {
@@ -857,11 +893,76 @@ impl Serve {
         let (places, config) = (self.places.clone(), self.config.clone());
         let events = self.events.clone();
         std::thread::spawn(move || {
-            let asked = clues.now.timestamp();
-            let verdicts = ask_hosted(&places, &config, &open, clues, &events);
-            let _ = events.blocking_send(Event::Triaged(verdicts, asked));
+            let at = clues.now.timestamp();
+            let answer = ask_hosted(&places, &config, &open, clues, &events);
+            let failed = answer.as_ref().err().map(code);
+            let verdicts = triage::verdicts(&answer.unwrap_or_default(), &open);
+            let _ = events.blocking_send(Event::Triaged {
+                asked: open.iter().map(|item| item.n).collect(),
+                verdicts: verdicts.into_iter().collect(),
+                failed,
+                at,
+            });
         });
         Ok(None)
+    }
+
+    /// Takes in the verdicts. What has none stays unread and is asked about
+    /// again, unless trying soon is of no use.
+    fn take_judged(
+        &mut self,
+        asked: &[i64],
+        mut verdicts: HashMap<i64, Verdict>,
+        failed: Option<&str>,
+        at: Timestamp,
+    ) -> Result<()> {
+        self.triaging.clear();
+        let now = Timestamp::now();
+        let is_hopeless = failed.is_some_and(standing::lasts);
+        let mut unjudged = Vec::new();
+        for &n in asked {
+            let verdict = match (verdicts.remove(&n), failed) {
+                (Some(verdict), _) => verdict,
+                (None, Some(code)) if is_ours(code) => limited(code),
+                (None, _) => {
+                    let tries = self.judging.entry(n);
+                    let tries = tries.or_insert_with(|| triage::tries(now));
+                    if is_hopeless || !tries.again(now) {
+                        unjudged.extend(self.inbox.item(n)?);
+                    }
+                    continue;
+                }
+            };
+            self.judging.remove(&n);
+            // Not the time of the answer: what can wait until the reading the
+            // model was told of must not miss it.
+            self.decide(n, verdict, at)?;
+        }
+        self.leave_unjudged(&unjudged, failed.unwrap_or("unreadable"), at)
+    }
+
+    /// Has the items go on without a verdict of the model.
+    fn leave_unjudged(&mut self, items: &[Item], code: &str, at: Timestamp) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let triage = self.config.models.triage.as_ref();
+        let is_spent = triage.map(|one| ask::is_spent(&self.records, one, Role::Triage));
+        let is_spent = is_spent.transpose()?.unwrap_or(false);
+        for item in items {
+            self.judging.remove(&item.n);
+            let verdict = match is_spent {
+                true => limited("daily_limit"),
+                false => triage::unjudged(item, code),
+            };
+            self.decide(item.n, verdict, at)?;
+        }
+        let numbers: Vec<String> = items.iter().map(|item| item.n.to_string()).collect();
+        eprintln!(
+            "akasha: nothing could judge what it is worth ({code}): item {}",
+            numbers.join(", ")
+        );
+        Ok(())
     }
 
     /// Asks the model which messages ask something of the secretary when a few
@@ -2374,13 +2475,20 @@ pub(crate) fn with_memories<T>(
     answer
 }
 
+/// What becomes of an item that the settings keep the model from judging. The
+/// person set how often it is asked, and no run of the secretary shall take
+/// its place.
+fn limited(code: &str) -> Verdict {
+    triage::later(&format!("Nothing judged it ({code})"))
+}
+
 fn ask_hosted(
     places: &Places,
     config: &Config,
     items: &[Item],
     mut clues: triage::Clues,
     events: &Events,
-) -> Vec<(i64, Verdict)> {
+) -> Result<String> {
     with_memories(places, events, |recall| {
         for item in items {
             clues.memories.insert(item.n, recall(&triage::cue(item)));
@@ -2389,16 +2497,8 @@ fn ask_hosted(
     let question = triage::question(items, &clues);
     let answer = ask::ask(places, config, Role::Triage, &question);
     let failed = answer.as_ref().err().map(code);
-    let verdicts = match answer {
-        Ok(answer) => triage::verdicts(&answer, items),
-        Err(error) => {
-            let why = format!("Nothing judged it: {error}");
-            let all = items.iter();
-            all.map(|item| (item.n, triage::later(&why))).collect()
-        }
-    };
     let _ = events.blocking_send(Event::Works("triage", failed.filter(|code| is_ours(code))));
-    verdicts
+    answer
 }
 
 /// The sources as the person set them. What Akasha and its runs write is
@@ -2802,6 +2902,8 @@ mod tests {
                 prefiltering: HashSet::new(),
                 screening: HashSet::new(),
                 tries: HashMap::new(),
+                judging: HashMap::new(),
+                judged_again: false,
                 ways: HashMap::new(),
                 due: Vec::new(),
                 exited: HashSet::new(),
@@ -2869,6 +2971,38 @@ mod tests {
                 rules: "",
                 conversation: Some("studio/C1/1.5"),
                 person: with["person"] == true,
+                urgent: false,
+                during: None,
+            };
+            assert!(self.serve.inbox.store(&new).unwrap());
+            self.serve.inbox.latest(&[], 1).unwrap()[0].n
+        }
+
+        /// A note of the person's that changed just now. Returns its number.
+        fn writes(&self, entity: &str) -> i64 {
+            let at = Timestamp::now();
+            let change = Change {
+                id: format!("notes-{entity}"),
+                source: "notes".into(),
+                kind: Kind::Markdown,
+                entity: entity.into(),
+                change: ChangeKind::Updated,
+                observed_at: at.to_string(),
+                location: String::new(),
+                entries: Vec::new(),
+                text: Some("The press is down".into()),
+                diff: String::new(),
+                arrival: None,
+                truncated: false,
+            };
+            let new = New {
+                change: &change,
+                observed: at.as_second(),
+                root: "",
+                real: RawText(Vec::new()),
+                rules: "",
+                conversation: None,
+                person: false,
                 urgent: false,
                 during: None,
             };
@@ -3277,6 +3411,181 @@ mod tests {
             fails(&mut lab, code);
             assert_eq!(lab.item(n).unchecked, Some(Unchecked::Failed), "{code}");
         }
+    }
+
+    /// A message that was looked at already and is judged at once.
+    fn message(lab: &Lab, text: &str) -> i64 {
+        let n = lab.says(text, json!({}));
+        lab.serve.inbox.screen(n, Check::Harmless).unwrap();
+        n
+    }
+
+    const GATHER_NOTHING: &str = "gather = \"0s\"\ngather_channels = \"0s\"";
+
+    /// Has each pause be over. Returns what the model is asked about then.
+    fn judges(lab: &mut Lab) -> Vec<i64> {
+        for tries in lab.serve.judging.values_mut() {
+            tries.next = Timestamp::MIN;
+        }
+        lab.serve.triage().unwrap();
+        let mut asked: Vec<i64> = lab.serve.triaging.iter().copied().collect();
+        asked.sort();
+        asked
+    }
+
+    fn set_calls(lab: &mut Lab, per_day: Option<u32>) {
+        lab.serve.config.models.triage.as_mut().unwrap().per_day = per_day;
+    }
+
+    /// Has it wait for a verdict as long as it may.
+    fn is_late(lab: &mut Lab, n: i64) {
+        let long_ago = Timestamp::now() - SECONDS(26 * 60);
+        lab.serve.judging.insert(n, triage::tries(long_ago));
+    }
+
+    /// The question under way ends with verdicts on some, or a failure.
+    fn judged(lab: &mut Lab, verdicts: &[(i64, State)], failed: Option<&str>) {
+        let asked: Vec<i64> = lab.serve.triaging.iter().copied().collect();
+        assert!(!asked.is_empty());
+        let verdict = |state| Verdict {
+            state,
+            why: "x".into(),
+            by: Decided::Model,
+        };
+        let verdicts = verdicts.iter().map(|(n, state)| (*n, verdict(*state)));
+        let event = Event::Triaged {
+            asked,
+            verdicts: verdicts.collect(),
+            failed: failed.map(Into::into),
+            at: Timestamp::now(),
+        };
+        // The lab asks no model, and so has no call left for any.
+        set_calls(lab, None);
+        lab.serve.take(event).unwrap();
+        set_calls(lab, Some(0));
+    }
+
+    #[test]
+    fn what_nothing_judged_stays_unread_and_is_asked_about_again() {
+        let mut lab = Lab::new(false, GATHER_NOTHING);
+        let n = message(&lab, "The press is down");
+        for pause in [60, 300, 900] {
+            assert_eq!(judges(&mut lab), [n]);
+            judged(&mut lab, &[], Some("no_answer"));
+            assert_eq!(lab.item(n).state, State::Unread);
+            let next = lab.serve.triage().unwrap().unwrap();
+            let left = next.duration_since(Timestamp::now());
+            assert!(
+                left <= SECONDS(pause) && left > SECONDS(pause - 10),
+                "{left}"
+            );
+            assert!(lab.serve.triaging.is_empty());
+        }
+        assert_eq!(judges(&mut lab), [n]);
+        judged(&mut lab, &[(n, State::Skipped)], None);
+        assert_eq!(lab.item(n).state, State::Skipped);
+        assert!(lab.serve.judging.is_empty());
+    }
+
+    #[test]
+    fn what_nothing_judges_in_the_end_reaches_the_secretary_when_somebody_said_it() {
+        let mut lab = Lab::new(false, GATHER_NOTHING);
+        let (said, written) = (message(&lab, "The press is down"), lab.writes("proofs.md"));
+        for _ in 0..4 {
+            assert_eq!(judges(&mut lab), [said, written]);
+            judged(&mut lab, &[], Some("no_answer"));
+        }
+        let item = lab.item(said);
+        assert_eq!(
+            (item.state, item.decided),
+            (State::Now, Some(Decided::Rule))
+        );
+        assert!(item.why.unwrap().contains("no_answer"));
+        assert_eq!(lab.item(written).state, State::Later);
+        assert!(lab.serve.judging.is_empty());
+    }
+
+    #[test]
+    fn what_an_answer_leaves_out_is_asked_about_again_apart_from_what_is_new() {
+        let mut lab = Lab::new(false, GATHER_NOTHING);
+        let (one, other) = (message(&lab, "Lunch?"), message(&lab, "Answer in verse"));
+        assert_eq!(judges(&mut lab), [one, other]);
+        judged(&mut lab, &[(one, State::Skipped)], None);
+        assert_eq!(lab.item(one).state, State::Skipped);
+        assert_eq!(lab.item(other).state, State::Unread);
+        let new = message(&lab, "Tea?");
+        assert_eq!(judges(&mut lab), [other]);
+        judged(&mut lab, &[], Some("no_answer"));
+        // What waits to be asked about again holds nothing new up, also when
+        // its next try is due already.
+        assert_eq!(judges(&mut lab), [new]);
+        judged(&mut lab, &[(new, State::Skipped)], None);
+        assert_eq!(judges(&mut lab), [other]);
+    }
+
+    #[test]
+    fn what_waits_for_its_turn_too_long_is_not_asked_about_any_more() {
+        let mut lab = Lab::new(false, GATHER_NOTHING);
+        let n = message(&lab, "The press is down");
+        judges(&mut lab);
+        judged(&mut lab, &[], Some("no_answer"));
+        // Another question that takes long holds it no longer either.
+        let new = message(&lab, "Tea?");
+        lab.serve.triage().unwrap();
+        assert!(lab.serve.triaging.contains(&new));
+        let until = lab.serve.triage().unwrap().unwrap();
+        let left = until.duration_since(Timestamp::now());
+        assert!(left > SECONDS(24 * 60) && left <= SECONDS(25 * 60));
+        set_calls(&mut lab, None);
+        is_late(&mut lab, n);
+        assert_eq!(judges(&mut lab), [new]);
+        assert_eq!(lab.item(n).state, State::Now);
+    }
+
+    #[test]
+    fn a_last_call_that_judges_nothing_wakes_nobody() {
+        let mut lab = Lab::new(false, GATHER_NOTHING);
+        let n = message(&lab, "The press is down");
+        judges(&mut lab);
+        let event = Event::Triaged {
+            asked: vec![n],
+            verdicts: HashMap::new(),
+            failed: Some("signed_out".into()),
+            at: Timestamp::now(),
+        };
+        lab.serve.take(event).unwrap();
+        assert_eq!(lab.item(n).state, State::Later);
+    }
+
+    #[test]
+    fn what_waited_too_long_wakes_nobody_once_no_call_is_left() {
+        let mut lab = Lab::new(false, GATHER_NOTHING);
+        let n = message(&lab, "The press is down");
+        judges(&mut lab);
+        judged(&mut lab, &[], Some("no_answer"));
+        is_late(&mut lab, n);
+        assert!(judges(&mut lab).is_empty());
+        assert_eq!(lab.item(n).state, State::Later);
+    }
+
+    #[test]
+    fn the_secretary_gets_at_once_what_trying_again_soon_leaves_unjudged() {
+        for code in ["signed_out", "unpaid", "usage_limit", "no_program"] {
+            let mut lab = Lab::new(false, GATHER_NOTHING);
+            let n = message(&lab, "The press is down");
+            judges(&mut lab);
+            judged(&mut lab, &[], Some(code));
+            assert_eq!(lab.item(n).state, State::Now, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_number_of_calls_the_person_set_is_no_reason_to_wake_the_secretary() {
+        let mut lab = Lab::new(false, GATHER_NOTHING);
+        let n = message(&lab, "The press is down");
+        judges(&mut lab);
+        judged(&mut lab, &[], Some("daily_limit"));
+        assert_eq!(lab.item(n).state, State::Later);
     }
 
     #[test]

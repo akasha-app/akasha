@@ -71,6 +71,15 @@ pub fn count(records: &Records, agent: &Agent, role: Role) -> Result<bool> {
     records.call(role, limit, midnight(), Timestamp::now())
 }
 
+/// Whether the day has no call of the role left.
+pub fn is_spent(records: &Records, agent: &Agent, role: Role) -> Result<bool> {
+    let used = match role {
+        Role::Secretary => records.created_since(midnight())?,
+        Role::Triage | Role::Gate => records.calls_since(role, midnight())?,
+    };
+    Ok(agent.per_day.is_some_and(|limit| used >= limit))
+}
+
 /// As `ask`, for a call that was counted already.
 pub fn ask_counted(places: &Places, config: &Config, role: Role, question: &str) -> Result<String> {
     put_and_note(places, config, role, question, LIMIT)
