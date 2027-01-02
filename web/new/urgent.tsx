@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { Desk, Wait } from "../src/desk.ts";
 import { span, t, time } from "../src/language.ts";
 import { clock } from "../src/server.ts";
@@ -15,9 +15,6 @@ import { Figures, Said, Sign } from "./ui.tsx";
 // only what the person decided on is sent. None of it is answered for them.
 
 const HOUR = 3_600_000;
-/** A dial is full while this much is left. */
-const DIAL = 6 * HOUR;
-
 /** Until when it is of use. How near that is, words and weight tell as well. */
 const Due = (props: { at: string }) => {
   const left = () => Date.parse(props.at) - clock().getTime();
@@ -25,16 +22,6 @@ const Due = (props: { at: string }) => {
     left() < HOUR ? "now" : left() < 3 * HOUR ? "near" : "far";
   return (
     <p class={["due", nearness()]}>
-      <span
-        class="dial"
-        aria-hidden="true"
-        ref={(dial) => {
-          createEffect(left, (left) => {
-            const part = Math.max(0, Math.min(1, left / DIAL));
-            dial.style.setProperty("--left", `${part * 100}%`);
-          });
-        }}
-      />
       <strong>
         <Figures
           of={t(

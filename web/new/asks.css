@@ -72,9 +72,6 @@
 .due > span::before {
   content: "・";
 }
-.due > .dial {
-  display: none;
-}
 /* What a task is for, and next to it what happened to it. */
 .form-foot {
   display: flex;
