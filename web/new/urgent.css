@@ -37,14 +37,13 @@
   align-items: baseline;
   justify-content: end;
 }
-/* Each of them tells its own hour. */
-.chapter-line > .quiet {
-  display: none;
-}
 
 /* ---- One sheet for all of it */
+:is(.bundle, .singles) {
+  margin-top: 24px;
+}
 .bundle {
-  margin: 24px calc(-1 * var(--pad)) 0;
+  margin-inline: calc(-1 * var(--pad));
   border-radius: var(--radius-sheet);
   background: var(--sheet);
   box-shadow: var(--lift);
@@ -67,14 +66,11 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.row-of .ask {
-  margin-top: 8px;
-}
 .row-of .trace {
   font-weight: 400;
 }
-/* Why it cannot wait stands before the question, where each has a sheet. */
-.form-head + .said {
+/* Why it cannot wait stands first where nothing is asked, as in a report. */
+.form-head + .ask > p:first-child {
   margin-top: 8px;
 }
 .once-more {
@@ -82,19 +78,10 @@
   font-weight: 600;
 }
 /* What led to it, and that it can wait. */
-.row-foot,
-.can-wait {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 24px;
-  margin-top: 16px;
+.row-foot {
+  row-gap: 8px;
 }
 .row-foot > .folder {
-  margin-top: 0;
-}
-.row-foot > .folder.open {
-  flex-basis: 100%;
   min-width: 0;
 }
 
