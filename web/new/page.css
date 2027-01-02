@@ -141,7 +141,7 @@ main:has(.crumbs) {
   font-size: var(--size-small);
 }
 /* What is not there has no name, and so no sky to stand before. */
-main:has(.title) .crumbs {
+:is(main:has(.title) .crumbs, .day-head) {
   --hover: rgb(0 0 0 / 0.16);
   --focus: #fff;
   color: #fff;

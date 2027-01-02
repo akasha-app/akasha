@@ -12,6 +12,7 @@
 }
 :is(.goes, .ref, .out) {
   color: var(--link);
+  font-weight: 400;
 }
 .goes {
   display: inline-block;
@@ -30,8 +31,12 @@
 :is(.ref, .out) {
   font-size: var(--size-small);
 }
-.goes::after {
+.goes:not(.earlier-day)::after {
   content: " →" / "";
+}
+/* Back to what was before. */
+.goes.earlier-day::before {
+  content: "← " / "";
 }
 .goes[href^="#"]::after {
   content: " ↑" / "";
