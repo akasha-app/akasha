@@ -21,6 +21,8 @@ pub enum Error {
     Agent(String),
     #[error("the agent is signed out")]
     SignedOut,
+    #[error("no login was kept, and one from before stays: {0}")]
+    NoLogin(&'static str),
     #[error("the plan of the agent has ended, or a payment is due")]
     Unpaid,
     #[error("the usage limit of the agent is reached")]
@@ -64,6 +66,7 @@ impl Error {
             Self::Leaks => "confinement_leaks",
             Self::Agent(_) => "agent_failed",
             Self::SignedOut => "signed_out",
+            Self::NoLogin(_) => "no_login",
             Self::Unpaid => "unpaid",
             Self::UsageLimit => "usage_limit",
             Self::NoProgram(_) => "no_program",

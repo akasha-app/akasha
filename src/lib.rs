@@ -9,6 +9,7 @@ mod agent;
 pub mod alarm;
 pub mod ask;
 pub mod attention;
+pub mod by_hand;
 pub mod changed;
 pub mod check;
 pub mod components;

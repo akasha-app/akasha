@@ -81,6 +81,20 @@ pub fn end(roots: &[Process]) {
     }
 }
 
+/// The processes of this user that were started with `path` among their
+/// arguments or in their environment. macOS does not show the environment of
+/// its own programs.
+pub fn that_name(path: &std::path::Path) -> Vec<Process> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = path.as_os_str().as_bytes();
+    let names = |pid: &i32| {
+        let told = arguments_and_environment(*pid).unwrap_or_default();
+        told.windows(path.len()).any(|window| window == path)
+    };
+    let named = pids().into_iter().filter(names);
+    named.filter_map(Process::of).collect()
+}
+
 /// The processes whose confinement lets them look up the service `name` and
 /// not every service. No process can leave its confinement, or hide it.
 ///
@@ -133,6 +147,15 @@ pub fn arguments_and_environment(pid: i32) -> Option<Vec<u8>> {
         got.truncate(size);
         got
     })
+}
+
+/// What the system tells about a process of this user, its strings divided
+/// by zero bytes.
+#[cfg(target_os = "linux")]
+pub fn arguments_and_environment(pid: i32) -> Option<Vec<u8>> {
+    let mut told = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    told.extend(std::fs::read(format!("/proc/{pid}/environ")).ok()?);
+    Some(told)
 }
 
 #[cfg(target_os = "macos")]

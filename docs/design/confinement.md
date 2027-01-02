@@ -373,11 +373,25 @@ so a mark kept there would miss them.
 A model that only answers, for [Triage or Gate](overview.md#models), is
 confined the same way and gets nothing but its login.
 
-An agent that the person starts by hand with `akasha agent` is not confined.
-It is meant for signing in.
+An agent that the person starts by hand with `akasha agent` is not confined,
+since signing in may need a browser. **It reads nothing that an unattended run
+wrote.** An agent loads more from its state than the settings a run cannot
+change, and each version can add to that, the login itself included. So the
+start does not get the state of the runs but an empty one, made for it alone,
+and an empty folder to work in. What it leaves running there is ended, and the
+state is removed.
+
+Only the login is taken over. It must be a file of the form this kind of agent
+writes, with keys and tokens that stand for themselves: no command, no
+variable. It replaces the former one as a whole, without following a link, and
+where it cannot be kept the former one stays. The price is that nothing of the
+former state helps in signing in: several providers of Pi are signed in to
+together, and a provider the person described in `models.json` has its key
+there or in a variable.
 
 The keychain has no setting that opens it. Claude Code on macOS needs a token
-instead, as [recommended](#the-agents-own-login).
+instead, as [recommended](#the-agents-own-login), and is not started by hand
+there: its login would reach no run.
 
 ### Data outside the root
 

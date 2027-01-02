@@ -7,8 +7,8 @@ use akasha::permission::BY_RULE;
 use akasha::places::Places;
 use akasha::records::Records;
 use akasha::{
-    ask, check, confine, crew, diary, dream, erase, install, run, serve, service, skills, status,
-    tasks, web,
+    ask, by_hand as hand, check, confine, crew, diary, dream, erase, install, run, serve, service,
+    skills, status, tasks, web,
 };
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -41,10 +41,11 @@ usage: akasha <command>
   erase                    remove for good what must not be kept, with
                            {\"find\":\"…\"} or {\"ids\":[\"…\"]} on stdin
   agent [<role> [<place>]] [-- <argument>...]
-                           start the agent of a role by hand with the state the
-                           unattended runs use, to sign it in; where the role
-                           has several models, 2 is the second; this start is
-                           not confined
+                           start the agent of a role by hand, to sign it in for
+                           the unattended runs; where the role has several
+                           models, 2 is the second; this start is not confined,
+                           so it begins with a state of its own, of which only
+                           the login is kept
   install service          have `akasha serve` start when you log in, and start it
                            now; again after an update, to start it anew
   uninstall service        end that one, and have it start no more
@@ -309,7 +310,7 @@ fn internal() -> Option<ExitCode> {
             });
         }
         ("agent", args) => match by_hand(args) {
-            Ok(never) => match never {},
+            Ok(code) => return Some(ExitCode::from(code)),
             Err(error) => error,
         },
         ("__probe", [plan]) => match check::probe(Path::new(plan)) {
@@ -329,7 +330,7 @@ fn internal() -> Option<ExitCode> {
 
 /// Starts the agent of a role, by its place where the role has several. `--`
 /// keeps the agent's own arguments apart from the role.
-fn by_hand(args: &[OsString]) -> Result<std::convert::Infallible> {
+fn by_hand(args: &[OsString]) -> Result<u8> {
     let (role, args) = match args {
         [first, rest @ ..] if first != "--" => {
             let role = first.to_str().and_then(Role::parse);
@@ -352,7 +353,7 @@ fn by_hand(args: &[OsString]) -> Result<std::convert::Infallible> {
         return Err(Error::Unknown("role"));
     }
     let agent = place.checked_sub(1).and_then(|at| of_role.get(at));
-    run::by_hand(&places, role, agent.ok_or(Error::Unknown("model"))?, args)
+    hand::start(&places, role, agent.ok_or(Error::Unknown("model"))?, args)
 }
 
 fn print(text: &str) -> ExitCode {

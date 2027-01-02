@@ -110,12 +110,18 @@ used when their commands are installed. Gate is a part of Akasha.
    akasha agent            # then sign in as usual; Codex: akasha agent -- login
    ```
 
-   This start is not confined. What judges, `triage` and `gate`, has a login
-   and settings apart from the secretary's, so that nothing the secretary
-   writes is read by it. Sign it in as well, with `akasha agent triage`. The
-   two share that login when they have the same kind of agent; otherwise name
-   each. Pi also needs its provider there, in
-   `~/.local/share/akasha/local/agent/judges/pi/models.json`.
+   This start is not confined, so it reads nothing that an unattended run
+   wrote: each one begins empty, with neither your settings nor the login from
+   before, and only the login you make is kept, in place of that one. Pi keeps
+   the logins of all its providers together, so sign in to each you use in the
+   same start. Keys have to be given as they are; a command or a variable that
+   stands for one is refused.
+
+   What judges, `triage` and `gate`, has a login and settings apart from the
+   secretary's, so that nothing the secretary writes is read by it. Sign it in
+   as well, with `akasha agent triage`. The two share that login when they have
+   the same kind of agent; otherwise name each. Pi also needs its provider
+   there, in `~/.local/share/akasha/local/agent/judges/pi/models.json`.
 
    A secretary on Pi needs Pi 0.99.0 or later to reach your accounts through
    Gate. Extensions of Pi, also those in packages, are not loaded for the
@@ -124,10 +130,10 @@ used when their commands are installed. Gate is a part of Akasha.
    server.
 
    Claude Code on macOS keeps its login in the keychain, which stays closed
-   to unattended runs. Give it a token instead: make one with
-   `claude setup-token`, write it into `~/.local/share/akasha/.env`, and add
-   `env = ["CLAUDE_CODE_OAUTH_TOKEN"]` to each role. It serves all of them,
-   and no other login is needed:
+   to unattended runs, so `akasha agent` does not start it there. Give it a
+   token instead: make one with `claude setup-token`, write it into
+   `~/.local/share/akasha/.env`, and add `env = ["CLAUDE_CODE_OAUTH_TOKEN"]` to
+   each role. It serves all of them, and no other login is needed:
 
    ```sh
    CLAUDE_CODE_OAUTH_TOKEN=<the token>
