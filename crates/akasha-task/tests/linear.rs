@@ -325,6 +325,26 @@ fn a_project_in_a_form_nobody_knows_is_not_taken_for_the_one_that_was_set() {
     }
 }
 
+/// Linear adds to its answers. What it says on a line of its own beside what was
+/// asked for is nothing anybody wrote.
+#[test]
+fn a_line_more_about_the_whole_answer_stops_nothing() {
+    for (part, otherwise) in [
+        ("issues:\n", "tookMs: 12\nissues:\n"),
+        ("entities:\n", "tookMs: 12\nentities:\n"),
+        ("entityName: Issue\n", "entityName: Issue\ntookMs: 12\n"),
+    ] {
+        let mut f = Fixture::new();
+        f.team.project = Some("Spring show".into());
+        f.add();
+        f.there.tell(part, otherwise);
+        f.follow().unwrap();
+        let shown = f.call("show", json!({ "task": "1" }));
+        assert_eq!(shown["task"]["item"]["stage"], "not_started", "{otherwise}");
+        assert_eq!(shown["task"]["next"], "Ask the gallery for a time");
+    }
+}
+
 #[test]
 fn every_page_is_read() {
     let f = Fixture::new();
@@ -387,6 +407,8 @@ fn an_archived_issue_is_gone() {
         one.is_archived = false;
         one.is_trashed = true;
     });
+    assert_eq!(f.code("edit", edit.clone()), "item_gone");
+    f.there.delete();
     assert_eq!(f.code("edit", edit), "item_gone");
 }
 

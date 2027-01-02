@@ -109,6 +109,26 @@ fn is_uuid(text: &str) -> bool {
     lengths == [8, 4, 4, 4, 12] && parts.concat().chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// The order the server was seen to tell fields in. Others come before the last.
+const FIRST: [&str; 15] = [
+    "generatedFilter",
+    "totalCount",
+    "page",
+    "offset",
+    "count",
+    "id",
+    "type",
+    "url",
+    "createdAt",
+    "author",
+    "name",
+    "title",
+    "body",
+    "description",
+    "statusType",
+];
+const LAST: &str = "entityName";
+
 /// An answer in the words the server was seen to use: a value as it is, without
 /// quotes, also where there is none, and several lines set in behind `|`.
 pub fn said(answer: &Value) -> Value {
@@ -120,11 +140,12 @@ pub fn said(answer: &Value) -> Value {
 fn say(all: &Value, depth: usize, told: &mut String) {
     let set_in = " ".repeat(depth);
     let all = all.as_object().expect("only fields are told of");
-    // These are the first wherever they were seen.
-    let (first, rest): (Vec<_>, Vec<_>) = all
-        .iter()
-        .partition(|(name, _)| ["id", "page"].contains(&&***name));
-    for (name, value) in first.into_iter().chain(rest) {
+    let mut all: Vec<_> = all.iter().collect();
+    all.sort_by_key(|(name, _)| {
+        let first = FIRST.iter().position(|one| one == name);
+        (*name == LAST, first.unwrap_or(FIRST.len()))
+    });
+    for (name, value) in all {
         match value {
             Value::Array(all) if all.is_empty() => *told += &format!("{set_in}{name}: []\n"),
             Value::Array(all) => {

@@ -84,6 +84,11 @@ impl Workspace {
         self.room().enter(title, "", known(state).unwrap());
     }
 
+    /// Somebody deletes the oldest for good.
+    pub fn delete(&self) {
+        self.room().issues.remove(0);
+    }
+
     /// Somebody changes one in Linear.
     pub fn alter(&self, at: usize, how: impl FnOnce(&mut Issue)) {
         how(&mut self.room().issues[at]);
@@ -267,13 +272,18 @@ impl Room {
                 let teams = teams.into_iter().filter(fits);
                 let teams =
                     teams.map(|(id, name, key)| json!({ "id": id, "name": name, "key": key }));
-                Some(listed("teams", teams.collect(), given, select?))
+                let (all, mut page) = listed(teams.collect(), given, select?);
+                let total = page["totalCount"].take();
+                page.as_object_mut()?.remove("totalCount");
+                Some(json!({ "totalCount": total, "page": page, "teams": all }))
             }
             "ListProjects" => {
                 assert_eq!(given["view"], json!({ "type": "Team", "teamId": TEAM }));
                 let names = [(OTHER, "Spring show, later"), (PROJECT, "Spring show")];
                 let all = names.map(|(id, name)| json!({ "id": id, "name": name }));
-                Some(listed("projects", all.into(), given, select?))
+                let (all, page) = listed(all.into(), given, select?);
+                Some(json!({ "totalCount": page["totalCount"], "projects": all,
+                             "page": { "offset": page["offset"], "count": page["count"] } }))
             }
             "ListIssues" => {
                 let view = json!({ "type": "Team", "teamId": TEAM, "facet": "all",
@@ -290,7 +300,10 @@ impl Room {
                     .filter(|one| !one.is_archived && !one.is_trashed);
                 let is_meant = |one: &Value| meant(&given["filter"], one);
                 let there = there.map(shown).filter(is_meant).collect();
-                let answer = listed("issues", there, given, select?);
+                let (all, mut page) = listed(there, given, select?);
+                page.as_object_mut()?.remove("totalCount");
+                let answer = json!({ "generatedFilter": understood(&given["filter"]),
+                                     "page": page, "issues": all });
                 if std::mem::take(&mut self.loses_one) {
                     self.issues[0].is_archived = true;
                 }
@@ -386,6 +399,15 @@ fn meant(filter: &Value, issue: &Value) -> bool {
     })
 }
 
+/// What the server says it made of a filter, on one line.
+fn understood(filter: &Value) -> String {
+    let mut all = vec![json!({ "state": { "type": { "in": filter["statusType"]["$is"] } } })];
+    if let Some(project) = filter.get("project") {
+        all.push(json!({ "project": { "id": { "eq": project["$is"] } } }));
+    }
+    json!({ "and": all }).to_string()
+}
+
 /// The fields that were asked for, and those that always come along. The server
 /// refuses a field it does not know.
 fn picked(all: &Value, select: &Value) -> Value {
@@ -404,8 +426,6 @@ fn picked(all: &Value, select: &Value) -> Value {
             .get(field)
             .unwrap_or_else(|| panic!("there is no field {field}"));
         picked[field] = match (how, value) {
-            // None at all were only seen as an empty list.
-            (Value::Object(_), Value::Array(all)) if all.is_empty() => json!([]),
             (Value::Object(how), Value::Array(all)) => {
                 window(all, how.get("offset"), how.get("limit"), &how["select"])
             }
@@ -417,10 +437,10 @@ fn picked(all: &Value, select: &Value) -> Value {
     picked
 }
 
-fn listed(name: &str, all: Vec<Value>, given: &Map<String, Value>, select: &Value) -> Value {
+/// The items of a page, and what is said of it.
+fn listed(all: Vec<Value>, given: &Map<String, Value>, select: &Value) -> (Value, Value) {
     let mut listed = window(&all, given.get("skip"), given.get("limit"), select);
-    let items = listed["items"].take();
-    json!({ "page": listed["page"], name: items })
+    (listed["items"].take(), listed["page"].take())
 }
 
 fn window(all: &[Value], from: Option<&Value>, limit: Option<&Value>, select: &Value) -> Value {

@@ -1,21 +1,16 @@
 //! What is asked of Linear's tools and read from their answers, and nowhere else.
 //!
-//! Its answers were seen for teams, issues, a text, comments and what was just made.
-//! Until those were seen too, this goes by what its schemas and its own words say:
-//!
-//! - projects are listed under `projects`, like teams under `teams`;
-//! - a part of the comments comes with a `page` and `items`;
-//! - an entity that is not there is left out of `entities`;
-//! - `statusType`, `archivedAt` and the project of an issue come like its other
-//!   fields.
-//!
-//! Where one of them comes otherwise, its answer is refused.
+//! Its answers were seen for all that is asked here, but for a reply and for a
+//! project that is there, in a list or as that of an issue. This takes a reply to
+//! come like a comment, and a project like a team and like the author of a comment.
+//! Where one comes otherwise, its answer is refused.
 //!
 //! Anybody can write a title, a text or a comment. None of it may pass for the
 //! state, the id or the author of something, not even if a text came without being
 //! set apart. So a list has to hold as many as it says, a name comes once, nothing
-//! comes that was not asked for, and of one issue the words are asked for apart from
-//! its state.
+//! comes in an item that was not asked for, and of one issue the words are asked for
+//! apart from its state. Beside the items a line more is let pass, as Linear tells
+//! there how it understood what it was asked.
 
 use super::layout::Said;
 use crate::calls::unknown_answer;
@@ -127,31 +122,48 @@ pub fn commented(answer: &Said) -> Result<()> {
 
 /// What the part of a list that begins here holds under this name, and whether
 /// there is more after it.
-pub fn window<'a>(shown: &'a Said, name: &str, from: usize) -> Result<(&'a [Said], bool)> {
+pub fn listed<'a>(shown: &'a Said, name: &str, from: usize) -> Result<(&'a [Said], bool)> {
+    shown.has_besides_one_liners(&["totalCount", "page", name])?;
+    part(shown, name, from)
+}
+
+/// Like [`listed`], for a list inside of an item.
+fn window(shown: &Said, from: usize) -> Result<(&[Said], bool)> {
     // A field at this level could hide the rest of the list.
-    shown.has_only(&["totalCount", "page", name])?;
-    if let Some(total) = shown.get("totalCount") {
-        let is_number = |text: &str| text.parse::<usize>().is_ok();
-        if !matches!(total, Said::Text(text) if is_number(text)) {
-            return Err(unknown_answer());
-        }
-    }
+    shown.has_only(&["totalCount", "page", "items"])?;
+    part(shown, "items", from)
+}
+
+fn part<'a>(shown: &'a Said, name: &str, from: usize) -> Result<(&'a [Said], bool)> {
+    let number = |of: &Said, name: &str| match of.get(name) {
+        None => Ok(None),
+        Some(Said::Text(number)) => number.parse().map(Some).map_err(|_| unknown_answer()),
+        Some(_) => Err(unknown_answer()),
+    };
     let items = shown.list(name)?;
     let page = shown.get("page").ok_or_else(unknown_answer)?;
-    let number = |name: &str| page.text(name).and_then(|number| number.parse().ok());
-    if (number("offset"), number("count")) != (Some(from), Some(items.len())) {
+    let total = number(shown, "totalCount")?;
+    let counted = (number(page, "offset")?, number(page, "count")?);
+    if counted != (Some(from), Some(items.len())) {
         return Err(unknown_answer());
     }
-    match page.text("hasMore") {
-        Some("true") => Ok((items, true)),
-        Some("false") => Ok((items, false)),
+    // One that comes after the items could come from one of them.
+    let comes_first = || Some(shown.place("totalCount")?.0 < shown.place(name)?.0);
+    let to = from + items.len();
+    match (page.get("hasMore"), total) {
+        (Some(Said::Text(more)), _) if more == "true" => Ok((items, true)),
+        (Some(Said::Text(more)), _) if more == "false" => Ok((items, false)),
+        // Without any it may begin after the end of a list that got shorter.
+        (None, Some(total)) if comes_first() == Some(true) && (to <= total || items.is_empty()) => {
+            Ok((items, to < total))
+        }
         _ => Err(unknown_answer()),
     }
 }
 
 /// The one entity that was asked for, if it is there.
 pub fn entity<'a>(shown: &'a Said, asked: &str) -> Result<Option<&'a Said>> {
-    shown.has_only(&["entities"])?;
+    shown.has_besides_one_liners(&["entities"])?;
     match shown.list("entities")? {
         [] => Ok(None),
         [one] if id(one)?.eq_ignore_ascii_case(asked) => Ok(Some(one)),
@@ -243,7 +255,7 @@ pub fn words(issue: &Said) -> Result<(&str, &str)> {
     match issue.get("description") {
         None => Ok((title, "")),
         Some(text) if is_none(text) => Ok((title, "")),
-        Some(Said::Text(text)) => Ok((title, text)),
+        Some(Said::Text(text) | Said::Block(text)) => Ok((title, text)),
         Some(_) => Err(unknown_answer()),
     }
 }
@@ -263,7 +275,7 @@ pub fn comments(issue: &Said, from: usize) -> Result<Comments> {
     let shown = issue.get("comments").ok_or_else(unknown_answer)?;
     let (threads, has_more) = match is_empty(shown) {
         true => (&[][..], false),
-        false => window(shown, "items", from)?,
+        false => window(shown, from)?,
     };
     let mut read = Comments {
         all: Vec::new(),
@@ -278,10 +290,12 @@ pub fn comments(issue: &Said, from: usize) -> Result<Comments> {
             none if is_empty(none) => continue,
             replies => replies,
         };
-        let (replies, has_more) = window(replies, "items", 0)?;
+        let (replies, has_more) = window(replies, 0)?;
         for reply in replies {
             // They come unasked. A reply has none of its own.
-            if reply.get("replies").is_some_and(|all| !is_empty(all)) {
+            if let Some(all) = reply.get("replies").filter(|all| !is_empty(all))
+                && !matches!(window(all, 0)?, ([], false))
+            {
                 return Err(unknown_answer());
             }
             read.all.push(comment(reply, &["replies"])?);
@@ -321,11 +335,11 @@ mod tests {
     const ONE: &str = "00000000-0000-4000-8000-000000000001";
     const TWO: &str = "00000000-0000-4000-8000-000000000002";
 
-    fn listed(title: &str) -> Result<Vec<(String, String, Stage)>> {
+    fn titled(title: &str) -> Result<Vec<(String, String, Stage)>> {
         let said = Said::parse(&format!(
             "page:\n offset: 0\n count: 2\n hasMore: false\nissues:\n -\n  id: {ONE}\n  title: {title}\n  url: https://linear.example/1\n  statusType: backlog\n -\n  id: {TWO}\n  title: Frames\n  url: https://linear.example/2\n  statusType: started\n"
         ))?;
-        let (items, _) = window(&said, "issues", 0)?;
+        let (items, _) = listed(&said, "issues", 0)?;
         let items = items.iter().map(listed_issue).collect::<Result<Vec<_>>>()?;
         let told = items.into_iter().map(|one| (one.id, one.title, one.stage));
         Ok(told.collect())
@@ -344,7 +358,7 @@ mod tests {
                 (ONE.to_owned(), title.to_owned(), Stage::NotStarted),
                 (TWO.to_owned(), "Frames".to_owned(), Stage::InProgress),
             ];
-            assert_eq!(listed(title).unwrap(), expected);
+            assert_eq!(titled(title).unwrap(), expected);
         }
     }
 
@@ -358,6 +372,7 @@ mod tests {
             "a\npage:\n offset: 0\n count: 3\n hasMore: false",
             "a\nissues: []",
             "a\nand more",
+            "a\nx: 1",
             "a\n  trashed: true",
             // The last field takes in the issue that comes next.
             &format!(
@@ -367,7 +382,7 @@ mod tests {
                 "a\n  url: x\n  statusType: backlog\n -\n  id: {TWO}\n  title: b\n  url: x\n  statusType: completed\ntotalCount: |"
             ),
         ] {
-            assert!(listed(title).is_err(), "{title:?}");
+            assert!(titled(title).is_err(), "{title:?}");
         }
     }
 
@@ -378,11 +393,64 @@ mod tests {
                 "page:\n offset: 0\n count: 1\n hasMore: false\nprojects:\n -\n  id: {ONE}\n  name: a\n{hides}\n -\n  id: {TWO}\n  name: b\n"
             ));
             let said = said.unwrap();
-            assert!(window(&said, "projects", 0).is_err(), "{hides:?}");
+            assert!(listed(&said, "projects", 0).is_err(), "{hides:?}");
         }
         let all = "totalCount: 1\npage:\n offset: 0\n count: 0\n hasMore: false\nteams: []";
         let all = Said::parse(all).unwrap();
-        assert_eq!(window(&all, "teams", 0).unwrap(), (&[][..], false));
+        assert_eq!(listed(&all, "teams", 0).unwrap(), (&[][..], false));
+    }
+
+    #[test]
+    fn what_stands_on_one_line_beside_the_items_is_let_pass() {
+        let list = |more: &str| {
+            let said = Said::parse(&format!(
+                "{more}\npage:\n offset: 0\n count: 0\n hasMore: false\nissues: []\n"
+            ));
+            listed(&said?, "issues", 0).map(|(items, _)| items.len())
+        };
+        let filter = r#"generatedFilter: {"and":[{"state":{"type":{"in":["started"]}}}]}"#;
+        assert_eq!(list(filter).unwrap(), 0);
+        assert_eq!(list("x: 1\ny: a: b").unwrap(), 0);
+        for refused in [
+            "x: 1\nx: 2",
+            "issues: []",
+            "x: |",
+            "x: |\n one",
+            "x:",
+            "x:\n y: 1",
+        ] {
+            assert!(list(refused).is_err(), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn a_list_that_does_not_say_whether_there_is_more_goes_by_its_total() {
+        let read = |before: &str, from: usize, items: usize, after: &str| {
+            let all: String = (0..items)
+                .map(|n| format!(" -\n  id: 00000000-0000-4000-8000-{n:012}\n  name: a\n"))
+                .collect();
+            let all = match items {
+                0 => "projects: []\n".to_owned(),
+                _ => format!("projects:\n{all}"),
+            };
+            let said = Said::parse(&format!(
+                "{before}page:\n offset: {from}\n count: {items}\n{all}{after}"
+            ));
+            listed(&said?, "projects", from).map(|(_, has_more)| has_more)
+        };
+        assert!(!read("totalCount: 0\n", 0, 0, "").unwrap());
+        assert!(read("totalCount: 3\n", 0, 2, "").unwrap());
+        assert!(!read("totalCount: 3\n", 1, 2, "").unwrap());
+        // It got shorter since the part before.
+        assert!(!read("totalCount: 3\n", 49, 0, "").unwrap());
+        for (before, after) in [
+            ("", ""),
+            ("totalCount: 1\n", ""),
+            ("totalCount: many\n", ""),
+            ("", "totalCount: 2\n"),
+        ] {
+            assert!(read(before, 0, 2, after).is_err(), "{before:?} {after:?}");
+        }
     }
 
     #[test]
@@ -511,6 +579,7 @@ mod tests {
         }
         let other = Said::parse(&format!("entities:\n -\n  id: {TWO}\n")).unwrap();
         assert!(entity(&other, ONE).is_err());
+        assert!(read("  description: a\nx: 1\n").is_err());
         let none = Said::parse("entities: []").unwrap();
         assert_eq!(entity(&none, ONE).unwrap(), None);
     }
