@@ -33,6 +33,8 @@ const OPERATIONS: &[Operation] = &[
             "waits_for",
             "at",
             "every",
+            "until",
+            "because",
             "zone",
             "brief",
             "flow",
@@ -42,7 +44,7 @@ const OPERATIONS: &[Operation] = &[
     Operation {
         name: "list",
         arguments: &[],
-        options: &["state", "unread", "untold", "limit"],
+        options: &["state", "unread", "untold", "unanswered", "limit"],
         changes: false,
     },
     Operation {
@@ -67,6 +69,8 @@ const OPERATIONS: &[Operation] = &[
             "waits_for",
             "at",
             "every",
+            "until",
+            "because",
             "zone",
             "hold",
             "stage",
@@ -88,13 +92,29 @@ const OPERATIONS: &[Operation] = &[
     Operation {
         name: "release",
         arguments: &["task"],
-        options: &["hold", "next", "waits_for", "at", "zone"],
+        options: &[
+            "hold",
+            "next",
+            "waits_for",
+            "until",
+            "because",
+            "at",
+            "zone",
+        ],
         changes: true,
     },
     Operation {
         name: "ask",
         arguments: &["task", "question"],
-        options: &["hold", "next", "waits_for", "at", "zone"],
+        options: &[
+            "hold",
+            "next",
+            "waits_for",
+            "until",
+            "because",
+            "at",
+            "zone",
+        ],
         changes: true,
     },
     Operation {
@@ -106,7 +126,7 @@ const OPERATIONS: &[Operation] = &[
     Operation {
         name: "done",
         arguments: &["task"],
-        options: &["hold", "report"],
+        options: &["hold", "report", "until", "because", "zone"],
         changes: true,
     },
     Operation {
@@ -130,7 +150,7 @@ const OPERATIONS: &[Operation] = &[
     Operation {
         name: "reopen",
         arguments: &["task"],
-        options: &["next", "at", "zone"],
+        options: &["next", "until", "because", "at", "zone"],
         changes: true,
     },
 ];
@@ -144,7 +164,7 @@ enum Kind {
 
 fn kind(field: &str) -> Kind {
     match field {
-        "brief" | "unread" | "untold" | "unreached" => Kind::Flag,
+        "brief" | "unread" | "untold" | "unanswered" | "unreached" => Kind::Flag,
         "limit" | "log" => Kind::Number,
         _ => Kind::Text,
     }

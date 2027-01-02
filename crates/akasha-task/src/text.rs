@@ -119,12 +119,18 @@ impl Page<'_> {
         if task["answer"].is_string() {
             line(format!("answer: {}", plain(&task["answer"])));
         }
+        if let Some(until) = self.time(&task["until"]) {
+            line(format!("wanted by {until}: {}", plain(&task["because"])));
+        }
         for report in task["unread"].as_array().into_iter().flatten() {
             line(format!(
                 "report to read ({}): {}",
                 plain(&report["id"]),
                 plain(&report["text"])
             ));
+            if let Some(until) = self.time(&report["until"]) {
+                line(format!("read it by {until}: {}", plain(&report["because"])));
+            }
         }
         if task["next"].is_string() {
             line(format!("next: {}", plain(&task["next"])));

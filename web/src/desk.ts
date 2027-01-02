@@ -70,6 +70,9 @@ export interface Report extends Prose {
   task: number;
   title: string;
   at: string;
+  /** Until when reading it is of use, and why. */
+  until: string | null;
+  because: string | null;
 }
 
 export interface SignedOut {

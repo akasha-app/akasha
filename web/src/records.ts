@@ -1,4 +1,4 @@
-import { t } from "./language.ts";
+import { t, time } from "./language.ts";
 import type { Names, Run } from "./now.ts";
 import type { Mark } from "./ui.tsx";
 
@@ -25,6 +25,9 @@ export interface Task {
   waits_for: string | null;
   question: string | null;
   answer: string | null;
+  /** Until when an answer is of use, and why. */
+  until: string | null;
+  because: string | null;
   at: string | null;
   every: { rule: string } | null;
   hold: { by: string | null } | null;
@@ -79,9 +82,28 @@ export const taskState = (task: Task): [Mark, string] => {
   return [mark, words()];
 };
 
+export const isClosed = (task: Task) =>
+  task.state === "done" || task.state === "dropped";
+
+/** Whether the person has a question to answer. One whose time to look again
+ * came, or that a run took up, is in another state than `asking`. */
+export const isUnanswered = (task: Task) =>
+  !isClosed(task) && task.question !== null && task.answer === null;
+
+/** Until when something of the person is of use, in words. */
+export const deadline = (of: {
+  until: string | null;
+  because: string | null;
+}) =>
+  of.until &&
+  t(
+    `Of use until ${time(of.until)}: ${of.because}`,
+    `${time(of.until)} まで: ${of.because}`,
+  );
+
 /** What a task is at, in one line. */
 export const taskLine = (task: Task) =>
-  (task.state === "asking" && task.question) ||
+  (isUnanswered(task) && task.question) ||
   (task.state === "parked" && task.waits_for) ||
   task.next ||
   taskState(task)[1];

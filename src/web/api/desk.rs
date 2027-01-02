@@ -28,7 +28,7 @@ impl Visit<'_> {
             names.tasks.extend(task);
             actions.push(told(action, task, &mut consent)?);
         }
-        let asking = self.task("list", json!({ "state": "asking" }))?["tasks"].take();
+        let asking = self.task("list", json!({ "unanswered": true }))?["tasks"].take();
         let crew = Crew::open(&self.page.places)?;
         let errands = crew.open_ones()?;
         let mut questions = Vec::new();
@@ -85,6 +85,8 @@ impl Visit<'_> {
                     "task": task["id"],
                     "title": task["title"],
                     "at": report["at"],
+                    "until": report["until"],
+                    "because": report["because"],
                     "text": text,
                     "html": markdown::html(text),
                 }));

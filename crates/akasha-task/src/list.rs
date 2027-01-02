@@ -4,7 +4,7 @@ use super::error::{Result, TaskError, Trouble};
 use super::request::{Request, check};
 use super::schedule::{Rule, read_time, read_zone, wall_clock};
 use super::store::{Session, Store};
-use super::task::{Closed, Every, State, Task};
+use super::task::{Closed, Deadline, Every, State, Task, told};
 use super::tracker::Place;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -203,6 +203,7 @@ impl<'a> Change<'a> {
 
     fn list(&self, session: &Session) -> Result<Value> {
         let (unread, untold) = (self.flag("unread"), self.flag("untold"));
+        let unanswered = self.flag("unanswered");
         let wanted = match self.text("state") {
             // A report is there to be read whatever became of its task.
             None if unread || untold => Some(State::ALL.to_vec()),
@@ -227,6 +228,7 @@ impl<'a> Change<'a> {
             .filter(|(state, _)| wanted.as_ref().is_none_or(|states| states.contains(state)))
             .filter(|(_, task)| !unread || !task.unread.is_empty())
             .filter(|(_, task)| !untold || !task.untold.is_empty())
+            .filter(|(_, task)| !unanswered || task.is_unanswered())
             .collect();
         tasks.sort_by_cached_key(|(state, task)| {
             let since = task.occasion().map(|occasion| occasion.since);
@@ -493,8 +495,9 @@ impl<'a> Change<'a> {
     /// none: never.
     fn at(&self) -> Result<Option<Option<Timestamp>>> {
         let Some(text) = self.text("at") else {
-            if self.text("zone").is_some() {
-                return Err(TaskError::malformed("zone needs an at"));
+            let has_until = self.op != "hold" && self.text("until").is_some();
+            if self.text("zone").is_some() && !has_until {
+                return Err(TaskError::malformed("zone needs an at or an until"));
             }
             return Ok(None);
         };
@@ -525,12 +528,47 @@ impl<'a> Change<'a> {
         Ok(true)
     }
 
-    fn word(&self, task: &mut Task) -> Result<()> {
-        let title = self.owned("title");
-        let mut words = title.iter().flat_map(|title| title.chars());
-        if words.any(char::is_control) {
-            return Err(TaskError::malformed("title must be one line"));
+    /// The deadline the request leaves, where there was this one before.
+    fn deadline(&self, before: Option<&Deadline>) -> Result<Option<Deadline>> {
+        let because = self.line("because")?;
+        let at = match self.text("until") {
+            None => before.map(|before| before.at),
+            Some("never") => None,
+            Some(text) => {
+                let at = read_time("until", text, self.now, &self.zone()?)?;
+                if at <= self.now {
+                    return Err(TaskError::malformed("until must be a time to come"));
+                }
+                Some(at)
+            }
+        };
+        let Some(at) = at else {
+            return match because {
+                Some(_) => Err(TaskError::malformed("because needs an until")),
+                None => Ok(None),
+            };
+        };
+        let because = because
+            .or_else(|| before.map(|before| before.because.clone()))
+            .ok_or_else(|| TaskError::malformed("say with because what happens at until"))?;
+        Ok(Some(Deadline { at, because }))
+    }
+
+    fn line(&self, field: &'static str) -> Result<Option<String>> {
+        let text = self.owned(field);
+        match text
+            .iter()
+            .flat_map(|text| text.chars())
+            .any(char::is_control)
+        {
+            true => Err(TaskError::malformed(format!("{field} must be one line"))),
+            false => Ok(text),
         }
+    }
+
+    fn word(&self, task: &mut Task) -> Result<()> {
+        let title = self.line("title")?;
+        task.until = self.deadline(task.until.as_ref())?;
         // The words of an item are where it lives.
         if task.item.is_none() {
             task.title = title.unwrap_or(std::mem::take(&mut task.title));
@@ -684,8 +722,14 @@ impl<'a> Change<'a> {
         task.moved();
         task.question = None;
         task.answer = None;
-        if let Some(report) = self.owned("report") {
-            task.report(report, self.now);
+        task.until = None;
+        let until = self.deadline(None)?;
+        match self.owned("report") {
+            Some(report) => task.report(report, self.now, until),
+            None if until.is_some() => {
+                return Err(TaskError::malformed("until needs a report to read"));
+            }
+            None => {}
         }
         if task.repeat(self.now)? {
             task.waits_for = None;
@@ -716,7 +760,13 @@ impl<'a> Change<'a> {
         if let Some(before) = before {
             let times = |task: &Task| {
                 let every = task.every.as_ref().map(Every::to_value);
-                [("at", json!(task.at)), ("every", json!(every))]
+                let [until, because] = told(task.until.as_ref());
+                [
+                    ("until", until),
+                    ("because", because),
+                    ("at", json!(task.at)),
+                    ("every", json!(every)),
+                ]
             };
             let old = wording(before)
                 .into_iter()
@@ -735,12 +785,20 @@ impl<'a> Change<'a> {
             "comment" => self.text("text").filter(|_| task.item.is_none()),
             _ => self.text("question").or_else(|| self.text("answer")),
         };
+        // The report itself is gone once it was read.
+        let of_report = match self.op {
+            "done" => self.deadline(None).ok().flatten(),
+            _ => None,
+        };
+        let [until, because] = told(of_report.as_ref());
         json!({
             "at": self.now,
             "event": self.op,
             "by": self.text("by"),
             "hold": self.text("hold"),
             "text": text,
+            "until": until,
+            "because": because,
             "note": self.text("note"),
             "before": replaced,
         })

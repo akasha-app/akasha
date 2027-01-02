@@ -427,3 +427,42 @@ fn what_needs_no_answer_and_what_came_of_a_task_give_a_task_no_flow() {
         Value::Null
     );
 }
+
+/// What the version before deadlines wrote, as it left it on the disk.
+#[test]
+fn tasks_written_before_there_were_deadlines_are_read_and_changed() {
+    const WRITTEN: &str = r#"{"version":3,"title":"Cover","why":"w","next":"n","waits_for":null,"question":"Blue?","answer":null,"at":null,"at_mark":4,"answered":false,"every":{"rule":"day","zone":"Asia/Tokyo","first":"2026-12-21T00:00:00Z","start":"2026-12-21T09:00:00","planned":"2027-01-03T00:00:00Z","next":"n"},"hold":null,"marks":4,"attempts":0,"postponed":0,"closed":null,"unread":[{"mark":2,"at":"2027-01-02T04:09:57Z","text":"Printed"}],"created":"2027-01-02T04:09:57Z","updated":"2027-01-02T04:09:57Z"}"#;
+    let dir = tempfile::tempdir().unwrap();
+    answer(&run(dir.path(), &["due"]));
+    let db = rusqlite::Connection::open(dir.path().join("data/task/task.sqlite3")).unwrap();
+    db.execute("INSERT INTO tasks (open, body) VALUES (1, ?1)", [WRITTEN])
+        .unwrap();
+    let listed = answer(&run(dir.path(), &["list", "--unanswered"]));
+    let task = &listed["tasks"][0];
+    assert_eq!(
+        (&task["ref"], &task["until"]),
+        (&json!("1@3"), &Value::Null)
+    );
+    assert_eq!(task["unread"][0]["text"], "Printed");
+    assert_eq!(task["unread"][0]["until"], Value::Null);
+    let args = [
+        "edit",
+        "1@3",
+        "--until",
+        "+2h",
+        "--because",
+        "The printer closes",
+    ];
+    let edited = answer(&run(dir.path(), &args));
+    assert_eq!(edited["task"]["because"], "The printer closes");
+    assert_eq!(edited["task"]["question"], "Blue?");
+    let shown = run(dir.path(), &["show", "1", "--text"]);
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    assert!(shown.contains("The printer closes"), "{shown}");
+    let args = ["done", "1@4", "--report", "Cancelled", "--until", "+4h"];
+    let args = [&args[..], &["--because", "You leave at one"]].concat();
+    answer(&run(dir.path(), &args));
+    let listed = run(dir.path(), &["list", "--unread", "--text"]);
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    assert!(listed.contains("You leave at one"), "{listed}");
+}

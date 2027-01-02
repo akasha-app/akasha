@@ -18,6 +18,9 @@ pub(crate) struct Task {
     pub waits_for: Option<String>,
     pub question: Option<String>,
     pub answer: Option<String>,
+    /// Until when the person's answer is of use. It makes nothing come up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Deadline>,
     /// When to look again.
     pub at: Option<Timestamp>,
     /// What makes coming up at `at` different from every other time.
@@ -120,12 +123,22 @@ pub(crate) struct Hold {
     pub until: Timestamp,
 }
 
+/// Until when something of the person is of use, and why.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Deadline {
+    pub at: Timestamp,
+    pub because: String,
+}
+
 /// What came of the work, for the person.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Report {
     pub mark: i64,
     pub at: Timestamp,
     pub text: String,
+    /// Until when reading it is of use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Deadline>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,6 +206,7 @@ impl Task {
             waits_for: None,
             question: None,
             answer: None,
+            until: None,
             at: None,
             at_mark: 0,
             answered: false,
@@ -276,13 +290,24 @@ impl Task {
 
     /// A report of a task from a flow is told there, where the person asked
     /// for the work, and reaches the Desk only if it cannot be.
-    pub fn report(&mut self, text: String, at: Timestamp) {
+    pub fn report(&mut self, text: String, at: Timestamp, until: Option<Deadline>) {
         let mark = self.mark();
-        let report = Report { mark, at, text };
+        let report = Report {
+            mark,
+            at,
+            text,
+            until,
+        };
         match self.flow {
             Some(_) => self.untold.push(report),
             None => self.unread.push(report),
         }
+    }
+
+    /// Whether the person has a question to answer, whatever else the task is
+    /// at: one whose time came, or that a run took up, waits for them as well.
+    pub fn is_unanswered(&self) -> bool {
+        self.closed.is_none() && self.question.is_some() && self.answer.is_none()
     }
 
     /// What would make the task come up, with the moment it does.
@@ -318,7 +343,7 @@ impl Task {
             State::Held
         } else if self.due(now).is_some() {
             State::Due
-        } else if self.question.is_some() && self.answer.is_none() {
+        } else if self.is_unanswered() {
             State::Asking
         } else if self.at.is_some() {
             State::Later
@@ -343,11 +368,21 @@ impl Task {
     }
 
     fn reports(&self, reports: &[Report]) -> Vec<Value> {
-        let report = |report: &Report| json!({ "id": self.marked(report.mark), "at": report.at, "text": report.text });
+        let report = |report: &Report| {
+            let [until, because] = told(report.until.as_ref());
+            json!({
+                "id": self.marked(report.mark),
+                "at": report.at,
+                "text": report.text,
+                "until": until,
+                "because": because,
+            })
+        };
         reports.iter().map(report).collect()
     }
 
     pub fn to_value(&self, now: Timestamp) -> Value {
+        let [until, because] = told(self.until.as_ref());
         json!({
             "id": self.id,
             "ref": self.reference(),
@@ -358,6 +393,8 @@ impl Task {
             "waits_for": self.waits_for,
             "question": self.question,
             "answer": self.answer,
+            "until": until,
+            "because": because,
             "at": self.at,
             "every": self.every.as_ref().map(Every::to_value),
             "hold": self.hold.as_ref().map(|hold| json!({
@@ -386,4 +423,12 @@ impl Task {
             "updated": self.updated,
         })
     }
+}
+
+/// A deadline as the fields `until` and `because`.
+pub(crate) fn told(until: Option<&Deadline>) -> [Value; 2] {
+    [
+        json!(until.map(|until| until.at)),
+        json!(until.map(|until| &until.because)),
+    ]
 }
