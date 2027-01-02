@@ -141,6 +141,9 @@
 .single .form {
   margin-block: 32px;
 }
+.single-body > .refs {
+  margin-top: 20px;
+}
 .facts {
   display: grid;
   grid-template-columns: var(--names) minmax(0, 1fr);
@@ -221,35 +224,107 @@
   }
 }
 
-/* ---- A run, which scrolls in its own place */
+/* ---- A run, which scrolls in its own place. It is as wide as a sheet, and
+   brings 16px of its own before its words. */
 .single-body > .frame {
-  width: 100%;
+  width: calc(100% + 2 * var(--pad));
   height: max(420px, 100dvh - 330px);
+  margin-inline: calc(-1 * var(--pad));
+  padding-inline: calc(var(--pad) - 16px);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sheet);
+  background: var(--inset);
 }
 
-/* ---- What became of an action, and what Gate wrote down */
-.steps > li + li {
-  margin-top: 8px;
+/* ---- What became of an action, a dot a step on one line */
+.steps {
+  margin-top: 32px;
 }
+.steps > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--names) minmax(0, 1fr);
+  gap: 4px 16px;
+  align-items: baseline;
+}
+.steps > li:not(:last-child) {
+  padding-bottom: 8px;
+}
+.steps > li > .under {
+  display: contents;
+}
+.steps > li > .under > time {
+  grid-row: 1;
+  grid-column: 1;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+.steps > li > .under > span {
+  grid-row: 1;
+  grid-column: 2;
+  padding-left: 24px;
+  color: var(--body);
+  font-size: var(--size);
+}
+.steps > li > .folder {
+  grid-column: 2;
+  margin-left: 24px;
+}
+.steps > li::before,
+.steps > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--names) + 16px);
+}
+.steps > li::before {
+  top: calc(var(--size) * 0.85 - 4px);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+.steps > li:not(:last-child)::after {
+  top: calc(var(--size) * 0.85 + 9px);
+  bottom: calc(var(--size) * -0.85 + 8px);
+  width: 1px;
+  margin-left: 4px;
+  background: var(--rule);
+}
+
+/* ---- What Gate wrote down: a list of its own, and the record of one action */
 .log > li {
   display: grid;
-  grid-template-columns: 112px 128px minmax(0, 1fr);
   gap: 4px 16px;
-  padding-block: 10px;
-}
-.log > li + li {
-  border-top: 1px solid var(--rule);
 }
 .log > li > :is(time, span) {
   color: var(--ink-2);
   font-size: var(--size-small);
-  line-height: 2;
+}
+.index .log > li {
+  grid-template-columns: 110px 130px minmax(0, 1fr);
+  padding-block: 9px;
+}
+.single .log {
+  display: grid;
+  gap: 12px;
+}
+.single .log > li {
+  grid-template-columns: var(--names) minmax(0, 1fr);
+  align-items: baseline;
+}
+.single .log > li > :not(time) {
+  grid-column: 2;
 }
 @media (max-width: 860px) {
-  .log > li {
+  .single-body > .frame {
+    width: calc(100% + 2 * var(--pad) - 16px);
+    margin-inline: calc(8px - var(--pad));
+    padding-inline: 0;
+  }
+  .index .log > li {
     grid-template-columns: auto minmax(0, 1fr);
   }
-  .log > li > :last-child {
+  .index .log > li > :last-child {
     grid-column: 1 / 3;
   }
 }

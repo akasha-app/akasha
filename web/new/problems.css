@@ -13,9 +13,6 @@
   background: var(--red-ground);
   color: var(--red);
 }
-.warn.bad {
-  font-weight: 600;
-}
 :is(.warn > .icon, .problems .icon) {
   margin-top: 3px;
 }

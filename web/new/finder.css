@@ -39,12 +39,7 @@ button.finder-close {
   border: 0;
 }
 .finder > .filter {
-  gap: 0;
-  margin: 12px 12px 4px;
-}
-.finder > .filter > button {
-  padding-inline: 8px;
-  font-size: var(--size-small);
+  margin: 12px 8px 4px;
 }
 .finder > .filter small {
   margin-left: 2px;
@@ -109,6 +104,14 @@ button.finder-close {
 @media (max-width: 860px) {
   .modal-place.top {
     padding-top: 16px;
+  }
+  .finder > .filter {
+    gap: 0;
+    margin-inline: 12px;
+  }
+  .finder > .filter > button {
+    padding-inline: 8px;
+    font-size: 14px;
   }
   .finder > [role="listbox"] {
     max-height: 62svh;
